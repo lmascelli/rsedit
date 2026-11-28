@@ -1705,7 +1705,7 @@ macro fanno eseguire passa da qui.
   #msg(1.5cm, 8.6cm, 3.7cm, [ogni hook, poi `eval(ast)`, nello stesso scope])
   #msg(8.6cm, 1.5cm, 4.15cm, [`Ok` / `Err`], dash: "dashed")
   #msg(1.5cm, 11.7cm, 4.6cm, [`clear_prefix_argument`])
-  #seq-note(1.65cm, 4.8cm)[`Err` → `report_error` → `(report-error MSG FRAMES)`; fine]
+  #seq-note(1.65cm, 4.8cm)[`Err` → `report_error` → `(report-error TESTO FRAMES DETTAGLIO)`; si prosegue]
   #msg(1.5cm, 14.6cm, 5.8cm, [`hooks_for(modo, "post-self-insert-hook")`])
   #msg(1.5cm, 8.6cm, 6.3cm, [ogni hook, con il suo scope], dash: none)
   #msg(1.5cm, 14.6cm, 6.9cm, [`hooks_for(modo, "post-command-hook")`])
@@ -1719,6 +1719,7 @@ macro fanno eseguire passa da qui.
 #estratto("editor/commands.rs")[
 ```rust
 pub(super) fn run_command_form(&self, mut ast: ELispExp<B>, env: &Arc<Env<EditorState<B>>>) {
+    self.clear_echo_message_before(Instant::now());                // il messaggio di prima
     let bound_command = /* Some(nome) se ast è `nome` o `(nome)`, cioè senza argomenti */;
     let this_command  = /* il simbolo in testa, se c'è */;
     undo::begin_command(this_command == Some("self-insert"));     // nuova epoca
@@ -1735,11 +1736,13 @@ pub(super) fn run_command_form(&self, mut ast: ELispExp<B>, env: &Arc<Env<Editor
         eval(&ast, env.clone(), self)
     };
     self.clear_prefix_argument();
+    let failed = outcome.is_err();
     if let Err(e) = outcome {
-        self.report_error(&format!("{:?} {:?}", ast, e), env); return;
+        let command = /* `this-command`, che M-x e il Return di un prompt cambiano */;
+        self.report_error(&command, &e, env);                     // e si prosegue
     }
     let mode = self.with_current_buffer(|buf| buf.current_mode.clone());
-    if this_command == Some("self-insert") {
+    if !failed && this_command == Some("self-insert") {
         self.run_hook(&mode, "post-self-insert-hook", env);
     }
     self.run_hook(&mode, "post-command-hook", env);
@@ -1750,6 +1753,12 @@ pub(super) fn run_command_form(&self, mut ast: ELispExp<B>, env: &Arc<Env<Editor
 ```
 ]
 
++ #emph[Area messaggi.] Il messaggio scritto prima che il comando cominci si
+  cancella (`clear_echo_message_before`), come in Emacs: ciò che un comando
+  dice resta fino al comando dopo, e `Zap to char:` se ne va con il
+  carattere, che arriva come il comando della cattura (@cattura). Si
+  confronta l'istante in cui il messaggio è stato scritto: uno che un lavoro
+  scrive mentre il comando comincia resta.
 + #emph[Undo.] `undo::begin_command` assegna al thread una nuova epoca; tutte
   le modifiche del comando finiranno in un solo gruppo (@undo).
 + #emph[Flag del kill ring.] «Il comando precedente ha ucciso» diventa vero o
@@ -1764,17 +1773,27 @@ pub(super) fn run_command_form(&self, mut ast: ELispExp<B>, env: &Arc<Env<Editor
 + #emph[Esecuzione.] `pre-command-hook`, poi `eval`, dentro lo stesso scope di
   carburante: l'hook spende il budget del comando.
 + #emph[Argomento prefisso] cancellato, anche se il comando è fallito.
-+ #emph[Errore.] `report_error` incrementa `command_errors`, prende la pila
-  delle chiamate come backtrace, la svuota e chiama la funzione Lisp
-  `report-error` (definita in `debug.lisp`: messaggio nell'area messaggi e, se
-  `debug-on-error`, una finestra `*Backtrace*`). Senza quella funzione scrive
-  nel log. Dopo un errore non girano gli hook e `last-command` non cambia.
-+ #emph[Hook.] Prima `post-self-insert-hook` (solo per `self-insert`: qui si
-  aggancia `electric-pair`), poi `post-command-hook`. Ogni lista è la
++ #emph[Errore.] Il comando a cui l'errore si attribuisce è quello di
+  `this-command` dopo l'esecuzione: il comando del legame, o quello che M-x o
+  il Return di un prompt hanno fatto partire (@comandi), mai il
+  `call-interactively` in cui il legame si trasforma né il
+  `minibuffer-confirm` del Return. `report_error` incrementa
+  `command_errors`, prende la pila delle chiamate come backtrace e la
+  svuota, scrive nel log l'errore intero, `Eval Error: nome: Debug
+  dell'errore`, con la pila, e chiama la funzione Lisp `report-error` con
+  tre argomenti: l'errore detto per chi legge (`error_text` in
+  `editor/log.rs`), la pila e l'errore intero. Quella di `debug.lisp` mette
+  il primo nell'area messaggi e, se `debug-on-error`, apre una finestra
+  `*Backtrace*` con gli altri due. Poi il comando prosegue come uno riuscito,
+  tranne che per «Buffer is read-only» e `post-self-insert-hook`.
++ #emph[Hook.] Prima `post-self-insert-hook` (solo per `self-insert`, e non
+  dopo un rifiuto o un errore: qui si aggancia `electric-pair`), poi
+  `post-command-hook`, che gira anche dopo un errore. Ogni lista è la
   concatenazione degli hook del modo e di quelli globali, copiata con un solo
   lock; un hook che fallisce viene registrato nel log e non ferma gli altri.
 + #emph[Memoria.] La forma eseguita diventa quella di `repeat`; si offre il
-  tasto di ripetizione; `last-command` riceve il nome.
+  tasto di ripetizione; `last-command` riceve il nome. Anche per un comando
+  fallito.
 
 == La cattura di una sequenza <cattura>
 
@@ -1821,6 +1840,30 @@ blocchi, perché i tasti arrivano uno per giro del ciclo degli eventi.
   e `electric-pair` accoppierebbe di nuovo ogni parentesi: arriva invece come
   `insert-pasted-text`, con un gruppo di undo, un `post-command-hook` e nessun
   `post-self-insert-hook`.
++ *Un comando fallito resta un comando.* Fermarsi all'errore saltava
+  `post-command-hook` e lasciava `last-command` e la forma di `repeat` al
+  comando prima: un modo che si aggiorna in quell'hook, come isearch, restava
+  indietro di un comando proprio dopo un errore. In Emacs l'hook gira e
+  `last-command` cambia anche dopo un errore; qui lo stesso. Restano fuori
+  «Buffer is read-only», che coprirebbe il messaggio dell'errore, e
+  `post-self-insert-hook`, che non avrebbe nulla di inserito su cui agire.
++ *L'errore si dice con le parole di chi legge.* Il `Debug` della forma e di
+  `EvalError` --- `(call-interactively "delete-window")
+  RuntimeMessage("Attempt to delete …")` --- andava a capo su due righe,
+  toglieva una riga alle finestre e nominava `call-interactively` invece del
+  comando. `error_text` dice le varianti come Emacs (`Wrong type argument:
+  …`, `Symbol's function definition is void: …`) e lascia com'è il testo di
+  `RuntimeMessage`, che l'editor scrive già per chi legge; il dettaglio va
+  nel log e in `*Backtrace*`, dove serve a chi corregge. Un `report-error`
+  ridefinito con due parametri riceve i primi due, così una configurazione
+  scritta prima del terzo argomento continua a riferire gli errori.
++ *Un messaggio appartiene a un comando.* Con la sola scadenza un messaggio
+  restava cinque secondi anche dopo il comando successivo, e una domanda come
+  `Zap to char:` restava sullo schermo dopo la risposta. Cancellato
+  all'inizio del comando dopo, come in Emacs, il messaggio dice sempre
+  qualcosa dell'ultima cosa fatta; la scadenza resta per quello che nessun
+  tasto segue. Si cancella in `run_command_form`, il percorso unico, così vale
+  anche per il mouse, l'incolla e la cattura.
 + *Dopo un comando senza tasto di ripetizione non si toglie nulla.* Una mappa
   `Release` l'ha già tolta la risoluzione, passando il tasto oltre; una
   `Refuse`, una domanda, risponde con i suoi comandi, e `install_repeat_keymap`
@@ -1910,6 +1953,12 @@ argomenti dei comandi. Annullare il prompt (`command_arg_cancel`) toglie il
 comando dalla pila: un elenco di argomenti incompleto non arriva mai a un
 comando. Un nuovo `call-interactively` senza minibuffer aperto svuota la pila
 dagli orfani rimasti da prompt chiusi in altro modo.
+
+Il comando che parte dal Return di un prompt gira dentro il comando di quel
+Return, `minibuffer-confirm`. Perché `this-command` nomini lui, nei suoi hook
+e nel suo errore (@esecuzione), `advance_pending` lo imposta al comando che
+chiama, e `execute-extended-command`, il comando di M-x, al comando che
+esegue, come fa Emacs.
 
 Il completamento degli argomenti `b` e `f` è fatto in Rust; una funzione in
 `*command-arg-completion-function*`, se impostata, lo sostituisce per tutti i tipi
@@ -2577,6 +2626,16 @@ quella: una modifica arrivata nel frattempo, da un lavoro o da un callback,
 lascia il buffer modificato e la copia di ripristino al suo posto, e il
 messaggio lo dice.
 
+I messaggi di routine --- «Opened», «Saving», «Wrote» e le domande su un file
+cambiato o che esiste già --- nominano il file con `files::with_short_path`:
+relativo alla directory di lavoro quando ci sta dentro e non è la radice, poi
+con `~` al posto della home, e con il solo nome quando il messaggio così non
+entra in una riga di `frame-width`. «Wrote» va nel log con il percorso
+intero. La domanda
+di sovrascrittura del salvataggio asincrono, quando si apre, toglie «Saving …»
+se è ancora il messaggio dell'area: altrimenti, data la risposta, tornerebbe
+a dire un salvataggio che non c'è più.
+
 Prima di copiare il testo, tutti i percorsi di salvataggio manuale chiamano
 `files::before_save`: `write_buffer_expected` (anche per le domande di uscita),
 `write-file` e `file_io::save_named`. Si prendono dal buffer modo maggiore,
@@ -2914,6 +2973,10 @@ Decisioni:
   muove solo quando si muove il testo: `auto_saved_at` la ricorda, e la
   domanda «c'è qualcosa da scrivere?» diventa un confronto tra due numeri. Un
   editor lasciato aperto di notte non costa nulla.
++ *Un messaggio di routine sta in una riga.* Da quando l'area messaggi va a
+  capo (@area-messaggi), un percorso lungo toglieva una riga alle finestre a
+  ogni apertura e a ogni salvataggio, e le faceva saltare. Il percorso breve
+  basta a riconoscere il file, e il nome, l'ultima risorsa, si legge intero.
 
 // ===========================================================================
 = Il testo: ricerca, sostituzione, kill ring, rettangoli, liste di risultati e riempimento <testo>
@@ -5685,7 +5748,8 @@ dell'altezza del frame, uno da 1 in su quel numero di righe, come
 Il risultato sta fra 1 e l'altezza del frame meno 1, perché le finestre
 tengano una riga. Le righe dell'area messaggi le cedono le finestre affiancate
 in basso, il minibuffer compreso, che resta subito sopra; le riprendono quando
-il messaggio scade o lo sostituisce uno più corto. Le flottanti hanno le loro
+il messaggio scade, lo sostituisce uno più corto o comincia il comando dopo
+quello che l'ha scritto (@esecuzione). Le flottanti hanno le loro
 coordinate e non si spostano: l'area messaggi, disegnata dopo, le copre dove
 le incontra.
 
@@ -8337,8 +8401,10 @@ Il registro dei comandi, la raccolta degli argomenti e `M-x` sono in Rust
 
 `message` scrive nell'area dei messaggi e nel log; `switch-to-messages`
 mostra il log in `*Messages*`, come istantanea; `report-error` è ciò che
-l'editor chiama quando un comando fallisce, e con `debug-on-error` apre la pila
-delle chiamate in una flottante `*Backtrace*`.
+l'editor chiama quando un comando fallisce, dopo averlo scritto nel log
+(@esecuzione): mette nell'area messaggi l'errore detto per chi legge, con
+`set-echo-message`, perché nel log c'è già, e con `debug-on-error` apre
+l'errore intero e la pila delle chiamate in una flottante `*Backtrace*`.
 
 + *L'errore di un comando passa da una funzione Lisp.* `report-error` si può
   ridefinire, e il modo di riferire un fallimento cambia senza toccare il Rust.
