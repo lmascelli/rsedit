@@ -74,15 +74,16 @@ before it opened."
   ;; Written by the editor, not by you: nothing to save.
   (set-buffer-modified-p nil))
 
-(defun report-error (message frames)
-  "Report a failed command: show MESSAGE in the echo area and, when
-`debug-on-error' is set, its call stack FRAMES in a *Backtrace* window.
+(defun report-error (message frames &optional detail)
+  "Report a failed command: show MESSAGE, what went wrong, in the echo area
+and, when `debug-on-error' is set, DETAIL, the error in full, and its call
+stack FRAMES in a *Backtrace* window.
 
-The editor calls this when a command fails; redefine it to report failures
-another way."
-  (message "Eval Error: %s" message)
+The editor calls this when a command fails, once it has logged DETAIL;
+redefine it to report failures another way."
+  (set-echo-message message)
   (if debug-on-error
-      (backtrace-show message frames)))
+      (backtrace-show (or detail message) frames)))
 
 (log "End of the debug.lisp")
 (provide 'debug)

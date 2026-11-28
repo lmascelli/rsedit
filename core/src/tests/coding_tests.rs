@@ -615,9 +615,10 @@ mod tests {
         let other = sandbox.file("other.txt", b"\xE0 la\n");
         run(&format!(r#"(find-file-async "{other}")"#), &env, &ctx);
         settle(&ctx, &env);
+        // The path and the rest wider than the frame: the name alone.
         assert_eq!(
             ctx.get_echo_message(),
-            format!("Opened {other}; not UTF-8 at line 1, column 0: read as windows-1252")
+            "Opened other.txt; not UTF-8 at line 1, column 0: read as windows-1252"
         );
     }
 

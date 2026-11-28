@@ -6,7 +6,7 @@
 //! Design: `doc/architettura-editor.typ, <comandi>`.
 use super::*;
 use crate::commands::ArgSpec;
-use crate::editor::{COMMAND_ARG_COMPLETION_FUNCTION, COMMAND_COMPLETION_FUNCTION};
+use crate::editor::{COMMAND_ARG_COMPLETION_FUNCTION, COMMAND_COMPLETION_FUNCTION, THIS_COMMAND};
 use crate::primitives::args;
 use risp::call_callable;
 
@@ -184,6 +184,9 @@ fn advance_pending<B: BufferTrait>(
     let Some((name, collected)) = ctx.take_pending_command() else {
         return Ok(ELispExp::nil());
     };
+    // The command now running, though the key that runs it was a prompt's
+    // Return: what a failure in it is put down to.
+    crate::feature::minibuffer::setq(&env, THIS_COMMAND, ELispExp::symbol(name.clone()));
     let callable = interactive_callable(&name, &env)?;
     call_callable(&callable, &collected, env.clone(), ctx)
 }
@@ -382,6 +385,8 @@ primitive!(execute_extended_command, args, env, ctx, {
     if let Some(prefix) = prefix {
         ctx.set_prefix_argument(prefix);
     }
+    // As in Emacs: the command M-x runs is the one running.
+    crate::feature::minibuffer::setq(&env, THIS_COMMAND, ELispExp::symbol(name.clone()));
     call_interactively(&[ELispExp::string(name)], env, ctx)
 });
 

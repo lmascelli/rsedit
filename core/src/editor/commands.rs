@@ -18,6 +18,8 @@ impl<B: BufferTrait> EditorState<B> {
     /// mouse event, a captured sequence, a replayed macro -- so that each is
     /// grouped, hooked and remembered as a key is.
     pub(super) fn run_command_form(&self, mut ast: ELispExp<B>, env: &Arc<Env<EditorState<B>>>) {
+        // What the command before said goes as this one starts, as in Emacs.
+        self.clear_echo_message_before(Instant::now());
         // A binding that supplies no arguments -- `next-line`, `(next-line)` --
         // names a command that may declare some, and goes through
         // `call-interactively`, which collects them. One that supplies its own,
@@ -98,14 +100,22 @@ impl<B: BufferTrait> EditorState<B> {
         self.clear_prefix_argument();
         // Asked whatever the outcome, so that it is forgotten either way.
         let refused = crate::primitives::edits::take_refusal();
+        // Said, and the command goes on to its hooks and its place in
+        // `last-command` as one that succeeded does, as in Emacs. Named by
+        // `this-command`, which M-x sets to the command it runs, and not by the
+        // `call-interactively` or the Return that ran it.
+        let failed = outcome.is_err();
         if let Err(e) = outcome {
-            self.report_error(&format!("{:?} {:?}", ast, e), env);
-            return;
+            let command = match env.get_variable(THIS_COMMAND) {
+                Some(ELispExp::Symbol(name)) if name.as_str() != "nil" => name.to_string(),
+                _ => format!("{ast:?}"),
+            };
+            self.report_error(&command, &e, env);
         }
         // A command that tried to change a read-only buffer and said nothing
         // about it -- a kill, a verb, a comment -- looked broken rather than
         // refused.
-        if refused {
+        if refused && !failed {
             self.set_echo_message("Buffer is read-only");
         }
 
@@ -114,9 +124,12 @@ impl<B: BufferTrait> EditorState<B> {
         // Emacs, and before `post-command-hook`: electric-pair hangs here, and
         // pairs before a mode looks at the line, and electric-indent indents
         // the line Return opened. A paste arrives as `insert-pasted-text`, and
-        // is not paired again. Not after a refusal: nothing was inserted for
-        // the hook to act on.
-        if !refused && runs_post_self_insert_hook(this_command.as_deref().map(String::as_str)) {
+        // is not paired again. Not after a refusal or a failure: nothing was
+        // inserted for the hook to act on.
+        if !refused
+            && !failed
+            && runs_post_self_insert_hook(this_command.as_deref().map(String::as_str))
+        {
             self.run_hook(&current_mode_name, "post-self-insert-hook", env);
         }
         self.run_hook(&current_mode_name, "post-command-hook", env);

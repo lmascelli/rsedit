@@ -553,4 +553,18 @@ impl<B: BufferTrait> EditorState<B> {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = EchoMessage::new(msg);
     }
+
+    /// Empties the echo area when its message was written before STARTED,
+    /// the instant a command begins: what a command said lasts until the
+    /// next one, as in Emacs, and `Zap to char:` goes with the character. A
+    /// message a job writes as the command begins is still shown.
+    pub(crate) fn clear_echo_message_before(&self, started: Instant) {
+        let mut echo = self
+            .echo_message
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if echo.written_before(started) {
+            *echo = EchoMessage::new("");
+        }
+    }
 }

@@ -126,9 +126,10 @@ mod tests {
 
         ctx.handle_key_event(key, &env);
 
-        let echo = ctx.get_echo_message();
-        assert!(echo.starts_with("Eval Error:"), "got {echo:?}");
-        assert!(echo.contains("UndefinedFunction"), "got {echo:?}");
+        assert_eq!(
+            ctx.get_echo_message(),
+            "Symbol's function definition is void: this-function-does-not-exist"
+        );
     }
 
     #[test]

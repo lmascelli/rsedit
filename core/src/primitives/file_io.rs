@@ -188,13 +188,16 @@ primitive!(find_file_async, args, env, ctx, {
                         (buf.coding, at)
                     })
                     .unwrap_or_default();
-                let mut message = format!("Opened {path}");
-                if coding == coding::Coding::Windows1252 {
-                    message.push_str(&format!("; not UTF-8{at}: read as windows-1252"));
-                }
-                if recovery_exists {
-                    message.push_str("; an auto-save copy exists -- M-x recover-file");
-                }
+                let message = super::files::with_short_path(state, env, &path, |path| {
+                    let mut message = format!("Opened {path}");
+                    if coding == coding::Coding::Windows1252 {
+                        message.push_str(&format!("; not UTF-8{at}: read as windows-1252"));
+                    }
+                    if recovery_exists {
+                        message.push_str("; an auto-save copy exists -- M-x recover-file");
+                    }
+                    message
+                });
                 state.set_echo_message(&message);
                 after(state, env, &callback, &[ELispExp::string(name)]);
             },
@@ -229,6 +232,9 @@ fn start_save<B: BufferTrait>(
     callback: ELispExp<B>,
 ) -> bool {
     let target = save.path.clone();
+    let saying =
+        super::files::with_short_path(ctx, env, &target, |path| format!("Saving {path}..."));
+    let said = saying.clone();
     let work = save.clone();
     let origin = handle.clone();
     let recovery_handle = handle.clone();
@@ -275,7 +281,7 @@ fn start_save<B: BufferTrait>(
             };
             let current = handle.read().unwrap_or_else(std::sync::PoisonError::into_inner).file_path.clone();
             if current != save.source {
-                state.set_echo_message(&format!("File operation finished for {}; buffer now visits another file", save.path));
+                state.set_echo_message(&super::files::with_short_path(state, env, &save.path, |path| format!("File operation finished for {path}; buffer now visits another file")));
                 return;
             }
             if let Err(why) = &recovery {
@@ -308,9 +314,9 @@ fn start_save<B: BufferTrait>(
                         state.record_visit(&save.path, env);
                         state.run_buffer_hook(&new_name, "after-set-visited-file-name-hook", env);
                     }
-                    let message = format!("Wrote {}{}", save.path, if all { "" } else { "; newer edits remain unsaved" });
-                    state.set_echo_message(&message);
-                    state.log_diagnostic(&message);
+                    let rest = if all { "" } else { "; newer edits remain unsaved" };
+                    state.set_echo_message(&super::files::with_short_path(state, env, &save.path, |path| format!("Wrote {path}{rest}")));
+                    state.log_diagnostic(&format!("Wrote {}{rest}", save.path));
                     super::files::after_save(state, env, &new_name);
                     after(state, env, &callback, &[ELispExp::t()]);
                 }
@@ -335,11 +341,14 @@ fn start_save<B: BufferTrait>(
                         if valid { start_save(state, env, handle, retry, callback); }
                         else { state.set_echo_message("Buffer changed while confirmation was pending; save again"); }
                     });
-                    let prompt = if visited {
+                    let prompt = super::files::with_short_path(state, env, &path, |path| if visited {
                         format!("{path} changed or disappeared. Overwrite/recreate it?")
                     } else {
                         format!("File {path} exists; overwrite?")
-                    };
+                    });
+                    // The question takes the place of `Saving ...`, which would
+                    // otherwise come back once it is answered.
+                    if state.get_echo_message() == saying { state.set_echo_message(""); }
                     if let Err(why) = ask_confirmation(state, env, key, prompt, action, Some("Not saved")) {
                         state.log_diagnostic(&format!("[ERROR] save confirmation: {why:?}"));
                     }
@@ -364,7 +373,7 @@ fn start_save<B: BufferTrait>(
         },
     ).is_some();
     if accepted {
-        ctx.set_echo_message(&format!("Saving {target}..."));
+        ctx.set_echo_message(&said);
     } else {
         ctx.set_echo_message("File I/O busy: no overlapping save was started");
     }

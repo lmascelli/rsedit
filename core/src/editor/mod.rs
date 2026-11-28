@@ -134,6 +134,12 @@ impl EchoMessage {
             _ => Some(elapsed),
         }
     }
+
+    /// Returns whether there is a message, written before INSTANT: by a
+    /// command that came before the one starting at INSTANT, which clears it.
+    fn written_before(&self, instant: Instant) -> bool {
+        !self.text.is_empty() && self.set_at <= instant
+    }
 }
 
 /// The editor: its buffers and windows, its modes and commands, the keys being

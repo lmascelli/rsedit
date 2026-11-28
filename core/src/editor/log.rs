@@ -133,42 +133,98 @@ impl<B: BufferTrait> EditorState<B> {
         }
     }
 
-    /// Reports an uncaught evaluation error to the user, and counts it as a
+    /// Reports ERROR, uncaught in COMMAND, to the user, and counts it as a
     /// failed command.
     ///
-    /// When Lisp defines `report-error`, as `debug.lisp` does, it is called
-    /// with MESSAGE and the backtrace, innermost call first, and decides how to
-    /// show them: the one shipped echoes the message, and opens a
-    /// `*Backtrace*` window when `debug-on-error` is set. Before it exists,
-    /// early in startup, the error is logged, with the suffix
-    /// [`Self::take_backtrace_suffix`] gives.
-    pub fn report_error(&self, message: &str, env: &Arc<Env<Self>>) {
+    /// Logged first, in full, COMMAND, the error and the suffix
+    /// [`Self::take_backtrace_suffix`] gives. Then, when Lisp defines
+    /// `report-error`, as `debug.lisp` does, it is called with the error as a
+    /// reader would put it, [`error_text`], the backtrace, innermost call
+    /// first, and the error as logged, and decides how to show them: the one
+    /// shipped echoes the first, and opens a `*Backtrace*` window with the
+    /// others when `debug-on-error` is set. A `report-error` of two
+    /// parameters is given the first two.
+    pub fn report_error(&self, command: &str, error: &EvalError<Self>, env: &Arc<Env<Self>>) {
         // Counted first, so that a `report-error` that fails itself cannot keep
         // a replaying macro from noticing the failure.
         self.note_command_error();
         let frames = self.backtrace();
         self.clear_backtrace();
 
-        if env.get_function("report-error").is_some() {
-            let call_ast = ELispExp::form(vec![
+        let detail = format!("{command}: {error:?}");
+        let suffix = if frames.is_empty() {
+            String::new()
+        } else {
+            format!(" | backtrace: {}", frames.join(" -> "))
+        };
+        self.log_diagnostic(&format!("Eval Error: {detail}{suffix}"));
+
+        if let Some(function) = env.get_function("report-error") {
+            let takes_detail = match &function {
+                ELispExp::Lambda(lambda) => {
+                    lambda.rest.is_some() || lambda.params.len() + lambda.optionals.len() >= 3
+                }
+                _ => true,
+            };
+            let mut call = vec![
                 ELispExp::symbol("report-error".into()),
-                ELispExp::string(message.to_string()),
+                ELispExp::string(error_text(error)),
                 ELispExp::form(vec![
                     ELispExp::symbol("quote".into()),
                     ELispExp::proper_list(frames.into_iter().map(ELispExp::string).collect()),
                 ]),
-            ]);
+            ];
+            if takes_detail {
+                call.push(ELispExp::string(detail));
+            }
             let _command = self.begin_command();
-            if let Err(e) = eval(&call_ast, env.clone(), self) {
+            if let Err(e) = eval(&ELispExp::form(call), env.clone(), self) {
                 self.log_diagnostic(&format!("[ERROR] report-error hook itself failed: {:?}", e));
             }
-        } else {
-            let suffix = if frames.is_empty() {
-                String::new()
-            } else {
-                format!(" | backtrace: {}", frames.join(" -> "))
-            };
-            self.log_diagnostic(&format!("Eval Error: {message}{suffix}"));
         }
+    }
+}
+
+/// Returns ERROR as the echo area says it, in the words of a reader rather
+/// than of the interpreter: `Wrong type argument: Number, "a"`, and a
+/// message raised by the editor, `Attempt to delete ...`, as it is.
+pub(crate) fn error_text<B: BufferTrait>(error: &EvalError<EditorState<B>>) -> String {
+    let shown = |value: &ELispExp<B>| {
+        risp::write_readable(value).unwrap_or_else(|_| risp::lisp_display(value))
+    };
+    match error {
+        EvalError::RuntimeMessage(text) => text.clone(),
+        EvalError::WrongArgumentType { expected, got } => {
+            format!("Wrong type argument: {expected}, {}", shown(got))
+        }
+        EvalError::WrongNumberOfArguments { expected, got } => {
+            format!("Wrong number of arguments: {got}, expected {expected}")
+        }
+        EvalError::UnboundVariable(name) => format!("Symbol's value as variable is void: {name}"),
+        EvalError::UndefinedFunction(name) => {
+            format!("Symbol's function definition is void: {name}")
+        }
+        EvalError::UnvalidFunctionCall | EvalError::UncorrectFunctionDefinition => {
+            "Invalid function".to_string()
+        }
+        EvalError::OutOfFuel => "The command ran too long, and was stopped".to_string(),
+        EvalError::EvalDepthExceeded => "Lisp nesting exceeds the maximum depth".to_string(),
+        EvalError::Throw { tag, .. } => format!("No catch for tag: {}", shown(tag)),
+        EvalError::Signal { symbol, data } => {
+            let (items, _) = data.split_list();
+            match items.as_slice() {
+                // `(error "...")`: the message alone, as in Emacs.
+                [ELispExp::String(text), ..] if risp::lisp_display(symbol) == "error" => {
+                    text.to_string()
+                }
+                [] => risp::lisp_display(symbol),
+                items => format!(
+                    "{}: {}",
+                    risp::lisp_display(symbol),
+                    items.iter().map(shown).collect::<Vec<_>>().join(", ")
+                ),
+            }
+        }
+        other => format!("{other:?}"),
     }
 }

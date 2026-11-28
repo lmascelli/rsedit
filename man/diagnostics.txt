@@ -8,7 +8,7 @@ SYNOPSIS
     (all-logs)
     (switch-to-messages)
     (messages-buffer-refresh)
-    (report-error MESSAGE FRAMES)
+    (report-error MESSAGE FRAMES &optional DETAIL)
     (backtrace)
     (backtrace-show MESSAGE FRAMES)
     (backtrace-dismiss)
@@ -27,8 +27,13 @@ DESCRIPTION
 THE ECHO AREA
     `message' formats a string as `format' does, shows it in the echo area
     and adds it to the log. `set-echo-message' only shows it. A message
-    stays `echo-message-timeout' seconds, or until the next one replaces
-    it.
+    stays `echo-message-timeout' seconds, until the next one replaces it,
+    or until the next command starts, as in Emacs.
+
+    What the files say as a matter of routine -- Opened, Saving, Wrote,
+    and the questions about a file changed on disk -- names the file
+    relative to the working directory, or under ~, and by its name alone
+    when the message would not fit on one row.
 
     A message of several lines, a newline between one and the next, takes
     a row of the echo area for each, and the windows above give up the
@@ -77,12 +82,19 @@ THE LOG FILE
     log it keeps in memory.
 
 WHEN A COMMAND FAILS
-    The command stops, and the editor calls `report-error' with what went
-    wrong and the call stack. The one in debug.lisp shows "Eval Error:"
-    and the message in the echo area, which also puts them in the log.
-    With `debug-on-error' set it opens a *Backtrace* window too, listing
-    the calls innermost first, and q or Escape closes it. Redefine
-    `report-error' to report failures another way.
+    The command stops, and the editor logs the error in full, after
+    "Eval Error:" and the name of the command, the one M-x ran when it
+    was M-x, with the call stack. Then it calls `report-error' with what
+    went wrong in words, "Wrong type argument: ..." or the message the
+    command gave, the call stack, and the error in full. The one in
+    debug.lisp shows the words in the echo area. With `debug-on-error'
+    set it opens a *Backtrace* window too, with the error in full and the
+    calls innermost first, and q or Escape closes it. Redefine
+    `report-error' to report failures another way: one with two
+    parameters is given the first two.
+
+    The command's `post-command-hook' runs all the same, and it becomes
+    the last command, as one that succeeded does.
 
     A call made last in its function is not in the stack: by the time it
     ran, the function that made it had returned.

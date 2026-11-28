@@ -88,7 +88,7 @@ fn write_buffer_expected<B: BufferTrait>(
                     crate::editor::file_io::timeout(env),
                 );
             }
-            say_written(ctx, &path, all);
+            say_written(ctx, env, &path, all);
             after_save(ctx, env, name);
             true
         }
@@ -267,15 +267,76 @@ pub(crate) fn mark_written<B: BufferTrait>(
 }
 
 /// Says that PATH was written, and, when ALL_OF_IT is false, that the buffer
-/// changed while it was and is still modified.
-fn say_written<B: BufferTrait>(ctx: &EditorState<B>, path: &str, all_of_it: bool) {
-    let said = if all_of_it {
-        format!("Wrote {path}")
-    } else {
-        format!("Wrote {path}; the buffer changed meanwhile, and is still modified")
+/// changed while it was and is still modified: with PATH short in the echo
+/// area, and whole in the log.
+fn say_written<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    env: &Env<EditorState<B>>,
+    path: &str,
+    all_of_it: bool,
+) {
+    let said = |path: &str| {
+        if all_of_it {
+            format!("Wrote {path}")
+        } else {
+            format!("Wrote {path}; the buffer changed meanwhile, and is still modified")
+        }
     };
-    ctx.set_echo_message(&said);
-    ctx.log_diagnostic(&said);
+    ctx.set_echo_message(&with_short_path(ctx, env, path, said));
+    ctx.log_diagnostic(&said(path));
+}
+
+/// Returns MESSAGE said of PATH, short: PATH relative to the working
+/// directory when it is under it, `~/...` when it is under the home, and its
+/// name alone when the message would still not fit on one row of the frame.
+///
+/// A routine message is one row: a long path wrapped it onto rows taken from
+/// the windows.
+pub(crate) fn with_short_path<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    env: &Env<EditorState<B>>,
+    path: &str,
+    message: impl Fn(&str) -> String,
+) -> String {
+    let said = message(&short_path(&ctx.working_directory(), path));
+    let width = match env.get_variable("frame-width") {
+        Some(ELispExp::Number(n)) => (n as usize).max(1),
+        _ => 80,
+    };
+    if crate::ui::width::cells(&said) <= width {
+        return said;
+    }
+    match std::path::Path::new(path).file_name() {
+        Some(name) => message(&name.to_string_lossy()),
+        None => said,
+    }
+}
+
+/// Returns PATH relative to DIRECTORY when it is under it, a directory that is
+/// not a root, then with the home written `~`, then as it is.
+fn short_path(directory: &str, path: &str) -> String {
+    let path_ref = std::path::Path::new(path);
+    let directory = std::path::Path::new(directory);
+    if directory.parent().is_some()
+        && let Ok(rest) = path_ref.strip_prefix(directory)
+        && !rest.as_os_str().is_empty()
+    {
+        return rest.display().to_string();
+    }
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()
+        .filter(|home| !home.is_empty());
+    if let Some(home) = home
+        && let Ok(rest) = path_ref.strip_prefix(&home)
+    {
+        return if rest.as_os_str().is_empty() {
+            "~".to_string()
+        } else {
+            format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display())
+        };
+    }
+    path.to_string()
 }
 
 /// Returns CONTENT as CODING writes it to PATH, its lines ending in EOL, or
@@ -494,7 +555,9 @@ primitive!(save_buffer, _args, env, ctx, {
         }
     };
     if stale || found != stamp {
-        let prompt = format!("{path} changed or disappeared. Overwrite/recreate it?");
+        let prompt = with_short_path(ctx, &env, &path, |path| {
+            format!("{path} changed or disappeared. Overwrite/recreate it?")
+        });
         return super::file_io::ask_confirmation(
             ctx,
             &env,
@@ -928,7 +991,7 @@ primitive!(write_file, args, env, ctx, {
         ctx.record_visit(&path, &env);
         ctx.run_buffer_hook(&new_name, "after-set-visited-file-name-hook", &env);
     }
-    say_written(ctx, &path, all_of_it);
+    say_written(ctx, &env, &path, all_of_it);
     after_save(ctx, &env, &new_name);
     Ok(ELispExp::string(path))
 });
