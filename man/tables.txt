@@ -1,0 +1,166 @@
+NAME
+    tables - tables of text, kept aligned in any buffer
+
+SYNOPSIS
+    (table-align)
+    (table-next-field)
+    (table-previous-field)
+    (table-next-row)
+    (table-insert-separator)
+    (table-to-org)
+    (table-mode &optional ARG)
+    (global-table-mode &optional ARG)
+    table-number-fraction
+    table-row-separators
+    table-fit-width
+    table-wrap-min-words
+
+DESCRIPTION
+    A table is a run of lines that begin with |, after any indentation, as
+    Org writes them. A cell is what lies between two |, and a line that
+    begins with |- is a separator. The table can be in any buffer: a
+    README, a comment, a mail.
+
+        | Name  | Qty | Notes         |
+        |-------+-----+---------------|
+        | apple |   3 | from the shop |
+        | pear  |  12 |               |
+
+    C-c | aligns the table the cursor is in, in every buffer. The minor
+    mode table-mode adds Org's keys for moving from cell to cell, and puts
+    them on the lines of a table only.
+
+ALIGNING A TABLE
+    `table-align' pads every cell with spaces to the width of its column.
+    The width is counted in columns of the screen, as `string-width'
+    counts it, so a cell that holds 日本 lines up as well. A row shorter
+    than the others gets empty cells, the | at the end of a row can be
+    left out as you type, and a line that begins with |- is drawn again as
+    a separator as wide as the table: type |- under the first row and
+    press C-c |. The indentation of the first line is the table's.
+
+    A column whose non-empty cells are numbers in more than half of them
+    is aligned to the right, as Org does; `table-number-fraction' is that
+    half, and nil aligns every column to the left. The cursor stays in its
+    cell, on the same character. A table already aligned is left alone,
+    and the buffer is not marked modified. Aligning is one undo step.
+
+MOVING FROM CELL TO CELL
+    M-x table-mode turns on Org's keys in the buffer you are in: Tab moves
+    to the next cell, S-Tab to the one before, and Return to the cell
+    below, each aligning the table first. C-c C-c aligns it, and C-c - puts
+    a separator under the row. Tab past the last cell adds a row, and so
+    does Return where a separator or the end of the table comes next. Tab
+    and S-Tab go past separators.
+
+    The keys are in `table-cell-mode', a minor mode that table-mode turns
+    on while the cursor is on a line of a table, and off as soon as it
+    leaves one. Anywhere else Tab, S-Tab and Return do what they always
+    do, and Return still indents and fills as it does without tables. The
+    status line says Tbl where table-mode is on; global-table-mode turns
+    it on in every buffer.
+
+SEPARATORS
+    A separator marks off a group of rows, as a rule the first row from
+    the others. C-c -, `table-insert-separator', puts one under the row the
+    cursor is on. With `table-row-separators' set to t, aligning puts one
+    between every two rows, and Return goes past them to the next row.
+
+KEEPING A TABLE WITHIN A WIDTH
+    `table-fit-width' keeps tables within a width: t for the buffer's fill
+    column, the one (current-fill-column) gives, a number for that many
+    columns, and nil, as it starts, for no limit. The width is counted from
+    the left margin, the indentation of the table included.
+
+    In a table wider than that, cells go on over several lines, broken
+    between words: no word is ever split. The columns whose cells are
+    short keep their width. The room there is goes to the columns with
+    the most text past their width, and each keeps no more of it than
+    saves lines. A cell of two words or more keeps on average at least
+    `table-wrap-min-words' words on a line, 2 unless you change it: a short
+    phrase stays on one line, and no cell becomes a column of single
+    words. nil takes that rule away. A table that cannot be kept within
+    the width this way goes past it, and C-c | says by how much.
+
+GRID TABLES
+    A row whose cells go on over several lines needs a mark where it ends,
+    or the next alignment could not tell it from the rows under it. So a
+    table that has to wrap becomes a grid table, as pandoc and Emacs's
+    table.el write them: each row between borders of +, and the separators
+    it had become borders of =.
+
+        +-------+-------------------+
+        | Name  | Description       |
+        +=======+===================+
+        | apple | a round fruit     |
+        |       | that grows on     |
+        |       | trees in orchards |
+        +-------+-------------------+
+
+    The lines between two borders are one row. What you type on any of
+    them belongs to its cell, and the next alignment wraps the cell again.
+    Tab and Return move by whole rows. A grid table stays one when it no
+    longer needs to wrap: with no width to keep, each row goes back on one
+    line, between its borders.
+
+    M-x table-to-org makes the table an Org table again: each row on one
+    line, and its borders of = separators. A width or a cookie that has to
+    wrap it makes it a grid table again at the next alignment, so it is
+    for tables that no longer need to.
+
+COOKIES
+    A row of cookies, as in Org, sets the alignment or the width of a
+    column for its table only. <l>, <r> and <c> align the column to the
+    left, the right and the centre; <10> keeps it within 10 columns,
+    wrapping its cells, and <r8> does both. A width holds whatever
+    `table-fit-width' says, and never comes narrower than the widest word
+    of the column. The row of cookies is a row of the table, aligned with
+    the others, and a column whose cookie is left empty is laid out as it
+    would be without.
+
+        | <r> | <12>                      |
+        | qty | notes                     |
+
+EXAMPLES
+    Keep every table within the fill column of its buffer, with Org's
+    keys in every buffer:
+
+        (setq table-fit-width t)
+        (global-table-mode 1)
+
+    Org's keys in the buffers that are not code only:
+
+        (minor-mode-enable 'table-mode 'fundamental-mode)
+
+    A separator between every two rows, and every column to the left:
+
+        (setq table-row-separators t)
+        (setq table-number-fraction nil)
+
+    Tables within 72 columns, a cell going down to one word on a line if
+    that is what it takes:
+
+        (setq table-fit-width 72)
+        (setq table-wrap-min-words nil)
+
+LIMITS
+    A cell cannot hold a |. A line that begins with |- is a separator
+    whatever follows, so a cell that begins with a minus, at the start of
+    a row, needs the space after the | that alignment puts there anyway.
+    In a cell that wraps, the blanks between words become one space and a
+    line break typed into it is not kept: the cell is filled again. Tab
+    reads and writes the whole table: in one of several hundred rows, kept
+    within a width, a key can take a moment.
+
+KEYS
+    C-c |                   table-align
+
+KEYS IN TABLE CELL MODE
+    <tab>                   table-next-field
+    S-<tab>                 table-previous-field
+    <ret>                   table-next-row
+    C-c C-c                 table-align
+    C-c -                   table-insert-separator
+
+SEE ALSO
+    filling, editing, modes

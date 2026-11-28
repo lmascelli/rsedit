@@ -40,6 +40,8 @@ SYNOPSIS
     (position-to-line-column POSITION &optional UNIT)
     (line-column-to-position LINE COLUMN &optional UNIT)
     (string-line-column STRING &optional UNIT)
+    (string-width STRING)
+    (string-pad STRING LENGTH &optional PADDING START)
 
     (self-insert STRING)
     (overwrite-mode &optional ARG)
@@ -511,6 +513,18 @@ COLUMNS IN OTHER UNITS
     characters, 3 in UTF-16 and 6 in UTF-8. Measuring a long string this
     way costs one pass over it, far less than a loop in Lisp.
 
+    A column of the screen is another measure again: an ideogram or an
+    emoji takes two of them, a combining accent none, every other
+    character one, a tab included. `string-width' counts a string that
+    way, as the display draws it, and is what lines text up on screen
+    where `length' counts characters: "città 日本" is 8 characters and 10
+    columns wide. `string-pad' pads a string with spaces to a number of
+    such columns, at its end or, given a fourth argument, at its start; a
+    third argument pads with its first character instead of a space. A
+    string as wide already comes back as it is. Emacs's `string-pad'
+    counts characters; this one counts columns, so that what it pads lines
+    up on screen. The `tables' module pads its cells with it.
+
 REPEATING
     C-x z repeats the last command, and pressing z again repeats it again.
     For anything longer, record what you did and play it back: see the
@@ -588,6 +602,13 @@ EXAMPLES
 
         (let ((at (position-to-line-column (point) 'utf-16)))
           (goto-char (line-column-to-position (car at) (nth 1 at) 'utf-16)))
+
+    A string padded with spaces to 12 columns of the screen, so that it
+    lines up with the line above whatever characters it holds, and a
+    number pushed to the right of 6:
+
+        (string-pad "日本" 12)        ; "日本" and 8 spaces
+        (string-pad "42" 6 nil t)    ; "    42"
 
     Where text just deleted at point used to end, in UTF-8 bytes, from the
     text itself:

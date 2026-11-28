@@ -45,6 +45,7 @@ MODULES
     auto-revert          a file changed on disk is read again
     fill                 M-q, and lines broken as you type
     visual-line          M-x visual-line-mode, words wrapped on screen
+    tables               C-c |, and Org's keys in tables
     buffer-list          C-x b, and C-x C-b
     recent-files         M-g r, a file opened before
     shell                M-! and its output buffer

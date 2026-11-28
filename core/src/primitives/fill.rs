@@ -496,6 +496,51 @@ primitive!(set_fill_column, args, env, ctx, {
     Ok(ELispExp::number(column as f64))
 });
 
+/// Returns the words of TEXT laid out in lines of LENGTH cells, as a
+/// paragraph is, with no prefix: [`lay_out`] with the screen's measure.
+pub(crate) fn fill_string(text: &str, length: usize) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let measure = Measure {
+        width: length,
+        tab: 1,
+        cells: crate::ui::width::char_cells,
+    };
+    lay_out(&words, "", "", &measure)
+}
+
+pub const STRING_FILL_DOC: &str = "(string-fill STRING LENGTH): Return the words of STRING in lines \
+         no wider than LENGTH columns of the screen, as `string-width' counts them: one space \
+         between two words on a line, a newline between lines. A word wider than LENGTH has a \
+         line of its own, and goes past it.\n\n\
+         Example:\n\
+         (string-fill \"a round fruit  that\ngrows\" 10)  ; \"a round\\nfruit that\\ngrows\"";
+
+primitive!(string_fill, args, _env, _ctx, {
+    exact_arity(args, 2)?;
+    let text = args::text(args.first())?;
+    let length = match args.get(1) {
+        Some(ELispExp::Number(n)) => args::width(*n)?,
+        other => {
+            return Err(EvalError::WrongArgumentType {
+                expected: "Number".into(),
+                got: other.cloned().unwrap_or_else(ELispExp::nil),
+            });
+        }
+    };
+    Ok(ELispExp::string(fill_string(&text, length)))
+});
+
+pub const CURRENT_FILL_COLUMN_DOC: &str = "(current-fill-column): Return the column the current \
+         buffer is filled to: its own, set by `set-fill-column', or its mode's fill-column \
+         property, or `fill-column', or 70.\n\n\
+         Example:\n\
+         (current-fill-column)  ; 70";
+
+primitive!(current_fill_column, args, env, ctx, {
+    exact_arity(args, 0)?;
+    Ok(ELispExp::number(setup(ctx, &env).measure.width as f64))
+});
+
 pub const DO_AUTO_FILL_DOC: &str = "(do-auto-fill &optional PREVIOUS-LINE): Break the line point is on, if what is \
          before point goes past `fill-column', at the last blank whose word ends at the column, \
          carrying its indentation or its comment's opener to the new line. Return t when it \
@@ -570,6 +615,12 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         set_fill_column,
         &["P"],
         SET_FILL_COLUMN_DOC,
+    );
+    into.function("string-fill", string_fill, STRING_FILL_DOC);
+    into.function(
+        "current-fill-column",
+        current_fill_column,
+        CURRENT_FILL_COLUMN_DOC,
     );
     into.function("do-auto-fill", do_auto_fill, DO_AUTO_FILL_DOC);
 }

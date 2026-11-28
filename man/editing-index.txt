@@ -61,6 +61,10 @@ WHERE POINT IS
         line-column-to-position   a line and such a column as a position
         string-line-column        a string's newlines and the column of its
                                   end, in such a unit
+        string-width              how many columns of the screen a string
+                                  takes
+        string-pad                a string padded to such a number of
+                                  columns
         save-excursion            run code, then put point back where it was
         hl-line-mode              highlight point's whole logical line
         global-hl-line-mode       the same, in every buffer

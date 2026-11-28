@@ -5,6 +5,8 @@ SYNOPSIS
     (fill-paragraph)
     (fill-region FROM TO)
     (set-fill-column &optional N)
+    (current-fill-column)
+    (string-fill STRING LENGTH)
     (do-auto-fill &optional PREVIOUS-LINE)
     (auto-fill-mode &optional ARG)
     (auto-fill-column &optional ARG)
@@ -81,7 +83,22 @@ THE COLUMN
     can have its own, as a fill-column property, and a buffer its own:
     C-x f sets it for the buffer you are in, to the column the cursor is
     at, or to the number before it. (buffer-get 'fill-column) says what it
-    is set to there, and nil when it is not.
+    is set to there, and nil when it is not. (current-fill-column) says the
+    column the buffer is filled to whichever of the three gives it: the
+    buffer's own, else its mode's, else the variable's, else 70. Code that
+    keeps text within the same column, as the `tables' module can, reads
+    it there.
+
+FILLING A STRING
+    `string-fill' does to a string what filling does to a paragraph, for
+    text that is not in a buffer yet: it returns the words of the string
+    in lines no wider than the length it is given, one space between two
+    words on a line and a newline between lines, whatever blanks and
+    newlines were between them before. The width is counted in columns of
+    the screen, as `string-width' counts it, so an ideogram takes two. A
+    word wider than the length has a line of its own and goes past it: no
+    word is split. Unlike Emacs's, it keeps no blank line: the string is
+    one paragraph. The `tables' module wraps its cells with it.
 
 BREAKING LINES AS YOU TYPE
     M-x auto-fill-mode turns it on in the buffer you are in, and off
@@ -142,6 +159,11 @@ EXAMPLES
         (auto-fill-mode 1)
         (setq auto-fill-column-show-guide nil)
 
+    A message in lines of 20 columns at most, before it goes into a
+    buffer:
+
+        (insert (string-fill "the build finished with three warnings" 20))
+
     Fill a whole buffer from Lisp:
 
         (fill-region (point-min) (point-max))
@@ -158,4 +180,4 @@ KEYS
     C-x f                   set-fill-column
 
 SEE ALSO
-    editing, indentation, modes
+    editing, indentation, modes, tables

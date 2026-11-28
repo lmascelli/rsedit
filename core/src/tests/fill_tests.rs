@@ -290,6 +290,46 @@ mod tests {
     }
 
     #[test]
+    fn string_fill_breaks_between_words_and_never_inside_one() {
+        let (ctx, env) = editor_with("", 0, 70);
+        let filled = |src: &str| run(src, &env, &ctx);
+        assert_eq!(
+            filled("(string-fill \"a round fruit  that\ngrows\" 10)"),
+            LispExp::string("a round\nfruit that\ngrows".into())
+        );
+        assert_eq!(
+            filled("(string-fill \"a orchards b\" 3)"),
+            LispExp::string("a\norchards\nb".into()),
+            "a word wider than the length has a line of its own"
+        );
+        assert_eq!(
+            filled("(string-fill \"日本 語\" 4)"),
+            LispExp::string("日本\n語".into()),
+            "columns of the screen, not characters"
+        );
+        assert_eq!(filled("(string-fill \"  \" 5)"), LispExp::string("".into()));
+        assert!(matches!(
+            eval_str("(string-fill \"a\" 'x)", &env, &ctx),
+            Err(EvalError::WrongArgumentType { .. })
+        ));
+    }
+
+    #[test]
+    fn current_fill_column_is_the_buffers_then_the_modes_then_the_variables() {
+        let (ctx, env) = editor_with("aa", 0, 70);
+        let column = |ctx: &Ctx, env: &Arc<Env<Ctx>>| run("(current-fill-column)", env, ctx);
+        assert_eq!(column(&ctx, &env), LispExp::number(70.0), "the variable's");
+        run("(put (major-mode) 'fill-column 40)", &env, &ctx);
+        assert_eq!(column(&ctx, &env), LispExp::number(40.0), "the mode's");
+        run("(set-fill-column 12)", &env, &ctx);
+        assert_eq!(
+            column(&ctx, &env),
+            LispExp::number(12.0),
+            "the buffer's own"
+        );
+    }
+
+    #[test]
     fn set_fill_column_with_no_number_takes_points_column() {
         let (ctx, env) = editor_with("aa bb cc dd", 5, 70);
         assert_eq!(

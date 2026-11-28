@@ -25,6 +25,7 @@ post-self-insert-hook
 minibuffer-mode
 occur-mode
 shell-output-mode
+table-cell-mode
 
 # Symbols a function takes, returns or keeps as a property
 bold

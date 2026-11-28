@@ -3721,6 +3721,10 @@ La colonna la legge `setup`, un lock alla volta: il modo e il valore del
 buffer (la chiave `fill-column` dei dati del buffer, quella che `buffer-get`
 legge e `set-fill-column` scrive), poi la proprietà `fill-column` del modo e
 la variabile, poi le aperture dei commenti di riga dalla tabella sintattica.
+`current-fill-column` dà al Lisp quella colonna, così che un modulo non
+ripeta la regola. `string-fill` è `lay_out` su una stringa, senza prefissi e
+con la misura dello schermo: le parole di una cella di tabella vanno a capo
+come quelle di un paragrafo.
 `do-auto-fill` usa `break_at` sulla parte della riga prima del punto, e mette
 al posto degli spazi un a capo e il prefisso di continuazione. Ripete finché
 la coda sta nella colonna. `auto-fill-mode`, nel modulo `fill` (@mod-fill), lo
@@ -6109,7 +6113,10 @@ per modo registrato (`TabWidths`); il mouse legge quella del modo del buffer
 cliccato. La stessa misura serve ai due front-end: `width::cut` e `width::fit`
 tagliano e riempiono per celle le righe, la riga di stato, il margine e i
 titoli, e un carattere largo tagliato da un bordo diventa uno spazio per ogni
-sua cella dentro, così ciò che segue resta dove è stato contato.
+sua cella dentro, così ciò che segue resta dove è stato contato. Al Lisp la
+stessa misura arriva con `string-width` e `string-pad` (`primitives/movement.rs`):
+ciò che un modulo allinea in colonne, come le celle di `tables`
+(@mod-tables), si allinea anche sullo schermo.
 
 La mappa fa la corrispondenza tra colonne e celle. `to_screen` dice in quale
 cella comincia una colonna del buffer, `to_buffer` il contrario: ogni cella di
@@ -9852,6 +9859,58 @@ il modo sotto il lock del buffer e condividono i calcoli di
 usano gli stessi confini. Il modulo non impone una regola di accensione:
 movimento per sottoparole e separatori sono scelte per il buffer o per un
 modo maggiore tramite le regole comuni dei modi minori.
+
+=== `tables` <mod-tables>
+
+Tabelle di testo come quelle di Org, in qualunque buffer. `table-align`
+(`C-c |`) allinea la tabella su cui sta il punto; `table-mode` è un modo
+minore (@modi-minori) che dà i tasti di Org attraverso un secondo modo minore,
+`table-cell-mode`, acceso solo sulle righe di una tabella. Ogni comando passa
+per `tables--update`: legge le righe della tabella in un modello --- i
+separatori e le righe, ciascuna una lista di celle, e il posto del punto come
+riga, cella e caratteri non bianchi prima di lui ---, lascia che il comando lo
+cambi (una riga aggiunta, il punto spostato), calcola le larghezze, ridisegna
+e scrive solo le righe che cambiano.
+
++ *I tasti solo dentro le tabelle.* Un modo minore che legasse Tab e Invio li
+  toglierebbe in tutto il buffer; un comando di tabella che, fuori, chiamasse
+  ciò che il tasto farebbe altrimenti lascerebbe `this-command` al proprio
+  nome, e dopo `newline` `post-self-insert-hook` non girerebbe, né
+  l'indentazione né il riempimento. `table-cell-mode` si accende e si spegne
+  nel `post-command-hook` di `table-mode`: fuori da una tabella i tasti si
+  trovano dove stanno sempre. È il binding condizionale di `orgtbl-mode`
+  (il `:filter` di Emacs), fatto con i modi minori che l'editor ha.
++ *Il testo è l'unico stato.* Ogni comando rilegge la tabella: niente
+  rappresentazione tenuta fra un comando e l'altro. Una copia dovrebbe sapere
+  di undo, macro, `auto-revert` e testo inserito sopra la tabella, e una copia
+  sbagliata riscriverebbe il testo dell'utente da dati vecchi. Ai tempi
+  misurati non serve: in release pochi millisecondi per una tabella comune,
+  meno di quaranta per sessanta righe lunghe tenute in ottanta colonne.
++ *Una tabella che va a capo diventa grid.* In una tabella di Org ogni riga
+  di testo è una riga; con le celle su più righe serve un segno di dove una
+  riga finisce, o il riallineamento dopo non distinguerebbe una riga andata a
+  capo da due. Il segno è il bordo di `+` di pandoc e di `table.el`, che dice
+  anche come leggere la tabella: in una grid le righe fra due bordi sono una.
+  I separatori di Org diventano bordi di `=` e tornano separatori con
+  `table-to-org`: andata e ritorno non perdono i gruppi di righe.
++ *Le larghezze: minimi, proporzione, ritaglio.* Il minimo di una colonna è
+  la sua parola più larga, o la larghezza a cui le sue celle tengono in media
+  `table-wrap-min-words` parole per riga, trovata dimezzando (una cella più
+  larga non prende più righe). Lo spazio che resta va alle colonne in
+  proporzione al testo che hanno oltre la loro larghezza; poi ognuna torna
+  alla più stretta che non allunga nessuna riga, e ciò che libera va alle
+  altre. Dare lo spazio una colonna alla volta, a quella che risparmia più
+  righe, dava tabelle appena migliori, ma rifaceva in Lisp i totali di tutte
+  le righe a ogni passo: due secondi per sessanta righe in debug.
++ *Le misure in Rust, la tabella in Lisp.* `string-width`, `string-pad` e
+  `string-fill` (@righe, @riempimento) fanno in una chiamata i cicli più
+  fitti, con la misura dello schermo; `string-join` di risp fa una riga in
+  una volta. Sono primitive generali, e nessuna sa che cosa sia una tabella:
+  il modulo resta quello che un utente legge e cambia.
++ *Il punto si ritrova contando i caratteri non bianchi.* Riallineare e
+  andare a capo cambiano gli spazi, non il resto: il punto torna dopo lo
+  stesso numero di caratteri non bianchi della sua cella, e dopo gli spazi
+  se ne aveva uno davanti.
 
 === `theme` <mod-theme>
 

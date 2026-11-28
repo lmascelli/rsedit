@@ -195,6 +195,55 @@ mod tests {
     }
 
     #[test]
+    fn lisp_measures_a_string_in_columns_of_the_screen() {
+        let (ctx, env) = editor_with("");
+        assert_eq!(shown("(string-width \"città\")", &env, &ctx), "5");
+        assert_eq!(
+            shown("(string-width \"日本😀\")", &env, &ctx),
+            "6",
+            "two each"
+        );
+        assert_eq!(
+            shown("(string-width \"e\u{301}\")", &env, &ctx),
+            "1",
+            "an accent adds none"
+        );
+        assert_eq!(
+            shown("(string-width \"a\tb\")", &env, &ctx),
+            "3",
+            "a tab is one"
+        );
+        assert_eq!(shown("(string-width \"\")", &env, &ctx), "0");
+    }
+
+    #[test]
+    fn lisp_pads_a_string_to_columns_of_the_screen() {
+        let (ctx, env) = editor_with("");
+        assert_eq!(shown("(string-pad \"ab\" 5)", &env, &ctx), "ab   ");
+        assert_eq!(
+            shown("(string-pad \"日本\" 6)", &env, &ctx),
+            "日本  ",
+            "by columns"
+        );
+        assert_eq!(
+            shown("(string-pad \"7\" 3 nil t)", &env, &ctx),
+            "  7",
+            "at the start"
+        );
+        assert_eq!(shown("(string-pad \"a\" 3 \"-\")", &env, &ctx), "a--");
+        assert_eq!(
+            shown("(string-pad \"abcd\" 2)", &env, &ctx),
+            "abcd",
+            "wider: as it is"
+        );
+        assert_eq!(
+            shown("(string-pad \"a\" 4 \"日\")", &env, &ctx),
+            "a日",
+            "never wider"
+        );
+    }
+
+    #[test]
     fn lisp_refuses_a_unit_it_does_not_know_and_a_position_that_is_not_a_number() {
         let (ctx, env) = editor_with(MIXED);
         for src in [
@@ -204,6 +253,10 @@ mod tests {
             "(line-column-to-position 1)",
             "(string-line-column 'ab)",
             "(string-line-column \"ab\" 'bytes)",
+            "(string-width 'ab)",
+            "(string-pad 'ab 3)",
+            "(string-pad \"ab\" \"3\")",
+            "(string-pad \"ab\" 3 'x)",
         ] {
             assert!(
                 matches!(

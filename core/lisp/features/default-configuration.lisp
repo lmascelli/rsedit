@@ -41,6 +41,7 @@ loaded anyway.")
     auto-revert         ; a file changed on disk is read again
     fill                ; M-q fills a paragraph, M-x auto-fill-mode as you type
     visual-line         ; M-x visual-line-mode wraps words on screen only
+    tables              ; C-c | aligns a table, M-x table-mode for Org's keys
     buffer-list         ; C-x b to switch, C-x C-b for the whole list
     recent-files        ; M-g r to open a file opened before
     shell               ; M-! runs a command and shows what it said

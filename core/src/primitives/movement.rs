@@ -551,6 +551,71 @@ primitive!(string_line_column, args, _env, _ctx, {
     ]))
 });
 
+pub const STRING_WIDTH_DOC: &str = "(string-width STRING): Return how many columns of the screen \
+         STRING takes: two for an ideogram or an emoji, none for a combining accent, one for the \
+         rest, a tab included. What lines text up on screen, where `length' counts characters.\n\n\
+         Example:\n\
+         (string-width \"città 日本\")  ; 10";
+
+primitive!(string_width, args, _env, _ctx, {
+    exact_arity(args, 1)?;
+    let text = args::text(args.first())?;
+    Ok(ELispExp::number(crate::ui::width::cells(&text) as f64))
+});
+
+pub const STRING_PAD_DOC: &str = "(string-pad STRING LENGTH &optional PADDING START): Return \
+         STRING padded with spaces to LENGTH columns of the screen, as `string-width' counts them, \
+         at its end, or at its start when START is non-nil. PADDING, a string, pads with its \
+         first character instead. A STRING as wide as LENGTH or wider comes back as it is. \
+         Emacs's counts characters, where this counts columns.\n\n\
+         Example:\n\
+         (string-pad \"日本\" 6)          ; \"日本  \"\n\
+         (string-pad \"7\" 3 nil t)       ; \"  7\"";
+
+primitive!(string_pad, args, _env, _ctx, {
+    if args.len() < 2 || args.len() > 4 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 2,
+            got: args.len(),
+        });
+    }
+    let text = args::text(args.first())?;
+    let length = match args.get(1) {
+        Some(ELispExp::Number(n)) => args::width(*n)?,
+        other => {
+            return Err(EvalError::WrongArgumentType {
+                expected: "Number".into(),
+                got: other.cloned().unwrap_or_else(ELispExp::nil),
+            });
+        }
+    };
+    let padding = match args.get(2) {
+        None => ' ',
+        Some(exp) if exp.is_nil() => ' ',
+        Some(ELispExp::String(pad)) => pad.chars().next().unwrap_or(' '),
+        Some(other) => {
+            return Err(EvalError::WrongArgumentType {
+                expected: "String".into(),
+                got: other.clone(),
+            });
+        }
+    };
+    let at_start = args.get(3).is_some_and(|exp| !exp.is_nil());
+    let width = crate::ui::width::cells(&text);
+    if width >= length {
+        return Ok(ELispExp::string(text));
+    }
+    // A padding character wider than one column is put in as many times as
+    // fit, so that the result is never wider than LENGTH.
+    let count = (length - width) / crate::ui::width::char_cells(padding).max(1);
+    let fill: String = std::iter::repeat_n(padding, count).collect();
+    Ok(ELispExp::string(if at_start {
+        fill + &text
+    } else {
+        text + &fill
+    }))
+});
+
 /// Registers the primitives that move point and say where it is.
 ///
 /// Called by [`super::install_primitives`].
@@ -616,4 +681,6 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         string_line_column,
         STRING_LINE_COLUMN_DOC,
     );
+    into.function("string-width", string_width, STRING_WIDTH_DOC);
+    into.function("string-pad", string_pad, STRING_PAD_DOC);
 }
