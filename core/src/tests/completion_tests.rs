@@ -426,6 +426,92 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
+    // ... from Lisp, as file-name-completions
+    // -----------------------------------------------------------------------
+
+    /// The same answer the `f` spec gives at Tab, for a prompt of any other
+    /// kind: whole paths, filtered, the directories ready to descend into.
+    #[test]
+    fn file_name_completions_is_what_a_file_argument_offers() {
+        let sandbox = Sandbox::new("lisp-whole");
+        sandbox
+            .file("notes.txt")
+            .file("nonsense.txt")
+            .file("other")
+            .dir("nested");
+        let (ctx, env) = setup();
+
+        let offered = eval_str(
+            &format!(r#"(file-name-completions "{}n")"#, sandbox.inside()),
+            &env,
+            &ctx,
+        )
+        .expect("file-name-completions");
+
+        assert_eq!(
+            strings(&offered),
+            vec![
+                format!("{}nested/", sandbox.inside()),
+                format!("{}nonsense.txt", sandbox.inside()),
+                format!("{}notes.txt", sandbox.inside()),
+            ]
+        );
+        assert_eq!(
+            strings(&offered),
+            file_completions(&format!("{}n", sandbox.inside()), ".")
+        );
+    }
+
+    /// A relative prefix is read in DIRECTORY, and stays relative: what comes
+    /// back is what the prompt goes on with.
+    #[test]
+    fn file_name_completions_reads_a_relative_prefix_in_directory() {
+        let sandbox = Sandbox::new("lisp-relative");
+        sandbox.dir("src").file("top.txt");
+        std::fs::write(sandbox.0.join("src/main.rs"), "x").expect("writing inside");
+        std::fs::write(sandbox.0.join("src/.hidden"), "x").expect("writing inside");
+        let (ctx, env) = setup();
+        let directory = sandbox.0.display().to_string();
+
+        let offered = |prefix: &str| {
+            strings(
+                &eval_str(
+                    &format!(r#"(file-name-completions "{prefix}" "{directory}")"#),
+                    &env,
+                    &ctx,
+                )
+                .expect("file-name-completions"),
+            )
+        };
+
+        assert_eq!(offered("src/"), vec!["src/main.rs".to_string()]);
+        assert_eq!(offered("src/."), vec!["src/.hidden".to_string()]);
+        assert_eq!(offered("t"), vec!["top.txt".to_string()]);
+    }
+
+    #[test]
+    fn file_name_completions_of_a_directory_that_is_not_there_is_nil() {
+        let (ctx, env) = setup();
+        assert!(
+            eval_str(
+                r#"(file-name-completions "/no/such/place/at/all/x")"#,
+                &env,
+                &ctx
+            )
+            .expect("file-name-completions")
+            .is_nil()
+        );
+    }
+
+    #[test]
+    fn file_name_completions_refuses_what_is_not_a_name() {
+        let (ctx, env) = setup();
+        assert!(eval_str("(file-name-completions 3)", &env, &ctx).is_err());
+        assert!(eval_str(r#"(file-name-completions "a" 3)"#, &env, &ctx).is_err());
+        assert!(eval_str("(file-name-completions)", &env, &ctx).is_err());
+    }
+
+    // -----------------------------------------------------------------------
     // ... and through the prompt that uses it
     // -----------------------------------------------------------------------
 

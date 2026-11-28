@@ -244,12 +244,12 @@ What `*completion-read-function*' names."
 (defun completion--narrow (text)
   "Make the candidates those for TEXT."
   ;; In a buffer, filtered from the first list; a prompt is asked again, since
-  ;; a `/' typed in a path means another directory's entries.
+  ;; a `/' typed in a path means another directory's entries. Through
+  ;; `minibuffer-candidates', which keeps where the prompt's answer says its
+  ;; candidates go: a space typed after a command's name can move it.
   (if *completion--anchor*
       (setq *completion--items* (fuzzy-filter text *completion--all-items*))
-      (let ((fresh (if *minibuffer-on-change*
-                       (funcall *minibuffer-on-change* text)
-                       nil)))
+      (let ((fresh (minibuffer-candidates text)))
         (setq *completion--all-items* fresh)
         (setq *completion--items* fresh))))
 

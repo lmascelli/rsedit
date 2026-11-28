@@ -8,7 +8,9 @@
 (require 'debug)
 (require 'indent)
 (require 'display-line-numbers)
-;; Not `manpage': :help and K use it when it is loaded.
+;; Not `manpage': :help and K use it when it is loaded. Nor `project' and
+;; `dired': :find looks under a project's root, and leaves out what they do,
+;; when they are.
 
 (defvar vim-shift-width 4 "How many columns > and < shift a line by.")
 (defvar vim-search-wrap t
@@ -1026,7 +1028,215 @@ nonblank of its line; nil when it is not set."
 ;; ---------------------------------------------------------------------------
 ;;
 ;; Through the editor's own commands, with their questions before a save or
-;; a quit.
+;; a quit. A table, not a cond: running a line and completing it look its
+;; name up in the same list, and a command of your own goes in it too.
+
+(defvar vim-ex-commands nil
+  "The Ex commands, in the order a name typed is looked up in, each as (NAME
+SHORTEST RUN ARGUMENT). NAME, or a start of it SHORTEST characters long or
+longer, then a ! or not, then its argument, runs RUN with the argument,
+\"\" when there is none, and t after a ! or nil. ARGUMENT is nil for a
+command that takes none, t for one that takes any, or the function that
+completes it: called with the argument as typed, it answers as a prompt's
+ON-CHANGE does. `vim-define-ex' adds one.")
+
+(defun vim-define-ex (name shortest run &optional argument)
+  "Make NAME an Ex command, as `vim-ex-commands' describes: typed as NAME, or
+as a start of it SHORTEST characters long or longer, it runs RUN, and its
+argument is taken and completed as ARGUMENT says. A command named NAME
+already is replaced where it is; a new one goes last, so that those before it
+keep the starts they share with it. Return NAME.
+
+Example:
+  (vim-define-ex \"Hello\" 2 (lambda (who bang) (message \"Hello %s\" who)) t)"
+  (let ((entry (list name shortest run argument))
+        (found nil)
+        (kept nil))
+    (dolist (old vim-ex-commands)
+      (if (string= (car old) name)
+          (progn (setq found t) (setq kept (cons entry kept)))
+          (setq kept (cons old kept))))
+    (setq vim-ex-commands
+          (if found (reverse kept) (append vim-ex-commands (list entry))))
+    name))
+
+(defun vim--ex-lookup (typed)
+  "The entry of `vim-ex-commands' TYPED names: the one called TYPED, or else
+the first that TYPED is a long enough start of; nil for none."
+  (let ((exact nil)
+        (first nil))
+    (dolist (entry vim-ex-commands)
+      (cond ((string= (car entry) typed) (unless exact (setq exact entry)))
+            ((and (null first)
+                  (>= (length typed) (nth 1 entry))
+                  (string-prefix-p typed (car entry)))
+             (setq first entry))))
+    (or exact first)))
+
+(defun vim--ex-names (typed)
+  "The names of the Ex commands that begin with TYPED, in the table's order."
+  (let ((names nil))
+    (dolist (entry vim-ex-commands)
+      (when (string-prefix-p typed (car entry))
+        (setq names (cons (car entry) names))))
+    (reverse names)))
+
+(defun vim--ex-parse (line)
+  "LINE taken apart as (NAME BANG ARGUMENT START): the name it begins with,
+t when a ! follows the name, what comes after the spaces after them, and
+where in LINE that begins; nil for a LINE that begins with no name."
+  (let* ((trimmed (string-trim-left line))
+         (skipped (- (length line) (length trimmed))))
+    (when (string-match "^([A-Za-z]+)(!?)" trimmed)
+      (let* ((name (match-string 1 trimmed))
+             (bang (equal (match-string 2 trimmed) "!"))
+             (after (+ (length name) (if bang 1 0)))
+             (rest (substring trimmed after))
+             (argument (string-trim-left rest)))
+        (list name bang argument
+              (+ skipped after (- (length rest) (length argument))))))))
+
+(defun vim--ex-substitution-p (command)
+  "Whether COMMAND is a substitution, with a range or without."
+  (or (string-match-p "^s[^[:alnum:] ]" command) (string-prefix-p "%s" command)
+      (string-prefix-p "'<,'>s" command) (string-match-p "^[0-9]+(,[0-9]+)?s" command)))
+
+(defun vim--ex-run (line)
+  "Run the Ex command LINE as `vim-ex-commands' says, or say that it is none."
+  (let* ((parsed (vim--ex-parse line))
+         (entry (and parsed (vim--ex-lookup (car parsed)))))
+    (cond
+      ((null entry) (set-echo-message (concat "Unsupported Ex command: " line)))
+      ((and (null (nth 3 entry)) (not (string= (nth 2 parsed) "")))
+       (set-echo-message (concat "Trailing characters: " (nth 2 parsed))))
+      (t (funcall (nth 2 entry) (string-trim (nth 2 parsed)) (nth 1 parsed))))))
+
+(defun vim--ex-confirm (input)
+  "Run the Ex command INPUT: what : does with its answer."
+  (let ((command input))
+    (cond
+      ((vim--ex-substitution-p command)
+       (condition-case error (vim--substitute command) (error (message "Vim: %s" error))))
+      ((string-match-p "^[0-9]+$" command) (goto-line (string-to-number command)) (vim--clamp))
+      ;; An empty line does nothing, as in Vim.
+      ((string= (string-trim command) "") nil)
+      (t (vim--ex-run command)))))
+
+(defun vim--ex-offset (start answer)
+  "ANSWER, candidates or (START CANDIDATES) for an argument, for the whole
+line, where the argument begins at START."
+  (if (numberp (car answer))
+      (list (+ start (car answer)) (nth 1 answer))
+      (list start answer)))
+
+(defun vim--ex-complete (input)
+  "The candidates for the Ex line INPUT, what Tab offers at : -- the names of
+the commands while one is being typed, and after it what its argument can
+be -- as (START CANDIDATES), START where they go in INPUT."
+  (let ((parsed (vim--ex-parse input)))
+    (cond
+      ((vim--ex-substitution-p (string-trim-left input)) nil)
+      ;; Nothing typed yet: every command.
+      ((string= (string-trim-left input) "") (list (length input) (vim--ex-names "")))
+      ((null parsed) nil)
+      ;; The name, and nothing after it yet.
+      ((= (nth 3 parsed) (length input))
+       (if (and (not (nth 1 parsed)) (string= (nth 2 parsed) "")
+                (string-suffix-p (car parsed) input))
+           (list (- (length input) (length (car parsed))) (vim--ex-names (car parsed)))
+           (vim--ex-complete-argument parsed)))
+      (t (vim--ex-complete-argument parsed)))))
+
+(defun vim--ex-complete-argument (parsed)
+  "The candidates for the argument of the Ex line PARSED, as
+`vim--ex-parse' gives it, from where the argument begins; nil for a command
+that does not complete its argument."
+  (let* ((entry (vim--ex-lookup (car parsed)))
+         (complete (and entry (nth 3 entry))))
+    (when (and complete (not (eq complete t)))
+      (vim--ex-offset (nth 3 parsed) (funcall complete (nth 2 parsed))))))
+
+(defun vim--ex ()
+  "Ask for an Ex command, leaving Visual state."
+  (when (vim--visual-p)
+    (vim--set-state 'normal) (deactivate-mark) (remove-overlays 'vim-selection))
+  (minibuffer-read ":" 'vim--ex-confirm 'vim--ex-complete nil))
+
+;; ---------------------------------------------------------------------------
+;; What an argument completes to
+;; ---------------------------------------------------------------------------
+;;
+;; Each is called with the argument as typed while : is open, and answers as
+;; a prompt's ON-CHANGE does; a name is read in the buffer : was typed for,
+;; not in the prompt's.
+
+(defun vim--origin-call (function)
+  "Call FUNCTION with no arguments in the buffer : is typed for: the one
+before the prompt while the prompt is open, else the current one. Return
+what FUNCTION returns."
+  (let ((origin (and (boundp '*minibuffer-previous-buffer*) *minibuffer-previous-buffer*)))
+    (if (and (stringp origin) (member origin (all-buffer-names)))
+        (with-current-buffer origin function)
+        (funcall function))))
+
+(defun vim-complete-file (argument &optional directories)
+  "The files ARGUMENT can be completed to, read in the working directory of
+the buffer : is typed for, as (START NAMES): the names in ARGUMENT's
+directory that continue it, from where they begin in ARGUMENT, so that the
+strip shows the names alone. Only the directories when DIRECTORIES is not
+nil. What :e, :w and :split complete with."
+  (let* ((here (vim--origin-call (lambda () (working-directory))))
+         (prefix (or (file-name-directory argument) ""))
+         (names nil))
+    (dolist (path (file-name-completions argument here))
+      (when (or (not directories) (string-suffix-p "/" path))
+        (setq names (cons (substring path (length prefix)) names))))
+    (list (length prefix) (reverse names))))
+
+(defun vim-complete-directory (argument)
+  "The directories ARGUMENT can be completed to, as `vim-complete-file'
+gives them: what :cd completes with."
+  (vim-complete-file argument t))
+
+(defun vim--buffer-names ()
+  "The names of the buffers : can go to: all of them but the prompt's and
+the strip's."
+  (let ((names nil))
+    (dolist (name (all-buffer-names))
+      (unless (member name '("*Minibuffer*" "*Completions*"))
+        (setq names (cons name names))))
+    (reverse names)))
+
+(defun vim-complete-buffer (argument)
+  "The buffers whose names ARGUMENT matches, best first: what :b and :bd
+complete with."
+  (fuzzy-filter argument (vim--buffer-names)))
+
+(defun vim-complete-help (argument)
+  "The manual pages ARGUMENT matches, best first, when the manpage module is
+loaded: what :help completes with."
+  (if (functionp 'manpage-candidates) (manpage-candidates argument) nil))
+
+(defun vim-complete-find (argument)
+  "The files :find can open whose path ARGUMENT matches by any part of it,
+best first, as paths from the directory :find looks under."
+  (fuzzy-filter argument
+                (nth 1 (vim--ex-find-index (vim--origin-call (lambda () (vim--ex-find-root)))))))
+
+(defun vim-complete-setting (argument)
+  "The settings of `vim-ex-settings' that the last word of ARGUMENT begins,
+from where that word begins: what :set completes with."
+  (let* ((at (or (string-match "[^ ]*$" argument) (length argument)))
+         (word (substring argument at))
+         (names nil))
+    (dolist (setting vim-ex-settings)
+      (when (string-prefix-p word (car setting))
+        (setq names (cons (car setting) names))))
+    (list at (reverse names))))
+
+;; ---------------------------------------------------------------------------
+;; The commands
+;; ---------------------------------------------------------------------------
 
 (defun vim--save-and-quit ()
   "Save in the background, then quit only after success and with no newer edits."
@@ -1034,50 +1244,140 @@ nonblank of its line; nil when it is not set."
     (save-buffer-async (lambda (ok)
       (when (and ok (not (buffer-modified-p name))) (quit-async))))))
 
-(defun vim--ex-confirm (input)
-  "Run the Ex command INPUT: what : does with its answer."
-  (let ((command input))
-    (cond
-      ((or (string-match-p "^s[^[:alnum:] ]" command) (string-prefix-p "%s" command)
-           (string-prefix-p "'<,'>s" command) (string-match-p "^[0-9]+(,[0-9]+)?s" command))
-       (condition-case error (vim--substitute command) (error (message "Vim: %s" error))))
-      ((member command '("w" "write")) (save-buffer-async))
-      ((member command '("q" "quit")) (quit-async))
-      ((member command '("wq" "x")) (vim--save-and-quit))
-      ((string= command "q!") (quit-without-saving))
-      ((string= command "w!") (save-buffer-async))
-      ((string= command "e") (call-interactively 'find-file))
-      ((string-prefix-p "e " command) (find-file-async (substring command 2)))
-      ((string-prefix-p "w " command) (write-file-async (substring command 2)))
-      ((string-prefix-p "b " command) (switch-to-buffer (substring command 2)))
-      ((member command '("bd" "bdelete")) (call-interactively 'kill-buffer))
-      ((string= command "split") (split-window-below))
-      ((string= command "vsplit") (split-window-right))
-      ((string= command "only") (delete-other-windows))
-      ((string= command "close") (delete-window))
-      ((string= command "set number")
-       (setq display-line-numbers-type t)
-       (minor-mode-on 'display-line-numbers-mode))
-      ((string= command "set relativenumber")
-       (setq display-line-numbers-type 'relative)
-       (minor-mode-on 'display-line-numbers-mode))
-      ((string= command "set nonumber") (minor-mode-off 'display-line-numbers-mode))
-      ((string= command "set ignorecase") (setq case-fold-search t))
-      ((string= command "set noignorecase") (setq case-fold-search nil))
-      ((string= command "set nowrapscan") (setq vim-search-wrap nil))
-      ((string= command "set wrapscan") (setq vim-search-wrap t))
-      ((member command '("help" "h"))
-       (if (functionp 'manpage)
-           (manpage "vim")
-           (set-echo-message "No manual reader: the manpage module is not loaded")))
-      ((string= command "noh") (deactivate-mark))
-      ((string-match-p "^[0-9]+$" command) (goto-line (string-to-number command)) (vim--clamp))
-      (t (set-echo-message (concat "Unsupported Ex command: " command))))))
-(defun vim--ex ()
-  "Ask for an Ex command, leaving Visual state."
-  (when (vim--visual-p)
-    (vim--set-state 'normal) (deactivate-mark) (remove-overlays 'vim-selection))
-  (minibuffer-read ":" 'vim--ex-confirm nil nil))
+(defun vim--ex-write (argument bang)
+  "Save, or with an ARGUMENT write to that file and visit it: :w. BANG
+changes nothing."
+  (if (string= argument "") (save-buffer-async) (write-file-async argument)))
+
+(defun vim--ex-quit (argument bang)
+  "Quit, asking about unsaved work, or without saving after a !, BANG: :q."
+  (if bang (quit-without-saving) (quit-async)))
+
+(defun vim--ex-edit (argument bang)
+  "Open the file ARGUMENT, or ask for one when it is empty: :e."
+  (if (string= argument "") (call-interactively 'find-file) (find-file-async argument)))
+
+(defun vim--ex-buffer (argument bang)
+  "Go to the buffer ARGUMENT names, or ask for one when it is empty: :b."
+  (cond ((string= argument "") (call-interactively 'switch-to-buffer))
+        ((null (switch-to-buffer argument))
+         (set-echo-message (concat "No such buffer: " argument)))))
+
+(defun vim--ex-bdelete (argument bang)
+  "Kill the buffer ARGUMENT names, or ask for one when it is empty: :bd."
+  (if (string= argument "") (call-interactively 'kill-buffer) (kill-buffer argument)))
+
+(defun vim--ex-split (split argument)
+  "Split the window with SPLIT, and open the file ARGUMENT in the new one when
+it is not empty."
+  (funcall split)
+  (unless (string= argument "") (find-file-async argument)))
+
+(defun vim--ex-help (argument bang)
+  "Show the manual page ARGUMENT, or the vim page when it is empty: :h."
+  (if (functionp 'manpage)
+      (manpage (if (string= argument "") "vim" argument))
+      (set-echo-message "No manual reader: the manpage module is not loaded")))
+
+(defun vim--ex-find-root ()
+  "The directory :find looks under: the root of the buffer's project, when
+the project module finds one, or else the working directory."
+  (let ((root (if (functionp 'project-root) (project-root) nil)))
+    (if (stringp root) root (working-directory))))
+
+(defun vim--ex-find-index (root)
+  "The files under ROOT that :find offers, as `file-index' answers: (STATE
+PATHS), without what C-x p f leaves out when dired is loaded, or else
+without .git and what .gitignore says."
+  (file-index root
+              (if (boundp 'find-file-recursive-ignore)
+                  (mapcar (lambda (name) (concat name "/")) find-file-recursive-ignore)
+                  '(".git/"))
+              (if (boundp 'find-file-recursive-ignore-files)
+                  find-file-recursive-ignore-files
+                  '(".gitignore"))
+              (if (boundp 'find-file-recursive-limit) find-file-recursive-limit 100000)))
+
+(defun vim--ex-find (argument bang)
+  "Open the file ARGUMENT names under the directory :find looks under: that
+path, or else the one ARGUMENT matches best by any part of its path."
+  (if (string= argument "")
+      (set-echo-message "Argument required")
+      (let* ((root (vim--ex-find-root))
+             (exact (expand-file-name argument root)))
+        (if (file-exists-p exact)
+            (find-file-async exact)
+            (let ((best (car (fuzzy-filter argument (nth 1 (vim--ex-find-index root))))))
+              (if best
+                  (find-file-async (expand-file-name best root))
+                  (set-echo-message (format "Can't find file \"%s\" under %s"
+                                            argument root))))))))
+
+(defun vim--ex-cd (argument bang)
+  "Make ARGUMENT, or the home directory when it is empty, the working
+directory of the editor and of this buffer: :cd."
+  (cd (if (string= argument "") "~" argument) t))
+
+(defun vim--ex-lcd (argument bang)
+  "Make ARGUMENT, or the home directory when it is empty, this buffer's
+working directory alone: :lcd."
+  (cd (if (string= argument "") "~" argument)))
+
+(defvar vim-ex-settings
+  (list (cons "number" (lambda ()
+                         (setq display-line-numbers-type t)
+                         (minor-mode-on 'display-line-numbers-mode)))
+        (cons "relativenumber" (lambda ()
+                                 (setq display-line-numbers-type 'relative)
+                                 (minor-mode-on 'display-line-numbers-mode)))
+        (cons "nonumber" (lambda () (minor-mode-off 'display-line-numbers-mode)))
+        (cons "norelativenumber" (lambda () (setq display-line-numbers-type t)))
+        (cons "ignorecase" (lambda () (setq case-fold-search t)))
+        (cons "noignorecase" (lambda () (setq case-fold-search nil)))
+        (cons "wrapscan" (lambda () (setq vim-search-wrap t)))
+        (cons "nowrapscan" (lambda () (setq vim-search-wrap nil))))
+  "The settings :set knows, as (NAME . FUNCTION): :set NAME calls FUNCTION
+with no arguments, and Tab after :set completes over the names.")
+
+(defun vim--ex-setting (name)
+  "The entry of `vim-ex-settings' called NAME, or nil."
+  (let ((found nil))
+    (dolist (setting vim-ex-settings)
+      (when (and (null found) (string= (car setting) name)) (setq found setting)))
+    found))
+
+(defun vim--ex-set (argument bang)
+  "Apply the settings ARGUMENT names, one or more apart with spaces: :set."
+  (if (string= argument "")
+      (set-echo-message "Argument required")
+      (dolist (name (split-string argument))
+        (let ((setting (vim--ex-setting name)))
+          (if setting
+              (funcall (cdr setting))
+              (set-echo-message (concat "Unknown option: " name)))))))
+
+;; In Vim's order, which decides what a start shared by two names means: w is
+;; write, and wq has to be typed whole.
+(vim-define-ex "write" 1 'vim--ex-write 'vim-complete-file)
+(vim-define-ex "wq" 2 (lambda (argument bang) (vim--save-and-quit)))
+(vim-define-ex "quit" 1 'vim--ex-quit)
+(vim-define-ex "xit" 1 (lambda (argument bang) (vim--save-and-quit)))
+(vim-define-ex "edit" 1 'vim--ex-edit 'vim-complete-file)
+(vim-define-ex "buffer" 1 'vim--ex-buffer 'vim-complete-buffer)
+(vim-define-ex "bdelete" 2 'vim--ex-bdelete 'vim-complete-buffer)
+(vim-define-ex "split" 2 (lambda (argument bang) (vim--ex-split 'split-window-below argument))
+               'vim-complete-file)
+(vim-define-ex "vsplit" 2 (lambda (argument bang) (vim--ex-split 'split-window-right argument))
+               'vim-complete-file)
+(vim-define-ex "only" 2 (lambda (argument bang) (delete-other-windows)))
+(vim-define-ex "close" 3 (lambda (argument bang) (delete-window)))
+(vim-define-ex "find" 3 'vim--ex-find 'vim-complete-find)
+(vim-define-ex "help" 1 'vim--ex-help 'vim-complete-help)
+(vim-define-ex "set" 2 'vim--ex-set 'vim-complete-setting)
+(vim-define-ex "nohlsearch" 3 (lambda (argument bang) (deactivate-mark)))
+(vim-define-ex "cd" 2 'vim--ex-cd 'vim-complete-directory)
+(vim-define-ex "lcd" 2 'vim--ex-lcd 'vim-complete-directory)
+(vim-define-ex "pwd" 2 (lambda (argument bang) (pwd)))
 
 ;; ---------------------------------------------------------------------------
 ;; Keys

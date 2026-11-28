@@ -28,23 +28,40 @@ pub(crate) fn setq<B: BufferTrait>(env: &Env<EditorState<B>>, name: &str, val: E
 /// Puts CONTENT in the prompt in place of the whole answer, point after it,
 /// and answers whether there was a prompt to put it in. Not a primitive: what
 /// Tab, the history and a chosen completion put in the prompt goes through it.
+pub(crate) fn set_minibuffer_content<B: BufferTrait>(ctx: &EditorState<B>, content: &str) -> bool {
+    replace_minibuffer_from(ctx, 0, content)
+}
+
+/// Puts CONTENT in the prompt in place of the answer from character START to
+/// its end, point after it, and answers whether there was a prompt to put it
+/// in. A START past the end is the end: CONTENT is added after the answer.
 ///
 /// The prompt by its name, whatever buffer is current: a completion strip, or
 /// a call from Lisp, may be elsewhere, and what is meant for the prompt must
 /// never land in a file's buffer. And through the two doors, as any edit: the
 /// replacement is one undo step, and moves what is anchored to the text.
-pub(crate) fn set_minibuffer_content<B: BufferTrait>(ctx: &EditorState<B>, content: &str) -> bool {
+pub(crate) fn replace_minibuffer_from<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    start: usize,
+    content: &str,
+) -> bool {
     use crate::primitives::edits::{delete_range, insert_text};
     ctx.with_buffer_mut(PROMPT_BUFFER, |buf| {
         let whole = buf.text.len();
+        let start = start.min(whole);
         // A refusal, from a prompt made read-only, leaves it as it was.
-        if delete_range(buf, 0, whole) && insert_text(buf, 0, content) {
+        if delete_range(buf, start, whole) && insert_text(buf, start, content) {
             let end = buf.text.len();
             let (line, column) = buf.text.cursor_1d_to_2d(end);
             buf.text.cursor_move(line, column);
         }
     })
     .is_some()
+}
+
+/// What is typed in the prompt, or `None` when no prompt is open.
+pub(crate) fn minibuffer_text<B: BufferTrait>(ctx: &EditorState<B>) -> Option<String> {
+    ctx.with_buffer(PROMPT_BUFFER, |buf| buf.text.to_string())
 }
 
 /// The buffer a prompt is read in: the same one for every prompt, an
@@ -71,6 +88,12 @@ pub(crate) const MINIBUFFER_HISTORY_KEY: &str = "*minibuffer-history-key*";
 /// same input does not ask again. It vouches for that list, so it is reset
 /// with it.
 pub(crate) const MINIBUFFER_COMPLETIONS_FOR: &str = "*minibuffer-completions-for*";
+
+/// The name of the Lisp variable holding where, in the prompt's text, the
+/// candidates in `*minibuffer-completions*` replace from: 0, the whole answer,
+/// unless ON-CHANGE answered `(START CANDIDATES)`. Kept and reset with the
+/// list, since a start read with another list would cut the answer wrong.
+pub(crate) const MINIBUFFER_COMPLETION_START: &str = "*minibuffer-completion-start*";
 
 /// The name of the Lisp variable capping how much one prompt remembers.
 pub(crate) const HISTORY_LENGTH: &str = "history-length";
@@ -116,6 +139,7 @@ pub(crate) fn reset_prompt_state<B: BufferTrait>(
     setq(env, PREVIOUS_BUFFER, ELispExp::nil());
     setq(env, "*minibuffer-completions*", ELispExp::nil());
     setq(env, MINIBUFFER_COMPLETIONS_FOR, ELispExp::nil());
+    setq(env, MINIBUFFER_COMPLETION_START, ELispExp::number(0f64));
     setq(env, "*minibuffer-completion-index*", ELispExp::number(0f64));
     setq(env, MINIBUFFER_HISTORY_KEY, ELispExp::nil());
     // The entries stay, and only the place in them goes: a stale one would

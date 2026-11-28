@@ -4,6 +4,7 @@ NAME
 SYNOPSIS
     (minibuffer-complete)
     (minibuffer-choose-completion VALUE)
+    (minibuffer-candidates &optional TEXT)
     (completion-invalidate)
     (command-execute-prompt)
     (execute-extended-command NAME &optional PREFIX)
@@ -47,6 +48,7 @@ SYNOPSIS
     *completion-invalidated-function*
     *command-completion-function*
     *command-arg-completion-function*
+    *minibuffer-completion-start*
 
 DESCRIPTION
     Tab at a prompt completes what you have typed: a file name over the
@@ -166,6 +168,29 @@ WRITING A SOURCE
     to, over the entries of its directory, and, with HERE, over the working
     directory when TEXT has none.
 
+COMPLETING PART OF A PROMPT
+    A prompt's ON-CHANGE is called with everything typed, and the
+    candidates it returns replace all of it: C-x C-f offers whole paths for
+    that reason. For a line made of parts -- a command and its argument,
+    as at Vim's : -- it can return (START CANDIDATES) instead, and its
+    candidates are then what goes from character START on, the text before
+    it left as typed. The strip shows just that part, Tab without the
+    strip cycles through it, and a candidate chosen goes there:
+
+        (lambda (typed)
+          (if (string-prefix-p "e " typed)
+              (list 2 (file-name-completions (substring typed 2)))
+              '("e ")))
+
+    START counts from 0, and one past the end of the text is its end. It
+    is asked again with every answer, so typing that moves what is being
+    completed -- the space after a command's name -- moves where the
+    candidates go. `minibuffer-candidates' asks the open prompt's ON-CHANGE
+    and returns its candidates, keeping where they go in
+    `*minibuffer-completion-start*', 0 for the whole text; it is what Tab
+    and the strip ask, and what a presenter of your own asks as the text
+    changes. `minibuffer-choose-completion' puts a candidate there.
+
 OFFERING CANDIDATES LATER
     A source answers at once, inside C-M-i. Candidates that come later --
     from a program that answers between keys, or a search that takes a
@@ -191,9 +216,10 @@ REPLACING THE STRIP
     Whatever shows the candidates is the function `*completion-read-function*'
     names: it is called with the candidates and a function to call with the
     one chosen, `minibuffer-choose-completion' at a prompt and
-    `completion-at-point-choose' in a buffer. How they are matched against
-    what is typed is `*completion-filter-function*', which the module sets
-    to `fuzzy-filter'; nil matches the start. M-x asks
+    `completion-at-point-choose' in a buffer. At a prompt it asks
+    `minibuffer-candidates' again as what is typed changes. How they are
+    matched against what is typed is `*completion-filter-function*', which
+    the module sets to `fuzzy-filter'; nil matches the start. M-x asks
     `*command-completion-function*' for its candidates, and nil asks
     `command-completions', which matches the start too.
     `*command-arg-completion-function*', when set, completes every argument

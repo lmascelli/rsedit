@@ -39,6 +39,7 @@ SYNOPSIS
     (file-exists-p PATH)
     (file-directory-p PATH)
     (list-dir &optional DIRECTORY ORDER)
+    (file-name-completions PREFIX &optional DIRECTORY)
     (directory-files-recursive &optional DIRECTORY LIMIT PRUNE SUFFIXES)
     (directory-entry-count PATH)
     (match-list LIST PATTERN)
@@ -365,10 +366,14 @@ CODINGS
 FILES FROM LISP
     `read-file-to-string' reads a file without making a buffer for it.
     `list-dir' lists a directory, a / after each subdirectory, by name or
-    with the directories first. `directory-files-recursive' lists every
-    file under a directory, skipping the directory names and the file
-    endings it is given, and stops at a limit; its answer says whether it
-    stopped.
+    with the directories first. `file-name-completions' is what a file
+    name being typed can become, as Tab offers it at C-x C-f: the entries
+    of its directory that begin with what is typed after it, each as a
+    whole path, and those that begin with a dot only once a dot is typed.
+    A prompt of your own completes file names with it.
+    `directory-files-recursive' lists every file under a directory,
+    skipping the directory names and the file endings it is given, and
+    stops at a limit; its answer says whether it stopped.
 
     `delete-file' refuses a directory that is not empty unless it is told
     otherwise, and deletes a symbolic link rather than what it points to.

@@ -10,7 +10,9 @@ use crate::editor::{
     COMPLETION_INVALIDATED_FUNCTION, COMPLETION_READ_FUNCTION, DEFAULT_MINIBUFFER_LINES,
     MINIBUFFER_LINES, MINIBUFFER_READ_FUNCTION,
 };
-use crate::feature::minibuffer::{self, PREVIOUS_BUFFER, READER_TAKES_ROLE};
+use crate::feature::minibuffer::{
+    self, MINIBUFFER_COMPLETION_START, PREVIOUS_BUFFER, READER_TAKES_ROLE,
+};
 use crate::managers::Recalled;
 use risp::call_callable;
 use std::sync::Arc;
@@ -71,50 +73,134 @@ primitive!(minibuffer_cancel, _args, env, ctx, {
 });
 
 const MINIBUFFER_COMPLETE_DOC: &str = "(minibuffer-complete): Complete what is typed in the \
-         prompt. Its ON-CHANGE is asked for the candidates, once for each different text. When \
-         `*completion-read-function*' names a function, that function is given them all; \
-         otherwise the first is put in the prompt, and each Tab after it the next. Tab in a \
-         prompt.";
+         prompt. Its ON-CHANGE is asked for the candidates, once for each different text, as \
+         `minibuffer-candidates' asks. When `*completion-read-function*' names a function, that \
+         function is given them all; otherwise the first is put in the prompt, and each Tab after \
+         it the next. Tab in a prompt.";
 
 const MINIBUFFER_CHOOSE_COMPLETION_DOC: &str = "(minibuffer-choose-completion VALUE): Put VALUE \
-         in the prompt in place of what is typed, and return VALUE; nil, putting it nowhere, \
-         when no prompt is open. The function `*completion-read-function*' is given to call with \
-         the candidate chosen at a prompt.";
+         in the prompt in place of what the candidates offered last replace, from \
+         `*minibuffer-completion-start*' to the end, the whole answer unless ON-CHANGE said \
+         otherwise, and return VALUE; nil, putting it nowhere, when no prompt is open. The \
+         function `*completion-read-function*' is given to call with the candidate chosen at a \
+         prompt.";
 
-primitive!(minibuffer_choose_completion, args, _env, ctx, {
+primitive!(minibuffer_choose_completion, args, env, ctx, {
     let Some(ELispExp::String(value)) = args.first() else {
         return Err(EvalError::WrongArgumentType {
             expected: "String".into(),
             got: args.first().cloned().unwrap_or_else(ELispExp::nil),
         });
     };
-    Ok(if minibuffer::set_minibuffer_content(ctx, value) {
-        args[0].clone()
-    } else {
-        ELispExp::nil()
-    })
+    Ok(
+        if minibuffer::replace_minibuffer_from(ctx, completion_start(&env), value) {
+            args[0].clone()
+        } else {
+            ELispExp::nil()
+        },
+    )
+});
+
+const MINIBUFFER_CANDIDATES_DOC: &str = "(minibuffer-candidates &optional TEXT): Ask the open \
+         prompt's ON-CHANGE for the candidates for TEXT, what is typed in the prompt by default, \
+         and return them, a list of strings or of (VALUE . DESCRIPTION) pairs; nil with no \
+         ON-CHANGE. ON-CHANGE answers the list, whose candidates replace the whole answer, or \
+         (START CANDIDATES), whose candidates replace the answer from character START on: \
+         (2 (\"main.rs\")) for \"e ma\" completes it to \"e main.rs\". Where the candidates go is \
+         kept in `*minibuffer-completion-start*', 0 for the whole answer, for \
+         `minibuffer-choose-completion'. What `minibuffer-complete' asks at Tab, and a presenter \
+         as what is typed changes.";
+
+primitive!(minibuffer_candidates, args, env, ctx, {
+    let text = match args.first() {
+        None => minibuffer::minibuffer_text(ctx).unwrap_or_default(),
+        Some(exp) if exp.is_nil() => minibuffer::minibuffer_text(ctx).unwrap_or_default(),
+        Some(ELispExp::String(text)) => text.to_string(),
+        Some(other) => {
+            return Err(EvalError::WrongArgumentType {
+                expected: "String or nil".into(),
+                got: other.clone(),
+            });
+        }
+    };
+    ask_candidates(&env, ctx, &text)
 });
 
 /// The input the candidate list in `*minibuffer-completions*` was computed
 /// for. See [`minibuffer::MINIBUFFER_COMPLETIONS_FOR`].
 const ASKED_ABOUT: &str = minibuffer::MINIBUFFER_COMPLETIONS_FOR;
 
+/// Where the candidates offered last replace from in the prompt's text, as
+/// `*minibuffer-completion-start*` says: 0, the whole answer, unless it holds
+/// a number above it.
+fn completion_start<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> usize {
+    match env.get_variable(MINIBUFFER_COMPLETION_START) {
+        Some(ELispExp::Number(n)) if n.is_finite() && n > 0.0 => n as usize,
+        _ => 0,
+    }
+}
+
+/// Splits what ON-CHANGE answered for TEXT into where its candidates replace
+/// from and the candidates: `(START CANDIDATES)`, with START a number, or the
+/// list alone, which replaces the whole of TEXT. A candidate is a string or a
+/// pair, never a number, so the first item tells the two apart. START is cut
+/// to TEXT, in characters, as the prompt counts them.
+fn split_answer<B: BufferTrait>(answer: ELispExp<B>, text: &str) -> (usize, ELispExp<B>) {
+    let mut items = answer.iter();
+    if let Some(ELispExp::Number(n)) = items.next() {
+        let start = if n.is_finite() && n > 0.0 {
+            (n as usize).min(text.chars().count())
+        } else {
+            0
+        };
+        return (start, items.next().unwrap_or_else(ELispExp::nil));
+    }
+    (0, answer)
+}
+
+/// Asks the open prompt's ON-CHANGE for the candidates for TEXT, and keeps the
+/// answer: the list in `*minibuffer-completions*`, TEXT as what it was asked
+/// for, and where it replaces from. The three are set together, here only, so
+/// that a list kept for a second Tab is never read with another one's start.
+pub(crate) fn ask_candidates<B: BufferTrait>(
+    env: &Arc<Env<EditorState<B>>>,
+    ctx: &EditorState<B>,
+    text: &str,
+) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
+    let answer = match env.get_variable("*minibuffer-on-change*") {
+        Some(on_change) if on_change.is_truthy() => call_callable(
+            &on_change,
+            &[ELispExp::string(text.to_string())],
+            env.clone(),
+            ctx,
+        )?,
+        _ => ELispExp::nil(),
+    };
+    let (start, candidates) = split_answer(answer, text);
+    minibuffer::setq(env, "*minibuffer-completions*", candidates.clone());
+    minibuffer::setq(env, ASKED_ABOUT, ELispExp::string(text.to_string()));
+    minibuffer::setq(
+        env,
+        MINIBUFFER_COMPLETION_START,
+        ELispExp::number(start as f64),
+    );
+    Ok(candidates)
+}
+
+/// The text a candidate puts in the prompt: a string itself, or the VALUE of
+/// a `(VALUE . DESCRIPTION)` pair; `None` for anything else.
+fn candidate_value<B: BufferTrait>(item: &ELispExp<B>) -> Option<String> {
+    match item {
+        ELispExp::String(value) => Some(value.to_string()),
+        other => match other.iter().next() {
+            Some(ELispExp::String(value)) => Some(value.to_string()),
+            _ => None,
+        },
+    }
+}
+
 primitive!(minibuffer_complete, _args, env, ctx, {
     let current = ctx.with_current_buffer(|buf| buf.text.to_string());
-
-    let completions = env.get_variable("*minibuffer-completions*");
-    let index = match env.get_variable("*minibuffer-completion-index*") {
-        Some(ELispExp::Number(n)) => n as usize,
-        _ => 0,
-    };
-
-    // While the prompt shows one of the candidates offered last, Tab puts in
-    // the next, round the end; at the first Tab, or after typing, ON-CHANGE
-    // is asked for new ones.
-    let items: Vec<ELispExp<B>> = completions
-        .as_ref()
-        .map(|list| list.iter().collect())
-        .unwrap_or_default();
 
     // A presenter takes the whole job: it is handed the candidates and the way
     // to report a choice, and nothing below runs. Asked for *before* the
@@ -135,21 +221,8 @@ primitive!(minibuffer_complete, _args, env, ctx, {
             .filter(|_| asked_about.as_deref() == Some(current.as_str()));
         let candidates = match known {
             Some(known) => known,
-            None => {
-                let fresh = match env.get_variable("*minibuffer-on-change*") {
-                    Some(on_change) if on_change.is_truthy() => call_callable(
-                        &on_change,
-                        &[ELispExp::string(current.clone())],
-                        env.clone(),
-                        ctx,
-                    )?,
-                    _ => ELispExp::nil(),
-                };
-                minibuffer::setq(&env, ASKED_ABOUT, ELispExp::string(current.clone()));
-                fresh
-            }
+            None => ask_candidates(&env, ctx, &current)?,
         };
-        minibuffer::setq(&env, "*minibuffer-completions*", candidates.clone());
         call_callable(
             &present,
             &[
@@ -162,8 +235,22 @@ primitive!(minibuffer_complete, _args, env, ctx, {
         return Ok(ELispExp::nil());
     }
 
+    // While the prompt shows one of the candidates offered last, Tab puts in
+    // the next, round the end; at the first Tab, or after typing, ON-CHANGE
+    // is asked for new ones. What a candidate shows is what follows where the
+    // candidates replace from, the whole answer unless ON-CHANGE said not.
+    let items: Vec<ELispExp<B>> = env
+        .get_variable("*minibuffer-completions*")
+        .map(|list| list.iter().collect())
+        .unwrap_or_default();
+    let index = match env.get_variable("*minibuffer-completion-index*") {
+        Some(ELispExp::Number(n)) => n as usize,
+        _ => 0,
+    };
+    let start = completion_start(&env);
+    let shown: String = current.chars().skip(start).collect();
     let still_cycling = !items.is_empty()
-        && matches!(items.get(index), Some(ELispExp::String(s)) if s.as_str() == current);
+        && items.get(index).and_then(candidate_value).as_deref() == Some(shown.as_str());
 
     if still_cycling {
         let next_index = (index + 1) % items.len();
@@ -172,18 +259,16 @@ primitive!(minibuffer_complete, _args, env, ctx, {
             "*minibuffer-completion-index*",
             ELispExp::number(next_index as f64),
         );
-        if let Some(ELispExp::String(s)) = items.get(next_index) {
-            minibuffer::set_minibuffer_content(ctx, s.as_str());
+        if let Some(value) = items.get(next_index).and_then(candidate_value) {
+            minibuffer::replace_minibuffer_from(ctx, start, &value);
         }
-    } else if let Some(on_change) = env.get_variable("*minibuffer-on-change*") {
-        if on_change.is_truthy() {
-            let candidates =
-                call_callable(&on_change, &[ELispExp::string(current)], env.clone(), ctx)?;
-            minibuffer::setq(&env, "*minibuffer-completions*", candidates.clone());
-            minibuffer::setq(&env, "*minibuffer-completion-index*", ELispExp::number(0.0));
-            if let Some(ELispExp::String(first)) = candidates.iter().next() {
-                minibuffer::set_minibuffer_content(ctx, &first);
-            }
+    } else if let Some(on_change) = env.get_variable("*minibuffer-on-change*")
+        && on_change.is_truthy()
+    {
+        let candidates = ask_candidates(&env, ctx, &current)?;
+        minibuffer::setq(&env, "*minibuffer-completion-index*", ELispExp::number(0.0));
+        if let Some(first) = candidates.iter().next().as_ref().and_then(candidate_value) {
+            minibuffer::replace_minibuffer_from(ctx, completion_start(&env), &first);
         }
     }
 
@@ -333,6 +418,7 @@ primitive!(default_minibuffer_prompt, args, env, ctx, {
     minibuffer::setq(&env, "*minibuffer-on-cancel*", args[3].clone());
     minibuffer::setq(&env, "*minibuffer-completions*", ELispExp::nil());
     minibuffer::setq(&env, ASKED_ABOUT, ELispExp::nil());
+    minibuffer::setq(&env, MINIBUFFER_COMPLETION_START, ELispExp::number(0.0));
     minibuffer::setq(&env, "*minibuffer-completion-index*", ELispExp::number(0.0));
     // Which ring M-p and M-n will walk. The prompt's own text unless the
     // caller named one, so every prompt in the editor has a history without a
@@ -411,8 +497,8 @@ const MINIBUFFER_READ_DOC: &str = "(minibuffer-read PROMPT ON-CONFIRM &optional 
          ON-CANCEL MODE KEY &key :on-change :on-cancel :mode :key :role): Open a prompt titled \
          PROMPT, and return at once. ON-CONFIRM is called with the text typed when Return is \
          pressed, and ON-CANCEL, when not nil, with no arguments when Escape is. ON-CHANGE, when \
-         not nil, is called with the text when Tab is pressed and returns the candidates, a list \
-         of strings. MODE is the prompt's major mode, `minibuffer-mode' by default, and KEY \
+         not nil, is called with the text when Tab is pressed and returns the candidates, as \
+         `minibuffer-candidates' says. MODE is the prompt's major mode, `minibuffer-mode' by default, and KEY \
          names its history, PROMPT by default; nil for either is the default. Each goes in its \
          place or after its keyword, not both. :role, prompt by default, is the role of the \
          prompt's buffer: prompt or one derived from it, and only for a reader that takes it, \
@@ -516,6 +602,11 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         "minibuffer-choose-completion",
         minibuffer_choose_completion,
         MINIBUFFER_CHOOSE_COMPLETION_DOC,
+    );
+    into.function(
+        "minibuffer-candidates",
+        minibuffer_candidates,
+        MINIBUFFER_CANDIDATES_DOC,
     );
     into.function(
         "default-minibuffer-prompt",

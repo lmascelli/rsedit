@@ -1,5 +1,6 @@
-//! File names from Lisp: `list-dir`, `expand-file-name` and the functions
-//! that take a name apart, over the helpers in [`crate::paths`]; and the
+//! File names from Lisp: `list-dir`, `file-name-completions`,
+//! `expand-file-name` and the functions that take a name apart, over the
+//! helpers in [`crate::paths`]; and the
 //! working directory, `working-directory`, `cd`, `pwd` and `with-directory`,
 //! over [`crate::editor::EditorState::working_directory`].
 //!
@@ -7,8 +8,8 @@
 use super::*;
 use crate::editor::DirectoryScope;
 use crate::paths::{
-    as_directory, directory_entries_ordered, directory_part, expand_path_in, last_component,
-    without_trailing_separator,
+    as_directory, directory_entries_ordered, directory_part, expand_path_in, file_completions,
+    last_component, without_trailing_separator,
 };
 
 pub const LIST_DIR_DOC: &str = "(list-dir &optional DIRECTORY ORDER): Return the names in \
@@ -58,6 +59,52 @@ primitive!(list_dir, args, _env, ctx, {
             Ok(ELispExp::nil())
         }
     }
+});
+
+pub const FILE_NAME_COMPLETIONS_DOC: &str = "(file-name-completions PREFIX &optional \
+         DIRECTORY): Return the paths PREFIX can be completed to, as a file name argument offers \
+         them at Tab: the entries of PREFIX's directory that begin with the name after it, each \
+         after that directory as PREFIX writes it, sorted, with a / after each subdirectory. A \
+         name that begins with a dot is offered only once the name typed does. A relative PREFIX \
+         is read in DIRECTORY, or in the working directory; a leading ~ is expanded, and a \
+         directory that cannot be read gives nil.\n\n\
+         Example:\n\
+         (file-name-completions \"src/ma\")   => (\"src/main.rs\" \"src/managers/\")";
+
+// What `f` in a command's spec completes with, for any other prompt or
+// source: one rule for which files a part-typed name can become.
+primitive!(file_name_completions, args, _env, ctx, {
+    if args.is_empty() || args.len() > 2 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 2,
+            got: args.len(),
+        });
+    }
+    let ELispExp::String(prefix) = &args[0] else {
+        return Err(EvalError::WrongArgumentType {
+            expected: "String".into(),
+            got: args[0].clone(),
+        });
+    };
+    let base = match args.get(1) {
+        None => ctx.default_directory(),
+        Some(exp) if exp.is_nil() => ctx.default_directory(),
+        // Expanded, as `expand-file-name' expands its own: a relative or
+        // `~' DIRECTORY is read from the working directory too.
+        Some(ELispExp::String(directory)) => ctx.expand_path(directory),
+        Some(other) => {
+            return Err(EvalError::WrongArgumentType {
+                expected: "String or nil".into(),
+                got: other.clone(),
+            });
+        }
+    };
+    Ok(ELispExp::proper_list(
+        file_completions(prefix, &base)
+            .into_iter()
+            .map(ELispExp::string)
+            .collect(),
+    ))
 });
 
 pub const MATCH_LIST_DOC: &str = "(match-list LIST PATTERN): Return the strings in LIST that \
@@ -339,6 +386,11 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("buffer-directory", buffer_directory, BUFFER_DIRECTORY_DOC);
     into.function("with-directory", with_directory, WITH_DIRECTORY_DOC);
     into.function("list-dir", list_dir, LIST_DIR_DOC);
+    into.function(
+        "file-name-completions",
+        file_name_completions,
+        FILE_NAME_COMPLETIONS_DOC,
+    );
     into.function("match-list", match_list, MATCH_LIST_DOC);
     into.function("expand-file-name", expand_file_name, EXPAND_FILE_NAME_DOC);
     // In Rust, not in a module: what a separator and a root are is the

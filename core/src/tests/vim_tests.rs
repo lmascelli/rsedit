@@ -1527,4 +1527,266 @@ mod tests {
         assert!(paired(&ctx, &env).is_empty());
         assert!(!truthy("(buffer-get 'show-paren-under-cursor)", &ctx, &env));
     }
+
+    // ---------------- Ex: the table and Tab ----------------
+
+    /// A directory of the test's own, gone when it ends.
+    struct ExSandbox(std::path::PathBuf);
+    impl ExSandbox {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("rsedit-vim-ex-{name}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("sandbox");
+            ExSandbox(dir)
+        }
+        fn file(&self, path: &str) -> &Self {
+            let at = self.0.join(path);
+            std::fs::create_dir_all(at.parent().expect("a parent")).expect("directories");
+            std::fs::write(at, "x").expect("a file");
+            self
+        }
+        fn inside(&self) -> String {
+            format!("{}/", self.0.display())
+        }
+    }
+    impl Drop for ExSandbox {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn prompt(ctx: &Ctx) -> String {
+        ctx.with_buffer("*Minibuffer*", |b| b.text.to_string())
+            .expect("the : prompt is open")
+    }
+    fn tab(ctx: &Ctx, env: &Arc<Env<Ctx>>) {
+        ctx.handle_key_event(KeyEvent::new(KeyCode::Tab), env);
+    }
+    fn lisp_string(exp: &LispExp<Ctx>) -> String {
+        match exp {
+            LispExp::String(text) => text.to_string(),
+            other => panic!("a string, not {other:?}"),
+        }
+    }
+    /// What : offers for LINE, as (START CANDIDATES), printed.
+    fn offered(line: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> String {
+        lisp_string(&run(
+            &format!("(prin1-to-string (vim--ex-complete {line:?}))"),
+            env,
+            ctx,
+        ))
+    }
+
+    #[test]
+    fn ex_tab_completes_the_name_of_a_command() {
+        let (ctx, env) = editor("abc");
+        keys(&ctx, &env, ":vs");
+        tab(&ctx, &env);
+        assert_eq!(prompt(&ctx), "vsplit");
+        esc(&ctx, &env);
+
+        keys(&ctx, &env, ":w");
+        tab(&ctx, &env);
+        assert_eq!(prompt(&ctx), "write");
+        tab(&ctx, &env);
+        assert_eq!(prompt(&ctx), "wq", "the next name w begins");
+    }
+
+    #[test]
+    fn ex_tab_completes_a_file_name_after_the_command() {
+        let sandbox = ExSandbox::new("files");
+        sandbox.file("main.rs").file("mod.rs").file("lib.rs");
+        let (ctx, env) = editor("abc");
+        keys(&ctx, &env, &format!(":e {}m", sandbox.inside()));
+        tab(&ctx, &env);
+        assert_eq!(prompt(&ctx), format!("e {}main.rs", sandbox.inside()));
+        tab(&ctx, &env);
+        assert_eq!(prompt(&ctx), format!("e {}mod.rs", sandbox.inside()));
+    }
+
+    #[test]
+    fn ex_file_candidates_are_names_from_where_they_go() {
+        // The names alone, from just after the directory: the strip shows
+        // `main.rs', not the whole line.
+        let sandbox = ExSandbox::new("names");
+        sandbox.file("main.rs").file("mod.rs").file("sub/inner.rs");
+        let (ctx, env) = editor("abc");
+        let line = format!("w {}m", sandbox.inside());
+        let start = line.chars().count() - 1;
+        assert_eq!(
+            offered(&line, &env, &ctx),
+            format!(r#"({start} ("main.rs" "mod.rs"))"#)
+        );
+        let line = format!("cd {}", sandbox.inside());
+        assert_eq!(
+            offered(&line, &env, &ctx),
+            format!(r#"({} ("sub/"))"#, line.chars().count()),
+            ":cd offers the directories only"
+        );
+    }
+
+    #[test]
+    fn ex_tab_completes_a_buffer_name() {
+        let (ctx, env) = editor("abc");
+        run(r#"(buffer-create "notes-for-vim")"#, &env, &ctx);
+        keys(&ctx, &env, ":b notesf");
+        tab(&ctx, &env);
+        assert_eq!(prompt(&ctx), "b notes-for-vim");
+        ctx.handle_key_event(KeyEvent::new(KeyCode::Enter), &env);
+        assert_eq!(ctx.get_current_buffer_name(), "notes-for-vim");
+    }
+
+    #[test]
+    fn ex_set_completes_and_applies_each_word() {
+        let (ctx, env) = editor("abc");
+        assert_eq!(
+            offered("set number ignore", &env, &ctx),
+            r#"(11 ("ignorecase"))"#
+        );
+        assert_eq!(offered("se nowr", &env, &ctx), r#"(3 ("nowrapscan"))"#);
+        ex(&ctx, &env, "set number ignorecase nowrapscan");
+        assert!(run("(minor-mode-p 'display-line-numbers-mode)", &env, &ctx).is_truthy());
+        assert!(run("case-fold-search", &env, &ctx).is_truthy());
+        assert!(run("vim-search-wrap", &env, &ctx).is_nil());
+        ex(&ctx, &env, "set sparkles");
+        assert_eq!(ctx.get_echo_message(), "Unknown option: sparkles");
+    }
+
+    #[test]
+    fn ex_names_may_be_shortened_down_to_their_shortest() {
+        let (ctx, env) = editor("abc");
+        let windows = ctx.window_count();
+        ex(&ctx, &env, "vs");
+        assert_eq!(ctx.window_count(), windows + 1);
+        ex(&ctx, &env, "on");
+        assert_eq!(ctx.window_count(), windows);
+        ex(&ctx, &env, "sp");
+        assert_eq!(ctx.window_count(), windows + 1);
+        ex(&ctx, &env, "clo");
+        assert_eq!(ctx.window_count(), windows);
+        ex(&ctx, &env, "o");
+        assert_eq!(ctx.get_echo_message(), "Unsupported Ex command: o");
+        ex(&ctx, &env, "only now");
+        assert_eq!(ctx.get_echo_message(), "Trailing characters: now");
+    }
+
+    #[test]
+    fn ex_help_shows_the_page_asked_for() {
+        let (ctx, env) = editor("abc");
+        run(
+            r#"(defun manpage (name) (setq vim-test-page name))
+               (defun manpage-candidates (input) (list "windows" "vim"))"#,
+            &env,
+            &ctx,
+        );
+        ex(&ctx, &env, "h windows");
+        assert_eq!(lisp_string(&run("vim-test-page", &env, &ctx)), "windows");
+        ex(&ctx, &env, "help");
+        assert_eq!(lisp_string(&run("vim-test-page", &env, &ctx)), "vim");
+        assert_eq!(offered("h w", &env, &ctx), r#"(2 ("windows" "vim"))"#);
+    }
+
+    #[test]
+    fn ex_find_opens_a_file_from_any_part_of_its_path() {
+        let sandbox = ExSandbox::new("find");
+        sandbox
+            .file("deep/down/target.txt")
+            .file("other.txt")
+            .file(".git/HEAD");
+        let (ctx, env) = editor("abc");
+        run(&format!("(cd {:?})", sandbox.inside()), &env, &ctx);
+        // The index is walked in the background: wait for it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let state = run("(car (vim--ex-find-index (vim--ex-find-root)))", &env, &ctx);
+            if state != LispExp::symbol("walking".into()) && ctx.file_index_walks() == 0 {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the walk never ended");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(
+            offered("find targ", &env, &ctx),
+            r#"(5 ("deep/down/target.txt"))"#
+        );
+        assert_eq!(
+            offered("fin HEAD", &env, &ctx),
+            "(4 nil)",
+            ".git is left out"
+        );
+
+        ex(&ctx, &env, "find targ");
+        crate::tests::file_io_tests::settle(&ctx, &env);
+        assert_eq!(ctx.get_current_buffer_name(), "target.txt");
+    }
+
+    #[test]
+    fn a_command_of_your_own_runs_and_completes() {
+        let (ctx, env) = editor("abc");
+        run(
+            r#"(vim-define-ex "Greet" 2
+                 (lambda (who bang) (setq vim-test-greeted (list who bang)))
+                 (lambda (typed) (list "world" "wide")))"#,
+            &env,
+            &ctx,
+        );
+        keys(&ctx, &env, ":Gr");
+        tab(&ctx, &env);
+        assert_eq!(prompt(&ctx), "Greet");
+        esc(&ctx, &env);
+        assert_eq!(offered("Greet w", &env, &ctx), r#"(6 ("world" "wide"))"#);
+
+        ex(&ctx, &env, "Gr! there ");
+        assert_eq!(
+            lisp_string(&run("(prin1-to-string vim-test-greeted)", &env, &ctx)),
+            r#"("there" t)"#
+        );
+
+        // Defined again, it is replaced where it is, not added twice.
+        let count = "(length vim-ex-commands)";
+        let before = run(count, &env, &ctx);
+        run(
+            r#"(vim-define-ex "Greet" 2 (lambda (who bang) nil))"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(run(count, &env, &ctx), before);
+    }
+
+    #[test]
+    fn nothing_is_offered_for_a_substitution_or_a_line_number() {
+        let (ctx, env) = editor("abc");
+        assert_eq!(offered("s/a/b/", &env, &ctx), "nil");
+        assert_eq!(offered("%s/a", &env, &ctx), "nil");
+        assert_eq!(offered("12", &env, &ctx), "nil");
+        assert_eq!(offered("q!", &env, &ctx), "nil", ":q! takes no argument");
+    }
+
+    #[test]
+    fn with_the_strip_the_names_alone_are_shown_and_the_line_kept() {
+        let sandbox = ExSandbox::new("strip");
+        sandbox.file("main.rs").file("mod.rs").file("lib.rs");
+        let (ctx, env) = editor("abc");
+        run(
+            include_str!("../../lisp/features/completion.lisp"),
+            &env,
+            &ctx,
+        );
+        keys(&ctx, &env, &format!(":e {}m", sandbox.inside()));
+        tab(&ctx, &env);
+        let strip = ctx
+            .with_buffer("*Completions*", |b| b.text.to_string())
+            .expect("the strip is open");
+        assert!(
+            strip.contains("main.rs") && strip.contains("mod.rs"),
+            "{strip:?}"
+        );
+        assert!(
+            !strip.contains(&sandbox.inside()),
+            "names, not paths: {strip:?}"
+        );
+
+        keys(&ctx, &env, "o");
+        ctx.handle_key_event(KeyEvent::new(KeyCode::Enter), &env);
+        assert_eq!(prompt(&ctx), format!("e {}mod.rs", sandbox.inside()));
+    }
 }

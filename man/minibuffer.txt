@@ -99,7 +99,9 @@ ASKING FROM LISP
     ON-CONFIRM is called with the text when Return is pressed, and
     ON-CANCEL, when it is not nil, with nothing when Escape is. ON-CHANGE,
     when it is not nil, is what Tab asks for candidates: it is called with
-    the text and returns a list of strings. MODE is the major mode the
+    the text and returns a list of strings, which replace the whole of it,
+    or (START CANDIDATES), whose candidates replace it from character START
+    on, as the `completion' page describes. MODE is the major mode the
     prompt is edited in, and so what its keys do -- an incremental search
     gives its own -- and KEY names the history it keeps, PROMPT itself when
     it is not given. Either may be nil, which is the same as leaving it
@@ -181,6 +183,17 @@ EXAMPLES
                          (lambda (colour) (message "You chose %s" colour))
                          (lambda (typed)
                            (fuzzy-filter typed '("red" "green" "blue")))
+                         nil)
+
+    The same after a word typed first, which the candidates leave alone:
+
+        (minibuffer-read "Paint:"
+                         (lambda (line) (message "You chose %s" line))
+                         (lambda (typed)
+                           (if (string-prefix-p "wall " typed)
+                               (list 5 (fuzzy-filter (substring typed 5)
+                                                     '("red" "green" "blue")))
+                               '("wall ")))
                          nil)
 
     Forget the commands M-x remembers:

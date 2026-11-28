@@ -1638,4 +1638,222 @@ mod tests {
         assert_eq!(minibuffer_text(&env, &ctx), "beta");
         assert_eq!(strip_state(&env, &ctx), "closed");
     }
+    // ---------------- candidates for part of the answer ----------------
+
+    /// A prompt that reads a command line: its name, and after a space an
+    /// argument. The name is completed over the whole answer, the argument
+    /// from just after the space, as `(START CANDIDATES)` says.
+    fn command_line_prompt(env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        run(
+            r#"(progn (setq *test-answer* nil)
+                      (minibuffer-read "Run:"
+                        (lambda (input) (setq *test-answer* input))
+                        (lambda (input)
+                          (if (string-prefix-p "e " input)
+                              (list 2 (fuzzy-filter (substring input 2)
+                                                    (list "main.rs" "mod.rs" "lib.rs")))
+                              (fuzzy-filter input (list "edit" "exit" "quit"))))
+                        nil))"#,
+            env,
+            ctx,
+        );
+    }
+
+    fn type_in(text: &str, ctx: &Ctx, env: &Arc<Env<Ctx>>) {
+        for c in text.chars() {
+            press(ctx, env, KeyCode::Char(c));
+        }
+    }
+
+    #[test]
+    fn without_the_module_tab_cycles_through_the_part_the_candidates_replace() {
+        let (ctx, env) = plain();
+        command_line_prompt(&env, &ctx);
+        type_in("e m", &ctx, &env);
+
+        press(&ctx, &env, KeyCode::Tab);
+        assert_eq!(minibuffer_text(&env, &ctx), "e main.rs");
+        press(&ctx, &env, KeyCode::Tab);
+        assert_eq!(minibuffer_text(&env, &ctx), "e mod.rs");
+        press(&ctx, &env, KeyCode::Tab);
+        assert_eq!(minibuffer_text(&env, &ctx), "e main.rs", "and wraps round");
+    }
+
+    #[test]
+    fn without_the_module_a_described_candidate_puts_in_its_value() {
+        let (ctx, env) = plain();
+        run(
+            r#"(minibuffer-read "Pick:" (lambda (input) nil)
+                 (lambda (input) (list (cons "alpha" "first") (cons "beta" "second")))
+                 nil)"#,
+            &env,
+            &ctx,
+        );
+
+        press(&ctx, &env, KeyCode::Tab);
+        assert_eq!(minibuffer_text(&env, &ctx), "alpha");
+        press(&ctx, &env, KeyCode::Tab);
+        assert_eq!(minibuffer_text(&env, &ctx), "beta");
+    }
+
+    #[test]
+    fn the_strip_shows_only_the_part_the_candidates_replace() {
+        let (ctx, env) = with_module();
+        command_line_prompt(&env, &ctx);
+        type_in("e ", &ctx, &env);
+
+        press(&ctx, &env, KeyCode::Tab);
+
+        let shown = strip(&env, &ctx);
+        assert!(shown.contains("main.rs"), "{shown:?}");
+        assert!(
+            !shown.contains("e main.rs"),
+            "the name is not repeated: {shown:?}"
+        );
+        assert_eq!(selected(&env, &ctx), "main.rs");
+    }
+
+    #[test]
+    fn choosing_from_the_strip_keeps_what_comes_before_the_part() {
+        let (ctx, env) = with_module();
+        command_line_prompt(&env, &ctx);
+        type_in("e ", &ctx, &env);
+        press(&ctx, &env, KeyCode::Tab);
+        press_ctrl(&ctx, &env, KeyCode::Char('n'));
+
+        press(&ctx, &env, KeyCode::Enter);
+
+        assert_eq!(minibuffer_text(&env, &ctx), "e mod.rs");
+        press(&ctx, &env, KeyCode::Enter);
+        assert_eq!(
+            run("*test-answer*", &env, &ctx),
+            LispExp::string("e mod.rs".into())
+        );
+    }
+
+    #[test]
+    fn a_single_candidate_for_part_of_the_answer_is_taken_there() {
+        let (ctx, env) = with_module();
+        command_line_prompt(&env, &ctx);
+        type_in("e li", &ctx, &env);
+
+        press(&ctx, &env, KeyCode::Tab);
+
+        assert_eq!(minibuffer_text(&env, &ctx), "e lib.rs");
+        assert_eq!(windows(&ctx), 1, "no strip for one candidate");
+    }
+
+    /// Typing the space moves what is being completed from the name to the
+    /// argument: the strip asks again, and its candidates go after the space.
+    #[test]
+    fn typing_can_move_where_the_candidates_go() {
+        let (ctx, env) = with_module();
+        command_line_prompt(&env, &ctx);
+        type_in("e", &ctx, &env);
+        press(&ctx, &env, KeyCode::Tab);
+        assert!(strip(&env, &ctx).contains("edit"));
+
+        type_in(" ", &ctx, &env);
+        let shown = strip(&env, &ctx);
+        assert!(shown.contains("main.rs"), "{shown:?}");
+        assert!(!shown.contains("edit"), "{shown:?}");
+
+        press(&ctx, &env, KeyCode::Enter);
+        assert_eq!(minibuffer_text(&env, &ctx), "e main.rs");
+    }
+
+    /// Where the candidates go is kept with them: back where the name was
+    /// being completed, a choice replaces the whole answer again, and is not
+    /// put after the place the argument's candidates went.
+    #[test]
+    fn going_back_puts_the_candidates_back_over_the_whole_answer() {
+        let (ctx, env) = with_module();
+        command_line_prompt(&env, &ctx);
+        type_in("e", &ctx, &env);
+        press(&ctx, &env, KeyCode::Tab);
+        type_in(" ", &ctx, &env);
+        press(&ctx, &env, KeyCode::Esc);
+        press(&ctx, &env, KeyCode::Backspace);
+        assert_eq!(minibuffer_text(&env, &ctx), "e");
+
+        press(&ctx, &env, KeyCode::Tab);
+        press(&ctx, &env, KeyCode::Enter);
+
+        assert_eq!(minibuffer_text(&env, &ctx), "edit");
+    }
+
+    #[test]
+    fn minibuffer_candidates_says_what_the_prompt_offers_and_where() {
+        let (ctx, env) = plain();
+        command_line_prompt(&env, &ctx);
+        type_in("e m", &ctx, &env);
+
+        let offered = run("(minibuffer-candidates)", &env, &ctx);
+        assert_eq!(
+            offered
+                .iter()
+                .map(|item| text_of(&item))
+                .collect::<Vec<_>>(),
+            vec!["main.rs".to_string(), "mod.rs".to_string()]
+        );
+        assert_eq!(
+            run("*minibuffer-completion-start*", &env, &ctx),
+            LispExp::number(2.0)
+        );
+
+        run(r#"(minibuffer-candidates "ex")"#, &env, &ctx);
+        assert_eq!(
+            run("*minibuffer-completion-start*", &env, &ctx),
+            LispExp::number(0.0),
+            "a plain list replaces the whole answer"
+        );
+    }
+
+    #[test]
+    fn a_start_past_the_end_of_the_answer_is_its_end() {
+        let (ctx, env) = plain();
+        run(
+            r#"(minibuffer-read "Pick:" (lambda (input) nil)
+                 (lambda (input) (list 99 (list "tail")))
+                 nil)"#,
+            &env,
+            &ctx,
+        );
+        type_in("ab", &ctx, &env);
+
+        press(&ctx, &env, KeyCode::Tab);
+
+        assert_eq!(minibuffer_text(&env, &ctx), "abtail");
+        assert_eq!(
+            run("*minibuffer-completion-start*", &env, &ctx),
+            LispExp::number(2.0)
+        );
+    }
+
+    #[test]
+    fn minibuffer_candidates_without_a_prompt_is_nil() {
+        let (ctx, env) = plain();
+        assert!(run("(minibuffer-candidates)", &env, &ctx).is_nil());
+        assert!(eval_str("(minibuffer-candidates 3)", &env, &ctx).is_err());
+    }
+
+    #[test]
+    fn a_new_prompt_completes_the_whole_answer_again() {
+        let (ctx, env) = with_floating_prompt();
+        command_line_prompt(&env, &ctx);
+        type_in("e m", &ctx, &env);
+        press(&ctx, &env, KeyCode::Tab);
+        press(&ctx, &env, KeyCode::Esc);
+        press(&ctx, &env, KeyCode::Esc);
+        assert_eq!(
+            run("*minibuffer-completion-start*", &env, &ctx),
+            LispExp::number(0.0),
+            "closing the prompt forgets where its candidates went"
+        );
+
+        prompt_offering(&["alpha", "beta"], &env, &ctx);
+        press(&ctx, &env, KeyCode::Tab);
+        press(&ctx, &env, KeyCode::Enter);
+        assert_eq!(minibuffer_text(&env, &ctx), "alpha");
+    }
 }

@@ -69,6 +69,7 @@ have every prompt open this way."
   (setq *minibuffer-on-cancel* on-cancel)
   (setq *minibuffer-completions* nil)
   (setq *minibuffer-completions-for* nil)
+  (setq *minibuffer-completion-start* 0)
   (setq *minibuffer-completion-index* 0)
   (setq *minibuffer-history-key*
         (or (floating-minibuffer--name key)

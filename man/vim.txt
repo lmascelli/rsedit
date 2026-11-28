@@ -10,6 +10,15 @@ SYNOPSIS
     (global-vim-mode &optional ENABLED)
     (vim-normal-state)
     (vim-default-buffer-p)
+    (vim-define-ex NAME SHORTEST RUN &optional ARGUMENT)
+    (vim-complete-file ARGUMENT &optional DIRECTORIES)
+    (vim-complete-directory ARGUMENT)
+    (vim-complete-buffer ARGUMENT)
+    (vim-complete-help ARGUMENT)
+    (vim-complete-find ARGUMENT)
+    (vim-complete-setting ARGUMENT)
+    vim-ex-commands
+    vim-ex-settings
     vim-mode-modes
     vim-mode-excluded-modes
     vim-mode-predicate
@@ -257,19 +266,36 @@ EX COMMANDS
     :wq, :x, ZZ         Save, then quit if the save went through.
     :q!, ZQ             Quit without saving.
     :e, :e PATH         Open a file, asked for or given.
-    :b NAME, :bd        Switch to buffer NAME; kill a buffer, asked for.
-    :split, :vsplit     Split the window, below or right.
+    :find NAME          Open the file under the project's root, or the
+                        working directory, that NAME matches best by any
+                        part of its path.
+    :b, :b NAME         Switch to a buffer, asked for or given.
+    :bd, :bd NAME       Kill a buffer, asked for or given.
+    :split, :vsplit     Split the window, below or right; with a PATH,
+                        open it in the new window.
     :only, :close       Keep only this window; close it.
+    :cd, :cd DIR        Go to DIR, or home: the editor and this buffer.
+    :lcd DIR            The same for this buffer alone.
+    :pwd                Say the working directory.
     :NUMBER             Go to that line.
     :set number         Line numbers, in this buffer.
     :set relativenumber The same, counted from point.
     :set nonumber       No line numbers in this buffer.
+    :set norelativenumber
+                        Line numbers counted from the top again.
     :set ignorecase     Searches ignore case.
     :set noignorecase   Searches mind case.
     :set wrapscan       Searches go round the end.
     :set nowrapscan     Searches stop at the end.
     :noh                Deactivate the mark.
     :help, :h           This page.
+    :h PAGE             The manual page PAGE.
+
+    A name can be shortened, as in Vim, down to as many letters as tell it
+    from the others: :e for :edit, :vs for :vsplit, :clo for :close, :fin
+    for :find, :se for :set. :set takes several settings at once, :set
+    number ignorecase. A command that takes no argument says so when it
+    is given one, and one that is none says Unsupported Ex command.
 
     :s/PATTERN/REPLACEMENT/FLAGS
         Replace the first match on this line, or with g every one; i and I
@@ -285,6 +311,38 @@ EX COMMANDS
     A substitution is undone at once. A pattern that is wrong, or a flag
     that is not one of these, is reported. In Visual state : leaves the
     selection, and '<,'> has to be typed.
+
+COMPLETING AN EX COMMAND
+        <tab>           complete the name or the argument at :
+
+    Tab at : completes the name of a command while it is being typed, and
+    after it what its argument can be: the files of the directory typed at
+    :e, :w, :split and :vsplit, as C-x C-f offers them, the directories at
+    :cd and :lcd, the buffers at :b and :bd, the manual pages at :h, the
+    settings at :set, and at :find every file under where it looks, by any
+    part of its path. Only the part being completed is replaced: the strip
+    shows main.rs, not :e src/main.rs, and what is before it stays as
+    typed. With the completion module the strip shows the candidates and
+    narrows as you type, and without it each Tab puts in the next one; the
+    `completion' page has the keys.
+
+    :find looks under the root of the buffer's project when the project
+    module finds one, and leaves out what C-x p f leaves out when dired is
+    loaded; :h completes when the manpage module is. Names are read in the
+    directory of the buffer : was typed in.
+
+EX COMMANDS OF YOUR OWN
+    `vim-ex-commands' is the table : reads, (NAME SHORTEST RUN ARGUMENT)
+    for each command, in the order a shortened name is looked up in.
+    `vim-define-ex' adds one, or replaces the one of that name. RUN is
+    called with the argument, "" when there is none, and t when a !
+    followed the name. ARGUMENT is nil for a command that takes none, t
+    for one that takes any, and otherwise the function that completes it:
+    called with the argument as it is typed, it returns the candidates, or
+    (START CANDIDATES) for candidates that go from character START of the
+    argument on, as a prompt's ON-CHANGE does. The vim-complete- functions
+    are the ones the commands above use, there to be used again.
+    `vim-ex-settings' are the settings :set knows, (NAME . FUNCTION) each.
 
 WINDOWS AND THE REST
     C-w s, C-w v        Split below or right.
@@ -390,6 +448,24 @@ EXAMPLES
     What register a holds:
 
         (assoc "a" vim-registers)
+
+    :Make COMMAND, or :Ma COMMAND, building with the compile module:
+
+        (vim-define-ex "Make" 2
+                       (lambda (command bang) (compile command))
+                       t)
+
+    :Open, completing over the files of the directory as :e does:
+
+        (vim-define-ex "Open" 1
+                       (lambda (path bang) (find-file-async path))
+                       'vim-complete-file)
+
+    :set list, a setting of your own:
+
+        (setq vim-ex-settings
+              (cons (cons "list" (lambda () (minor-mode-on 'whitespace-mode)))
+                    vim-ex-settings))
 
 KEYS IN VIM INSERT MAP
     <esc>                   vim-normal-state

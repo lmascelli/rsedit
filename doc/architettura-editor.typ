@@ -2013,7 +2013,7 @@ prompt aperto e la storia; le primitive sono in `primitives/minibuffer.rs`.
   columns: (3.4cm, 1fr),
   header: ([Argomento], [Significato]),
   [`ON-CONFIRM`], [Chiamata con il testo finale quando si preme Invio, #emph[dopo] la chiusura del prompt.],
-  [`ON-CHANGE`], [Nonostante il nome, è la funzione di completamento: riceve il testo e restituisce i candidati. È chiamata al primo Tab dopo ogni modifica; i Tab successivi scorrono i candidati, o li consegnano a `*completion-read-function*` se impostata (è ciò che fa `completion.lisp`).],
+  [`ON-CHANGE`], [Nonostante il nome, è la funzione di completamento: riceve il testo e restituisce i candidati, che sostituiscono tutto il testo, oppure `(START CANDIDATI)`, che lo sostituiscono dal carattere START in poi. È chiamata al primo Tab dopo ogni modifica; i Tab successivi scorrono i candidati, o li consegnano a `*completion-read-function*` se impostata (è ciò che fa `completion.lisp`).],
   [`ON-CANCEL`], [Chiamata senza argomenti quando si preme Esc.],
   [`MODE`], [Il modo del buffer del prompt (predefinito `minibuffer-mode`); `isearch-mode` per la ricerca.],
   [`HISTORY-KEY`], [La chiave della storia (`M-p`, `M-n`); per default il testo del prompt, così ogni prompt ha una storia senza chiederla. Fino a `history-length` voci, 100 per default.],
@@ -2045,12 +2045,30 @@ come in Emacs senza enable-recursive-minibuffers. Nel prompt `C-g`, come Esc,
 completamenti è aperta, la sua mappa transitoria lo prende per prima: il primo
 `C-g` chiude la striscia, il secondo il prompt.
 Ciò che Tab, la storia e un completamento scelto mettono nel prompt passa da
-`set_minibuffer_content`. Scrive nel buffer `*Minibuffer*` per nome, qualunque
+`replace_minibuffer_from`. Scrive nel buffer `*Minibuffer*` per nome, qualunque
 sia il buffer corrente, e risponde se c'era un prompt in cui scrivere: senza,
 `minibuffer-choose-completion` risponde nil e non tocca nulla. Sostituisce
-tutta la risposta, non solo il testo prima del punto, e lo fa dalle due porte,
-`delete_range` e `insert_text` (@due-porte): la sostituzione è un passo
-d'annullamento come lo scrivere, e il punto va in fondo alla risposta.
+la risposta da un carattere alla fine, non solo il testo prima del punto, e lo
+fa dalle due porte, `delete_range` e `insert_text` (@due-porte): la
+sostituzione è un passo d'annullamento come lo scrivere, e il punto va in fondo
+alla risposta. La storia sostituisce dal primo carattere
+(`set_minibuffer_content`); un completamento da dove dicono i suoi candidati.
+
+Dove vanno i candidati lo decide ON-CHANGE, e una riga fatta di parti --- il
+nome di un comando e il suo argomento, come la riga `:` di Vim --- completa
+solo l'ultima: `(START CANDIDATI)` lascia com'è il testo prima di START, e la
+striscia mostra `main.rs`, non `e main.rs`. La risposta si legge in un punto
+solo, `ask_candidates`, che la primitiva `minibuffer-candidates` offre al Lisp:
+il primo elemento di una lista di candidati è una stringa o una coppia, mai un
+numero, e così le due forme si distinguono. Tiene insieme la lista
+(`*minibuffer-completions*`), il testo per cui è stata chiesta
+(`*minibuffer-completions-for*`) e il suo inizio
+(`*minibuffer-completion-start*`): un secondo Tab sullo stesso testo riusa la
+lista con il suo inizio, mai con quello di un'altra. Lo spazio scritto dopo il
+nome sposta l'inizio, e la striscia, che a un prompt richiede i candidati a
+ogni modifica, lo segue. Senza striscia, Tab scorre i candidati confrontando
+con il testo da START in poi, e prende il valore anche di una coppia
+`(VALORE . DESCRIZIONE)`.
 
 Un worker di sfondo non può aprire un prompt: `minibuffer-read` controlla
 `in_worker()` e rifiuta con un errore, perché il tasto che risponderebbe
@@ -7106,7 +7124,7 @@ e i lavori Lisp sono nel capitolo sul lavoro in background (@comandi-shell,
   columns: (3.1cm, 1fr),
   header: ([File], [Contenuto]),
   [`files.rs`], [Visitare un file e riscriverlo: `find-file`, `save-buffer`, `write-file`, `revert-buffer`, `recover-file`, con le metà che le loro domande chiamano una volta risposte; `write_buffer` (@file-su-disco).],
-  [`file_names.rs`], [I nomi dei file dal Lisp: `list-dir`, `expand-file-name` e le funzioni che smontano un nome, sopra quelle di `paths.rs` (@nomi-file); la directory di lavoro, `working-directory`, `cd` e `pwd` (@directory-di-lavoro).],
+  [`file_names.rs`], [I nomi dei file dal Lisp: `list-dir`, `file-name-completions`, `expand-file-name` e le funzioni che smontano un nome, sopra quelle di `paths.rs` (@nomi-file); la directory di lavoro, `working-directory`, `cd` e `pwd` (@directory-di-lavoro).],
   [`filesystem.rs`], [Il disco: `file-exists-p`, `delete-file`, `rename-file`, `directory-files-recursive` con `walk_files`, `read-file-to-string` (@disco); `locate-dominating-file` e `locate-dominating-file-forget` (@risalita); `file-index` e `file-index-forget` (@indice-file).],
   [`environment.rs`], [`getenv`, `getenv-names`, `setenv`, `path-separator`, `data-directory`.],
   [`quit.rs`], [`quit` e `save-some-buffers`, e `has_unsaved_work`, che dice se chiudere un buffer perderebbe qualcosa.],
@@ -7144,7 +7162,10 @@ assoluta, con il separatore dopo ogni sottodirectory, e `list-dir` può mettere
 prima le directory. `file_completions` ne prende i nomi che continuano ciò che
 è stato scritto, letto nella directory che riceve, come percorsi interi, e i
 file nascosti solo dopo un punto: lo usa il completamento del codice `f`, in
-`commands.rs`, con la directory di lavoro.
+`commands.rs`, con la directory di lavoro, e lo offre al Lisp
+`file-name-completions`, perché un prompt scritto in un modulo --- la riga `:`
+di Vim, per esempio --- completi i nomi con la stessa regola e non con una
+copia.
 
 === La directory di lavoro <directory-di-lavoro>
 
@@ -8628,8 +8649,10 @@ i candidati nel prompt.
   candidato si calcola, non si cerca. La selezione è la regione, che si vede
   anche in una finestra senza focus.
 + *Si restringe da tutta la lista.* Un backspace allarga di nuovo. In un buffer
-  si filtra la lista iniziale; a un prompt si richiede, perché un `/` scritto
-  in un percorso vuol dire le voci di un'altra directory. Il testo si confronta
+  si filtra la lista iniziale; a un prompt si richiede, con
+  `minibuffer-candidates`, perché un `/` scritto in un percorso vuol dire le
+  voci di un'altra directory, e uno spazio dopo il nome di un comando un altro
+  punto da completare (@minibuffer). Il testo si confronta
   con l'ultimo, perché il restringimento gira dopo ogni comando, anche dopo il
   `C-n` della striscia.
 + *Nessuna corrispondenza non chiude.* Un backspace riporta la lista. Un
@@ -9872,8 +9895,8 @@ file di due megabyte come in uno di una riga. Il cambiamento è cercato nel solo
 tratto toccato, così una `a` scritta davanti a un'altra `a` è dove la si è
 scritta, e `.` la scrive lì; i comandi della sessione si
 uniscono in un passo di undo (`undo-join` nel `pre-command-hook` di `vim-mode`).
-Replace fa lo stesso. I comandi `:` leggono la riga con `minibuffer-read` e
-passano dai comandi dell'editor; la ricerca usa lo scanner di espressioni
+Replace fa lo stesso. I comandi `:` leggono la riga con `minibuffer-read`,
+che la completa con Tab, e passano dai comandi dell'editor; la ricerca usa lo scanner di espressioni
 regolari dell'editor, in offset di caratteri.
 
 In Normal il cursore sta sul carattere dopo il punto: `vim--set-state` mette
@@ -9923,6 +9946,28 @@ cursore a blocco.
   perché, e `set-minor-mode-policy` lo cambia.
 + *I comandi `:` passano dall'editor.* `:w` e `:q` sono `save-buffer` e
   `quit`, con le loro domande.
++ *Una tabella, non un `cond`.* `vim-ex-commands` tiene ogni comando come
+  `(NOME PIÙ-CORTO ESEGUI ARGOMENTO)`: eseguire una riga e completarla
+  cercano il nome nella stessa lista, così un comando non si può eseguire
+  senza che Tab lo conosca, e `vim-define-ex` vi aggiunge quelli
+  dell'utente. Un nome abbreviato si cerca nell'ordine della tabella, che è
+  quello di Vim: `w` è `write`, e `wq` va scritto intero. Sostituzioni,
+  intervalli e numeri di riga restano prima della tabella: non cominciano
+  con un nome.
++ *Si completa solo la parte che si scrive.* L'ON-CHANGE del prompt
+  (`vim--ex-complete`) risponde `(START CANDIDATI)` (@minibuffer): il nome
+  del comando dall'inizio, l'argomento da dove comincia, e per un file dal
+  suo ultimo separatore, così la striscia mostra `main.rs` e non la riga
+  intera. I completatori (`vim-complete-file` e gli altri) rispondono nella
+  stessa forma, relativa all'argomento, e un comando dell'utente li riusa. I
+  file vengono da `file-name-completions`, la regola di `C-x C-f`; `:find`
+  da `file-index`, come `C-x p f`.
++ *Moduli chiesti solo se ci sono.* `:h` usa `manpage`, `:find` la radice di
+  `project` e le esclusioni di `dired`, quando sono caricati: Vim non li
+  chiede con `require`, e senza di loro `:find` cerca sotto la directory di
+  lavoro, senza `.git` e ciò che dice `.gitignore`. I nomi si leggono nel
+  buffer da cui si è scritto `:` (`vim--origin-call`), non in quello del
+  prompt.
 + *Un file solo.* Una funzionalità, una pagina, una feature: divisa in più
   moduli darebbe feature che nessuno chiede da sole.
 
