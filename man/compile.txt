@@ -75,8 +75,25 @@ WHICH LINES NAME A PLACE
 
         path:line:col           gcc, clang, rustc and most linters
         path:line:              make, and tools that give no column
+        path(line,col):         MSVC, and the tools that write as it does
+        path(line):             the same, with no column
         --> path:line:col       rustc's second line
         File "path", line N     Python's tracebacks
+        In file included from path:line:
+                                gcc and clang's chain of includes, and
+        from path:line:         the lines indented under its first
+
+    A path may start with a drive letter, as in C:\src\main.c:12:3: or
+    C:/src/main.c(12,3):; the colon after the letter is the path's, and the
+    line number comes after the next. MSVC's path may hold parentheses of
+    its own, as C:\Program Files (x86)\... does, and older versions write
+    path(line) : with a blank before the colon. A line of includes names
+    the file that includes, src/main.c in
+
+        In file included from src/a.h:3,
+                         from src/main.c:1:
+
+    and not "In file included from src/main.c".
 
 THE PLACES AS FINDINGS
     Each place is reported as a finding about the file it names, under
@@ -89,8 +106,8 @@ THE PLACES AS FINDINGS
                     says, or else `compilation-default-severity'
         :message    the rest of the line after the word that said the
                     severity, or else the whole line
-        :code       the code in brackets after the word, when there is
-                    one, as rustc writes error[E0425]
+        :code       the code after the word, when there is one, as rustc
+                    writes error[E0425] and MSVC error C2065
 
     A line says a severity when one of `compilation-severity-patterns'
     matches it. Each entry is a list (REGEXP SEVERITY MESSAGE-GROUP
@@ -103,10 +120,15 @@ THE PLACES AS FINDINGS
         warning: ...                    warning
         note: ...                       info
         help: ...                       hint
+        In file included from ...       info
+            from ...
 
-    with a code in brackets allowed after error and warning. gcc and clang
-    write the word on the line of the place; rustc writes it on the line
-    before, as in
+    with a code allowed after error and warning: in brackets, as in
+    error[E0425]: ..., or after a blank, as in error C2065: .... A line of
+    includes says where the trouble came in from, not what it is: it is
+    info, and its message the whole line. gcc, clang and MSVC write the
+    word on the line of the place; rustc writes it on the line before, as
+    in
 
         error[E0425]: cannot find value `x` in this scope
          --> src/main.rs:2:5

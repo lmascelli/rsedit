@@ -121,6 +121,137 @@ mod tests {
     }
 
     #[test]
+    fn a_path_with_a_drive_letter_is_read_whole() {
+        // The colon after the drive belongs to the path: the line number is
+        // after the next one, not "\src\main.c" read as one.
+        let (ctx, env) = editor();
+        assert_eq!(
+            parse(r"C:\src\main.c:12:3: error: x", &env, &ctx),
+            Some((r"C:\src\main.c".into(), "12".into(), Some("3".into())))
+        );
+        assert_eq!(
+            parse("c:/src/main.c:12:3: warning: y", &env, &ctx),
+            Some(("c:/src/main.c".into(), "12".into(), Some("3".into())))
+        );
+        assert_eq!(
+            parse(
+                r"D:\work\Makefile:7: *** missing separator.  Stop.",
+                &env,
+                &ctx
+            ),
+            Some((r"D:\work\Makefile".into(), "7".into(), None))
+        );
+        assert_eq!(
+            parse(r"  --> C:\Users\me\app\src\main.rs:2:5", &env, &ctx),
+            Some((
+                r"C:\Users\me\app\src\main.rs".into(),
+                "2".into(),
+                Some("5".into())
+            ))
+        );
+    }
+
+    #[test]
+    fn a_file_of_one_letter_is_not_a_drive() {
+        // Only a slash after the colon makes a drive: in a:12:3, a is the file.
+        let (ctx, env) = editor();
+        assert_eq!(
+            parse("a:12:3: error: x", &env, &ctx),
+            Some(("a".into(), "12".into(), Some("3".into())))
+        );
+        assert_eq!(
+            parse("a:12: error: x", &env, &ctx),
+            Some(("a".into(), "12".into(), None))
+        );
+    }
+
+    #[test]
+    fn msvcs_place_is_in_parentheses_after_the_file() {
+        let (ctx, env) = editor();
+        assert_eq!(
+            parse(
+                r"C:\src\main.c(12): error C2065: 'x': undeclared identifier",
+                &env,
+                &ctx
+            ),
+            Some((r"C:\src\main.c".into(), "12".into(), None))
+        );
+        assert_eq!(
+            parse(
+                "src/main.c(12,5): warning C4101: 'y': unreferenced local variable",
+                &env,
+                &ctx
+            ),
+            Some(("src/main.c".into(), "12".into(), Some("5".into())))
+        );
+        // Older versions put a blank before the colon.
+        assert_eq!(
+            parse(
+                r"c:\test\main.cpp(5) : error C2143: syntax error",
+                &env,
+                &ctx
+            ),
+            Some((r"c:\test\main.cpp".into(), "5".into(), None))
+        );
+    }
+
+    #[test]
+    fn an_msvc_path_may_hold_parentheses_of_its_own() {
+        let (ctx, env) = editor();
+        assert_eq!(
+            parse(
+                r"C:\Program Files (x86)\Windows Kits\10\Include\um\winnt.h(123,9): warning C4005: 'X': macro redefinition",
+                &env,
+                &ctx
+            ),
+            Some((
+                r"C:\Program Files (x86)\Windows Kits\10\Include\um\winnt.h".into(),
+                "123".into(),
+                Some("9".into())
+            ))
+        );
+    }
+
+    #[test]
+    fn words_before_a_number_in_parentheses_are_not_a_file() {
+        // A file name does not end with a blank, and what is in the
+        // parentheses is a line number or nothing.
+        let (ctx, env) = editor();
+        assert_eq!(parse("Note (1): see the manual", &env, &ctx), None);
+        assert_eq!(parse("main.c(x): no line here", &env, &ctx), None);
+        assert_eq!(parse("main.c(12) no colon after", &env, &ctx), None);
+    }
+
+    #[test]
+    fn an_include_names_the_file_that_includes_not_the_sentence() {
+        let (ctx, env) = editor();
+        assert_eq!(
+            parse("In file included from src/main.c:3:", &env, &ctx),
+            Some(("src/main.c".into(), "3".into(), None))
+        );
+        assert_eq!(
+            parse(r"In file included from C:\src\main.c:3:", &env, &ctx),
+            Some((r"C:\src\main.c".into(), "3".into(), None))
+        );
+        // A chain of several: the first ends with a comma, the others are
+        // indented under it.
+        assert_eq!(
+            parse("In file included from /usr/include/stdio.h:27,", &env, &ctx),
+            Some(("/usr/include/stdio.h".into(), "27".into(), None))
+        );
+        assert_eq!(
+            parse("                 from src/main.c:1:", &env, &ctx),
+            Some(("src/main.c".into(), "1".into(), None))
+        );
+    }
+
+    #[test]
+    fn a_python_import_is_not_an_include() {
+        let (ctx, env) = editor();
+        assert_eq!(parse("    from foo import bar", &env, &ctx), None);
+    }
+
+    #[test]
     fn a_line_that_names_nothing_parses_as_nothing() {
         let (ctx, env) = editor();
         assert_eq!(parse("warning: 3 warnings emitted", &env, &ctx), None);
@@ -797,6 +928,88 @@ mod tests {
         );
         let found = report("$ lint\nx.c:1:1: LINT-7 tabs\n", &dir, &env, &ctx);
         assert_eq!(found, vec![format!("{dir}/x.c 1.0 hint tabs [7]")]);
+    }
+
+    #[test]
+    fn msvcs_word_and_code_say_the_severity() {
+        let sandbox = Sandbox::new("msvc");
+        let dir = sandbox.0.display().to_string();
+        let (ctx, env) = editor();
+        let found = report(
+            "$ cl main.c\n\
+             main.c(3,5): error C2065: 'x': undeclared identifier\n\
+             main.c(7): warning C4101: 'y': unreferenced local variable\n\
+             main.c(9) : error C2143: syntax error: missing ';' before '}'\n\
+             main.c(1): fatal error C1083: Cannot open include file: 'z.h'\n\
+             main.c(2): note: see declaration of 'x'\n",
+            &dir,
+            &env,
+            &ctx,
+        );
+        let file = format!("{dir}/main.c");
+        assert_eq!(
+            found,
+            vec![
+                format!("{file} 3.4 error 'x': undeclared identifier [C2065]"),
+                format!("{file} 7.0 warning 'y': unreferenced local variable [C4101]"),
+                // The code and the whole message, not the "error:" further on.
+                format!("{file} 9.0 error syntax error: missing ';' before '}}' [C2143]"),
+                format!("{file} 1.0 error Cannot open include file: 'z.h' [C1083]"),
+                format!("{file} 2.0 info see declaration of 'x' []"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_chain_of_includes_is_information_and_the_error_is_in_the_header() {
+        let sandbox = Sandbox::new("includes");
+        let dir = sandbox.0.display().to_string();
+        let (ctx, env) = editor();
+        let found = report(
+            "$ make\n\
+             In file included from src/a.h:3,\n\
+             \x20                from src/main.c:1:\n\
+             src/b.h:12:5: error: unknown type name 'foo'\n",
+            &dir,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            found,
+            vec![
+                format!("{dir}/src/a.h 3.0 info In file included from src/a.h:3, []"),
+                format!("{dir}/src/b.h 12.4 error unknown type name 'foo' []"),
+                format!("{dir}/src/main.c 1.0 info from src/main.c:1: []"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_python_import_above_a_frame_does_not_speak_for_it() {
+        // The line before a place can say its severity; a source line that
+        // starts with "from" is not a line of includes.
+        let sandbox = Sandbox::new("python-from");
+        let dir = sandbox.0.display().to_string();
+        let (ctx, env) = editor();
+        let found = report(
+            "$ python3 t.py\n\
+             Traceback (most recent call last):\n\
+             \x20 File \"t.py\", line 1, in <module>\n\
+             \x20   from foo import bar\n\
+             \x20 File \"foo.py\", line 2, in <module>\n\
+             \x20   1 / 0\n\
+             ZeroDivisionError: division by zero\n",
+            &dir,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            found,
+            vec![
+                format!("{dir}/foo.py 2.0 error File \"foo.py\", line 2, in <module> []"),
+                format!("{dir}/t.py 1.0 error File \"t.py\", line 1, in <module> []"),
+            ]
+        );
     }
 
     #[test]

@@ -15,14 +15,28 @@
   "How tall the window showing a compilation's output is, in rows.")
 
 ;; A list, because compilers do not agree, and adding one is adding a line.
+;; A path may start with a drive letter, C:\src or C:/src: its colon is the
+;; one a path can hold, so the patterns let it through only there.
 (defvar compilation-patterns
-  '(;; gcc, clang, rustc's main line, most linters: path:line:col:
-    ("^([^ :][^:]*):([0-9]+):([0-9]+)" 1 2 3)
+  '(;; gcc and clang's chain of includes, from the file that includes:
+    ;;   In file included from src/a.h:3,
+    ;;                    from src/main.c:1:
+    ;; First, or the next two would take "In file included from src/a.h"
+    ;; for the file.
+    ("^(?:In file included[ \t]+|[ \t]+)from[ \t]+((?:[A-Za-z]:[\\\\/])?[^ :][^:]*):([0-9]+)(?::([0-9]+))?[:,]"
+     1 2 3)
+    ;; gcc, clang, rustc's main line, most linters: path:line:col:
+    ("^((?:[A-Za-z]:[\\\\/])?[^ :][^:]*):([0-9]+):([0-9]+)" 1 2 3)
     ;; make, older tools, and anything that omits the column.
-    ("^([^ :][^:]*):([0-9]+):" 1 2 nil)
+    ("^((?:[A-Za-z]:[\\\\/])?[^ :][^:]*):([0-9]+):" 1 2 nil)
+    ;; MSVC, and the tools that write as it does: path(line): and
+    ;; path(line,col):, older versions with a blank before the colon. The
+    ;; path may hold parentheses, as C:\Program Files (x86) does, but does not
+    ;; end with a blank: "Note (1):" names no file.
+    ("^((?:[A-Za-z]:[\\\\/])?[^ :](?:[^:]*[^ :])?)\\(([0-9]+)(?:,([0-9]+))?\\) ?:" 1 2 3)
     ;; rustc's second line, which is where the useful path usually is:
     ;;   --> src/main.rs:12:9
-    ("-->[ \t]+([^ :]+):([0-9]+):([0-9]+)" 1 2 3)
+    ("-->[ \t]+((?:[A-Za-z]:[\\\\/])?[^ :]+):([0-9]+):([0-9]+)" 1 2 3)
     ;; A Python traceback.
     ("File \"([^\"]+)\", line ([0-9]+)" 1 2 nil))
   "The patterns a line of output names a place by: a list of (REGEXP
@@ -30,10 +44,18 @@ FILE-GROUP LINE-GROUP COLUMN-GROUP), the groups numbered as `match-string'
 numbers them, COLUMN-GROUP nil for a format with no column. The first that
 matches a line decides.")
 
-;; What a line says of itself, apart from where: gcc and clang say it after
-;; the place, rustc on the line before the place.
+;; What a line says of itself, apart from where: gcc, clang and MSVC say it
+;; after the place, rustc on the line before the place.
 (defvar compilation-severity-patterns
-  '(("(^|[ :])(fatal error|error)(\\[([A-Za-z0-9_-]+)\\])?: *(.*)" error 5 4)
+  '(;; A line of a chain of includes says where the trouble came in from,
+    ;; not what it is. Only such a line, the place and all: Python shows
+    ;; "    from x import y" before the place of the frame after.
+    ("^(In file included[ \t]+|[ \t]+)from[ \t]+[^ \t].*:[0-9]+[:,]" info nil nil)
+    ;; MSVC writes a code after the word, error C2065: ahead of gcc's form,
+    ;; which would read its "syntax error: ..." further on as the word.
+    ("(^|[ :])(fatal error|error) ([A-Z]+[0-9]+): *(.*)" error 4 3)
+    ("(^|[ :])warning ([A-Z]+[0-9]+): *(.*)" warning 3 2)
+    ("(^|[ :])(fatal error|error)(\\[([A-Za-z0-9_-]+)\\])?: *(.*)" error 5 4)
     ("(^|[ :])warning(\\[([A-Za-z0-9_-]+)\\])?: *(.*)" warning 4 3)
     ("(^|[ :])note: *(.*)" info 2 nil)
     ("(^|[ :])help: *(.*)" hint 2 nil))
