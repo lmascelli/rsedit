@@ -308,7 +308,19 @@ impl<B: BufferTrait> EditorState<B> {
     /// focused window and the current buffer change, and they keep the two in
     /// step.
     fn show_in_focused_window(&self, name: &str) {
-        self.windows_mut(|windows| windows.show_in_focused(name));
+        // The point the window had in the buffer it showed, which nothing
+        // gives back once it shows another.
+        let left = self.windows_mut(|windows| {
+            let left = windows
+                .root()
+                .window(windows.focused())
+                .and_then(|window| Some((window.buffer_name.clone(), window.point?)));
+            windows.show_in_focused(name);
+            left
+        });
+        if let Some((buffer, marker)) = left {
+            self.with_buffer_mut(&buffer, |buf| buf.markers.remove(marker));
+        }
         // Once the windows are let go: a door's closure does not call back
         // into the editor.
         self.set_current_buffer_name(name);

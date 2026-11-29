@@ -5,22 +5,34 @@
 use crate::ELispExp;
 use crate::buffer::{Buffer, BufferTrait};
 
+/// What a window shows of its buffer, which its status line describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModeLineView {
+    /// The window's point, line and column from zero: the buffer's in the
+    /// window that has it, the window's own in any other.
+    pub point: (usize, usize),
+    /// The first line it shows.
+    pub top: usize,
+    /// The last line it shows, in part or whole.
+    pub bottom: usize,
+}
+
 /// Returns FORMAT with its escapes expanded against BUFFER, shown in a window
-/// of HEIGHT rows of text, FINDINGS being what `%!` shows. The escapes are
-/// Emacs's, but for `%!`:
+/// as VIEW says, FINDINGS being what `%!` shows. The escapes are Emacs's, but
+/// for `%!`:
 ///
 /// | escape | shows                                        |
 /// |--------|----------------------------------------------|
 /// | `%b`   | buffer name                                  |
-/// | `%i`   | I/O causes and last recovery outcome/time (UTC)     |
+/// | `%i`   | I/O causes, and a warning while auto-save fails |
 /// | `%f`   | file path, or the buffer name when unvisited |
 /// | `%d`   | the buffer's directory, as DIRECTORY's style says |
 /// | `%s`   | buffer-local mode-line-state string          |
 /// | `%m`   | major mode                                   |
 /// | `%n`   | the minor modes' lighters, each after a space |
-/// | `%l`   | line number, counting from one               |
-/// | `%c`   | column, counting from zero as Emacs does     |
-/// | `%p`   | all of it, or how far down the buffer point is |
+/// | `%l`   | the window's point's line, counting from one |
+/// | `%c`   | its column, counting from zero as Emacs does |
+/// | `%p`   | all of it, or how far down the buffer the view starts |
 /// | `%!`   | the findings about the file, counted by severity |
 /// | `%*`   | `**` when modified, `--` when not, then `(DOS)` or `(Mac)` when the file's lines do not end in LF |
 /// | `%%`   | a literal per cent                           |
@@ -29,11 +41,11 @@ use crate::buffer::{Buffer, BufferTrait};
 pub fn expand_mode_line<B: BufferTrait>(
     format: &str,
     buffer: &Buffer<B>,
-    height: usize,
+    view: ModeLineView,
     findings: &str,
     directory: &ModeLineDirectory,
 ) -> String {
-    let (line, column) = buffer.text.cursor_pos();
+    let (line, column) = view.point;
     let lines = buffer.text.line_count().max(1);
     let mut out = String::with_capacity(format.len() + 16);
     let mut chars = format.chars().peekable();
@@ -66,7 +78,7 @@ pub fn expand_mode_line<B: BufferTrait>(
             }
             Some('l') => out.push_str(&(line + 1).to_string()),
             Some('c') => out.push_str(&column.to_string()),
-            Some('p') => out.push_str(&position_in_buffer(line, lines, height)),
+            Some('p') => out.push_str(&position_in_buffer(view.top, view.bottom, lines)),
             Some('!') => out.push_str(findings),
             Some('*') => {
                 out.push_str(if buffer.is_modified { "**" } else { "--" });
@@ -167,18 +179,16 @@ fn abbreviate_home(directory: &str, home: Option<&str>) -> String {
     }
 }
 
-/// Returns where LINE is among LINES, in a window of HEIGHT rows, as Emacs
-/// words it: `All` when the whole buffer fits in the window, then `Top` on
-/// the first line, `Bot` on the last, and a percentage in between.
-fn position_in_buffer(line: usize, lines: usize, height: usize) -> String {
-    if lines <= height.max(1) {
-        return "All".to_string();
+/// Returns where a view from line TOP to line BOTTOM is among LINES, as
+/// Emacs words it: `All` when it shows both ends of the buffer, `Top` when
+/// only the first line, `Bot` when only the last, and otherwise how far down
+/// the buffer it starts, short of 100%.
+fn position_in_buffer(top: usize, bottom: usize, lines: usize) -> String {
+    let shows_end = bottom + 1 >= lines;
+    match (top == 0, shows_end) {
+        (true, true) => "All".to_string(),
+        (true, false) => "Top".to_string(),
+        (false, true) => "Bot".to_string(),
+        (false, false) => format!("{}%", (top * 100).div_ceil(lines).min(99)),
     }
-    if line == 0 {
-        return "Top".to_string();
-    }
-    if line + 1 >= lines {
-        return "Bot".to_string();
-    }
-    format!("{}%", (line * 100) / (lines - 1))
 }

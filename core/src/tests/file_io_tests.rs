@@ -633,7 +633,7 @@ fn recovery_history_records_failure_and_repair_without_losing_last_success() {
     assert_eq!(failed.last_success, first.last_success);
     assert!(ctx.with_current_buffer(|buf| {
         buf.file_io_status()
-            .contains(&format!("AS {}", expected.short()))
+            .contains(&format!("[Auto-save failed: {}]", expected.short()))
     }));
     assert!(status_text(call(&ctx, &env, "auto-save-status", vec![])).contains(&utc(first.at)));
     std::fs::remove_file(files.path("cache")).unwrap();
@@ -666,7 +666,15 @@ fn history_survives_successful_save_and_recovery_copy_removal() {
         status_text(call(&ctx, &env, "auto-save-status", vec![]))
             .contains("removed after successful save")
     );
-    assert!(ctx.with_current_buffer(|buf| buf.file_io_status().contains("AS ok")));
+    // A success is not shown on the status line, only in the detail.
+    assert!(
+        !ctx.with_current_buffer(|buf| buf.file_io_status())
+            .contains("Auto-save")
+    );
+    assert!(
+        ctx.with_current_buffer(|buf| buf.file_io_detail())
+            .contains("Auto-save: OK")
+    );
 }
 
 #[test]

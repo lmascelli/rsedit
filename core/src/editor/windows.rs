@@ -19,7 +19,15 @@ impl<B: BufferTrait> EditorState<B> {
         orientation: Orientation,
         division: Division,
     ) -> Option<WindowId> {
-        self.windows_mut(|windows| windows.split_focused(orientation, division))
+        self.windows_mut(|windows| {
+            let new_id = windows.split_focused(orientation, division)?;
+            // The copy would share the marker of the window split, and the
+            // two would have one point: it is given its own when composed.
+            if let Some(window) = windows.root_mut().window_mut(new_id) {
+                window.point = None;
+            }
+            Some(new_id)
+        })
     }
 
     /// Opens a window as wide as the frame and HEIGHT rows high at its bottom,
@@ -91,10 +99,18 @@ impl<B: BufferTrait> EditorState<B> {
     pub(crate) fn delete_window_by_id(&self, id: WindowId) -> bool {
         // `Refocus` means the compartment has moved focus. What is left is the
         // buffer's half of the move, which needs the lock given back first.
-        match self.windows_mut(|windows| windows.remove(id)) {
+        let (removed, points) = self.windows_mut(|windows| {
+            let points = window_points(windows, &[id]);
+            (windows.remove(id), points)
+        });
+        match removed {
             WindowRemoved::No => false,
-            WindowRemoved::Yes => true,
+            WindowRemoved::Yes => {
+                self.forget_window_points(points);
+                true
+            }
             WindowRemoved::Refocus(survivor) => {
+                self.forget_window_points(points);
                 self.follow_focus(survivor);
                 true
             }
@@ -108,7 +124,34 @@ impl<B: BufferTrait> EditorState<B> {
 
     /// Closes every window but the focused one.
     pub(crate) fn delete_other_windows(&self) -> bool {
-        self.windows_mut(|windows| windows.delete_others())
+        let (deleted, points) = self.windows_mut(|windows| {
+            // Read before they close, kept for those that did.
+            let points: Vec<_> = windows
+                .root()
+                .window_ids()
+                .into_iter()
+                .map(|id| (id, window_points(windows, &[id])))
+                .collect();
+            if !windows.delete_others() {
+                return (false, Vec::new());
+            }
+            let closed = points
+                .into_iter()
+                .filter(|(id, _)| windows.root().window(*id).is_none())
+                .flat_map(|(_, points)| points)
+                .collect();
+            (true, closed)
+        });
+        self.forget_window_points(points);
+        deleted
+    }
+
+    /// Removes the markers of POINTS, those of windows closed: nothing gives
+    /// them back to a buffer, and every edit moves them.
+    fn forget_window_points(&self, points: Vec<(String, u64)>) {
+        for (buffer, marker) in points {
+            self.with_buffer_mut(&buffer, |buf| buf.markers.remove(marker));
+        }
     }
 
     /// Moves focus COUNT windows on, round the end; a negative count goes the
@@ -286,18 +329,23 @@ impl<B: BufferTrait> EditorState<B> {
         }
     }
 
-    /// Puts point in BUFFER_NAME back where window ID last had it. Only a
+    /// Puts point in BUFFER_NAME back where window ID last had it, where its
+    /// marker has been moved to by the edits made since, in any window. Only a
     /// tiled window remembers one: a float answers `None`, and a prompt's point
     /// is the prompt's own.
     fn restore_window_point(&self, id: WindowId, buffer_name: &str) {
         let remembered = self.windows(|windows| windows.root().window(id).and_then(|w| w.point));
-        let Some(offset) = remembered else {
+        let Some(marker) = remembered else {
             return;
         };
         // The windows are let go before the buffer is written. Holding both
         // would keep to the order, windows before buffers, but every other
         // path here copies out and lets go.
-        self.with_buffer_mut(buffer_name, |buf| goto_offset(&mut buf.text, offset));
+        self.with_buffer_mut(buffer_name, |buf| {
+            if let Some(offset) = buf.markers.get(marker) {
+                goto_offset(&mut buf.text, offset);
+            }
+        });
     }
 
     /// Returns what window ID shows, tiled or floating: a prompt is a float,
@@ -357,4 +405,13 @@ impl<B: BufferTrait> EditorState<B> {
     pub fn drag_scroll_in(&self) -> Option<Duration> {
         self.windows(|windows| windows.drag_scroll_in())
     }
+}
+
+/// Returns the buffer and the point's marker of each of the tiled windows
+/// IDS that has one.
+fn window_points(windows: &Windows, ids: &[WindowId]) -> Vec<(String, u64)> {
+    ids.iter()
+        .filter_map(|id| windows.root().window(*id))
+        .filter_map(|window| Some((window.buffer_name.clone(), window.point?)))
+        .collect()
 }

@@ -13,7 +13,7 @@ use crate::ui::gutter::{
     gutter_columns,
 };
 use crate::ui::layout::{self, BufferHighlight, Layout, TabWidths};
-use crate::ui::mode_line::expand_mode_line;
+use crate::ui::mode_line::{ModeLineView, expand_mode_line};
 use crate::ui::visual_lines::{self, VisualLines, VisualPoint};
 use crate::ui::width::{cells, cut};
 use crate::ui::windows::WrappedWindow;
@@ -160,23 +160,12 @@ impl LayoutNode {
                 win.rect = rect;
 
                 // The status line takes the bottom row, before anything reads
-                // the rectangle; a window of one row keeps it for text.
-                let mode_line = buffers.handle(&win.buffer_name).and_then(|buffer| {
-                    (win.show_mode_line && rect.height >= 2).then(|| {
-                        // The rows of text it leaves, which `%p` asks whether
-                        // the whole buffer fits in.
-                        expand_mode_line(
-                            settings.mode_line_format,
-                            &buffer
-                                .read()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner),
-                            rect.height - 1,
-                            findings.map_or("", |found| found.count.as_str()),
-                            settings.mode_line_directory,
-                        )
-                    })
-                });
-                let rect = if mode_line.is_some() {
+                // the rectangle; a window of one row keeps it for text. What it
+                // says waits for the view to settle: `%p` describes the view.
+                let has_mode_line = win.show_mode_line
+                    && rect.height >= 2
+                    && buffers.handle(&win.buffer_name).is_some();
+                let rect = if has_mode_line {
                     Rect {
                         height: rect.height - 1,
                         ..rect
@@ -279,9 +268,8 @@ impl LayoutNode {
                 {
                     // The view follows point only when point has moved, so
                     // that the wheel can scroll away from it, as in Emacs.
-                    let point_moved = win.point != Some(c_offset) || unwrapped;
-                    // What the window gives back when it is focused again.
-                    win.point = Some(c_offset);
+                    let point_moved = win.followed != Some(c_offset) || unwrapped;
+                    win.followed = Some(c_offset);
 
                     if point_moved || resized {
                         let scrolled_from = win.scroll_y;
@@ -326,6 +314,30 @@ impl LayoutNode {
                         ));
                     }
                 }
+
+                // What the window gives back when it is focused again, and
+                // what its status line says, once the view has settled.
+                let window_point = keep_window_point(win, &layout, buffers, follows_points);
+                let mode_line = buffers
+                    .handle(&win.buffer_name)
+                    .filter(|_| has_mode_line)
+                    .zip(window_point)
+                    .map(|(buffer, point)| {
+                        let view = ModeLineView {
+                            point,
+                            top: win.scroll_y,
+                            bottom: layout.rows().last().map_or(win.scroll_y, |row| row.line),
+                        };
+                        expand_mode_line(
+                            settings.mode_line_format,
+                            &buffer
+                                .read()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner),
+                            view,
+                            findings.map_or("", |found| found.count.as_str()),
+                            settings.mode_line_directory,
+                        )
+                    });
 
                 let mut lines = layout.visible_text(win.scroll_x, rect.width);
                 // Later entries are drawn over earlier ones: see
@@ -443,6 +455,54 @@ impl LayoutNode {
     }
 }
 
+/// Keeps WIN's point, a marker in the buffer it shows that the edits move,
+/// and returns it as a line and a column: the buffer's point in a window
+/// that FOLLOWS it, and in any other where the window left it -- or, in one
+/// that has none yet, as a window just made by a split, the buffer's point
+/// when LAYOUT shows it and the start of the view when it does not.
+fn keep_window_point<B: BufferTrait>(
+    win: &mut Window,
+    layout: &Layout,
+    buffers: &Buffers<B>,
+    follows: bool,
+) -> Option<(usize, usize)> {
+    let handle = buffers.handle(&win.buffer_name)?;
+    // Read first: only a point that has moved has the buffer written, and a
+    // frame does not wait for a reader on another thread to change nothing.
+    let (at, kept, place) = {
+        let buf = handle
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let kept = win.point.and_then(|marker| buf.markers.get(marker));
+        let at = match kept {
+            Some(at) if !follows => at.min(buf.text.len()),
+            _ => {
+                let (line, column) = buf.text.cursor_pos();
+                if follows || layout.row_of_position(line, column).is_some() {
+                    buf.text.cursor_pos_1d()
+                } else {
+                    let (line, column) = layout
+                        .row(0)
+                        .map_or((win.scroll_y, 0), |row| (row.line, row.to_buffer(0)));
+                    buf.text.cursor_2d_to_1d(line, column)
+                }
+            }
+        };
+        (at, kept, buf.text.cursor_1d_to_2d(at))
+    };
+    if kept != Some(at) {
+        let mut buf = handle
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !win.point.is_some_and(|marker| buf.markers.set(marker, at)) {
+            // Text inserted at it from another window goes after it, as in
+            // Emacs.
+            win.point = Some(buf.markers.add_kind(at, false));
+        }
+    }
+    Some(place)
+}
+
 /// Reconciles a wrapped viewport in visual rows. `scroll_y` remains a logical
 /// line; the continuation at its top belongs to this particular window.
 fn reconcile_wrapped<B: BufferTrait>(
@@ -468,7 +528,7 @@ fn reconcile_wrapped<B: BufferTrait>(
         line: win.scroll_y,
         row: win.wrap.as_ref().map_or(0, |wrap| wrap.row),
     });
-    let moved = win.point != Some(offset);
+    let moved = win.followed != Some(offset);
     let reflowed = win.wrap.as_ref().is_none_or(|old| {
         old.width != rect.width || old.tab_width != tab_width || old.version != buf.version
     });
@@ -478,7 +538,7 @@ fn reconcile_wrapped<B: BufferTrait>(
             && layout.row_of_position(line, column).is_none()
     });
     if follows {
-        win.point = Some(offset);
+        win.followed = Some(offset);
         if rect.height > 0
             && (moved || resized || reflowed || lost_point)
             && layout.row_of_position(line, column).is_none()

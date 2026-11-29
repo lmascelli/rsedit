@@ -3,7 +3,8 @@
 //! A window's view follows point when the window has focus, or when no tiled
 //! window has it: incremental search moves point from a float, and its match
 //! must not scroll out of every window. Each window remembers where point was
-//! while its view followed it, and getting focus back puts point there.
+//! while its view followed it, in a marker that the edits move, and getting
+//! focus back puts point there.
 //! Composing a frame records it, and a frame is composed after every command.
 //!
 //! Design: `doc/architettura-editor.typ, <composizione>`.
@@ -200,10 +201,10 @@ mod tests {
 
     #[test]
     fn a_remembered_point_is_clamped_when_the_buffer_shrinks() {
-        // Window points are stored offsets and nothing adjusts them for edits,
-        // so one can outlive the text it described. Clamped rather than
-        // refused: landing at the end of a buffer that got shorter is the only
-        // answer that is always available.
+        // Window points are markers, which the edits move, but text replaced
+        // wholesale moves no marker, so one can outlive the text it described.
+        // Clamped rather than refused: landing at the end of a buffer that
+        // got shorter is the only answer that is always available.
         let (ctx, env) = split_editor(400);
         run("(other-window)", &env, &ctx);
         compose(&ctx, &env);
@@ -227,6 +228,120 @@ mod tests {
             point, length,
             "a point past the end of a shrunken buffer lands at the end of it"
         );
+    }
+
+    #[test]
+    fn a_window_s_point_moves_with_text_inserted_above_it_in_the_other() {
+        // A marker, not an offset: going back finds the same text, which the
+        // lines typed in the other window have pushed down.
+        let (ctx, env) = split_editor(400);
+        goto_line(&ctx, &env, 5);
+        run("(forward-char 2)", &env, &ctx);
+        compose(&ctx, &env);
+        run("(other-window)", &env, &ctx);
+        compose(&ctx, &env);
+        goto_line(&ctx, &env, 0);
+        run(r#"(insert "new\nnew\nnew\n")"#, &env, &ctx);
+        compose(&ctx, &env);
+
+        run("(other-window)", &env, &ctx);
+        let (point, line_5) = ctx
+            .with_buffer("*scratch*", |b| {
+                (
+                    b.text.cursor_pos(),
+                    b.text.cursor_2d_to_1d(8, 2) == b.text.cursor_pos_1d(),
+                )
+            })
+            .expect("*scratch*");
+        assert_eq!(point, (8, 2), "on `line 5` still, three lines down");
+        assert!(line_5);
+
+        run("(other-window)", &env, &ctx);
+        assert_eq!(
+            point_line(&ctx),
+            3,
+            "and the other window after what it typed"
+        );
+    }
+
+    /// The status line of window INDEX.
+    fn mode_line_of(ctx: &Ctx, env: &Arc<Env<Ctx>>, index: usize) -> String {
+        ctx.snapshot(env, W, H).views[index]
+            .mode_line
+            .clone()
+            .expect("a tiled window has one")
+    }
+
+    #[test]
+    fn each_status_line_says_where_its_own_window_is() {
+        // `C-x 2` on a long buffer, point below what the lower half shows: the
+        // upper window follows point, the lower stays at the top of the text,
+        // with its point there, and says so.
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let text: String = (0..400).map(|n| format!("line {n}\n")).collect();
+        ctx.with_buffer_mut("*scratch*", |b| {
+            b.text = GapBuffer::from(text.as_str());
+            b.text.cursor_move(0, 0);
+        });
+        run(r#"(setq mode-line-format "L%l C%c %p")"#, &env, &ctx);
+        goto_line(&ctx, &env, 14);
+        compose(&ctx, &env);
+        run("(split-window-below)", &env, &ctx);
+        compose(&ctx, &env);
+
+        let upper = mode_line_of(&ctx, &env, 0);
+        assert!(
+            upper.starts_with("L15 C0 ") && upper.ends_with('%'),
+            "{upper:?}"
+        );
+        assert_eq!(mode_line_of(&ctx, &env, 1), "L1 C0 Top");
+
+        // Focused, the lower window gets its own point back: nothing moves.
+        run("(other-window)", &env, &ctx);
+        assert_eq!(point_line(&ctx), 0);
+        assert_eq!(mode_line_of(&ctx, &env, 1), "L1 C0 Top");
+        assert_eq!(
+            mode_line_of(&ctx, &env, 0),
+            upper,
+            "the upper keeps its own"
+        );
+
+        // A line typed above the upper window's point moves it, not its view.
+        run(r#"(insert "x\n")"#, &env, &ctx);
+        compose(&ctx, &env);
+        let moved = mode_line_of(&ctx, &env, 0);
+        assert_eq!(moved, upper.replacen("L15", "L16", 1), "{moved:?}");
+        assert_eq!(mode_line_of(&ctx, &env, 1), "L2 C0 Top");
+    }
+
+    #[test]
+    fn closing_a_window_takes_its_point_with_it() {
+        // Each point is a marker every edit moves: one left behind by a
+        // closed window, or by a window shown another buffer, is not kept.
+        let (ctx, env) = split_editor(40);
+        let markers = |ctx: &Ctx| {
+            ctx.with_buffer("*scratch*", |b| b.markers.len())
+                .expect("*scratch*")
+        };
+        assert_eq!(markers(&ctx), 2, "one point for each window");
+
+        run("(split-window-below)", &env, &ctx);
+        compose(&ctx, &env);
+        assert_eq!(markers(&ctx), 3, "a split has a point of its own");
+        run("(delete-window)", &env, &ctx);
+        compose(&ctx, &env);
+        assert_eq!(markers(&ctx), 2);
+        run("(delete-other-windows)", &env, &ctx);
+        compose(&ctx, &env);
+        assert_eq!(markers(&ctx), 1);
+
+        run(
+            r#"(buffer-create "other") (switch-to-buffer "other")"#,
+            &env,
+            &ctx,
+        );
+        compose(&ctx, &env);
+        assert_eq!(markers(&ctx), 0, "the window shows another buffer");
     }
 
     #[test]

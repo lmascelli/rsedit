@@ -164,7 +164,7 @@ mod tests {
         eval_str("(end-of-buffer)", &env, &ctx).expect("to the end");
         assert_eq!(mode_line(&ctx, &env), "All");
 
-        // Taller than the window: where point is.
+        // Taller than the window: where the view starts, as in Emacs.
         let text: String = (0..101).map(|n| format!("{n}\n")).collect();
         let (ctx, env) = editor_with(text.trim_end());
         eval_str("(setq mode-line-format \"%p\")", &env, &ctx).expect("setq");
@@ -172,7 +172,28 @@ mod tests {
         eval_str("(end-of-buffer)", &env, &ctx).expect("to the end");
         assert_eq!(mode_line(&ctx, &env), "Bot");
         eval_str("(goto-line 51)", &env, &ctx).expect("middle");
-        assert_eq!(mode_line(&ctx, &env), "50%");
+        let line = mode_line(&ctx, &env);
+        let id = ctx.get_focused_window_id();
+        let top = ctx.windows(|windows| windows.root().window(id).unwrap().scroll_y);
+        assert!(top > 0, "the view has left the top: {top}");
+        assert_eq!(line, format!("{}%", (top * 100).div_ceil(101)));
+    }
+
+    #[test]
+    fn a_file_never_auto_saved_says_nothing_of_it() {
+        // Neither `[AS never]` nor the time of a success: only a failure is
+        // shown, and the rest is `file-io-status`'s.
+        let (ctx, env) = editor_with("alpha");
+        ctx.with_buffer_mut("*scratch*", |b| {
+            b.file_path = Some("/nowhere/never-saved.txt".into());
+        });
+        eval_str("(setq mode-line-format \"[%i]\")", &env, &ctx).expect("setq");
+        assert_eq!(mode_line(&ctx, &env), "[]");
+
+        let detail = ctx
+            .with_buffer("*scratch*", |b| b.file_io_detail())
+            .expect("*scratch*");
+        assert!(detail.contains("never attempted"), "{detail:?}");
     }
 
     /// A format that is not a string falls back rather than blanking every

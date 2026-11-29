@@ -108,7 +108,7 @@ impl<B: BufferTrait> EditorState<B> {
                     version,
                 });
                 if focused {
-                    win.point = Some(point);
+                    win.followed = Some(point);
                 }
             }
         });

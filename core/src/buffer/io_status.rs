@@ -261,18 +261,15 @@ impl<B: BufferTrait> Buffer<B> {
         if self.stale {
             status.push_str(" [File conflict]");
         }
-        if let Some(report) = self.data::<AutoSaveReport>(AUTO_SAVE_REPORT) {
-            let result = report
-                .outcome
-                .as_ref()
-                .err()
-                .map(|why| why.cause.short())
-                .unwrap_or("ok");
-            status.push_str(&format!(" [AS {result} {}]", clock(report.at)));
-        } else if self.auto_save_failing {
-            status.push_str(" [Auto-save failed]");
-        } else if self.file_path.is_some() {
-            status.push_str(" [AS never]");
+        // Only a failure: when and how the last attempt went is
+        // `file_io_detail`'s.
+        match self
+            .data::<AutoSaveReport>(AUTO_SAVE_REPORT)
+            .and_then(|report| report.outcome.as_ref().err())
+        {
+            Some(why) => status.push_str(&format!(" [Auto-save failed: {}]", why.cause.short())),
+            None if self.auto_save_failing => status.push_str(" [Auto-save failed]"),
+            None => {}
         }
         status
     }

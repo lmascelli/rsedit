@@ -304,9 +304,9 @@ I O AND RECOVERY STATUS
     M-x auto-save-status shows the last completed recovery attempt, its UTC
     date and time, destination, buffer version and last successful attempt.
     Both commands return that text and perform no filesystem operations.
-    %i shows a compact summary, for example [AS ok 10:32:07Z] or
-    [AS denied 10:33:12Z]. Z means UTC. [AS never] means no completed attempt
-    has been recorded in this buffer. History lasts for the buffer's life,
+    %i says nothing of recovery while it works, and warns while the last
+    attempt has failed, for example [Auto-save failed: denied]; when, and
+    the rest, are for the two commands. History lasts for the buffer's life,
     and includes the recovery copies made before manual saves.
 
     Completion time is recorded when the local write returns, independently

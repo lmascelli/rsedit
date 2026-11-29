@@ -123,10 +123,16 @@ pub struct Window {
     /// a strip, a few rows opened to be read and dismissed.
     pub show_mode_line: bool,
 
-    /// Where point was when its view last followed point, given back to the
+    /// Its point: a marker in the buffer it shows, which the edits move as
+    /// they move the text, in this window or another, given back to the
     /// buffer when it is focused again; `None` until it has been composed,
-    /// as a window just made by a split.
-    pub point: Option<usize>,
+    /// as a window just made by a split or one shown another buffer.
+    pub point: Option<u64>,
+
+    /// Where point was when its view last followed point: the view follows
+    /// point only when point has moved, so that the wheel can scroll away
+    /// from it.
+    pub followed: Option<usize>,
 
     /// How many columns it gave to its gutter when the last frame was
     /// composed, zero for none: what a click's column is counted from.
@@ -139,13 +145,15 @@ pub struct Window {
 
 impl Window {
     /// Shows BUFFER_NAME in this window, from its top, forgetting the scroll
-    /// and the point that belonged to the buffer it showed.
+    /// and the point that belonged to the buffer it showed, whose marker is
+    /// the caller's to remove from that buffer.
     pub fn show(&mut self, buffer_name: &str) {
         buffer_name.clone_into(&mut self.buffer_name);
         self.scroll_x = 0;
         self.scroll_y = 0;
         self.wrap = None;
         self.point = None;
+        self.followed = None;
     }
 
     /// Returns window ID showing BUFFER_NAME, from its top, with a status
@@ -161,6 +169,7 @@ impl Window {
             rect: Rect::default(),
             show_mode_line: true,
             point: None,
+            followed: None,
             gutter_width: 0,
             prompt: None,
         }
