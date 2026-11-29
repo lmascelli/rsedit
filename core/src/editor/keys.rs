@@ -411,6 +411,27 @@ impl<B: BufferTrait> EditorState<B> {
         self.end_replace_left_behind();
     }
 
+    /// Returns whether EVENT, typed into a search's prompt, ends the search: a
+    /// key it does not use, which is neither a character, typed into the
+    /// pattern, nor bound by the prompt's own keymaps, `isearch-mode`'s among
+    /// them. `C-n`, the arrows, `M-x`, and `C-x`, the start of a sequence.
+    fn ends_isearch(&self, event: &KeyEvent) -> bool {
+        if !self.isearch_active()
+            || self.with_current_buffer(|buf| buf.current_mode != "isearch-mode")
+        {
+            return false;
+        }
+        if matches!(event.code, crate::input::KeyCode::Char(_))
+            && !event.modifiers.ctrl
+            && !event.modifiers.alt
+        {
+            return false;
+        }
+        !self
+            .key_binding(std::slice::from_ref(event))
+            .is_some_and(|binding| binding.source != BindingSource::Global)
+    }
+
     /// Handles EVENT for [`Self::handle_key_event`]: everything a key does.
     fn dispatch_key_event(&self, event: KeyEvent, env: &Arc<Env<EditorState<B>>>) {
         // Something is waiting to be told the next sequence instead of having
@@ -444,6 +465,17 @@ impl<B: BufferTrait> EditorState<B> {
             // bare `C-n`.
             self.record_keys(std::slice::from_ref(&event), None);
             return;
+        }
+
+        // A key the search does not use ends it as Return does, and then does
+        // what it does in the buffer searched, as in Emacs: `C-s foo C-n` goes
+        // to the line after the match.
+        if !in_sequence && self.ends_isearch(&event) {
+            // The argument typed before the key, `C-u 3 C-n`, is the key's,
+            // and the confirm, a command too, would use it up.
+            let argument = self.prefix_argument();
+            self.run_command_form(ELispExp::symbol("minibuffer-confirm".into()), env);
+            self.set_prefix_argument(argument);
         }
 
         // The keys of the sequence this one completes, read before resolving

@@ -683,4 +683,280 @@ mod tests {
             "three before it: bytes would land past the end of the text"
         );
     }
+
+    // -----------------------------------------------------------------------
+    // A key the search does not use, the last pattern, capitals
+    // -----------------------------------------------------------------------
+
+    fn press_meta(ctx: &Ctx, env: &Arc<Env<Ctx>>, c: char) {
+        ctx.handle_key_event(
+            KeyEvent {
+                code: KeyCode::Char(c),
+                modifiers: KeyModifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+            },
+            env,
+        );
+    }
+
+    /// An editor with TEXT and the keys of the shipped modules, where C-s,
+    /// C-n and C-x C-x are bound.
+    fn editor_with_keys(text: &str) -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor_with(text);
+        crate::tests::shipped::load_default_modules(&env, &ctx);
+        (ctx, env)
+    }
+
+    fn prompt_text(ctx: &Ctx) -> String {
+        ctx.with_buffer("*Minibuffer*", |b| b.text.to_string())
+            .unwrap_or_default()
+    }
+
+    /// Four lines, `foo` on the second: the search for it ends at 12, column
+    /// 6 of the line that starts at 6; the lines after it start at 16 and 26.
+    const LINES: &str = "alpha\nxx foo yy\nzzzzzzzzz\nwwwwwwwww\n";
+
+    #[test]
+    fn c_n_ends_the_search_and_goes_to_the_line_after_the_match() {
+        let (ctx, env) = editor_with_keys(LINES);
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "foo");
+        assert_eq!(point(&ctx), 12);
+
+        press_ctrl(&ctx, &env, 'n');
+
+        assert!(!ctx.isearch_active(), "the search is over");
+        assert_ne!(ctx.get_current_buffer_name(), "*Minibuffer*");
+        assert_eq!(point(&ctx), 22, "and C-n ran in the buffer searched");
+        assert_eq!(
+            mark_of(&ctx),
+            Some((0, false)),
+            "the mark where the search started, as Return leaves it"
+        );
+    }
+
+    #[test]
+    fn c_e_and_c_a_end_the_search_and_move_along_the_matched_line() {
+        let (ctx, env) = editor_with_keys(LINES);
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "foo");
+        press_ctrl(&ctx, &env, 'e');
+        assert!(!ctx.isearch_active());
+        assert_eq!(point(&ctx), 15, "the end of the line of the match");
+
+        goto(&ctx, 0);
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "foo");
+        press_ctrl(&ctx, &env, 'a');
+        assert!(!ctx.isearch_active());
+        assert_eq!(point(&ctx), 6, "the start of the line of the match");
+    }
+
+    #[test]
+    fn the_arrows_end_the_search_and_move_in_the_buffer() {
+        let (ctx, env) = editor_with_keys(LINES);
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "foo");
+        press(&ctx, &env, KeyCode::Right);
+        assert!(!ctx.isearch_active());
+        assert_eq!(point(&ctx), 13);
+
+        goto(&ctx, 0);
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "foo");
+        press(&ctx, &env, KeyCode::Down);
+        assert!(!ctx.isearch_active());
+        assert_eq!(point(&ctx), 22);
+    }
+
+    /// The prompt of the search closes first, or the one M-x opens would be
+    /// refused as a second prompt.
+    #[test]
+    fn m_x_ends_the_search_and_asks_for_a_command() {
+        let (ctx, env) = editor_with_keys(LINES);
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "foo");
+
+        press_meta(&ctx, &env, 'x');
+
+        assert!(!ctx.isearch_active(), "the search is over");
+        assert_eq!(point(&ctx), 12, "at the match");
+        assert_eq!(
+            ctx.get_current_buffer_name(),
+            "*Minibuffer*",
+            "and M-x's prompt is open"
+        );
+        assert_ne!(
+            ctx.with_current_buffer(|b| b.current_mode.clone()),
+            "isearch-mode",
+            "a prompt of its own, not the search's"
+        );
+    }
+
+    /// The first key of a sequence ends the search, and the sequence goes on
+    /// in the buffer: C-x C-x goes back to where the search started.
+    #[test]
+    fn a_sequence_typed_in_a_search_runs_in_the_buffer() {
+        let (ctx, env) = editor_with_keys(LINES);
+        goto(&ctx, 2);
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "foo");
+
+        press_ctrl(&ctx, &env, 'x');
+        assert!(!ctx.isearch_active(), "C-x alone ends the search");
+        press_ctrl(&ctx, &env, 'x');
+
+        assert_eq!(point(&ctx), 2, "back where the search started");
+    }
+
+    #[test]
+    fn the_argument_typed_in_a_search_goes_to_the_key_that_ends_it() {
+        let (ctx, env) = editor_with_keys(LINES);
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "foo");
+
+        press_ctrl(&ctx, &env, 'u');
+        press(&ctx, &env, KeyCode::Char('2'));
+        assert!(
+            ctx.isearch_active(),
+            "C-u 2 is an argument, not a key to end on"
+        );
+        assert_eq!(
+            prompt_text(&ctx),
+            "foo",
+            "and is not typed into the pattern"
+        );
+        press_ctrl(&ctx, &env, 'n');
+
+        assert!(!ctx.isearch_active());
+        assert_eq!(point(&ctx), 32, "two lines down");
+    }
+
+    #[test]
+    fn c_y_yanks_into_the_pattern_and_the_search_goes_on() {
+        let (ctx, env) = editor_with_keys("alpha beta");
+        eval_str("(kill-new \"beta\")", &env, &ctx).expect("kill-new");
+        start_isearch(&ctx, &env);
+
+        press_ctrl(&ctx, &env, 'y');
+
+        assert!(ctx.isearch_active(), "C-y is the search's own");
+        assert_eq!(prompt_text(&ctx), "beta");
+        assert_eq!(point(&ctx), 10);
+    }
+
+    #[test]
+    fn c_s_c_s_searches_again_for_the_last_pattern() {
+        let (ctx, env) = editor_with_keys("alpha beta gamma beta");
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "beta");
+        press(&ctx, &env, KeyCode::Enter);
+        goto(&ctx, 0);
+
+        press_ctrl(&ctx, &env, 's');
+        press_ctrl(&ctx, &env, 's');
+
+        assert_eq!(prompt_text(&ctx), "beta", "in the prompt, as though typed");
+        assert_eq!(point(&ctx), 10);
+        assert_eq!(echo(&ctx, &env), "1/2 I-search: beta");
+
+        press_ctrl(&ctx, &env, 's');
+        assert_eq!(point(&ctx), 21, "and C-s goes on from there");
+
+        press(&ctx, &env, KeyCode::Backspace);
+        assert_eq!(prompt_text(&ctx), "bet", "taken back a character at a time");
+    }
+
+    #[test]
+    fn c_r_c_r_searches_back_for_the_last_pattern() {
+        let (ctx, env) = editor_with_keys("alpha beta gamma beta");
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "beta");
+        press(&ctx, &env, KeyCode::Enter);
+        goto(&ctx, 21);
+
+        press_ctrl(&ctx, &env, 'r');
+        press_ctrl(&ctx, &env, 'r');
+
+        assert_eq!(point(&ctx), 17, "the last beta, at its start");
+        assert_eq!(echo(&ctx, &env), "2/2 I-search backward: beta");
+    }
+
+    #[test]
+    fn with_no_search_before_c_s_c_s_waits_for_a_pattern() {
+        let (ctx, env) = editor_with_keys("alpha beta");
+        goto(&ctx, 3);
+        press_ctrl(&ctx, &env, 's');
+        press_ctrl(&ctx, &env, 's');
+
+        assert!(ctx.isearch_active());
+        assert_eq!(prompt_text(&ctx), "");
+        assert_eq!(point(&ctx), 3);
+        assert_eq!(echo(&ctx, &env), "I-search: ");
+    }
+
+    #[test]
+    fn a_search_ended_by_another_key_is_remembered_and_an_abandoned_one_is_not() {
+        let (ctx, env) = editor_with_keys(LINES);
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "foo");
+        press_ctrl(&ctx, &env, 'n');
+
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "alpha");
+        press(&ctx, &env, KeyCode::Esc);
+
+        goto(&ctx, 0);
+        start_isearch(&ctx, &env);
+        press_ctrl(&ctx, &env, 's');
+        assert_eq!(prompt_text(&ctx), "foo");
+        assert_eq!(point(&ctx), 12);
+    }
+
+    #[test]
+    fn text_and_regexp_searches_each_keep_their_own_last_pattern() {
+        let (ctx, env) = editor_with_keys("a1 beta 22");
+        eval_str("(isearch-forward-regexp)", &env, &ctx).expect("start");
+        type_pattern(&ctx, &env, "[0-9]+");
+        press(&ctx, &env, KeyCode::Enter);
+
+        goto(&ctx, 0);
+        start_isearch(&ctx, &env);
+        press_ctrl(&ctx, &env, 's');
+        assert_eq!(prompt_text(&ctx), "", "no text search before");
+        press(&ctx, &env, KeyCode::Esc);
+
+        eval_str("(isearch-forward-regexp)", &env, &ctx).expect("start");
+        press_ctrl(&ctx, &env, 's');
+        assert_eq!(prompt_text(&ctx), "[0-9]+");
+        assert_eq!(point(&ctx), 2);
+    }
+
+    #[test]
+    fn a_capital_letter_makes_the_search_match_case() {
+        let (ctx, env) = editor_with_keys("FOO foo Foo");
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "Foo");
+        assert_eq!(point(&ctx), 11, "only the one written that way");
+        assert_eq!(echo(&ctx, &env), "1/1 I-search: Foo");
+        press(&ctx, &env, KeyCode::Esc);
+
+        start_isearch(&ctx, &env);
+        type_pattern(&ctx, &env, "foo");
+        assert_eq!(point(&ctx), 3, "lower case still folds");
+        assert_eq!(echo(&ctx, &env), "1/3 I-search: foo");
+    }
+
+    /// `\W` is an escape, not a capital: the `b` after it still folds.
+    #[test]
+    fn a_letter_after_a_backslash_in_a_regexp_is_not_a_capital() {
+        let (ctx, env) = editor_with_keys("x.B");
+        eval_str("(isearch-forward-regexp)", &env, &ctx).expect("start");
+        type_pattern(&ctx, &env, "\\Wb");
+
+        assert_eq!(point(&ctx), 3);
+        assert_eq!(echo(&ctx, &env), "1/1 Regexp I-search: \\Wb");
+    }
 }

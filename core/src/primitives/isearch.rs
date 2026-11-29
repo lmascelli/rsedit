@@ -9,6 +9,7 @@
 use super::*;
 use crate::buffer::Mark;
 use crate::feature::isearch::{self, COUNT_AT_ONCE, COUNT_WORK};
+use crate::feature::minibuffer::PROMPT_BUFFER;
 use crate::text::isearch::{COUNT_LIMIT, Counting, Direction, Isearch, MatchCount};
 use crate::text::search::Pattern;
 use std::sync::Arc;
@@ -106,7 +107,8 @@ fn begin<B: BufferTrait>(
     // current and this position would then be the wrong buffer's.
     let buffer = ctx.get_current_buffer_name();
     let origin = ctx.with_current_buffer(|buf| buf.text.cursor_pos_1d());
-    let session = Isearch::new(buffer, origin, direction, regexp);
+    let mut session = Isearch::new(buffer, origin, direction, regexp);
+    session.last = isearch::last_pattern(&env, regexp);
     let prompt = session.report("");
     ctx.begin_isearch(session);
 
@@ -138,9 +140,11 @@ fn begin<B: BufferTrait>(
 
 pub const ISEARCH_FORWARD_DOC: &str = "(isearch-forward): Search forward as you type: a prompt \
          opens, and each character typed moves to the first match of what has been typed so far. \
-         Inside the search C-s goes on to the next match and C-r back, Return stops at the match, \
-         and C-g or Escape goes back to where the search started. Case is ignored unless \
-         `case-fold-search' is nil.";
+         Inside the search C-s goes on to the next match and C-r back, or, with nothing typed, \
+         searches again for the last search's pattern; Return stops at the match, and so does \
+         any key the search does not use, C-n or M-x, which then runs as usual; C-g or Escape \
+         goes back to where the search started. Case is ignored unless `case-fold-search' is \
+         nil or the pattern has a capital letter.";
 
 primitive!(isearch_forward, _args, env, ctx, {
     begin(env, ctx, Direction::Forward, false)
@@ -203,7 +207,11 @@ primitive!(isearch_update, _args, env, ctx, {
     // A regexp is invalid for most of the time it is being typed -- `[a-` is
     // on the way to `[a-z]` -- so a failure to compile is reported the same
     // way a failure to match is, and typing the next character fixes it.
-    match Pattern::new(&text, session.regexp, isearch::case_fold(&env)) {
+    match Pattern::new(
+        &text,
+        session.regexp,
+        isearch::search_folds(&env, &text, session.regexp),
+    ) {
         Ok(pattern) => {
             match isearch::scan(ctx, &session, &pattern) {
                 Some(found) => {
@@ -235,7 +243,9 @@ primitive!(isearch_update, _args, env, ctx, {
 
 /// Moves an open search on, for `C-s` and `C-r` inside it: to the next match,
 /// round the buffer after a failure, or the other way. Turning round does not
-/// move on, so that `C-s C-r` walks back over the same matches.
+/// move on, so that `C-s C-r` walks back over the same matches. With nothing
+/// typed it puts the last search's pattern in the prompt, as `C-s C-s` does in
+/// Emacs.
 fn repeat<B: BufferTrait>(
     ctx: &EditorState<B>,
     direction: Direction,
@@ -244,7 +254,19 @@ fn repeat<B: BufferTrait>(
         return Ok(ELispExp::nil());
     };
 
-    if session.direction != direction {
+    if isearch::pattern_text(ctx).is_empty() {
+        session.direction = direction;
+        // As though typed, so that Backspace takes it back a character at a
+        // time; `isearch-update` searches for it after this command.
+        if let Some(last) = &session.last {
+            ctx.with_buffer_mut(PROMPT_BUFFER, |buf| {
+                if super::edits::insert_text(buf, 0, last) {
+                    let end = buf.text.len();
+                    isearch::place(buf, end, None);
+                }
+            });
+        }
+    } else if session.direction != direction {
         session.direction = direction;
         // Turned around at the current match rather than past it: the match on
         // screen is where the user is looking, and stepping over it before
@@ -273,7 +295,8 @@ fn repeat<B: BufferTrait>(
 
 pub const ISEARCH_REPEAT_FORWARD_DOC: &str = "(isearch-repeat-forward): Go on to the next match, \
          turning the search round if it was going backward; after a failed search, start again \
-         from the top of the buffer. C-s inside a search.";
+         from the top of the buffer; with nothing typed, search for the last search's pattern. \
+         C-s inside a search.";
 
 primitive!(isearch_repeat_forward, _args, _env, ctx, {
     repeat(ctx, Direction::Forward)
@@ -281,7 +304,8 @@ primitive!(isearch_repeat_forward, _args, _env, ctx, {
 
 pub const ISEARCH_REPEAT_BACKWARD_DOC: &str = "(isearch-repeat-backward): Go back to the previous \
          match, turning the search round if it was going forward; after a failed search, start \
-         again from the end of the buffer. C-r inside a search.";
+         again from the end of the buffer; with nothing typed, search back for the last search's \
+         pattern. C-r inside a search.";
 
 primitive!(isearch_repeat_backward, _args, _env, ctx, {
     repeat(ctx, Direction::Backward)
@@ -291,15 +315,21 @@ primitive!(isearch_repeat_backward, _args, _env, ctx, {
 // Ending one
 // ---------------------------------------------------------------------------
 
-pub const ISEARCH_EXIT_DOC: &str = "(isearch-exit): End the search, leaving point at the match \
-         and the mark, inactive, where the search started. What Return in a search runs, once the \
-         prompt has closed.";
+pub const ISEARCH_EXIT_DOC: &str = "(isearch-exit TYPED): End the search for TYPED, leaving point \
+         at the match and the mark, inactive, where the search started, and keep TYPED for the \
+         next search to search again. What Return in a search runs, once the prompt has closed, \
+         and any key the search does not use, before it runs.";
 
-primitive!(isearch_exit, _args, _env, ctx, {
+primitive!(isearch_exit, args, env, ctx, {
     let Some(session) = ctx.take_isearch() else {
         return Ok(ELispExp::nil());
     };
     ctx.work().cancel_named(COUNT_WORK);
+    if let Some(ELispExp::String(typed)) = args.first()
+        && !typed.is_empty()
+    {
+        isearch::remember_pattern(&env, session.regexp, typed);
+    }
     // Point is already at the match -- every update put it there. While the
     // search ran, the mark was the match's other end, so that the match drew
     // as a selection; now it goes where the search started, as in Emacs, so

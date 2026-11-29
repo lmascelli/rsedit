@@ -88,6 +88,10 @@ pub struct Isearch {
     /// The count of the matches, asked for or made; `None` while nothing is
     /// typed, and when counting is off.
     pub counting: Option<Counting>,
+    /// The pattern of the last search of the same kind, text or regexp, which
+    /// `C-s` or `C-r` with nothing typed searches for again; `None` when
+    /// there has been none.
+    pub last: Option<String>,
 }
 
 impl Isearch {
@@ -104,6 +108,7 @@ impl Isearch {
             failing: false,
             wrapped: false,
             counting: None,
+            last: None,
         }
     }
 

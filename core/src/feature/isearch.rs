@@ -47,6 +47,63 @@ pub(crate) fn case_fold<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> bool 
     env.flag(CASE_FOLD, true)
 }
 
+/// Returns whether a search for TYPED ignores case: as `case-fold-search`
+/// says, unless TYPED has a capital letter in it, which asks for that case
+/// exactly, as Emacs' `search-upper-case` does.
+pub(crate) fn search_folds<B: BufferTrait>(
+    env: &Arc<Env<EditorState<B>>>,
+    typed: &str,
+    regexp: bool,
+) -> bool {
+    case_fold(env) && !has_capital(typed, regexp)
+}
+
+/// Returns whether TYPED has a capital letter in it. In a regexp a letter
+/// after a backslash is an escape, `\W` or `\S`, and not text, and does not
+/// count; a backslash after one does not escape the letter after it.
+fn has_capital(typed: &str, regexp: bool) -> bool {
+    let mut escaped = false;
+    for c in typed.chars() {
+        if regexp && c == '\\' {
+            escaped = !escaped;
+            continue;
+        }
+        if !escaped && c.is_uppercase() {
+            return true;
+        }
+        escaped = false;
+    }
+    false
+}
+
+/// The Lisp variables that keep the pattern of the last search not
+/// abandoned, one for text and one for regexps, as Emacs keeps a ring of
+/// each: what `C-s` or `C-r` with nothing typed goes on with.
+const LAST_STRING: &str = "isearch--last-string";
+const LAST_REGEXP: &str = "isearch--last-regexp";
+
+/// Returns the pattern of the last search of the kind REGEXP says, if one
+/// has ended since the editor started.
+pub(crate) fn last_pattern<B: BufferTrait>(
+    env: &Arc<Env<EditorState<B>>>,
+    regexp: bool,
+) -> Option<String> {
+    match env.get_variable(if regexp { LAST_REGEXP } else { LAST_STRING }) {
+        Some(ELispExp::String(text)) if !text.is_empty() => Some(text.to_string()),
+        _ => None,
+    }
+}
+
+/// Keeps TYPED as the pattern of the last search of the kind REGEXP says.
+pub(crate) fn remember_pattern<B: BufferTrait>(
+    env: &Arc<Env<EditorState<B>>>,
+    regexp: bool,
+    typed: &str,
+) {
+    let name = if regexp { LAST_REGEXP } else { LAST_STRING };
+    env.set_root_variable(name.into(), ELispExp::string(typed.to_string()));
+}
+
 /// Returns what has been typed into the prompt so far, or an empty string
 /// when no prompt is open, which a search finds nothing for.
 pub(crate) fn pattern_text<B: BufferTrait>(ctx: &EditorState<B>) -> String {
@@ -141,6 +198,22 @@ pub fn install_isearch<B: BufferTrait>(
     isearch_mode.keymaps.insert_key(
         ctrl('r'),
         ELispExp::symbol("isearch-repeat-backward".into()),
+    );
+    // Yanking puts the last kill into the pattern, as in Emacs. Bound here
+    // because a key the search does not bind ends it, and then runs in the
+    // buffer searched: see `ends_isearch`.
+    isearch_mode
+        .keymaps
+        .insert_key(ctrl('y'), ELispExp::symbol("yank".into()));
+    isearch_mode.keymaps.insert_key(
+        KeyEvent {
+            code: KeyCode::Char('y'),
+            modifiers: KeyModifiers {
+                alt: true,
+                ..Default::default()
+            },
+        },
+        ELispExp::symbol("yank-pop".into()),
     );
     // Every character typed into the prompt runs `self-insert`, and this runs
     // after it.

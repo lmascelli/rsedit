@@ -9,7 +9,7 @@ SYNOPSIS
     (isearch-repeat-forward)
     (isearch-repeat-backward)
     (isearch-update)
-    (isearch-exit)
+    (isearch-exit TYPED)
     (isearch-abort)
     (isearch-active-p)
     case-fold-search
@@ -76,18 +76,31 @@ SEARCHING AS YOU TYPE
     match of what has been typed so far, selected; Backspace takes the last
     character back. Inside the search:
 
-        C-s  C-r        go on to the next match forward, or backward
+        C-s  C-r        go on to the next match forward, or backward;
+                        with nothing typed, search again for what the
+                        last search looked for
+        C-y  M-y        put the last kill into the pattern, or the one
+                        before it
         <ret>           stop, leaving the cursor at the match
         C-g  Escape     stop, and go back to where the search started
 
     Return leaves the mark where the search started, so C-x C-x goes back
-    there. A search that runs out says Failing, and pressing C-s once more
-    starts again from the top of the buffer, C-r from the bottom. A regular
-    expression still being typed, such as [a-, reads as a failing search
-    until it is complete.
+    there. Any other key that is not a character stops the search the way
+    Return does, and then does what it always does in the buffer: C-s foo
+    C-n goes to the line after the match, C-e to the end of its line, and
+    M-x asks for a command. A search that runs out says Failing, and
+    pressing C-s once more starts again from the top of the buffer, C-r
+    from the bottom. A regular expression still being typed, such as [a-,
+    reads as a failing search until it is complete.
+
+    C-s C-s searches again for the pattern of the last search that was
+    not abandoned with C-g or Escape, put in the prompt as though typed;
+    the searches for text and for regular expressions each keep their own.
 
     Case is ignored unless `case-fold-search' is nil: a search for the
-    finds The and THE, and so does a search for The.
+    finds The and THE. A pattern with a capital letter in it matches case
+    exactly, so a search for The finds The alone; in a regular expression
+    a letter after a backslash, as in \W, does not count.
 
     The prompt says where the search is among the matches of the whole
     buffer, and how many there are: 3/17 I-search: foo is the third of
