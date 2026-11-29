@@ -8872,7 +8872,7 @@ scrivere funzioni.
 #ref-table(
   columns: (2.4cm, 1fr),
   header: ([Shell], [Come si avvia e perché]),
-  [bash], [`bash --noediting -i`. `-i` la rende interattiva anche con lo stdin su una pipe: legge `.bashrc` e stampa il prompt, sullo stderr, che deve arrivare con l'output (`:errors merged`). Senza terminale dice «no job control in this shell», e ha ragione. Gestisce `INT`: `process-signal` lo manda al gruppo, il comando in primo piano muore, la shell dà un nuovo prompt. Ignora `TERM`, e `process-stop` la chiude con il `KILL` dopo due secondi. `TERM=dumb`, `PAGER=cat` e `GIT_PAGER=cat` evitano i programmi che disegnano o impaginano; `PROMPT_COMMAND` stampa la OSC 7 prima di ogni prompt.],
+  [bash], [`bash --noediting -c "exec bash --noediting --rcfile /dev/fd/3 -i 4>&2 2>/dev/null 3<<'RC' …"`. `-i` la rende interattiva anche con lo stdin su una pipe: stampa il prompt, sullo stderr, che deve arrivare con l'output (`:errors merged`). Senza terminale, appena parte, dice «cannot set terminal process group» e «no job control in this shell»: ha ragione, ma qui non è una notizia, e bash parte con lo stderr su `/dev/null`, dopo averne salvato una copia sul descrittore 4. Il file di avvio, un here-document sul descrittore 3, rimette lo stderr, chiude il 3 e il 4 e legge `~/.bashrc`, come farebbe `bash -i`: gli errori del `.bashrc` e dei comandi si vedono. Gestisce `INT`: `process-signal` lo manda al gruppo, il comando in primo piano muore, la shell dà un nuovo prompt. Ignora `TERM`, e `process-stop` la chiude con il `KILL` dopo due secondi. `TERM=dumb`, `PAGER=cat` e `GIT_PAGER=cat` evitano i programmi che disegnano o impaginano; `PROMPT_COMMAND` stampa la OSC 7 prima di ogni prompt.],
   [sh], [`sh -i +o emacs`: la shell POSIX del sistema, che può essere dash (Debian, Ubuntu), bash (Fedora, Arch, macOS) o ash (Alpine). Come bash, ma il prompt è `PS1`, nell'ambiente, con la OSC 7 dentro e `${PWD}` espanso a ogni prompt. Ognuna legge i backslash del prompt a modo suo, dash ne toglie un livello e bash come sh due, ma nessuna rilegge il valore di una variabile: il terminatore `ESC \` sta in `RSEDIT_OSC_END`, e il prompt lo nomina. `+o emacs` spegne la modifica della riga, opzione che dash e bash conoscono (provate entrambe; ash solo se ha la modifica della riga): bash come sh, con `-i`, usa readline anche su una pipe, e readline ristampa ogni riga che legge; `--noediting`, che lo evita nel profilo di bash, dash lo rifiuta.],
   [cmd], [`cmd.exe /K "chcp 65001>nul"`: la pagina di codice della sua console nascosta (il processo parte con `CREATE_NO_WINDOW`) diventa UTF-8 prima del primo prompt; senza, i comandi interni scrivono nella pagina OEM, e ciò che non è ASCII arriva sbagliato. Con lo stdin su una pipe cmd stampa il prompt e poi ristampa ogni riga che legge: `:echoes` toglie la copia. `PROMPT=$E]7;file:///$P$E\$P$G` mette la OSC 7 nel prompt. Le righe finiscono con `\r\n`.],
   [PowerShell], [`powershell.exe -NoLogo -NoProfile -Command -`: legge i comandi dallo stdin, ma non stampa prompt, e senza prompt non si vede quando un comando è finito. Il profilo manda dopo ogni riga, con `:prompt`, un comando che lo stampa, e all'avvio, con `:init`, rende UTF-8 `[Console]::OutputEncoding`. `pwsh` è lo stesso per PowerShell 6 e seguenti, su ogni sistema.],
@@ -8954,6 +8954,11 @@ Le decisioni:
   processo dialogante (@processi-figli). Scartato: le opzioni delle shell
   che spengono il controllo dei lavori (`+m`), che bash legge dopo aver già
   provato a prendere il terminale.
++ *Lo stderr di bash spento finché non ha cercato il terminale.* bash dice
+  di non avere il controllo dei lavori appena parte, prima di leggere i file
+  di avvio: il file di avvio può solo rimettere lo stderr, dopo. Scartato:
+  togliere quelle due righe dall'output, perché bash le traduce nella lingua
+  di `LANG` e il testo cambia; `+m`, che arriva troppo tardi, come sopra.
 + *Una pipe sola per output ed errori.* Con due, due thread consegnano il
   prompt dello stderr e l'output dello stdout in un ordine qualunque, e il
   prompt finisce davanti all'output del comando che lo precede. Scartato: due
