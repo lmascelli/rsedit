@@ -811,8 +811,19 @@ mod tests {
     #[test]
     fn m_x_reports_an_unknown_command_instead_of_failing() {
         let (ctx, env) = bare();
+        // At the prompt, which takes only a command and stays open.
         ctx.handle_key_event(meta('x'), &env);
         type_and_confirm(&ctx, &env, "no-such-command");
+        assert_eq!(ctx.get_echo_message(), "[No match]");
+        assert!(ctx.minibuffer_is_open(), "M-x closed on no command");
+        eval_str("(minibuffer-cancel)", &env, &ctx).expect("cancel");
+        // And from Lisp, which has no prompt to keep.
+        eval_str(
+            r#"(execute-extended-command "no-such-command")"#,
+            &env,
+            &ctx,
+        )
+        .expect("run");
         assert!(
             ctx.get_echo_message().contains("No such command"),
             "expected a message about the unknown command, got {:?}",

@@ -49,8 +49,10 @@ line of text between two of border.")
 titled PROMPT, `minibuffer-width' columns by `minibuffer-height' rows, or
 what the frame can hold. The arguments are those of `minibuffer-read', in
 their places; ROLE, the role of the prompt's buffer, is prompt when nil, and
-must be prompt or derive from it. Put it in `*minibuffer-read-function*' to
-have every prompt open this way."
+must be prompt or derive from it. Its DEFAULT, REQUIRE-MATCH and INITIAL
+`minibuffer-read' gives the prompt once it is open, as it does for every
+reader. Put it in `*minibuffer-read-function*' to have every prompt open this
+way."
   ;; Asked before anything is set, so that a wrong ROLE opens nothing.
   (if (and role (not (buffer-role-derived-p role 'prompt)))
       (signal 'error
@@ -71,6 +73,8 @@ have every prompt open this way."
   (setq *minibuffer-completions-for* nil)
   (setq *minibuffer-completion-start* 0)
   (setq *minibuffer-completion-index* 0)
+  (setq *minibuffer-default* nil)
+  (setq *minibuffer-require-match* nil)
   (setq *minibuffer-history-key*
         (or (floating-minibuffer--name key)
             (if (stringp prompt) prompt "")))

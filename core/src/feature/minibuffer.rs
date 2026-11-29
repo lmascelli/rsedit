@@ -95,6 +95,14 @@ pub(crate) const MINIBUFFER_COMPLETIONS_FOR: &str = "*minibuffer-completions-for
 /// list, since a start read with another list would cut the answer wrong.
 pub(crate) const MINIBUFFER_COMPLETION_START: &str = "*minibuffer-completion-start*";
 
+/// The name of the Lisp variable holding the open prompt's DEFAULT, the
+/// answer nothing typed gives, or nil.
+pub(crate) const MINIBUFFER_DEFAULT: &str = "*minibuffer-default*";
+
+/// The name of the Lisp variable that is not nil while the open prompt takes
+/// only one of its candidates, its REQUIRE-MATCH.
+pub(crate) const MINIBUFFER_REQUIRE_MATCH: &str = "*minibuffer-require-match*";
+
 /// The name of the Lisp variable capping how much one prompt remembers.
 pub(crate) const HISTORY_LENGTH: &str = "history-length";
 
@@ -142,6 +150,8 @@ pub(crate) fn reset_prompt_state<B: BufferTrait>(
     setq(env, MINIBUFFER_COMPLETION_START, ELispExp::number(0f64));
     setq(env, "*minibuffer-completion-index*", ELispExp::number(0f64));
     setq(env, MINIBUFFER_HISTORY_KEY, ELispExp::nil());
+    setq(env, MINIBUFFER_DEFAULT, ELispExp::nil());
+    setq(env, MINIBUFFER_REQUIRE_MATCH, ELispExp::nil());
     // The entries stay, and only the place in them goes: a stale one would
     // make the next prompt's first `M-p` go on with this prompt's walk.
     ctx.history_mut(|history| history.end_walk());

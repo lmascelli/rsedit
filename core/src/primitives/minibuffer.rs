@@ -11,7 +11,8 @@ use crate::editor::{
     MINIBUFFER_LINES, MINIBUFFER_READ_FUNCTION,
 };
 use crate::feature::minibuffer::{
-    self, MINIBUFFER_COMPLETION_START, PREVIOUS_BUFFER, READER_TAKES_ROLE,
+    self, MINIBUFFER_COMPLETION_START, MINIBUFFER_DEFAULT, MINIBUFFER_REQUIRE_MATCH,
+    PREVIOUS_BUFFER, READER_TAKES_ROLE,
 };
 use crate::managers::Recalled;
 use risp::call_callable;
@@ -27,7 +28,62 @@ primitive!(minibuffer_cleanup_primitive, _args, env, ctx, {
 });
 
 const MINIBUFFER_CONFIRM_DOC: &str = "(minibuffer-confirm): Close the prompt, remember what was \
-         typed in its history, and call its ON-CONFIRM with the text. Return in a prompt.";
+         typed in its history, and call its ON-CONFIRM with the text: its DEFAULT when nothing \
+         was typed. A prompt that REQUIRE-MATCHes stays open for a text that is none of its \
+         candidates, saying [No match], or [Incomplete] when several begin with it; the one \
+         candidate it begins is put in its place. Return in a prompt.";
+
+/// Returns what the open prompt answers for TYPED: TYPED itself, or the
+/// prompt's DEFAULT when nothing was typed. A prompt that REQUIRE-MATCHes, and
+/// has an ON-CHANGE to ask, answers a candidate only: TYPED when it is one,
+/// the one candidate it begins, put in the prompt, when there is just one,
+/// and `None` otherwise, saying why in the echo area, for the prompt to stay
+/// open.
+fn confirmed_answer<B: BufferTrait>(
+    env: &Arc<Env<EditorState<B>>>,
+    ctx: &EditorState<B>,
+    typed: String,
+) -> Result<Option<String>, EvalError<EditorState<B>>> {
+    if typed.is_empty()
+        && let Some(ELispExp::String(default)) = env.get_variable(MINIBUFFER_DEFAULT)
+    {
+        return Ok(Some(default.to_string()));
+    }
+    let truthy = |name: &str| {
+        env.get_variable(name)
+            .is_some_and(|value| value.is_truthy())
+    };
+    if !truthy(MINIBUFFER_REQUIRE_MATCH) || !truthy("*minibuffer-on-change*") {
+        return Ok(Some(typed));
+    }
+    let candidates = ask_candidates(env, ctx, &typed)?;
+    // A candidate is what follows where the candidates replace from, as at Tab.
+    let start = completion_start(env);
+    let kept: String = typed.chars().take(start).collect();
+    let shown: String = typed.chars().skip(start).collect();
+    let values: Vec<String> = candidates
+        .iter()
+        .filter_map(|c| candidate_value(&c))
+        .collect();
+    if values.contains(&shown) {
+        return Ok(Some(typed));
+    }
+    let begun: Vec<&String> = values.iter().filter(|v| v.starts_with(&shown)).collect();
+    match begun.as_slice() {
+        [only] => {
+            minibuffer::replace_minibuffer_from(ctx, start, only);
+            Ok(Some(format!("{kept}{only}")))
+        }
+        [] => {
+            ctx.set_echo_message("[No match]");
+            Ok(None)
+        }
+        _ => {
+            ctx.set_echo_message("[Incomplete]");
+            Ok(None)
+        }
+    }
+}
 
 primitive!(minibuffer_confirm, args, env, ctx, {
     // What a password prompt's buffer holds is not its answer, and its answer
@@ -35,7 +91,11 @@ primitive!(minibuffer_confirm, args, env, ctx, {
     if crate::feature::password::is_password_prompt(ctx) {
         return super::password::read_passwd_confirm(args, env, ctx);
     }
-    let input = ctx.with_current_buffer(|buf| buf.text.to_string());
+    let typed = ctx.with_current_buffer(|buf| buf.text.to_string());
+    // What is remembered is the answer, the default included, as in Emacs.
+    let Some(input) = confirmed_answer(&env, ctx, typed)? else {
+        return Ok(ELispExp::nil());
+    };
     let on_confirm = env.get_variable("*minibuffer-on-confirm*");
 
     // Remembered before the prompt closes, because closing it runs
@@ -368,8 +428,9 @@ const DEFAULT_MINIBUFFER_PROMPT_DOC: &str = "(default-minibuffer-prompt PROMPT O
          of the frame, above the echo area, `minibuffer-lines' rows high, with PROMPT in front \
          of the answer; the windows above give it the rows, and have them back when it closes. \
          The arguments are those of `minibuffer-read', in their places; ROLE, the role of the \
-         prompt's buffer, is prompt when nil, and must be prompt or derive from it. Not called \
-         directly.";
+         prompt's buffer, is prompt when nil, and must be prompt or derive from it. DEFAULT, \
+         REQUIRE-MATCH and INITIAL are not among them: `minibuffer-read' gives them to the \
+         prompt a reader has opened, whichever reader it is. Not called directly.";
 
 primitive!(default_minibuffer_prompt, args, env, ctx, {
     if !(4..=7).contains(&args.len()) {
@@ -420,6 +481,9 @@ primitive!(default_minibuffer_prompt, args, env, ctx, {
     minibuffer::setq(&env, ASKED_ABOUT, ELispExp::nil());
     minibuffer::setq(&env, MINIBUFFER_COMPLETION_START, ELispExp::number(0.0));
     minibuffer::setq(&env, "*minibuffer-completion-index*", ELispExp::number(0.0));
+    // None until `minibuffer-read` gives the prompt its own.
+    minibuffer::setq(&env, MINIBUFFER_DEFAULT, ELispExp::nil());
+    minibuffer::setq(&env, MINIBUFFER_REQUIRE_MATCH, ELispExp::nil());
     // Which ring M-p and M-n will walk. The prompt's own text unless the
     // caller named one, so every prompt in the editor has a history without a
     // single caller having to ask for it.
@@ -494,15 +558,16 @@ pub(crate) fn prompt_role<B: BufferTrait>(
 }
 
 const MINIBUFFER_READ_DOC: &str = "(minibuffer-read PROMPT ON-CONFIRM &optional ON-CHANGE \
-         ON-CANCEL MODE KEY &key :on-change :on-cancel :mode :key :role): Open a prompt titled \
-         PROMPT, and return at once. ON-CONFIRM is called with the text typed when Return is \
-         pressed, and ON-CANCEL, when not nil, with no arguments when Escape is. ON-CHANGE, when \
-         not nil, is called with the text when Tab is pressed and returns the candidates, as \
-         `minibuffer-candidates' says. MODE is the prompt's major mode, `minibuffer-mode' by default, and KEY \
-         names its history, PROMPT by default; nil for either is the default. Each goes in its \
-         place or after its keyword, not both. :role, prompt by default, is the role of the \
-         prompt's buffer: prompt or one derived from it, and only for a reader that takes it, \
-         as the `minibuffer' manual page says. Refused in a background job.\n\n\
+         ON-CANCEL MODE KEY &key :on-change :on-cancel :mode :key :role :default :require-match \
+         :initial): Open a prompt titled PROMPT, and return at once. ON-CONFIRM is called with \
+         the text typed when Return is pressed, and ON-CANCEL, when not nil, with no arguments \
+         when Escape is. ON-CHANGE, when not nil, is called with the text when Tab is pressed \
+         and returns the candidates, as `minibuffer-candidates' says. MODE is the prompt's major \
+         mode, `minibuffer-mode' by default, and KEY names its history, PROMPT by default; nil \
+         for either is the default. Each goes in its place or after its keyword, not both. \
+         :role, :default, :require-match and :initial are its buffer's role, the answer an \
+         empty Return gives, whether only a candidate is taken, and the text it opens with, as \
+         the `minibuffer' manual page says. Refused in a background job.\n\n\
          Example:\n\
          (minibuffer-read \"Name:\" (lambda (name) (message \"Hello %s\" name)) :key 'names)";
 
@@ -511,7 +576,45 @@ const MINIBUFFER_READ_DOC: &str = "(minibuffer-read PROMPT ON-CONFIRM &optional 
 const MINIBUFFER_READ_PLACES: [&str; 4] = [":on-change", ":on-cancel", ":mode", ":key"];
 
 /// The keywords `minibuffer-read` takes.
-const MINIBUFFER_READ_KEYWORDS: &[&str] = &[":on-change", ":on-cancel", ":mode", ":key", ":role"];
+const MINIBUFFER_READ_KEYWORDS: &[&str] = &[
+    ":on-change",
+    ":on-cancel",
+    ":mode",
+    ":key",
+    ":role",
+    ":default",
+    ":require-match",
+    ":initial",
+];
+
+/// Returns PROMPT with DEFAULT shown before its colon, as Emacs'
+/// `format-prompt` shows it: "Switch to buffer:" with "notes.txt" is
+/// "Switch to buffer (default notes.txt):".
+fn title_with_default(prompt: &str, default: &str) -> String {
+    let body = prompt.trim_end();
+    let space = &prompt[body.len()..];
+    match body.strip_suffix(':') {
+        Some(body) => format!("{body} (default {default}):{space}"),
+        None => format!("{body} (default {default}){space}"),
+    }
+}
+
+/// Returns the string KEYWORD was given to FUNCTION, `None` for nil or for
+/// nothing, and an error for anything else.
+fn optional_text<B: BufferTrait>(
+    function: &str,
+    keyword: &str,
+    value: Option<&ELispExp<B>>,
+) -> Result<Option<String>, EvalError<EditorState<B>>> {
+    match value {
+        None => Ok(None),
+        Some(value) if value.is_nil() => Ok(None),
+        Some(ELispExp::String(text)) => Ok(Some(text.to_string())),
+        Some(other) => Err(EvalError::RuntimeMessage(format!(
+            "{function}: {keyword} is a string or nil, not {other:?}"
+        ))),
+    }
+}
 
 primitive!(minibuffer_read, args, env, ctx, {
     const NAME: &str = "minibuffer-read";
@@ -538,6 +641,21 @@ primitive!(minibuffer_read, args, env, ctx, {
         Some(given) if !given.is_nil() => Some(prompt_role(NAME, Some(given), ctx)?),
         _ => None,
     };
+    let default = optional_text(NAME, ":default", keywords.get(":default"))?
+        .filter(|default| !default.is_empty());
+    let require_match = keywords
+        .get(":require-match")
+        .is_some_and(|given| given.is_truthy());
+    let initial = optional_text(NAME, ":initial", keywords.get(":initial"))?;
+    // The title shows the default, and the history stays the prompt's own:
+    // one key for every default, as the reader would file it without one.
+    let mut history_key = None;
+    if let (Some(default), ELispExp::String(prompt)) = (&default, &places[0]) {
+        if places.get(5).is_none_or(|key| key.is_nil()) {
+            history_key = Some(prompt.to_string());
+        }
+        places[0] = ELispExp::string(title_with_default(prompt, default));
+    }
     // Refused in a background job, where it can still be an error: its prompt
     // would be a window over a command nobody started, answered by a key
     // meant for whatever the user was doing.
@@ -569,7 +687,31 @@ primitive!(minibuffer_read, args, env, ctx, {
         places.resize(6, ELispExp::nil());
         places.push(ELispExp::symbol(role.name().into()));
     }
-    call_callable(&read_fn, &places, env.clone(), ctx)
+    // Given to the prompt the reader opened, not to the reader, so that every
+    // reader has them, one written before they were there too. Nothing is
+    // given when it opened none, or when one was open already.
+    let was_open = ctx.minibuffer_is_open();
+    let opened = call_callable(&read_fn, &places, env.clone(), ctx)?;
+    if !was_open && ctx.minibuffer_is_open() {
+        if let Some(key) = history_key {
+            minibuffer::setq(
+                &env,
+                minibuffer::MINIBUFFER_HISTORY_KEY,
+                ELispExp::string(key),
+            );
+        }
+        let default = default.map_or_else(ELispExp::nil, ELispExp::string);
+        minibuffer::setq(&env, MINIBUFFER_DEFAULT, default);
+        minibuffer::setq(
+            &env,
+            MINIBUFFER_REQUIRE_MATCH,
+            ELispExp::boolean(require_match),
+        );
+        if let Some(initial) = initial.filter(|initial| !initial.is_empty()) {
+            minibuffer::set_minibuffer_content(ctx, &initial);
+        }
+    }
+    Ok(opened)
 });
 
 /// Registers the primitives of the minibuffer.

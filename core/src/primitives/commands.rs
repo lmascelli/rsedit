@@ -194,6 +194,10 @@ fn advance_pending<B: BufferTrait>(
 /// Opens a prompt for SPEC, with this module's primitives as its callbacks.
 /// Through `minibuffer-read` by name, so that a prompt put in its place by
 /// `*minibuffer-read-function*` asks for arguments too.
+///
+/// A buffer's name defaults to the current buffer's, as Emacs' `b` does, and
+/// a file's is begun with the directory names are read in, as `C-x C-f`
+/// begins it in Emacs.
 fn prompt_for<B: BufferTrait>(
     spec: &ArgSpec,
     env: std::sync::Arc<Env<EditorState<B>>>,
@@ -202,17 +206,44 @@ fn prompt_for<B: BufferTrait>(
     let reader = env
         .get_function("minibuffer-read")
         .ok_or_else(|| EvalError::UndefinedFunction("minibuffer-read".into()))?;
-    call_callable(
-        &reader,
-        &[
-            ELispExp::string(argument_title(spec, ctx)),
-            ELispExp::primitive(command_arg_confirm, None),
-            ELispExp::primitive(command_arg_complete, None),
-            ELispExp::primitive(command_arg_cancel, None),
-        ],
-        env.clone(),
-        ctx,
-    )
+    let mut args = vec![
+        ELispExp::string(argument_title(spec, ctx)),
+        ELispExp::primitive(command_arg_confirm, None),
+        ELispExp::primitive(command_arg_complete, None),
+        ELispExp::primitive(command_arg_cancel, None),
+    ];
+    match spec {
+        ArgSpec::Buffer { .. } => args.extend([
+            ELispExp::symbol(":default".into()),
+            ELispExp::string(ctx.get_current_buffer_name()),
+        ]),
+        ArgSpec::File { .. } => args.extend([
+            ELispExp::symbol(":initial".into()),
+            ELispExp::string(directory_as_typed(&ctx.default_directory())),
+        ]),
+        _ => {}
+    }
+    call_callable(&reader, &args, env.clone(), ctx)
+}
+
+/// Returns DIRECTORY as a file's prompt begins with it: ending in a
+/// separator, for the name to be typed after it.
+fn directory_as_typed(directory: &str) -> String {
+    if directory.ends_with(std::path::is_separator) {
+        directory.to_string()
+    } else {
+        format!("{directory}{}", std::path::MAIN_SEPARATOR)
+    }
+}
+
+/// Returns the file name TYPED at a file's prompt means, read as Emacs reads
+/// one: a name typed after the directory the prompt began with starts afresh
+/// at a second slash, `/dir//etc/hosts` being `/etc/hosts`, and at a tilde
+/// after a slash, `/dir/~/notes` being `~/notes`, so that the directory never
+/// has to be deleted first.
+fn typed_file_name(typed: &str) -> &str {
+    let fresh = typed.rfind("//").max(typed.rfind("/~")).map(|at| at + 1);
+    fresh.map_or(typed, |at| &typed[at..])
 }
 
 /// Returns the title of the prompt for SPEC: SPEC's prompt, after the place
@@ -242,6 +273,7 @@ fn convert_arg<B: BufferTrait>(spec: &ArgSpec, input: &str) -> Option<ELispExp<B
             .ok()
             .filter(|number| number.is_finite())
             .map(ELispExp::number),
+        ArgSpec::File { .. } => Some(ELispExp::string(typed_file_name(input).to_string())),
         _ => Some(ELispExp::string(input.to_string())),
     }
 }
@@ -323,7 +355,7 @@ primitive!(command_arg_complete, args, env, ctx, {
         // at a time, which the filter below knows nothing of.
         ArgSpec::File { .. } => {
             return Ok(ELispExp::proper_list(
-                crate::paths::file_completions(&prefix, &ctx.default_directory())
+                crate::paths::file_completions(typed_file_name(&prefix), &ctx.default_directory())
                     .into_iter()
                     .map(ELispExp::string)
                     .collect(),
@@ -353,6 +385,26 @@ primitive!(all_buffer_names, _args, _env, ctx, {
             .map(ELispExp::string)
             .collect(),
     ))
+});
+
+pub const OTHER_BUFFER_DOC: &str = "(other-buffer &optional BUFFER): Return the name of the \
+         buffer most recently current that is not BUFFER, the current one by default, nor the \
+         minibuffer's; nil when there is none. What C-x b offers as its default.\n\n\
+         Example:\n\
+         (switch-to-buffer (other-buffer))";
+
+primitive!(other_buffer, args, _env, ctx, {
+    if args.len() > 1 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    let except = args::optional_name(args.first(), "String naming a buffer, or nil")?
+        .unwrap_or_else(|| ctx.get_current_buffer_name());
+    Ok(ctx
+        .most_recent_buffer(&except)
+        .map_or_else(ELispExp::nil, ELispExp::string))
 });
 
 pub const EXECUTE_EXTENDED_COMMAND_DOC: &str = "(execute-extended-command NAME &optional \
@@ -411,7 +463,8 @@ primitive!(command_completions, args, _env, ctx, {
 });
 
 pub const COMMAND_EXECUTE_PROMPT_DOC: &str = "(command-execute-prompt): Ask for the name of a \
-         command, completing it, and run it. M-x.";
+         command, completing it, and run it; a name that is no command, nor begins only one, \
+         leaves the prompt open. M-x.";
 
 primitive!(command_execute_prompt, _args, env, ctx, {
     let reader = env
@@ -444,6 +497,8 @@ primitive!(command_execute_prompt, _args, env, ctx, {
             risp::eval(&lambda, env.clone(), ctx)?
         }
     };
+    // Only a command is an answer: a name begun is completed by Return when
+    // one command begins with it, and any other stays in the prompt.
     call_callable(
         &reader,
         &[
@@ -451,6 +506,8 @@ primitive!(command_execute_prompt, _args, env, ctx, {
             run,
             completer,
             ELispExp::nil(),
+            ELispExp::symbol(":require-match".into()),
+            ELispExp::t(),
         ],
         env.clone(),
         ctx,
@@ -498,6 +555,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         COMMAND_EXECUTE_PROMPT_DOC,
     );
     into.function("all-buffer-names", all_buffer_names, ALL_BUFFER_NAMES_DOC);
+    into.function("other-buffer", other_buffer, OTHER_BUFFER_DOC);
     into.function(
         "call-interactively",
         call_interactively,

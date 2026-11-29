@@ -326,14 +326,18 @@ once first when some of those have unsaved changes."
   (fuzzy-filter input (all-buffer-names)))
 
 (defcommand switch-to-buffer-prompt () nil
-  "Ask for a buffer by name, completing over those there are, and switch to it."
+  "Ask for a buffer by name, completing over those there are, and switch to it:
+the one used before this, with nothing typed, and a new one, made, for a name
+no buffer has."
   (minibuffer-read "Switch to buffer:"
                    (lambda (name)
-                     (if (member name (all-buffer-names))
-                         (switch-to-buffer name)
-                         (message "No buffer called %s" name)))
+                     (cond ((string= name "") nil)
+                           ((member name (all-buffer-names)) (switch-to-buffer name))
+                           (t (buffer-create name)
+                              (switch-to-buffer name))))
                    'switch-to-buffer-candidates
-                   nil))
+                   nil
+                   :default (other-buffer)))
 
 (define-key nil "C-x b" 'switch-to-buffer-prompt)
 (define-key nil "C-x C-b" 'buffer-list)

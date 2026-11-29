@@ -514,9 +514,13 @@ fn intercepted_ctrl_x_still_opens_a_file_prompt_and_preserves_its_first_letter()
         control,
     );
     assert!(app.core.prompt_open());
-    assert_eq!(
-        app.core.value("buffer-string", vec![]).unwrap(),
-        ELispExp::string("f".into())
+    // After the directory the prompt begins with.
+    let ELispExp::String(typed) = app.core.value("buffer-string", vec![]).unwrap() else {
+        panic!("the prompt holds no text");
+    };
+    assert!(
+        typed.ends_with(&format!("{}f", std::path::MAIN_SEPARATOR)),
+        "{typed:?}"
     );
 }
 

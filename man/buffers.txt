@@ -6,6 +6,7 @@ SYNOPSIS
     (switch-to-buffer BUFFER-NAME)
     (current-buffer)
     (all-buffer-names)
+    (other-buffer &optional BUFFER)
     (buffer-create NAME &optional MODE &key :mode :role)
     (kill-buffer &optional BUFFER-OR-NAME)
     (kill-buffer-without-saving &optional BUFFER-OR-NAME)
@@ -57,7 +58,11 @@ DESCRIPTION
 
 SWITCHING
     C-x b asks for a buffer by name, and completes it: type any part of the
-    name. C-x C-b lists every buffer, one per line:
+    name. Return with nothing typed goes back to the buffer you were in
+    before, which the question shows, as Switch to buffer (default
+    notes.txt):, and a name no buffer has makes a new, empty buffer called
+    so. `other-buffer' says which buffer was current before, from Lisp.
+    C-x C-b lists every buffer, one per line:
 
           * notes.txt        fundamental-mode  /home/me/notes.txt
             *scratch*        fundamental-mode
@@ -94,9 +99,10 @@ MARKING BUFFERS
 
 KILLING A BUFFER
     C-x k asks which buffer to kill; Return with nothing typed kills the
-    one you are in. A buffer with unsaved changes to a file asks first, and
-    wants yes typed in full. A buffer with no file behind it is killed
-    without a question. M-x kill-buffer-without-saving asks nothing.
+    one you are in, which the question shows as its default. A buffer
+    with unsaved changes to a file asks first, and wants yes typed in
+    full. A buffer with no file behind it is killed without a question.
+    M-x kill-buffer-without-saving asks nothing.
 
     A window that showed the buffer shows the one you used before it, never
     the minibuffer's, and a floating window showing it closes. Killing the

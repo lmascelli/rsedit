@@ -54,12 +54,27 @@ ANSWERING
     is showing, the first C-g puts it away and the second closes the
     prompt.
 
+    A question may offer an answer of its own, shown in it as (default
+    NAME): Return with nothing typed gives that one. C-x b offers the
+    buffer you were in before, C-x k the one you are in. C-x C-f, and every
+    question for a file, opens with the directory of the buffer you are
+    in, for the name to be typed after it. A second / starts the name
+    again from the root, and a ~ after a / from your home, as in Emacs:
+    /home/me/src//etc/hosts is /etc/hosts, so the directory never has to
+    be deleted first.
+
+    M-x takes only a command's name. Return on one that is no command
+    leaves the prompt open, saying [No match]; on the beginning of a name,
+    as goto-li, it runs the one command that begins so, goto-line, and
+    when several do it says [Incomplete] and waits for more.
+
 HISTORY
     Each prompt remembers the answers given to it, under its own question:
     M-x the commands you ran, C-x C-f the files you opened, M-: the
     expressions you evaluated. Two prompts that ask in the same words share
     one history. An empty answer is not remembered, and neither is the same
-    answer twice running.
+    answer twice running; the default an empty answer gave is remembered
+    in its place.
 
     C-p goes back one answer at a time and C-n forward again; one step past
     the newest brings back what you had half typed. A prompt keeps
@@ -119,6 +134,21 @@ ASKING FROM LISP
     prompt's buffer is always one. The role decides which minor modes the
     buffer admits: see `modes'.
 
+    :default is the answer Return gives with nothing typed, a string,
+    shown in the question before its colon: "Name:" with :default "Ada"
+    asks Name (default Ada):, and keeps the history of Name:.
+    :require-match, not nil, takes only one of ON-CHANGE's candidates: any
+    other text leaves the prompt open, saying [No match], or [Incomplete]
+    when several candidates begin with it, and the beginning of only one
+    is completed to it. With no ON-CHANGE it takes anything, and an empty
+    Return with a default is always taken. :initial is text the prompt
+    opens with, the cursor after it, as an answer begun.
+
+        (minibuffer-read "Fruit:" (lambda (fruit) (message "%s" fruit))
+                         (lambda (typed)
+                           (fuzzy-filter typed '("apple" "pear")))
+                         nil :default "apple" :require-match t)
+
     The prompt is opened by the function in `*minibuffer-read-function*',
     called with the arguments in their places, and never fewer than four.
     The role goes to it as a seventh argument, after KEY, only when it says
@@ -130,6 +160,11 @@ ASKING FROM LISP
     ROLE, give ROLE to the buffer it makes, and say so:
 
         (put 'my-prompt 'minibuffer-reader-role t)
+
+    :default, :require-match and :initial are not handed to the reader:
+    `minibuffer-read' gives them to the prompt the reader opened, so every
+    reader has them, one of your own of four arguments as well. The reader
+    is given the question with the default already in it.
 
     A command that declares its arguments needs none of this: the editor
     asks for them, with these prompts, before it runs the command. See
