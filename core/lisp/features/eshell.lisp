@@ -31,7 +31,15 @@
   (list
    (list 'bash
          :program "bash"
-         :args '("--noediting" "-i")
+         ;; bash --noediting -i, with nothing on standard error until it has
+         ;; found there is no terminal: what it says about it, that there is
+         ;; no job control, is no news here. The rc file given it puts the
+         ;; errors back, then reads ~/.bashrc as bash -i would.
+         :args '("--noediting" "-c"
+                 "exec bash --noediting --rcfile /dev/fd/3 -i 4>&2 2>/dev/null 3<<'RC'
+exec 2>&4 4>&- 3<&-
+[ -f ~/.bashrc ] && . ~/.bashrc
+RC")
          ;; The prompt says where the shell is with OSC 7, which the output
          ;; filter reads and takes out: see `eshell--escapes'.
          :environment

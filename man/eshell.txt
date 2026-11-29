@@ -181,7 +181,9 @@ THE SHELLS
     shell is, as $SHELL says, when the list has it, or sh.
 
         bash            bash --noediting -i: the shell reads your
-                        .bashrc, and prints its prompt
+                        .bashrc, and prints its prompt; what it says
+                        as it starts about having no terminal is left
+                        out
         sh              sh -i +o emacs, with a prompt of $, whether sh
                         is dash or bash
         cmd             cmd.exe, with UTF-8 in and out
@@ -332,8 +334,8 @@ LIMITS
     until it has a lot of it, or until it ends: python -u, or stdbuf -oL
     in front of the command, has it print each line as it comes.
 
-    There is no job control. bash says so when it starts: & runs a
-    command in the background, but C-z, fg and bg do not work.
+    There is no job control: & runs a command in the background, but C-z,
+    fg and bg do not work.
 
     C-c C-d ends the input of the shell, not of the command it runs: a
     program reading its input to the end, cat or a here-typed mail, ends

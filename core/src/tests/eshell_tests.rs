@@ -1070,5 +1070,31 @@ mod tests {
             assert!(!contents(&ctx, "*eshell*").contains('\u{1b}'));
             stop(&env, &ctx);
         }
+
+        #[test]
+        fn bash_says_nothing_of_job_control_as_it_starts_and_its_errors_still_show() {
+            let (ctx, env) = editor();
+            if std::process::Command::new("bash")
+                .arg("-c")
+                .arg("true")
+                .status()
+                .is_err()
+            {
+                return;
+            }
+            run(r#"(eshell-start 'bash "*eshell*")"#, &env, &ctx);
+            run(r#"(switch-to-buffer "*eshell*")"#, &env, &ctx);
+            tick_until(r#"(string-match-p "[#$] $" (buffer-string))"#, &env, &ctx);
+            enter("echo on-stderr >&2", &env, &ctx);
+            tick_until(
+                r#"(string-match-p "\non-stderr\n" (buffer-string))"#,
+                &env,
+                &ctx,
+            );
+            let text = contents(&ctx, "*eshell*");
+            assert!(!text.contains("job control"), "{text:?}");
+            assert!(!text.contains("terminal process group"), "{text:?}");
+            stop(&env, &ctx);
+        }
     }
 }

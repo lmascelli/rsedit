@@ -8,6 +8,7 @@
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
+    use crate::{KeyCode, KeyEvent, KeyModifiers};
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -173,9 +174,14 @@ mod tests {
     #[test]
     fn a_second_command_gets_a_buffer_of_its_own() {
         // One buffer between two commands would interleave their lines into
-        // something neither of them said.
+        // something neither of them said. The first is still running when
+        // the second starts: one that has ended gives its buffer up.
         let (ctx, env) = editor();
-        let first = started(r#"(shell-command-start "echo first")"#, &env, &ctx);
+        let first = started(
+            r#"(shell-command-start "echo first; sleep 0.5")"#,
+            &env,
+            &ctx,
+        );
         let second = started(r#"(shell-command-start "echo second")"#, &env, &ctx);
         assert_ne!(first, second);
         settle(&ctx);
@@ -733,15 +739,252 @@ mod tests {
         // A strip each, one under the other, would leave the window being
         // worked in a single row.
         let (ctx, env) = editor();
-        run(r#"(shell-command "echo one")"#, &env, &ctx);
+        run(r#"(shell-command "echo one; sleep 0.5")"#, &env, &ctx);
         let strips = ctx.window_count();
         run(r#"(shell-command "echo two")"#, &env, &ctx);
-        run(r#"(shell-command "echo three")"#, &env, &ctx);
-        settle(&ctx);
         assert_eq!(ctx.window_count(), strips);
         assert_eq!(ctx.get_current_buffer_name(), "*scratch*");
         run("(other-window 1)", &env, &ctx);
-        assert_eq!(ctx.get_current_buffer_name(), "*Shell Output*<3>");
+        assert_eq!(ctx.get_current_buffer_name(), "*Shell Output*<2>");
+        settle(&ctx);
+    }
+
+    /// Wait until the command writing into the buffer called NAME has let it
+    /// go, or give up: a moment after it has said how it ended, and after
+    /// `settle`, which counts the commands.
+    fn let_go(ctx: &Ctx, name: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while ctx
+            .work()
+            .threads()
+            .iter()
+            .any(|thread| thread.name == name)
+            || ctx.with_buffer(name, |buf| buf.writer.is_some()) == Some(true)
+        {
+            assert!(Instant::now() < deadline, "the command never let {name} go");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The names of the buffers that hold a shell command's output.
+    fn output_buffers(ctx: &Ctx) -> Vec<String> {
+        ctx.buffer_names()
+            .into_iter()
+            .filter(|name| name.starts_with("*Shell Output*"))
+            .collect()
+    }
+
+    #[test]
+    fn commands_one_after_another_share_one_buffer() {
+        // M-! three times, each after the one before has ended: one buffer,
+        // with the newest command's output in it and nothing of the others.
+        let (ctx, env) = editor();
+        for word in ["one", "two", "three"] {
+            run(&format!(r#"(shell-command "echo {word}")"#), &env, &ctx);
+            settle(&ctx);
+            let_go(&ctx, "*Shell Output*");
+        }
+        assert_eq!(output_buffers(&ctx), vec!["*Shell Output*".to_string()]);
+        assert_eq!(
+            text_of(&ctx, "*Shell Output*"),
+            "$ echo three\nthree\n--- exited 0 ---\n"
+        );
+        run("(other-window 1)", &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), "*Shell Output*");
+    }
+
+    #[test]
+    fn a_buffer_whose_command_runs_is_not_taken_but_one_that_has_ended_is() {
+        let (ctx, env) = editor();
+        let running = started(r#"(shell-command-start "sleep 30")"#, &env, &ctx);
+        let second = started(r#"(shell-command-start "echo two")"#, &env, &ctx);
+        assert_eq!(second, "*Shell Output*<2>");
+        shows(&ctx, &second, "--- exited 0 ---");
+        let_go(&ctx, &second);
+        let third = started(r#"(shell-command-start "echo three")"#, &env, &ctx);
+        assert_eq!(third, second, "the first whose command has ended");
+        run(&format!(r#"(stop-worker "{running}")"#), &env, &ctx);
+        settle(&ctx);
+        assert!(!text_of(&ctx, &third).contains("two"));
+        assert!(text_of(&ctx, &third).contains("three"));
+        assert!(text_of(&ctx, &running).contains("--- killed ---"));
+    }
+
+    #[test]
+    fn a_command_reads_the_input_it_is_given() {
+        let (ctx, env) = editor();
+        let name = started(
+            r#"(shell-command-start "sort" nil nil nil "b\na\n")"#,
+            &env,
+            &ctx,
+        );
+        settle(&ctx);
+        assert_eq!(text_of(&ctx, &name), "$ sort\na\nb\n--- exited 0 ---\n");
+    }
+
+    #[test]
+    fn an_input_longer_than_a_pipe_holds_reaches_the_command_whole() {
+        // More than a pipe holds, to a command that prints as it reads: were
+        // the input written before the output is read, both would wait.
+        let (ctx, env) = editor();
+        let input = "x".repeat(300_000);
+        let name = started(
+            &format!(r#"(shell-command-start "cat; echo" nil nil nil "{input}")"#),
+            &env,
+            &ctx,
+        );
+        settle(&ctx);
+        assert!(text_of(&ctx, &name).contains(&format!("\n{input}\n--- exited 0 ---")));
+        let sorted = run(
+            &format!(r#"(length (shell-command-to-string "cat" "{input}"))"#),
+            &env,
+            &ctx,
+        );
+        assert_eq!(sorted, LispExp::number(300_000.0));
+    }
+
+    #[test]
+    fn a_command_that_does_not_read_its_input_still_ends() {
+        let (ctx, env) = editor();
+        let input = "x".repeat(300_000);
+        let name = started(
+            &format!(r#"(shell-command-start "echo done" nil nil nil "{input}")"#),
+            &env,
+            &ctx,
+        );
+        settle(&ctx);
+        assert!(text_of(&ctx, &name).contains("done\n--- exited 0 ---"));
+        assert_eq!(
+            run(
+                &format!(r#"(shell-command-to-string "echo done" "{input}")"#),
+                &env,
+                &ctx
+            ),
+            LispExp::string("done\n".into())
+        );
+    }
+
+    #[test]
+    fn a_command_waited_for_reads_the_input_it_is_given() {
+        let (ctx, env) = editor();
+        assert_eq!(
+            run(r#"(shell-command-to-string "sort" "b\na\n")"#, &env, &ctx),
+            LispExp::string("a\nb\n".into())
+        );
+        // Without one it has nothing to read, as before.
+        assert_eq!(
+            run(r#"(shell-command-to-string "cat")"#, &env, &ctx),
+            LispExp::string("".into())
+        );
+        assert!(eval_str(r#"(shell-command-to-string "cat" 3)"#, &env, &ctx).is_err());
+    }
+
+    fn key(code: KeyCode, ctrl: bool, alt: bool) -> KeyEvent {
+        KeyEvent {
+            code,
+            modifiers: KeyModifiers {
+                ctrl,
+                alt,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn type_text(text: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        for c in text.chars() {
+            ctx.handle_key_event(key(KeyCode::Char(c), false, false), env);
+        }
+    }
+
+    /// The whole of *scratch* as the region, holding TEXT.
+    fn region_of(text: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        run(
+            &format!(
+                r#"(insert "{text}") (goto-char (point-min)) (set-mark) (goto-char (point-max))"#
+            ),
+            env,
+            ctx,
+        );
+    }
+
+    #[test]
+    fn m_bar_gives_the_region_to_the_command_and_shows_what_it_prints() {
+        let (ctx, env) = editor();
+        region_of("b\\na\\n", &env, &ctx);
+        ctx.handle_key_event(key(KeyCode::Char('|'), false, true), &env);
+        type_text("sort", &env, &ctx);
+        ctx.handle_key_event(key(KeyCode::Enter, false, false), &env);
+        settle(&ctx);
+        assert_eq!(
+            text_of(&ctx, "*Shell Output*"),
+            "$ sort\na\nb\n--- exited 0 ---\n"
+        );
+        assert_eq!(text_of(&ctx, "*scratch*"), "b\na\n", "the region stays");
+        assert_eq!(ctx.get_current_buffer_name(), "*scratch*");
+    }
+
+    #[test]
+    fn c_c_bang_is_m_bar_too() {
+        let (ctx, env) = editor();
+        let bound = |keys: &str| {
+            run(
+                &format!(r#"(car (nth 1 (key-binding "{keys}")))"#),
+                &env,
+                &ctx,
+            )
+        };
+        assert_eq!(
+            bound("M-|"),
+            LispExp::symbol("shell-command-on-region".into())
+        );
+        assert_eq!(
+            bound("C-c !"),
+            LispExp::symbol("shell-command-on-region".into())
+        );
+    }
+
+    #[test]
+    fn with_c_u_the_output_takes_the_place_of_the_region() {
+        let (ctx, env) = editor();
+        region_of("b\\na\\n", &env, &ctx);
+        ctx.handle_key_event(key(KeyCode::Char('u'), true, false), &env);
+        ctx.handle_key_event(key(KeyCode::Char('|'), false, true), &env);
+        type_text("sort", &env, &ctx);
+        ctx.handle_key_event(key(KeyCode::Enter, false, false), &env);
+        assert_eq!(text_of(&ctx, "*scratch*"), "a\nb\n");
+        assert!(output_buffers(&ctx).is_empty(), "no output buffer");
+        assert!(run("(use-region-p)", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn replacing_leaves_the_text_around_the_region_as_it_was() {
+        let (ctx, env) = editor();
+        run(r#"(insert "head\nb\na\ntail")"#, &env, &ctx);
+        run("(shell-command-on-region 5 9 \"sort\" '(4))", &env, &ctx);
+        assert_eq!(text_of(&ctx, "*scratch*"), "head\na\nb\ntail");
+    }
+
+    #[test]
+    fn running_the_region_as_a_command_asks_first() {
+        let (ctx, env) = editor();
+        region_of("echo from-the-region", &env, &ctx);
+        run("(shell-execute-region)", &env, &ctx);
+        assert!(
+            output_buffers(&ctx).is_empty(),
+            "nothing runs before the answer"
+        );
+        ctx.handle_key_event(key(KeyCode::Char('y'), false, false), &env);
+        settle(&ctx);
+        assert!(text_of(&ctx, "*Shell Output*").contains("\nfrom-the-region\n"));
+        assert!(run("(use-region-p)", &env, &ctx).is_nil());
+
+        // A no runs nothing, and leaves the region.
+        let (ctx, env) = editor();
+        region_of("echo never", &env, &ctx);
+        run("(shell-execute-region)", &env, &ctx);
+        ctx.handle_key_event(key(KeyCode::Char('n'), false, false), &env);
+        assert!(output_buffers(&ctx).is_empty());
+        assert!(run("(use-region-p)", &env, &ctx).is_truthy());
     }
 
     #[test]

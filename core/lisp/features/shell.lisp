@@ -1,7 +1,8 @@
 ;;; shell --- running a command, and reading what it printed.
 ;;;
 ;;; M-! runs a command and shows what it prints in a strip along the bottom,
-;;; and C-c ! runs the region. User manual: the `shell' page.
+;;; and M-| runs one with the region as its input. User manual: the `shell'
+;;; page.
 ;;; Design: `doc/architettura-editor.typ, <mod-shell>`.
 
 (require 'commands)
@@ -34,20 +35,45 @@
 (defcommand shell-command (command) ("sShell command: ")
   "Run COMMAND with the shell, and show what it prints in a strip along the
 bottom as it comes; the cursor stays where it is. COMMAND goes to the shell as
-written, pipes and redirection included. Its output buffer is its own, and
-ends with a line saying how the command ended."
+written, pipes and redirection included. Its output goes to *Shell Output*,
+emptied once the command before has ended, and ends with a line saying how
+the command ended."
   (let ((name (shell-command-start command)))
     (if name
         (shell--show name)
         ;; `shell-command-start' has said why in the echo area.
         nil)))
 
-(defcommand shell-command-on-region () nil
-  "Run the text of the region as a shell command, as `shell-command' does."
+(defcommand shell-command-on-region (start end command &optional replace)
+    ("r" "sShell command on region: " "P")
+  "Run COMMAND with the shell, the text of the region from START to END on
+its standard input, and show what it prints as `shell-command' does. With a
+prefix argument, wait for it to end and put what it printed on its standard
+output in place of the region; what it says on standard error is left out."
+  (let ((input (buffer-substring start end)))
+    (deactivate-mark)
+    (if replace
+        (let ((output (shell-command-to-string command input)))
+          (when output
+            (delete-region start end)
+            (goto-char start)
+            (insert output)
+            (when (string= output "")
+              (message "The command printed nothing: undo brings the region back"))))
+        (let ((name (shell-command-start command nil nil nil input)))
+          (if name
+              (shell--show name)
+              nil)))))
+
+(defcommand shell-execute-region () nil
+  "Ask, then run the text of the region as a shell command, as
+`shell-command' does: for a command already written down."
   (if (use-region-p)
       (let ((command (buffer-substring (region-beginning) (region-end))))
-        (deactivate-mark)
-        (shell-command command))
+        (y-or-n "Run the region as a shell command?"
+                (lambda ()
+                  (deactivate-mark)
+                  (shell-command command))))
       (message "No region")))
 
 (defcommand shell-command-kill () nil
@@ -59,6 +85,7 @@ and ends with --- killed ---."
       (message "Nothing is running in this buffer")))
 
 (define-key nil "M-!" 'shell-command)
+(define-key nil "M-|" 'shell-command-on-region)
 (define-key nil "C-c !" 'shell-command-on-region)
 
 (define-key 'shell-output-mode "n" 'next-line)
