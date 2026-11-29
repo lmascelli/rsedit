@@ -166,9 +166,11 @@ SAVING MORE THAN ONE BUFFER
         n               leave it
         !               save this one and every one left
         q               stop asking
+        C-g, Escape     stop everything and say "Quit"
 
-    The question takes only those keys: anything else, C-g included, does
-    nothing while it is up.
+    The question takes only those keys: anything else does nothing while
+    it is up. q goes on to what was asked for after the questions, and C-g
+    does not: C-g at one of the questions of C-x C-c stays in the editor.
 
 WHEN THE FILE CHANGES UNDER YOU
     Something else writing a file you have open -- a build, a branch

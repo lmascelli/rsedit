@@ -27,13 +27,20 @@ fn answer_form<B: BufferTrait>(callback: &ELispExp<B>) -> ELispExp<B> {
 /// that is not an answer does nothing at all, and says nothing, so the
 /// question stays up and the message under it is not overwritten by a
 /// complaint about the key.
+///
+/// C-g and Escape are always bound, to CANCEL: a question must have a way
+/// out, and the two that close everything else close it too.
 pub(super) fn ask_with_keys<B: BufferTrait>(
     ctx: &EditorState<B>,
     message: String,
     keys: Vec<(&str, ELispExp<B>)>,
+    cancel: ELispExp<B>,
 ) {
     let mut keymap = Keymap::new();
-    for (key, form) in keys {
+    for (key, form) in keys
+        .into_iter()
+        .chain([("C-g", cancel.clone()), ("<esc>", cancel)])
+    {
         if let Some(event) = super::parse_key(key) {
             keymap.insert_key(event, form);
         }
@@ -48,7 +55,7 @@ pub(super) fn ask_with_keys<B: BufferTrait>(
 
 pub const Y_OR_N_DOC: &str = "(y-or-n PROMPT ON-YES &optional ON-NO): Ask PROMPT, to be answered \
          with y or n, and return at once; ON-YES or ON-NO is called, with no arguments, when the \
-         key comes. No other key answers.\n\n\
+         key comes. C-g or Escape is a no, and no other key answers.\n\n\
          Example:\n\
          (y-or-n \"Delete this line?\" 'kill-whole-line)";
 
@@ -56,10 +63,12 @@ primitive!(y_or_n, args, _env, ctx, {
     let prompt = args::text(args.first())?;
     let on_yes = nil_or(args.get(1));
     let on_no = nil_or(args.get(2));
+    let no = answer_form(&on_no);
     ask_with_keys(
         ctx,
         format!("{prompt} (y or n)"),
-        vec![("y", answer_form(&on_yes)), ("n", answer_form(&on_no))],
+        vec![("y", answer_form(&on_yes)), ("n", no.clone())],
+        no,
     );
     Ok(ELispExp::t())
 });
@@ -91,12 +100,8 @@ primitive!(yes_or_no, args, env, ctx, {
         ask_with_keys(
             ctx,
             format!("{prompt} (y or n)"),
-            vec![
-                ("y", answer_form(&on_yes)),
-                ("n", no.clone()),
-                ("C-g", no.clone()),
-                ("<esc>", no),
-            ],
+            vec![("y", answer_form(&on_yes)), ("n", no.clone())],
+            no,
         );
         return Ok(ELispExp::t());
     }

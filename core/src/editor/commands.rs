@@ -145,6 +145,72 @@ impl<B: BufferTrait> EditorState<B> {
         self.set_last_command(this_command);
     }
 
+    /// Runs command NAME as a key bound to it would, for a host that has the
+    /// name and no key: a shortcut of the platform, a menu of its own.
+    ///
+    /// Through [`Self::run_command_form`], with its hooks, its undo group and
+    /// `last-command`; a keyboard macro being recorded keeps it as the
+    /// `M-x NAME RET` that runs it again. A transient keymap up meets it as it
+    /// meets a key it does not bind: a question refuses it, and returns false,
+    /// an offer goes away, a filter lets it through.
+    pub fn run_named_command(&self, name: &str, env: &Arc<Env<EditorState<B>>>) -> bool {
+        let unbound = self.modes(|modes| modes.transient().map(|map| map.on_unbound));
+        match unbound {
+            Some(OnUnbound::Refuse) => return false,
+            Some(OnUnbound::Release) => self.clear_transient_keymap(),
+            Some(OnUnbound::Pass) | None => {}
+        }
+        if self.macros(|macros| macros.is_recording()) {
+            let mut keys = vec![KeyEvent {
+                code: crate::input::KeyCode::Char('x'),
+                modifiers: crate::input::KeyModifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+            }];
+            keys.extend(
+                name.chars()
+                    .map(|c| KeyEvent::new(crate::input::KeyCode::Char(c))),
+            );
+            keys.push(KeyEvent::new(crate::input::KeyCode::Enter));
+            self.record_keys(&keys, Some(name));
+        }
+        self.run_command_form(ELispExp::symbol(name.into()), env);
+        self.end_replace_left_behind();
+        true
+    }
+
+    /// Asks the editor to quit as `C-x C-c` does, whatever it was waiting
+    /// for: a question is given the answer of its C-g, any other transient
+    /// keymap is taken down, a prompt is cancelled and a sequence typed
+    /// halfway forgotten, so that what the quit asks is not answered by what
+    /// was left.
+    pub fn request_quit(&self, env: &Arc<Env<EditorState<B>>>) {
+        let quit_key = KeyEvent {
+            code: crate::input::KeyCode::Char('g'),
+            modifiers: crate::input::KeyModifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+        };
+        let cancel = self.modes(|modes| {
+            modes
+                .transient()
+                .filter(|map| map.on_unbound == OnUnbound::Refuse)
+                .and_then(|map| map.keymap.binding(&[quit_key]))
+        });
+        if let Some(cancel) = cancel {
+            self.run_command_form(cancel, env);
+        }
+        self.clear_transient_keymap();
+        self.end_replace_left_behind();
+        if self.minibuffer_is_open() {
+            self.run_command_form(ELispExp::symbol("minibuffer-cancel".into()), env);
+        }
+        self.abandon_pending_input();
+        self.run_named_command("quit", env);
+    }
+
     // ------------------------------------------------------------------
     // The prefix argument
     // ------------------------------------------------------------------

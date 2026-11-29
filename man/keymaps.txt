@@ -93,7 +93,7 @@ WHEN SOMETHING TAKES THE KEYBOARD
     they differ in what a key they do not bind does:
 
         a question  nothing: a yes-or-no question asked with one key takes
-                    y and n and no other, C-g included
+                    y and n, and C-g and Escape, which answer no
         an offer    goes away, and the key does what it always does: the o
                     after C-x o, and the questions of M-%
         a filter    goes on to the other keymaps, and the keymap stays: the

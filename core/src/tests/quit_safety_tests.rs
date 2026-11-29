@@ -88,6 +88,22 @@ mod tests {
         );
     }
 
+    /// Returns C-CH.
+    fn ctrl(ch: char) -> KeyEvent {
+        KeyEvent {
+            code: KeyCode::Char(ch),
+            modifiers: KeyModifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+        }
+    }
+
+    /// The two keys that close any question: C-g and Escape.
+    fn quit_keys() -> [KeyEvent; 2] {
+        [ctrl('g'), KeyEvent::new(KeyCode::Esc)]
+    }
+
     /// What the one-key question on screen says, or empty when none is up.
     ///
     /// A transient keymap's message, which is a different channel from a
@@ -251,6 +267,58 @@ mod tests {
         assert_eq!(sandbox.read("two.txt"), "original");
     }
 
+    #[test]
+    fn c_g_and_escape_stop_save_some_buffers_and_what_comes_after() {
+        // Unlike q, which goes on to AFTER: C-g stops everything.
+        let sandbox = Sandbox::new("c-g-after");
+        let path = sandbox.file("a.txt", "original");
+        let (ctx, env) = editor();
+        open_and_dirty(&path, "NEW ", &env, &ctx);
+        for key in quit_keys() {
+            run("(setq after-ran nil)", &env, &ctx);
+            run("(save-some-buffers (lambda () (setq after-ran t)))", &env, &ctx);
+            assert!(question(&ctx, &env).contains("Save"));
+            ctx.handle_key_event(key.clone(), &env);
+            assert_eq!(question(&ctx, &env), "", "{key:?} took the question down");
+            assert!(run("after-ran", &env, &ctx).is_nil(), "{key:?} ran AFTER");
+            assert_eq!(ctx.get_echo_message(), "Quit");
+        }
+        assert_eq!(sandbox.read("a.txt"), "original", "and nothing was written");
+    }
+
+    #[test]
+    fn c_g_and_escape_at_the_questions_of_c_x_c_c_stay_in_the_editor() {
+        // As in Emacs: C-g after C-x C-c quits the quitting, and asks for no
+        // typed confirmation on the way out of it.
+        let sandbox = Sandbox::new("c-g-quit");
+        let one = sandbox.file("one.txt", "original");
+        let two = sandbox.file("two.txt", "original");
+        let (ctx, env) = editor();
+        run("(define-key nil \"C-x C-c\" 'quit)", &env, &ctx);
+        open_and_dirty(&one, "A ", &env, &ctx);
+        open_and_dirty(&two, "B ", &env, &ctx);
+        for key in quit_keys() {
+            ctx.handle_key_event(ctrl('x'), &env);
+            ctx.handle_key_event(ctrl('c'), &env);
+            assert!(
+                question(&ctx, &env).contains("Save"),
+                "C-x C-c asks: {:?}",
+                question(&ctx, &env)
+            );
+            ctx.handle_key_event(key.clone(), &env);
+            assert!(ctx.is_running(), "{key:?} quit the editor");
+            assert_eq!(question(&ctx, &env), "", "{key:?} left a question up");
+            assert!(
+                !ctx.minibuffer_is_open(),
+                "{key:?} went on to {:?}",
+                typed_question(&ctx, &env)
+            );
+            assert_eq!(ctx.get_echo_message(), "Quit");
+        }
+        assert_eq!(sandbox.read("one.txt"), "original");
+        assert_eq!(sandbox.read("two.txt"), "original");
+    }
+
     // ----------------------------------------------------------------
     // The confirmation that guards the irreversible step
     // ----------------------------------------------------------------
@@ -385,6 +453,26 @@ mod tests {
         press('n', &ctx, &env);
         assert_eq!(run("answered", &env, &ctx), LispExp::symbol("no".into()));
         assert_eq!(question(&ctx, &env), "", "and the question is gone");
+    }
+
+    #[test]
+    fn c_g_and_escape_answer_y_or_n_with_no() {
+        let (ctx, env) = editor();
+        for key in quit_keys() {
+            run("(setq answered nil)", &env, &ctx);
+            run(
+                "(y-or-n \"Well?\" (lambda () (setq answered 'yes)) (lambda () (setq answered 'no)))",
+                &env,
+                &ctx,
+            );
+            ctx.handle_key_event(key.clone(), &env);
+            assert_eq!(
+                run("answered", &env, &ctx),
+                LispExp::symbol("no".into()),
+                "{key:?}"
+            );
+            assert_eq!(question(&ctx, &env), "", "{key:?} took the question down");
+        }
     }
 
     #[test]

@@ -117,33 +117,22 @@ impl<'editor, B: BufferTrait> Core<'editor, B> {
         }
     }
 
-    /// Runs command NAME as `M-x` does, with its hooks, its undo step and
-    /// the macro being recorded; refused while a prompt is open.
+    /// Runs command NAME as a key bound to it does, with its hooks, its undo
+    /// step and the macro being recorded; refused while a prompt or a
+    /// question is open.
     fn command(&self, name: &str) {
         if self.prompt_open() {
             self.state
                 .set_echo_message("Finish the current prompt, or cancel it with Escape");
             return;
         }
-        self.key(
-            KeyCode::Char('x'),
-            KeyModifiers {
-                alt: true,
-                ..Default::default()
-            },
-        );
-        self.text(name);
-        self.key(KeyCode::Enter, KeyModifiers::default());
+        self.state.run_named_command(name, &self.env);
     }
 
-    /// Asks the editor to quit, closing a prompt first: modified buffers are
-    /// asked about as `C-x C-c` asks.
+    /// Asks the editor to quit, closing a question and a prompt first:
+    /// modified buffers are asked about as `C-x C-c` asks.
     fn request_quit(&self) {
-        if self.prompt_open() {
-            self.key(KeyCode::Esc, KeyModifiers::default());
-        }
-        self.control('g');
-        self.command("quit");
+        self.state.request_quit(&self.env);
     }
 }
 

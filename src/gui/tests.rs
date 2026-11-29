@@ -312,6 +312,38 @@ fn window_close_uses_core_save_confirmation() {
     assert!(core.prompt_open() || !frame(&core).prompt.is_empty());
 }
 
+#[test]
+fn closing_the_window_at_a_question_of_the_quit_asks_it_again_and_types_nothing() {
+    let core = editor();
+    let path =
+        std::env::temp_dir().join(format!("rsedit-gui-{}-question.txt", std::process::id()));
+    core.open(&path).unwrap();
+    wait_for(&core, || {
+        core.value("buffer-file-name", vec![]).unwrap()
+            == ELispExp::string(path.display().to_string())
+    });
+    core.text("unsaved");
+    core.request_quit();
+    let asked = frame(&core).prompt;
+    assert!(asked.contains("Save"), "the quit asks: {asked:?}");
+
+    // A shortcut of the platform is no answer: the q of `quit` once was.
+    core.command("quit");
+    assert_eq!(frame(&core).prompt, asked);
+
+    // Closed again: the question is taken down and asked afresh, and nothing
+    // of `quit' is typed into a prompt after it.
+    core.request_quit();
+    assert!(core.state.is_running());
+    assert_eq!(frame(&core).prompt, asked);
+    assert!(!core.prompt_open(), "a prompt opened: {:?}", frame(&core).prompt);
+    assert_eq!(
+        expression(&core, "(buffer-string)"),
+        ELispExp::string("unsaved".into())
+    );
+    assert!(!path.exists(), "nothing was saved");
+}
+
 /// Returns a window on a fresh editor, without a native window.
 fn app() -> EditorApp<'static, GapBuffer> {
     EditorApp {

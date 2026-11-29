@@ -21,8 +21,9 @@ pub(super) fn has_unsaved_work<B: BufferTrait>(ctx: &EditorState<B>, name: &str)
 
 pub const SAVE_SOME_BUFFERS_DOC: &str = "(save-some-buffers &optional AFTER): Offer to save each \
          buffer with unsaved changes that is visiting a file, one at a time, then call AFTER with \
-         no arguments, however the questions ended. y saves the buffer, n leaves it, ! saves it \
-         and every one left, and q stops asking; no other key answers.\n\n\
+         no arguments, however the questions ended but by C-g. y saves the buffer, n leaves it, ! \
+         saves it and every one left, and q stops asking; C-g or Escape stops everything, AFTER \
+         included, and says \"Quit\". No other key answers.\n\n\
          Example:\n\
          (save-some-buffers (lambda () (message \"done\")))";
 
@@ -87,6 +88,7 @@ fn ask_about_impl<B: BufferTrait>(
             ("!", answer_form("all", name, rest, after, asynchronous)),
             ("q", answer_form("stop", name, rest, after, asynchronous)),
         ],
+        answer_form("quit", name, rest, after, asynchronous),
     );
     Ok(ELispExp::t())
 }
@@ -152,6 +154,12 @@ primitive!(save_some_buffers_answer, args, env, ctx, {
             return ask_about(ctx, env, &[], &after);
         }
         "stop" => return ask_about(ctx, env, &[], &after),
+        // C-g: AFTER does not run either, so that C-x C-c does not quit, as
+        // in Emacs.
+        "quit" => {
+            ctx.set_echo_message("Quit");
+            return Ok(ELispExp::nil());
+        }
         // "skip", and anything else, leaves it alone.
         _ => {}
     }
@@ -173,7 +181,8 @@ fn strings_from<B: BufferTrait>(value: Option<&ELispExp<B>>) -> Vec<String> {
 
 pub const QUIT_DOC: &str = "(quit): Leave the editor, first offering to save each buffer with \
          unsaved changes to a file, as `save-some-buffers' does. If any are still unsaved after \
-         that, leaving has to be confirmed by typing yes. `quit-without-saving' asks nothing.";
+         that, leaving has to be confirmed by typing yes. C-g or Escape at an offer stops \
+         there, and the editor stays. `quit-without-saving' asks nothing.";
 
 primitive!(quit, _args, env, ctx, {
     let names = unsaved_file_buffers(ctx);
@@ -312,6 +321,10 @@ primitive!(save_some_async_answer, args, env, ctx, {
     let after = args.get(3).cloned().unwrap_or_else(ELispExp::nil);
     match action.as_str() {
         "stop" => ask_about_impl(ctx, env, &[], &after, true),
+        "quit" => {
+            ctx.set_echo_message("Quit");
+            Ok(ELispExp::nil())
+        }
         "skip" => ask_about_impl(ctx, env, &rest, &after, true),
         "all" => {
             let mut names = vec![name.to_string()];
