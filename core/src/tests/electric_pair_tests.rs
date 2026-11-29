@@ -24,14 +24,21 @@ mod tests {
     }
 
     fn editor() -> (Ctx, Arc<Env<Ctx>>) {
+        editor_with(&[])
+    }
+
+    /// The editor with SOURCES loaded before this module, as init.lisp loads
+    /// the common keys and the language modes before it.
+    fn editor_with(sources: &[&str]) -> (Ctx, Arc<Env<Ctx>>) {
         let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
         env.set_variable("frame-width".into(), LispExp::number(80.0));
         env.set_variable("frame-height".into(), LispExp::number(24.0));
-        for source in [
+        let base = [
             include_str!("../../lisp/base/commands.lisp"),
             include_str!("../../lisp/base/debug.lisp"),
-            include_str!("../../lisp/features/electric-pair.lisp"),
-        ] {
+        ];
+        let module = include_str!("../../lisp/features/electric-pair.lisp");
+        for source in base.iter().chain(sources).chain([&module]) {
             eval_str(source, &env, &ctx).expect("loading the shipped lisp");
         }
         (ctx, env)
@@ -212,12 +219,12 @@ mod tests {
     }
 
     #[test]
-    fn forward_delete_takes_the_partner_too() {
-        // The mirror of backspace: point before the `(` of an empty pair.
+    fn forward_delete_before_an_empty_pair_takes_only_the_opener() {
+        // As in Emacs: the pair goes whole only from the middle of it.
         let (ctx, env) = editor();
         run(r#"(insert "()") (goto-char 0)"#, &env, &ctx);
         run("(electric-pair-delete-forward)", &env, &ctx);
-        assert_eq!(contents(&ctx), "");
+        assert_eq!(contents(&ctx), ")");
     }
 
     #[test]
@@ -229,11 +236,11 @@ mod tests {
     }
 
     #[test]
-    fn backspace_from_after_the_closer_takes_both() {
+    fn backspace_after_an_empty_pair_takes_only_the_closer() {
         let (ctx, env) = editor();
         run(r#"(insert "()") (goto-char 2)"#, &env, &ctx);
         run("(electric-pair-delete-backward)", &env, &ctx);
-        assert_eq!(contents(&ctx), "");
+        assert_eq!(contents(&ctx), "(");
     }
 
     #[test]
@@ -283,6 +290,114 @@ mod tests {
         run(r#"(insert "ab") (goto-char 2)"#, &env, &ctx);
         run("(electric-pair-delete-forward)", &env, &ctx);
         assert_eq!(contents(&ctx), "ab");
+    }
+
+    // ---------------- Counts and the region, from the keys ----------------
+
+    const COMMON_KEYS: &str = include_str!("../../lisp/base/common-keymaps.lisp");
+
+    fn press(code: KeyCode, modifiers: KeyModifiers, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        ctx.handle_key_event(KeyEvent { code, modifiers }, env);
+    }
+
+    fn plain() -> KeyModifiers {
+        KeyModifiers::default()
+    }
+
+    fn ctrl() -> KeyModifiers {
+        KeyModifiers {
+            ctrl: true,
+            ..Default::default()
+        }
+    }
+
+    /// C-u, then COUNT typed digit by digit, or `-` for minus one.
+    fn count(count: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        press(KeyCode::Char('u'), ctrl(), env, ctx);
+        for c in count.chars() {
+            press(KeyCode::Char(c), plain(), env, ctx);
+        }
+    }
+
+    /// C-<space> M-f: the word after point as the region.
+    fn select_a_word(env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        press(KeyCode::Char(' '), ctrl(), env, ctx);
+        let meta = KeyModifiers {
+            alt: true,
+            ..Default::default()
+        };
+        press(KeyCode::Char('f'), meta, env, ctx);
+    }
+
+    #[test]
+    fn a_count_reaches_backspace_c_d_and_delete_with_the_mode_on_and_off() {
+        for on in [true, false] {
+            let (ctx, env) = editor_with(&[COMMON_KEYS]);
+            if !on {
+                run("(minor-mode-off 'electric-pair-mode)", &env, &ctx);
+            }
+            run(r#"(insert "0123456789abcdef") (goto-char 8)"#, &env, &ctx);
+            count("3", &env, &ctx);
+            press(KeyCode::Backspace, plain(), &env, &ctx);
+            assert_eq!(contents(&ctx), "0123489abcdef", "C-u 3 DEL, on: {on}");
+            count("5", &env, &ctx);
+            press(KeyCode::Char('d'), ctrl(), &env, &ctx);
+            assert_eq!(contents(&ctx), "01234def", "C-u 5 C-d, on: {on}");
+            count("2", &env, &ctx);
+            press(KeyCode::Delete, plain(), &env, &ctx);
+            assert_eq!(contents(&ctx), "01234f", "C-u 2 <delete>, on: {on}");
+            count("-", &env, &ctx);
+            press(KeyCode::Backspace, plain(), &env, &ctx);
+            assert_eq!(contents(&ctx), "01234", "C-u - DEL goes forward, on: {on}");
+        }
+    }
+
+    #[test]
+    fn a_count_deletes_characters_never_a_pair() {
+        let (ctx, env) = editor_with(&[COMMON_KEYS]);
+        run(r#"(insert "x()") (goto-char 2)"#, &env, &ctx);
+        count("2", &env, &ctx);
+        press(KeyCode::Backspace, plain(), &env, &ctx);
+        assert_eq!(contents(&ctx), ")");
+    }
+
+    #[test]
+    fn backspace_and_delete_take_the_active_region_with_the_mode_on_and_off() {
+        for on in [true, false] {
+            for key in [KeyCode::Backspace, KeyCode::Delete] {
+                let (ctx, env) = editor_with(&[COMMON_KEYS]);
+                if !on {
+                    run("(minor-mode-off 'electric-pair-mode)", &env, &ctx);
+                }
+                run(r#"(insert "alpha beta") (goto-char 0)"#, &env, &ctx);
+                select_a_word(&env, &ctx);
+                press(key.clone(), plain(), &env, &ctx);
+                assert_eq!(contents(&ctx), " beta", "{key:?}, on: {on}");
+                assert_eq!(point(&ctx), 0, "{key:?}, on: {on}");
+                assert!(
+                    run("(use-region-p)", &env, &ctx).is_nil(),
+                    "and the region ends"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn c_d_deletes_one_character_whatever_is_selected() {
+        let (ctx, env) = editor_with(&[COMMON_KEYS]);
+        run(r#"(insert "alpha beta") (goto-char 0)"#, &env, &ctx);
+        select_a_word(&env, &ctx);
+        press(KeyCode::Char('d'), ctrl(), &env, &ctx);
+        assert_eq!(contents(&ctx), "alphabeta");
+    }
+
+    #[test]
+    fn an_empty_region_leaves_backspace_deleting_a_character() {
+        let (ctx, env) = editor_with(&[COMMON_KEYS]);
+        run(r#"(insert "ab")"#, &env, &ctx);
+        press(KeyCode::Char(' '), ctrl(), &env, &ctx);
+        press(KeyCode::Backspace, plain(), &env, &ctx);
+        assert_eq!(contents(&ctx), "a");
     }
 
     // ----------------------------------------------------------------
@@ -354,6 +469,40 @@ mod tests {
         braces_buffer("{\n  body\n", 9, &env, &ctx);
         type_char("}", &env, &ctx);
         assert_eq!(contents(&ctx), "{\n  body\n}");
+    }
+
+    #[test]
+    fn a_closer_typed_on_a_blank_line_takes_the_line_with_it() {
+        for (text, at) in [
+            ("{\n  body\n  \n}", 11),
+            ("{\n  body\n\n}", 9),
+            ("{\n  body\n \t \n}", 10),
+        ] {
+            let (ctx, env) = editor();
+            braces_buffer(text, at, &env, &ctx);
+            type_char("}", &env, &ctx);
+            assert_eq!(contents(&ctx), "{\n  body\n}", "{text:?} at {at}");
+            assert_eq!(point(&ctx), 10, "after the closer, {text:?} at {at}");
+        }
+    }
+
+    #[test]
+    fn in_rust_a_brace_on_the_line_return_opened_ends_the_block_there() {
+        let (ctx, env) = editor_with(&[
+            include_str!("../../lisp/base/indent.lisp"),
+            include_str!("../../lisp/languages/rust-mode.lisp"),
+        ]);
+        run(
+            "(buffer-create \"a.rs\" 'rust-mode) (switch-to-buffer \"a.rs\")
+             (insert \"fn main() {\n    body\n}\") (goto-char 20)",
+            &env,
+            &ctx,
+        );
+        press_return(&env, &ctx);
+        assert_eq!(contents(&ctx), "fn main() {\n    body\n    \n}", "indented");
+        press(KeyCode::Char('}'), plain(), &env, &ctx);
+        assert_eq!(contents(&ctx), "fn main() {\n    body\n}");
+        assert_eq!(point(&ctx), 22, "after the brace that was there");
     }
 
     #[test]

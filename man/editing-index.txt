@@ -125,7 +125,7 @@ DELETING
     On the `editing' page:
 
         delete-char               the N characters after point
-        delete-backward-char      the character before point
+        delete-backward-char      the N characters before point
         delete-region             the text between FROM and TO
         delete-blank-lines        the blank lines around here, but one
         just-one-space            the spaces around point, but one
@@ -275,8 +275,12 @@ PAIRS
         global-electric-pair-mode pair delimiters, in every buffer
         electric-pair-enable      pair delimiters in the buffers of MODE
         electric-pair-delete-backward
-                                  delete back, or the whole empty pair
+                                  delete back, or the region or the whole
+                                  empty pair
         electric-pair-delete-forward
+                                  delete forward, or the region or the
+                                  whole empty pair
+        electric-pair-delete-char
                                   delete forward, or the whole empty pair
         electric-pair-post-self-insert
                                   the hook that types the partner

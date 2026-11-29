@@ -1,8 +1,8 @@
 ;;; electric-pair --- closing delimiters that type themselves.
 ;;;
 ;;; Typing an opening delimiter inserts its partner, typing the closing one
-;;; steps over it, and deleting half of an empty pair deletes both, in the
-;;; buffers where the minor mode `electric-pair-mode' is on.
+;;; steps over it, and deleting from the middle of an empty pair deletes both,
+;;; in the buffers where the minor mode `electric-pair-mode' is on.
 ;;; User manual: the `editing' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-electric-pair>`.
 
@@ -10,9 +10,9 @@
 
 (define-minor-mode electric-pair-mode nil
   "Pair delimiters in the current buffer: typing an opening one inserts its
-partner, typing the closing one steps over it, and deleting half of an empty
-pair deletes both. On in the buffers of the modes `electric-pair-enable'
-names.")
+partner, typing the closing one steps over it, and deleting from the middle of
+an empty pair deletes both. On in the buffers of the modes
+`electric-pair-enable' names.")
 
 (defun electric-pair--on-p ()
   "Whether `electric-pair-mode' is on in the current buffer."
@@ -167,9 +167,10 @@ between the halves of the pair; with `electric-indent-mode' on, indent both."
 
 (defun electric-pair--closing (typed next)
   "Step over NEXT when it is the closer TYPED, go to the closer already ahead,
-or leave TYPED where it is."
+taking away the line left blank, or leave TYPED where it is."
   ;; TYPED is in the buffer already: taken out, within the one command. A `}'
-  ;; above one already there goes to the end of the block.
+  ;; above one already there goes to the end of the block, and the line it was
+  ;; typed on goes too when nothing else is on it.
   (cond
    ((and next (string= next typed))
     (progn (delete-backward-char) (forward-char)))
@@ -181,15 +182,30 @@ or leave TYPED where it is."
       (let ((here (point)))
         (if (and (electric-pair--closed-ahead-p)
                  (progn (up-list) (> (point) here)))
-            nil
+            (electric-pair--drop-blank-line here)
             (progn (goto-char here) (insert typed))))))))
+
+(defun electric-pair--drop-blank-line (pos)
+  "Take away the line POS is on, its newline with it, when it holds only
+blanks; point, which is past that line, stays after the same text."
+  (let ((start (electric-pair--skip-blanks-backward pos))
+        (end (electric-pair--skip-blanks-forward pos))
+        (after (point)))
+    (if (and (or (= start (point-min))
+                 (string= (buffer-substring (- start 1) start) "\n"))
+             (< end (point-max))
+             (string= (buffer-substring end (+ end 1)) "\n"))
+        (progn
+          (delete-region start (+ end 1))
+          (goto-char (- after (- (+ end 1) start)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Deleting
 ;; ---------------------------------------------------------------------------
 ;;
 ;; Commands on the keys of `delete-backward-char' and `delete-char', which
-;; they call except for half of an empty pair, where the pair goes.
+;; they call with the count, except for the active region and for an empty
+;; pair with point in the middle, which go whole.
 
 (defconst electric-pair-blanks '(" " "\t")
   "What may sit between two delimiters that still count as an empty pair:
@@ -229,52 +245,41 @@ spaces and tabs, never a newline.")
               nil))
         nil)))
 
-(defun electric-pair--pair-span (pos)
-  "(START . END) of the empty pair the character at POS is half of, or nil."
-  (let ((ch (buffer-substring pos (+ pos 1))))
-    (cond
-     ((eq (syntax-class ch) 'open)
-      (let ((closer-at (electric-pair--skip-blanks-forward (+ pos 1))))
-        (if (and (< closer-at (point-max))
-                 (string= (buffer-substring closer-at (+ closer-at 1))
-                          (matching-delimiter ch)))
-            (cons pos (+ closer-at 1))
-            nil)))
-     ((eq (syntax-class ch) 'close)
-      (let ((opener-end (electric-pair--skip-blanks-backward pos)))
-        (if (and (> opener-end (point-min))
-                 (string= (buffer-substring (- opener-end 1) opener-end)
-                          (matching-delimiter ch)))
-            (cons (- opener-end 1) (+ pos 1))
-            nil)))
-     (t nil))))
-
 (defun electric-pair--delete-span (span)
   "Remove SPAN, a (START . END) pair, and leave point where it began."
   (goto-char (car span))
   (delete-char (- (cdr span) (car span))))
 
-(defcommand electric-pair-delete-backward () nil
-  "Delete the character before point, or the whole of the empty pair it is
-half of."
-  (let ((span (and (electric-pair--on-p)
-                   (or (electric-pair--span-around-point)
-                       (and (> (point) (point-min))
-                            (electric-pair--pair-span (- (point) 1)))))))
-    (if span
-        (electric-pair--delete-span span)
-        (delete-backward-char))))
+(defun electric-pair--delete (n region delete)
+  "Delete as a delete key with count N does: the active region when REGION is
+non-nil and N is 1, else the empty pair point is in the middle of when N is 1,
+else what DELETE, called with N, deletes."
+  ;; An empty region is no region, as in Emacs: the key deletes a character.
+  (if (and region (= n 1) (use-region-p) (< (region-beginning) (region-end)))
+      (delete-region (region-beginning) (region-end))
+      (let ((span (and (= n 1)
+                       (electric-pair--on-p)
+                       (electric-pair--span-around-point))))
+        (if span
+            (electric-pair--delete-span span)
+            (funcall delete n)))))
 
-(defcommand electric-pair-delete-forward () nil
-  "Delete the character after point, or the whole of the empty pair it is
-half of."
-  (let ((span (and (electric-pair--on-p)
-                   (or (electric-pair--span-around-point)
-                       (and (< (point) (point-max))
-                            (electric-pair--pair-span (point)))))))
-    (if span
-        (electric-pair--delete-span span)
-        (delete-char))))
+(defcommand electric-pair-delete-backward (&optional n) ("p")
+  "Delete the N characters before point, 1 by default, or after it with N
+negative, as `delete-backward-char' does. With N 1, delete instead the active
+region, or the whole of the empty pair point is in the middle of."
+  (electric-pair--delete (or n 1) t 'delete-backward-char))
+
+(defcommand electric-pair-delete-forward (&optional n) ("p")
+  "Delete the N characters after point, 1 by default, or before it with N
+negative, as `delete-char' does. With N 1, delete instead the active region, or
+the whole of the empty pair point is in the middle of."
+  (electric-pair--delete (or n 1) t 'delete-char))
+
+(defcommand electric-pair-delete-char (&optional n) ("p")
+  "Delete as `electric-pair-delete-forward' does, but never the region, as C-d
+does in Emacs."
+  (electric-pair--delete (or n 1) nil 'delete-char))
 
 ;; ---------------------------------------------------------------------------
 ;; Turning it on
@@ -302,9 +307,10 @@ Example:
 
 ;; In the global map, not the minor mode's, which comes before a major mode's
 ;; and would take Backspace from a prompt or a search: the commands are the
-;; plain deletes wherever the mode is off.
+;; plain deletes wherever the mode is off. Delete takes the region and C-d does
+;; not, as in Emacs.
 (define-key nil "<backspace>" 'electric-pair-delete-backward)
-(define-key nil "C-d" 'electric-pair-delete-forward)
+(define-key nil "C-d" 'electric-pair-delete-char)
 (define-key nil "<delete>" 'electric-pair-delete-forward)
 
 (define-globalized-minor-mode global-electric-pair-mode electric-pair-mode nil

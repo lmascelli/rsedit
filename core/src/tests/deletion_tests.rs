@@ -64,6 +64,43 @@ mod tests {
         assert_eq!(text_of(&ctx), "");
     }
 
+    #[test]
+    fn delete_backward_char_takes_a_count_and_a_negative_one_deletes_forward() {
+        let (ctx, env) = editor_with("abcdef");
+        eval_str("(goto-char 4) (delete-backward-char 2)", &env, &ctx).expect("two back");
+        assert_eq!(text_of(&ctx), "abef");
+        eval_str("(delete-backward-char -1)", &env, &ctx).expect("one forward");
+        assert_eq!(text_of(&ctx), "abf");
+        eval_str("(delete-backward-char 99)", &env, &ctx).expect("clamped");
+        assert_eq!(text_of(&ctx), "f");
+    }
+
+    /// The plain Backspace of the common keys, with no electric-pair module:
+    /// the count reaches the primitive through its argument spec.
+    #[test]
+    fn a_count_typed_before_backspace_deletes_that_many_characters() {
+        let (ctx, env) = editor_with("abcdef");
+        eval_str(
+            include_str!("../../lisp/base/common-keymaps.lisp"),
+            &env,
+            &ctx,
+        )
+        .expect("common-keymaps.lisp must load");
+        eval_str("(end-of-buffer)", &env, &ctx).expect("to the end");
+        let ctrl = KeyModifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        for (code, modifiers) in [
+            (KeyCode::Char('u'), ctrl),
+            (KeyCode::Char('3'), KeyModifiers::default()),
+            (KeyCode::Backspace, KeyModifiers::default()),
+        ] {
+            ctx.handle_key_event(KeyEvent { code, modifiers }, &env);
+        }
+        assert_eq!(text_of(&ctx), "abc");
+    }
+
     // ---------------- lines ----------------
 
     #[test]

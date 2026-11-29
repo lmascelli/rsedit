@@ -434,14 +434,13 @@ primitive!(insert_newline, _args, _env, ctx, {
     Ok(edited(ctx, happened))
 });
 
-pub const DELETE_BACKWARD_CHAR_DOC: &str = "(delete-backward-char): Delete the character before \
-         point. It takes no count.";
+pub const DELETE_BACKWARD_CHAR_DOC: &str = "(delete-backward-char &optional N): Delete the N \
+         characters before point, 1 by default, across line ends, without putting them on the \
+         kill ring; with N negative, the characters after point.";
 
-primitive!(delete_backward_char, _args, _env, ctx, {
-    let happened = ctx.with_current_buffer_mut(|buf| {
-        let point = buf.text.cursor_pos_1d();
-        delete_range(buf, point.saturating_sub(1), point)
-    });
+primitive!(delete_backward_char, args, _env, ctx, {
+    let count = movement_count(args)?;
+    let happened = ctx.with_current_buffer_mut(|buf| delete_chars(buf, count.saturating_neg()));
     Ok(edited(ctx, happened))
 });
 
@@ -451,19 +450,23 @@ pub const DELETE_CHAR_DOC: &str = "(delete-char &optional N): Delete the N chara
 
 primitive!(delete_char, args, _env, ctx, {
     let count = movement_count(args)?;
-    let happened = ctx.with_current_buffer_mut(|buf| {
-        let point = buf.text.cursor_pos_1d();
-        // Saturating: a count past either end of the buffer means to that end,
-        // and an arithmetic that wrapped would delete the wrong way.
-        let reach = count.unsigned_abs();
-        if count < 0 {
-            delete_range(buf, point.saturating_sub(reach), point)
-        } else {
-            delete_range(buf, point, point.saturating_add(reach))
-        }
-    });
+    let happened = ctx.with_current_buffer_mut(|buf| delete_chars(buf, count));
     Ok(edited(ctx, happened))
 });
+
+/// Deletes the COUNT characters after point in BUF, or before it when COUNT
+/// is negative, through [`delete_range`].
+fn delete_chars<B: BufferTrait>(buf: &mut Buffer<B>, count: isize) -> bool {
+    let point = buf.text.cursor_pos_1d();
+    // Saturating: a count past either end of the buffer means to that end,
+    // and an arithmetic that wrapped would delete the wrong way.
+    let reach = count.unsigned_abs();
+    if count < 0 {
+        delete_range(buf, point.saturating_sub(reach), point)
+    } else {
+        delete_range(buf, point, point.saturating_add(reach))
+    }
+}
 
 pub const TRACK_CHANGES_BEGIN_DOC: &str = "(track-changes-begin &optional KEY): Start watching \
          what the edits to the current buffer reach, from now, under KEY, a symbol, forgetting \
@@ -541,7 +544,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.command(
         "delete-backward-char",
         delete_backward_char,
-        &[],
+        &["p"],
         DELETE_BACKWARD_CHAR_DOC,
     );
     into.command("delete-char", delete_char, &["p"], DELETE_CHAR_DOC);

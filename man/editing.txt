@@ -48,7 +48,7 @@ SYNOPSIS
     (insert &rest STRINGS)
     (insert-newline)
     (delete-char &optional N)
-    (delete-backward-char)
+    (delete-backward-char &optional N)
     (delete-region FROM TO)
     (replace-regions REPLACEMENTS)
     (save-excursion BODY...)
@@ -57,8 +57,9 @@ SYNOPSIS
     (global-electric-pair-mode &optional ARG)
     (electric-pair-enable MODE)
     (electric-pair-post-self-insert)
-    (electric-pair-delete-backward)
-    (electric-pair-delete-forward)
+    (electric-pair-delete-backward &optional N)
+    (electric-pair-delete-forward &optional N)
+    (electric-pair-delete-char &optional N)
     electric-pair-skip-self
     electric-pair-open-newline-between-pairs
     electric-pair-blanks
@@ -247,9 +248,10 @@ COUNTS
     goes forward twenty characters, and C-u 3 M-d kills three words. C-u
     on its own means four, and C-u C-u sixteen. A count reaches the
     commands that take one: the motions by character, word, line,
-    paragraph and expression, the kills by word and by expression, C-d,
-    C-o, C-x e, and a character you type: C-u 3 x types xxx. The others
-    happen once.
+    paragraph and expression, the kills by word and by expression,
+    Backspace, C-d and Delete, C-o, C-x e, and a character you type: C-u 3
+    x types xxx, and C-u 5 C-d deletes five characters. The others happen
+    once.
 
     For the motions and the deletions a negative count goes the other way:
     C-u - 2 C-n goes up two lines, as (next-line -2) does, and C-u - M-d
@@ -262,8 +264,12 @@ TYPING
     A character you type inserts itself. A run of typing undoes a word or
     two at a time, not a character at a time.
 
-    Backspace deletes the character behind point and C-d the one in
-    front. Deleting does not save what it deletes; killing does.
+    Backspace deletes the character behind point, and C-d and Delete the
+    one in front. While the region is active, Backspace and Delete delete
+    the region instead, as in Emacs: C-<space> M-f Backspace deletes the
+    word after point. C-d deletes a character whatever is selected, and
+    with a count each of them deletes that many characters. Deleting does
+    not save what it deletes; killing does.
 
     Insert turns overwriting on, and off again. While it is on the status
     line shows Ovwrt, and a character you type takes the place of the one
@@ -275,16 +281,32 @@ TYPING
 PAIRS
     Typing an opening bracket inserts the closing one too, with point
     between them, and typing the closing bracket then steps over the one
-    already there. Deleting either half of an empty pair, with Backspace
-    or C-d, deletes both; a pair with only spaces or tabs inside counts as
-    empty, and one with anything else inside loses only the half deleted.
-    A double quote pairs the same way, and typing the quote that ends a
-    string steps over the one already there.
+    already there. Backspace, C-d or Delete with point in the middle of an
+    empty pair, as in (|), deletes both halves; a pair with only spaces or
+    tabs inside counts as empty, and in one with anything else inside they
+    delete a character as ever. So they do next to a pair, as in Emacs:
+    Backspace after () takes only the ). With a count they delete
+    characters, never a pair. A double quote pairs the same way, and
+    typing the quote that ends a string steps over the one already there.
 
     No partner is added in front of a word, since typing ( before foo is
     about to wrap it; nor when the list is already closed further on; nor
     inside a comment or a string. A closing bracket typed where the list
-    is closed further on goes to that bracket rather than adding one.
+    is closed further on goes to that bracket rather than adding one, and
+    the line it was typed on goes too when only spaces and tabs are left
+    on it. A } typed on the line opened under a block's body:
+
+        fn main() {
+            body
+            |
+        }
+
+    ends the block, with point after the } that was there:
+
+        fn main() {
+            body
+        }|
+
     Pasted text is never paired.
 
     The pairs are the mode's, the same ones C-M-f follows. Pairing is the
@@ -653,7 +675,7 @@ KEYS
     M-g M-g                 goto-line
     <insert>                overwrite-mode
     <backspace>             electric-pair-delete-backward
-    C-d                     electric-pair-delete-forward
+    C-d                     electric-pair-delete-char
     <delete>                electric-pair-delete-forward
     C-o                     open-line-above
     C-x C-o                 delete-blank-lines
