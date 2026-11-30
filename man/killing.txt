@@ -2,7 +2,7 @@ NAME
     killing - the kill ring, the region, and the clipboard
 
 SYNOPSIS
-    (kill-line)
+    (kill-line &optional N)
     (kill-whole-line)
     (kill-word &optional N)
     (backward-kill-word &optional N)
@@ -52,6 +52,8 @@ KILLING
         M-w             copy the region, killing nothing
 
     C-k at the end of a line kills the newline, joining the next line on.
+    With a count it kills whole lines, newlines and all, as in Emacs: C-u
+    3 C-k takes three, and C-u 0 C-k kills back to the start of the line.
     M-x kill-whole-line kills the line point is on and its newline, and
     M-x kill-paragraph and M-x backward-kill-paragraph kill to the end or
     the start of the paragraph. M-z kills up to a character, as the

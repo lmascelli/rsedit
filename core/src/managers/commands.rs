@@ -99,11 +99,32 @@ impl<B: BufferTrait> Commands<B> {
         self.reading_prefix = false;
     }
 
-    /// Returns whether EVENT is the key that starts a prefix argument. The
-    /// key handling asks too, before the reader runs: a key capture reports
-    /// `C-u` as an argument, and a buffer's own keymap may claim the key.
+    /// Returns whether EVENT is a key that starts a prefix argument: `C-u`,
+    /// or a digit or a minus with Control or Meta held, Emacs'
+    /// `digit-argument` and `negative-argument`. The key handling asks too,
+    /// before the reader runs: a key capture reports these as an argument,
+    /// and a buffer's own keymap may claim the key.
     pub fn is_prefix_argument_key(event: &KeyEvent) -> bool {
+        Self::is_universal_argument_key(event) || Self::modified_argument_char(event).is_some()
+    }
+
+    /// Returns whether EVENT is `C-u`.
+    fn is_universal_argument_key(event: &KeyEvent) -> bool {
         event.modifiers.ctrl && !event.modifiers.alt && event.code == KeyCode::Char('u')
+    }
+
+    /// Returns the digit or minus EVENT types with Control or Meta held:
+    /// `M-3` and `C-3`, `M--` and `C--`.
+    fn modified_argument_char(event: &KeyEvent) -> Option<char> {
+        match event.code {
+            KeyCode::Char(c)
+                if (event.modifiers.ctrl || event.modifiers.alt)
+                    && (c.is_ascii_digit() || c == '-') =>
+            {
+                Some(c)
+            }
+            _ => None,
+        }
     }
 
     /// Offers EVENT to the prefix-argument reader, and returns whether it was
@@ -114,11 +135,35 @@ impl<B: BufferTrait> Commands<B> {
     /// when no argument is being built included.
     pub fn read_prefix_argument(&mut self, event: &KeyEvent) -> bool {
         // C-u: start an argument, or multiply the one being built by four.
-        if Self::is_prefix_argument_key(event) {
+        if Self::is_universal_argument_key(event) {
             self.prefix_arg = Some(match (self.prefix_arg, self.reading_prefix) {
                 (Some(PrefixArg::Raw(times)), true) => PrefixArg::Raw(times + 1),
                 _ => PrefixArg::Raw(1),
             });
+            self.reading_prefix = true;
+            return true;
+        }
+
+        // M-3, C-3: start an argument with the digit, or add it to the one
+        // being built, and plain digits after it go on adding, as after C-u.
+        // M--, C--: start a negative one, or turn the one being built round;
+        // twice is no argument, as in Emacs.
+        if let Some(c) = Self::modified_argument_char(event) {
+            let building = if self.reading_prefix {
+                self.prefix_arg
+            } else {
+                None
+            };
+            self.prefix_arg = match (c.to_digit(10), building) {
+                (Some(digit), building) => {
+                    let mut arg = building.unwrap_or(PrefixArg::Raw(1));
+                    arg.push_digit(digit);
+                    Some(arg)
+                }
+                (None, Some(PrefixArg::Number(n))) => Some(PrefixArg::Number(n.saturating_neg())),
+                (None, Some(PrefixArg::Negative)) => None,
+                (None, _) => Some(PrefixArg::Negative),
+            };
             self.reading_prefix = true;
             return true;
         }

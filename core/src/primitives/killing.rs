@@ -4,7 +4,7 @@
 //! Design: `doc/architettura-editor.typ, <uccidere>`.
 use super::*;
 use crate::buffer::Buffer;
-use crate::primitives::args::movement_count;
+use crate::primitives::args::{movement_count, raw_prefix_argument};
 use crate::primitives::movement::{line_bounds, paragraph_backward, paragraph_forward};
 use crate::primitives::region::require_mark_region;
 use crate::text::kill_ring::Direction;
@@ -38,28 +38,52 @@ pub(crate) fn cut_out<B: BufferTrait>(buf: &mut Buffer<B>, from: usize, to: usiz
 // the same function where it ends (`movement`). A kill copies what it takes
 // to the ring, and a deletion (`delete-char`) does not, as in Emacs.
 
-pub const KILL_LINE_DOC: &str = "(kill-line): Kill from point to the end of the line, or the \
-         newline when point is at the end already, joining the next line on. The text goes on the \
-         kill ring.";
+pub const KILL_LINE_DOC: &str = "(kill-line &optional N): Kill from point to the end of the \
+         line, or the newline when point is at the end already, joining the next line on. With N, \
+         kill N lines from point, newlines and all, as Emacs does: C-u 3 C-k three lines; with N \
+         zero, back to the start of the line, and with N negative, back to the start of the line N \
+         lines up. The text goes on the kill ring.";
 
-primitive!(kill_line, _args, env, ctx, {
-    let killed = {
+primitive!(kill_line, args, env, ctx, {
+    // Read before the buffer is locked, as `kill-word` reads its count.
+    let lines = raw_prefix_argument(args)?.map(|arg| arg.count() as isize);
+    let (killed, direction) = {
         ctx.with_current_buffer_mut(|buf| {
             let from = buf.text.cursor_pos_1d();
             let (line, _) = buf.text.cursor_pos();
-            let end_of_line = line_bounds(&buf.text, line).1;
-            // At the end of a line the newline goes instead, so that C-k
-            // repeated swallows a paragraph rather than stalling at each line
-            // end.
-            let to = if from == end_of_line {
-                from + 1
-            } else {
-                end_of_line
-            };
-            cut_out(buf, from, to)
+            match lines {
+                None => {
+                    let end_of_line = line_bounds(&buf.text, line).1;
+                    // At the end of a line the newline goes instead, so that
+                    // C-k repeated swallows a paragraph rather than stalling
+                    // at each line end.
+                    let to = if from == end_of_line {
+                        from + 1
+                    } else {
+                        end_of_line
+                    };
+                    (cut_out(buf, from, to), Direction::Forward)
+                }
+                // To the start of the Nth line down, or the end of the buffer
+                // when there are fewer.
+                Some(n) if n > 0 => {
+                    let target = line.saturating_add(n as usize);
+                    let to = if target < buf.text.line_count() {
+                        line_bounds(&buf.text, target).0
+                    } else {
+                        buf.text.len()
+                    };
+                    (cut_out(buf, from, to), Direction::Forward)
+                }
+                Some(n) => {
+                    let target = line.saturating_sub(n.unsigned_abs());
+                    let to = line_bounds(&buf.text, target).0;
+                    (cut_out(buf, to, from), Direction::Backward)
+                }
+            }
         })
     };
-    ctx.kill(killed, Direction::Forward, &env);
+    ctx.kill(killed, direction, &env);
     Ok(ELispExp::nil())
 });
 
@@ -313,7 +337,7 @@ primitive!(kill_ring_length, _args, _env, ctx, {
 ///
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
-    into.command("kill-line", kill_line, &[], KILL_LINE_DOC);
+    into.command("kill-line", kill_line, &["P"], KILL_LINE_DOC);
     into.command("kill-whole-line", kill_whole_line, &[], KILL_WHOLE_LINE_DOC);
     into.command("kill-word", kill_word, &["p"], KILL_WORD_DOC);
     into.command(

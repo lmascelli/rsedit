@@ -163,34 +163,73 @@ primitive!(window_buffer, _args, _env, ctx, {
 });
 
 pub const SCROLL_UP_COMMAND_DOC: &str = "(scroll-up-command &optional N): Move the focused \
-         window's view N screens forward, 1 by default, keeping two lines of the last screen in \
-         sight. Point moves only when its line would leave the window. At the end of the buffer, \
-         it says so.";
+         window's view a screen forward, keeping two lines of the last screen in sight; with N, \
+         N lines forward, as Emacs does: C-u 3 C-v three lines, and a bare `-' a screen back. \
+         Point moves only when its line would leave the window. At the end of the buffer, it says \
+         so.";
 
 primitive!(scroll_up_command, args, _env, ctx, {
-    Ok(scrolled(ctx, count(args), "End of buffer"))
+    Ok(scrolled(ctx, scroll_amount(args)?))
 });
 
 pub const SCROLL_DOWN_COMMAND_DOC: &str = "(scroll-down-command &optional N): Move the focused \
-         window's view N screens back, 1 by default, keeping two lines of the last screen in \
-         sight. Point moves only when its line would leave the window. At the start of the \
-         buffer, it says so.";
+         window's view a screen back, keeping two lines of the last screen in sight; with N, N \
+         lines back, as Emacs does: C-u 3 M-v three lines, and a bare `-' a screen forward. Point \
+         moves only when its line would leave the window. At the start of the buffer, it says so.";
 
 primitive!(scroll_down_command, args, _env, ctx, {
-    Ok(scrolled(ctx, -count(args), "Beginning of buffer"))
+    Ok(scrolled(ctx, scroll_amount(args)?.reversed()))
 });
 
-/// Scrolls by AMOUNT screenfuls, and says AT_THE_END when there was nowhere
-/// to go.
+/// How far a scroll command goes, towards the end of the buffer when
+/// positive.
+enum ScrollAmount {
+    Screens(isize),
+    Lines(isize),
+}
+
+impl ScrollAmount {
+    /// The same distance the other way, which is `M-v`'s.
+    fn reversed(self) -> Self {
+        match self {
+            ScrollAmount::Screens(n) => ScrollAmount::Screens(-n),
+            ScrollAmount::Lines(n) => ScrollAmount::Lines(-n),
+        }
+    }
+}
+
+/// Reads `C-v`'s `P` argument as Emacs does: none is a screen, a bare `-` a
+/// screen the other way, and any other a number of lines.
+fn scroll_amount<B: BufferTrait>(
+    args: &[ELispExp<B>],
+) -> Result<ScrollAmount, EvalError<EditorState<B>>> {
+    Ok(match super::args::raw_prefix_argument(args)? {
+        None => ScrollAmount::Screens(1),
+        Some(crate::commands::PrefixArg::Negative) => ScrollAmount::Screens(-1),
+        Some(arg) => ScrollAmount::Lines(arg.count() as isize),
+    })
+}
+
+/// Scrolls by AMOUNT, and says so when there was nowhere to go.
 ///
 /// The report is the point of this being shared. A scroll key that does nothing
 /// and says nothing is indistinguishable from one that is not bound, and the
 /// user's next move is to press it harder.
-fn scrolled<B: BufferTrait>(ctx: &EditorState<B>, amount: isize, at_the_end: &str) -> ELispExp<B> {
-    if ctx.scroll_focused_window(amount) {
+fn scrolled<B: BufferTrait>(ctx: &EditorState<B>, amount: ScrollAmount) -> ELispExp<B> {
+    let (moved, forward) = match amount {
+        // Zero lines is nowhere to go, and nothing to report.
+        ScrollAmount::Lines(0) => return ELispExp::nil(),
+        ScrollAmount::Screens(n) => (ctx.scroll_focused_window(n), n > 0),
+        ScrollAmount::Lines(n) => (ctx.scroll_window_by(ctx.get_focused_window_id(), n), n > 0),
+    };
+    if moved {
         ELispExp::t()
     } else {
-        ctx.set_echo_message(at_the_end);
+        ctx.set_echo_message(if forward {
+            "End of buffer"
+        } else {
+            "Beginning of buffer"
+        });
         ELispExp::nil()
     }
 }
@@ -368,17 +407,17 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("select-window", select_window, SELECT_WINDOW_DOC);
     into.function("count-windows", count_windows, COUNT_WINDOWS_DOC);
     // Moving the view rather than point. Commands, because `C-v` and `M-v` are
-    // keys and because a prefix argument means screenfuls.
+    // keys; `P`, because no argument means a screen and the argument 1 a line.
     into.command(
         "scroll-up-command",
         scroll_up_command,
-        &["p"],
+        &["P"],
         SCROLL_UP_COMMAND_DOC,
     );
     into.command(
         "scroll-down-command",
         scroll_down_command,
-        &["p"],
+        &["P"],
         SCROLL_DOWN_COMMAND_DOC,
     );
     into.command("recenter", recenter, &[], RECENTER_DOC);

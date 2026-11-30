@@ -120,20 +120,36 @@ mod tests {
         );
     }
 
+    /// As in Emacs: no argument is a screen, and a number is lines, so that
+    /// `C-u 3 C-v` nudges the view rather than throwing it three pages on.
     #[test]
-    fn a_prefix_argument_means_that_many_screenfuls() {
+    fn a_number_means_that_many_lines() {
         let (ctx, env) = editor_showing(400);
         run("(scroll-up-command 3)", &env, &ctx);
-        let with_argument = top_line(&ctx, &env);
+        assert_eq!(top_line(&ctx, &env), "line 3");
 
+        run("(scroll-down-command 2)", &env, &ctx);
+        assert_eq!(top_line(&ctx, &env), "line 1");
+
+        run("(scroll-up-command -1)", &env, &ctx);
+        assert_eq!(top_line(&ctx, &env), "line 0", "a negative count goes back");
+    }
+
+    #[test]
+    fn a_bare_minus_means_a_screen_the_other_way() {
         let (ctx, env) = editor_showing(400);
-        run(
-            "(scroll-up-command)(scroll-up-command)(scroll-up-command)",
-            &env,
-            &ctx,
-        );
+        run("(scroll-up-command)(scroll-up-command)", &env, &ctx);
+        run("(scroll-up-command '-)", &env, &ctx);
+        assert_eq!(top_line(&ctx, &env), format!("line {}", TEXT_ROWS - 2));
+        run("(scroll-down-command '-)", &env, &ctx);
+        assert_eq!(top_line(&ctx, &env), format!("line {}", 2 * (TEXT_ROWS - 2)));
+    }
 
-        assert_eq!(top_line(&ctx, &env), with_argument);
+    #[test]
+    fn a_bare_c_u_means_four_lines() {
+        let (ctx, env) = editor_showing(400);
+        run("(scroll-up-command '(4))", &env, &ctx);
+        assert_eq!(top_line(&ctx, &env), "line 4");
     }
 
     // ---------------- what happens to point ----------------
@@ -361,6 +377,28 @@ mod tests {
 
         press(&ctx, &env, KeyCode::Char('v'), alt());
         assert_eq!(top_line(&ctx, &env), "line 0", "M-v should have moved back");
+    }
+
+    #[test]
+    fn a_count_typed_before_c_v_scrolls_that_many_lines() {
+        let (ctx, env) = editor_showing(200);
+        eval_str(
+            include_str!("../../lisp/base/common-keymaps.lisp"),
+            &env,
+            &ctx,
+        )
+        .expect("common-keymaps.lisp must load");
+
+        // C-u 3 C-v
+        press(&ctx, &env, KeyCode::Char('u'), ctrl());
+        press(&ctx, &env, KeyCode::Char('3'), KeyModifiers::default());
+        press(&ctx, &env, KeyCode::Char('v'), ctrl());
+        assert_eq!(top_line(&ctx, &env), "line 3");
+
+        // M-2 M-v
+        press(&ctx, &env, KeyCode::Char('2'), alt());
+        press(&ctx, &env, KeyCode::Char('v'), alt());
+        assert_eq!(top_line(&ctx, &env), "line 1");
     }
 
     // ---------------- where point's line goes ----------------

@@ -119,6 +119,27 @@ pub(crate) fn movement_count<B: BufferTrait>(
     }
 }
 
+/// Returns the first of ARGS read as a `P` argument: `None` when there is
+/// none, for a command that does one thing with no argument and another with
+/// any, `C-k` and `C-v` among them. A number from Lisp is taken rounded down.
+pub(crate) fn raw_prefix_argument<B: BufferTrait>(
+    args: &[ELispExp<B>],
+) -> Result<Option<crate::commands::PrefixArg>, EvalError<EditorState<B>>> {
+    let Some(arg) = args.first() else {
+        return Ok(None);
+    };
+    if let ELispExp::Number(n) = arg
+        && n.is_finite()
+    {
+        let n = n.floor().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+        return Ok(Some(crate::commands::PrefixArg::Number(n)));
+    }
+    crate::managers::prefix_from_raw(arg).ok_or_else(|| EvalError::WrongArgumentType {
+        expected: "a prefix argument".into(),
+        got: arg.clone(),
+    })
+}
+
 /// The most characters a width or a column given as a number may ask for: a
 /// million, wider than any line, and four megabytes as a string. Past it the
 /// number is refused rather than used: a string that size is more than the

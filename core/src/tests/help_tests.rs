@@ -420,6 +420,29 @@ mod tests {
     }
 
     #[test]
+    fn meta_digits_and_meta_minus_are_reported_as_the_prefix_argument_too() {
+        // The reader takes them before the keymaps, as it takes `C-u`, and the
+        // capture asks the reader's own predicate.
+        for ch in ['3', '-'] {
+            let (ctx, env) = editor();
+            arm(&env, &ctx);
+            ctx.handle_key_event(
+                KeyEvent {
+                    code: KeyCode::Char(ch),
+                    modifiers: KeyModifiers {
+                        alt: true,
+                        ..KeyModifiers::default()
+                    },
+                },
+                &env,
+            );
+            let (keys, _, source) = captured(&env, &ctx);
+            assert_eq!(keys, format!("M-{ch}"));
+            assert_eq!(source, "prefix-argument");
+        }
+    }
+
+    #[test]
     fn capture_is_over_after_one_sequence() {
         // A watcher that left the next keystroke captured too would take the
         // editor away from whoever is typing, which is a state with no way

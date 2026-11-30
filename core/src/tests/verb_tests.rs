@@ -110,6 +110,38 @@ mod tests {
     }
 
     #[test]
+    fn a_count_recases_that_many_words_and_steps_over_them() {
+        let (ctx, env) = editor("one two three");
+        run("(upcase-word 2)", &env, &ctx);
+        assert_eq!(text(&ctx), "ONE TWO three");
+        assert_eq!(point(&ctx), 7, "point should be after the last word");
+    }
+
+    #[test]
+    fn a_negative_count_recases_the_words_before_point_and_leaves_point() {
+        // Emacs' M-- M-u: the word just typed, fixed without going back to it.
+        let (ctx, env) = editor("one two three");
+        at(&ctx, 13);
+        run("(upcase-word -1)", &env, &ctx);
+        assert_eq!(text(&ctx), "one two THREE");
+        assert_eq!(point(&ctx), 13, "point should not have moved");
+
+        run("(capitalize-word -2)", &env, &ctx);
+        assert_eq!(text(&ctx), "one Two Three");
+        run("(downcase-word -3)", &env, &ctx);
+        assert_eq!(text(&ctx), "one two three");
+        assert_eq!(point(&ctx), 13);
+    }
+
+    #[test]
+    fn a_count_of_zero_recases_nothing() {
+        let (ctx, env) = editor("one");
+        assert_eq!(run("(upcase-word 0)", &env, &ctx), LispExp::nil());
+        assert_eq!(text(&ctx), "one");
+        assert!(!modified(&ctx));
+    }
+
+    #[test]
     fn a_region_is_taken_instead_of_a_word_and_point_stays_put() {
         let (ctx, env) = editor("one two three");
         select(&ctx, 0, 7);
@@ -292,12 +324,59 @@ mod tests {
     }
 
     #[test]
+    fn open_line_splits_the_line_and_leaves_point_before_the_break() {
+        let (ctx, env) = editor("onetwo");
+        at(&ctx, 3);
+        run("(open-line)", &env, &ctx);
+        assert_eq!(text(&ctx), "one\ntwo");
+        assert_eq!(point(&ctx), 3, "point should stay where it was");
+        run("(open-line 2)", &env, &ctx);
+        assert_eq!(text(&ctx), "one\n\n\ntwo");
+        assert_eq!(point(&ctx), 3);
+    }
+
+    #[test]
+    fn open_line_with_no_count_left_does_nothing() {
+        let (ctx, env) = editor("one");
+        assert_eq!(run("(open-line 0)", &env, &ctx), LispExp::nil());
+        assert_eq!(run("(open-line -2)", &env, &ctx), LispExp::nil());
+        assert_eq!(text(&ctx), "one");
+        assert!(!modified(&ctx));
+    }
+
+    #[test]
     fn transpose_lines_swaps_this_one_with_the_one_above() {
         let (ctx, env) = editor("one\ntwo\nthree\n");
         at(&ctx, 5); // on `two`
         run("(transpose-lines)", &env, &ctx);
         assert_eq!(text(&ctx), "two\none\nthree\n");
-        assert_eq!(point(&ctx), 1, "point should follow the text it was in");
+        assert_eq!(
+            point(&ctx),
+            8,
+            "point should be at the start of the line after both, as in Emacs"
+        );
+    }
+
+    #[test]
+    fn transpose_lines_repeated_carries_a_line_down() {
+        // What leaving point after both is for: C-x C-t C-x C-t drags `one`
+        // down two lines.
+        let (ctx, env) = editor("one\ntwo\nthree\nfour\n");
+        at(&ctx, 4); // on `two`
+        run("(transpose-lines)(transpose-lines)", &env, &ctx);
+        assert_eq!(text(&ctx), "two\nthree\none\nfour\n");
+        assert_eq!(point(&ctx), 14, "on `four`, ready to carry `one` on");
+    }
+
+    #[test]
+    fn transpose_lines_on_a_last_line_with_no_newline_gives_it_one() {
+        // Otherwise point would stay on the line it swapped, and pressing
+        // again would swap it straight back.
+        let (ctx, env) = editor("one\ntwo");
+        at(&ctx, 5);
+        run("(transpose-lines)", &env, &ctx);
+        assert_eq!(text(&ctx), "two\none\n");
+        assert_eq!(point(&ctx), 8);
     }
 
     #[test]
@@ -449,6 +528,7 @@ mod tests {
             "back-to-indentation",
             "join-line",
             "duplicate-line",
+            "open-line",
             "transpose-lines",
             "transpose-chars",
             "transpose-words",
@@ -495,6 +575,7 @@ mod tests {
             ("C-t", "transpose-chars"),
             ("M-t", "transpose-words"),
             ("C-x C-t", "transpose-lines"),
+            ("C-o", "open-line"),
             ("M-z", "zap-to-char"),
         ] {
             let found = run(&format!(r#"(key-binding "{keys}")"#), &env, &ctx);

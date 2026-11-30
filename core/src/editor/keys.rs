@@ -334,9 +334,9 @@ impl<B: BufferTrait> EditorState<B> {
         let keys = pending.clone();
         let described = describe_keys(&keys);
 
-        // `C-u` reaches no keymap, since the argument's reader takes it first,
-        // and that is what is worth reporting. Asked with the reader's own
-        // predicate, so that the two agree.
+        // `C-u`, `M-3` or `M--` reaches no keymap, since the argument's reader
+        // takes it first, and that is what is worth reporting. Asked with the
+        // reader's own predicate, so that the two agree.
         let prefix_argument = keys.len() == 1
             && Commands::<B>::is_prefix_argument_key(&keys[0])
             && !self.local_key_claims(&keys[0]);
@@ -450,8 +450,8 @@ impl<B: BufferTrait> EditorState<B> {
 
         // The prefix argument's reader comes next, unless the buffer's own
         // keymap claims the key, or a sequence has begun: a key the reader
-        // takes is not a command, and reaches no keymap, but a C-u after C-c
-        // is the second key of C-c C-u, as in Emacs.
+        // takes -- C-u, M-3, M-- -- is not a command, and reaches no keymap,
+        // but a C-u after C-c is the second key of C-c C-u, as in Emacs.
         let in_sequence = !self
             .pending_keys
             .read()

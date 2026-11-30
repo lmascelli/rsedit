@@ -64,6 +64,7 @@ SYNOPSIS
     electric-pair-open-newline-between-pairs
     electric-pair-blanks
 
+    (open-line &optional N)
     (open-line-above COUNT)
     (open-line-below COUNT)
     (delete-blank-lines)
@@ -72,9 +73,9 @@ SYNOPSIS
     (transpose-chars)
     (transpose-words)
     (transpose-lines)
-    (upcase-word)
-    (downcase-word)
-    (capitalize-word)
+    (upcase-word &optional N)
+    (downcase-word &optional N)
+    (capitalize-word &optional N)
     (just-one-space)
     (delete-horizontal-space)
     (whitespace-mode &optional ARG)
@@ -246,19 +247,29 @@ SEEING WHICH BRACKETS PAIR
 COUNTS
     A number before a command means "do it that many times": C-u 20 C-f
     goes forward twenty characters, and C-u 3 M-d kills three words. C-u
-    on its own means four, and C-u C-u sixteen. A count reaches the
-    commands that take one: the motions by character, word, line,
-    paragraph and expression, the kills by word and by expression,
-    Backspace, C-d and Delete, C-o, C-x e, and a character you type: C-u 3
-    x types xxx, and C-u 5 C-d deletes five characters. The others happen
-    once.
+    on its own means four, and C-u C-u sixteen. As in Emacs, a digit typed
+    with Meta or Control held starts a count too, and plain digits after
+    it go on: M-3 C-f goes forward three characters, and M-1 2 C-f twelve.
+    M-- or C-- starts a negative one. A count reaches the commands that
+    take one: the motions by character, word, line, paragraph and
+    expression, the kills by word, by line and by expression, Backspace,
+    C-d and Delete, C-o, M-u, M-l and M-c, C-x e, and a character you
+    type: C-u 3 x types xxx, and C-u 5 C-d deletes five characters. The
+    others happen once.
 
     For the motions and the deletions a negative count goes the other way:
     C-u - 2 C-n goes up two lines, as (next-line -2) does, and C-u - M-d
-    kills the word before point. Zero goes nowhere.
+    kills the word before point. M-- M-u upcases the word before point,
+    and leaves point where it is. Zero goes nowhere.
 
-    C-u starts a count only before a command's keys: after C-c it is the
-    second key of C-c C-u, as a mode may bind it.
+    C-k with a count kills that many whole lines from point, newlines and
+    all: C-u 3 C-k takes three. C-u 0 C-k kills back to the start of the
+    line, and a negative count kills back over the lines above. C-v and
+    M-v with a count scroll that many lines rather than a screen: see the
+    `windows' page.
+
+    C-u, M-3 and M-- start a count only before a command's keys: after
+    C-c, C-u is the second key of C-c C-u, as a mode may bind it.
 
 TYPING
     A character you type inserts itself. A run of typing undoes a word or
@@ -333,17 +344,19 @@ PAIRS
     Return a plain newline there.
 
 LINES
-        C-o             open a blank line above this one
+        C-o             split the line here, leaving point before the break
         C-x C-o         delete the blank lines around here
         M-^             join this line to the one above
         C-x C-t         swap this line with the one above
 
-    C-o and M-x open-line-below indent the new line as Tab would. C-x C-o
-    leaves one blank line in a run of them, deletes a blank line on its
-    own, and on a line with text deletes the blank lines after it. M-^
-    leaves one space at the join, or none after an opening bracket or
-    before a closing one. M-x duplicate-line puts a copy of the line below
-    it.
+    C-o is Emacs' open-line: what follows point moves to a new line, and
+    point stays where it was, ready to type. M-x open-line-above and M-x
+    open-line-below open a blank line above or below this one instead,
+    and indent it as Tab would. C-x C-o leaves one blank line in a run of
+    them, deletes a blank line on its own, and on a line with text deletes
+    the blank lines after it. M-^ leaves one space at the join, or none
+    after an opening bracket or before a closing one. M-x duplicate-line
+    puts a copy of the line below it.
 
 CASE AND SPACE
         M-u  M-l        upcase, downcase the word in front
@@ -351,8 +364,11 @@ CASE AND SPACE
         M-<space>       leave exactly one space here
         M-\             delete the spaces and tabs around here
 
-    With a region, M-u, M-l and M-c change the whole region instead. Both
-    space commands stay on one line, so they never join two.
+    With a count they change that many words, and with a negative count
+    the words before point, leaving point where it is: M-- M-u upcases
+    the word just typed. With a region, M-u, M-l and M-c change the whole
+    region instead. Both space commands stay on one line, so they never
+    join two.
 
 SPACES AT THE ENDS OF LINES
     Spaces and Tabs left at the end of a line are drawn in the face
@@ -397,10 +413,12 @@ TRANSPOSING
         C-x C-t         swap this line with the one above
 
     C-t and M-t leave point after both, so pressing again carries the same
-    character or word on, one more step forward. C-x C-t moves this line
-    up and point with it, so pressing again moves it up again. At the end
-    of a line C-t swaps the two characters before point, which fixes a typo
-    you have just made.
+    character or word on, one more step forward. C-x C-t does the same
+    with lines, as in Emacs: it swaps this line with the one above and
+    leaves point at the start of the line after both, so pressing again
+    carries the line above one more line down. At the end of a line C-t
+    swaps the two characters before point, which fixes a typo you have
+    just made.
 
 ZAPPING
     M-z and a character kills everything up to and including the next one
@@ -677,7 +695,7 @@ KEYS
     <backspace>             electric-pair-delete-backward
     C-d                     electric-pair-delete-char
     <delete>                electric-pair-delete-forward
-    C-o                     open-line-above
+    C-o                     open-line
     C-x C-o                 delete-blank-lines
     M-^                     join-line
     M-u                     upcase-word

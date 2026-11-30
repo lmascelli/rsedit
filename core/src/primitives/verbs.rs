@@ -6,6 +6,7 @@
 //! Design: `doc/architettura-editor.typ, <verbi>`.
 use super::*;
 use crate::buffer::{Buffer, mark::region_bounds};
+use crate::primitives::args::movement_count;
 use crate::primitives::edits::{delete_range, insert_text};
 use crate::primitives::killing::cut_out;
 use crate::primitives::movement::{
@@ -42,15 +43,18 @@ fn replace_span<B: BufferTrait>(
 }
 
 /// Returns what a case verb works on: the region, or point to the end of the
-/// next word; and whether it was the region, which decides where point is
-/// left.
-fn case_scope<B: BufferTrait>(buf: &Buffer<B>) -> (usize, usize, bool) {
-    match region_bounds(buf.mark, buf.text.cursor_pos_1d(), buf.text.len()) {
+/// COUNTth word; and whether point stays where it is. It stays for the region,
+/// and for a negative COUNT, the words before point, as Emacs' `M-- M-u`.
+fn case_scope<B: BufferTrait>(buf: &Buffer<B>, count: isize) -> (usize, usize, bool) {
+    let point = buf.text.cursor_pos_1d();
+    match region_bounds(buf.mark, point, buf.text.len()) {
         Some((from, to)) => (from, to, true),
-        None => {
-            let from = buf.text.cursor_pos_1d();
-            (from, word_forward(&buf.text, from, 1), false)
-        }
+        None if count < 0 => (
+            word_backward(&buf.text, point, count.unsigned_abs()),
+            point,
+            true,
+        ),
+        None => (point, word_forward(&buf.text, point, count as usize), false),
     }
 }
 
@@ -91,18 +95,19 @@ impl Casing {
     }
 }
 
-/// Recases what a case verb works on with CASING, and answers whether the
-/// buffer changed.
-fn recase<B: BufferTrait>(ctx: &EditorState<B>, casing: Casing) -> ELispExp<B> {
+/// Recases what a case verb works on with CASING, COUNT words of it when
+/// there is no region, and answers whether the buffer changed.
+fn recase<B: BufferTrait>(ctx: &EditorState<B>, casing: Casing, count: isize) -> ELispExp<B> {
     let changed = ctx.with_current_buffer_mut(|buf| {
-        let (from, to, was_region) = case_scope(buf);
+        let (from, to, point_stays) = case_scope(buf, count);
         if from >= to {
             return false;
         }
         let text = casing.apply(&buf.text.slice(from, to));
-        // A region keeps point where it was; a word leaves point after
-        // itself, which is what makes the key repeatable.
-        let point = if was_region {
+        // A region, or words behind, keep point where it was; words ahead
+        // leave point after themselves, which is what makes the key
+        // repeatable.
+        let point = if point_stays {
             buf.text.cursor_pos_1d()
         } else {
             to
@@ -112,26 +117,34 @@ fn recase<B: BufferTrait>(ctx: &EditorState<B>, casing: Casing) -> ELispExp<B> {
     ELispExp::boolean(changed)
 }
 
-pub const UPCASE_WORD_DOC: &str = "(upcase-word): Upcase the word after point, and leave point \
-         after it. With a region, upcase the region and leave point where it is.";
+pub const UPCASE_WORD_DOC: &str = "(upcase-word &optional N): Upcase the N words after point, 1 \
+         by default, and leave point after them. With N negative, upcase the words before point \
+         and leave point where it is. With a region, upcase the region and leave point where it \
+         is.";
 
-primitive!(upcase_word, _args, _env, ctx, {
-    Ok(recase(ctx, Casing::Up))
+primitive!(upcase_word, args, _env, ctx, {
+    let count = movement_count(args)?;
+    Ok(recase(ctx, Casing::Up, count))
 });
 
-pub const DOWNCASE_WORD_DOC: &str = "(downcase-word): Downcase the word after point, and leave \
-         point after it. With a region, downcase the region and leave point where it is.";
+pub const DOWNCASE_WORD_DOC: &str = "(downcase-word &optional N): Downcase the N words after \
+         point, 1 by default, and leave point after them. With N negative, downcase the words \
+         before point and leave point where it is. With a region, downcase the region and leave \
+         point where it is.";
 
-primitive!(downcase_word, _args, _env, ctx, {
-    Ok(recase(ctx, Casing::Down))
+primitive!(downcase_word, args, _env, ctx, {
+    let count = movement_count(args)?;
+    Ok(recase(ctx, Casing::Down, count))
 });
 
-pub const CAPITALIZE_WORD_DOC: &str = "(capitalize-word): Capitalize the word after point, \
-         upcasing its first letter and downcasing the rest, and leave point after it. With a \
-         region, capitalize every word in it.";
+pub const CAPITALIZE_WORD_DOC: &str = "(capitalize-word &optional N): Capitalize the N words \
+         after point, 1 by default, upcasing each one's first letter and downcasing the rest, and \
+         leave point after them. With N negative, capitalize the words before point and leave \
+         point where it is. With a region, capitalize every word in it.";
 
-primitive!(capitalize_word, _args, _env, ctx, {
-    Ok(recase(ctx, Casing::Capitalise))
+primitive!(capitalize_word, args, _env, ctx, {
+    let count = movement_count(args)?;
+    Ok(recase(ctx, Casing::Capitalise, count))
 });
 
 // ---------------------------------------------------------------------------
@@ -451,8 +464,29 @@ primitive!(duplicate_line, _args, _env, ctx, {
     Ok(ELispExp::boolean(changed))
 });
 
-pub const TRANSPOSE_LINES_DOC: &str = "(transpose-lines): Move this line above the one before it, \
-         and point with it. On the first line there is nothing to swap with, and it says so.";
+pub const OPEN_LINE_DOC: &str = "(open-line &optional N): Insert N newlines after point, 1 by \
+         default, and leave point where it is, before them: what followed point moves down, and \
+         the line can be typed on.";
+
+primitive!(open_line, args, _env, ctx, {
+    // Bounded as a width is: a string of newlines is built whole first.
+    let count = movement_count(args)?.clamp(0, super::args::WIDTH_LIMIT as isize) as usize;
+    if count == 0 {
+        return Ok(ELispExp::nil());
+    }
+    let changed = ctx.with_current_buffer_mut(|buf| {
+        let point = buf.text.cursor_pos_1d();
+        let done = insert_text(buf, point, &"\n".repeat(count));
+        goto_offset(&mut buf.text, point);
+        done
+    });
+    Ok(ELispExp::boolean(changed))
+});
+
+pub const TRANSPOSE_LINES_DOC: &str = "(transpose-lines): Swap this line with the one before \
+         it, and leave point at the start of the line after both, as Emacs does: repeated, it \
+         moves the line above down one line at a time. On the first line there is nothing to swap \
+         with, and it says so.";
 
 primitive!(transpose_lines, _args, _env, ctx, {
     let answer = ctx.with_current_buffer_mut(|buf| {
@@ -460,16 +494,18 @@ primitive!(transpose_lines, _args, _env, ctx, {
         if line == 0 {
             return None;
         }
-        let column = buf.text.cursor_pos().1;
         let (above_start, above_end) = line_bounds(&buf.text, line - 1);
         let (start, end) = line_bounds(&buf.text, line);
         let above = buf.text.slice(above_start, above_end);
         let here = buf.text.slice(start, end);
-        let swapped = format!("{here}\n{above}");
-        // Point follows the text it was in: it was on the lower line, which is
-        // now the upper one, at the same column.
-        let point = (above_start + column).min(above_start + here.chars().count());
-        Some(replace_span(buf, above_start, end, &swapped, point))
+        // A last line with no newline gets one, as in Emacs: point goes to
+        // the line after both, and there must be one for it to go to.
+        let swapped = if end < buf.text.len() {
+            format!("{here}\n{above}")
+        } else {
+            format!("{here}\n{above}\n")
+        };
+        Some(replace_span(buf, above_start, end, &swapped, end + 1))
     });
     match answer {
         Some(changed) => Ok(ELispExp::boolean(changed)),
@@ -618,9 +654,14 @@ primitive!(zap_to_char_do, args, env, ctx, {
 ///
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
-    into.command("upcase-word", upcase_word, &[], UPCASE_WORD_DOC);
-    into.command("downcase-word", downcase_word, &[], DOWNCASE_WORD_DOC);
-    into.command("capitalize-word", capitalize_word, &[], CAPITALIZE_WORD_DOC);
+    into.command("upcase-word", upcase_word, &["p"], UPCASE_WORD_DOC);
+    into.command("downcase-word", downcase_word, &["p"], DOWNCASE_WORD_DOC);
+    into.command(
+        "capitalize-word",
+        capitalize_word,
+        &["p"],
+        CAPITALIZE_WORD_DOC,
+    );
     into.command(
         "delete-horizontal-space",
         delete_horizontal_space,
@@ -648,6 +689,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     );
     into.command("join-line", join_line, &[], JOIN_LINE_DOC);
     into.command("duplicate-line", duplicate_line, &[], DUPLICATE_LINE_DOC);
+    into.command("open-line", open_line, &["p"], OPEN_LINE_DOC);
     into.command("transpose-lines", transpose_lines, &[], TRANSPOSE_LINES_DOC);
     into.command("transpose-chars", transpose_chars, &[], TRANSPOSE_CHARS_DOC);
     into.command("transpose-words", transpose_words, &[], TRANSPOSE_WORDS_DOC);

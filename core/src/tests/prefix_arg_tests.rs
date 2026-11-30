@@ -64,14 +64,25 @@ mod tests {
         KeyModifiers::default()
     }
 
-    /// Type a run of keys: `C-` prefixes the next character, everything else
-    /// is plain. Keeps a five-keystroke sequence readable as one line.
+    fn meta() -> KeyModifiers {
+        KeyModifiers {
+            alt: true,
+            ..Default::default()
+        }
+    }
+
+    /// Type a run of keys: `^` holds Control for the next character, `~`
+    /// Meta, and everything else is plain. Keeps a five-keystroke sequence
+    /// readable as one line.
     fn keys(ctx: &Ctx, env: &Arc<Env<Ctx>>, spec: &str) {
         let mut chars = spec.chars().peekable();
         while let Some(c) = chars.next() {
             if c == '^' {
                 let next = chars.next().expect("^ must be followed by a key");
                 press(ctx, env, KeyCode::Char(next), ctrl());
+            } else if c == '~' {
+                let next = chars.next().expect("~ must be followed by a key");
+                press(ctx, env, KeyCode::Char(next), meta());
             } else if c != ' ' {
                 press(ctx, env, KeyCode::Char(c), plain());
             }
@@ -141,6 +152,152 @@ mod tests {
         keys(&ctx, &env, "^u4");
         assert_eq!(text_of(&ctx), "", "C-u 4 inserts no text");
         assert_eq!(ctx.snapshot(&env, 80, 24).pending_input, "C-u 4-");
+    }
+
+    // ---------------- M-<digit>, C-<digit>, M--, C-- ----------------
+
+    #[test]
+    fn a_digit_with_meta_or_control_starts_an_argument() {
+        let (ctx, env) = editor_with("alpha beta gamma");
+        keys(&ctx, &env, "~3^f");
+        assert_eq!(point_1d(&ctx), 3, "M-3 C-f moves three characters");
+
+        let (ctx, env) = editor_with("alpha beta gamma");
+        keys(&ctx, &env, "^3^f");
+        assert_eq!(point_1d(&ctx), 3, "C-3 C-f moves three characters");
+        assert_eq!(text_of(&ctx), "alpha beta gamma", "no digit is typed");
+    }
+
+    #[test]
+    fn digits_after_a_meta_digit_go_on_building_it() {
+        let (ctx, env) = editor_with("");
+        keys(&ctx, &env, "~12");
+        assert_eq!(ctx.prefix_argument(), Some(PrefixArg::Number(12)));
+        assert_eq!(text_of(&ctx), "", "the plain 2 belongs to the argument");
+
+        let (ctx, env) = editor_with("");
+        keys(&ctx, &env, "~1~2");
+        assert_eq!(ctx.prefix_argument(), Some(PrefixArg::Number(12)));
+    }
+
+    #[test]
+    fn a_meta_digit_replaces_the_four_of_c_u() {
+        let (ctx, env) = editor_with("");
+        keys(&ctx, &env, "^u~5");
+        assert_eq!(ctx.prefix_argument(), Some(PrefixArg::Number(5)));
+    }
+
+    #[test]
+    fn meta_minus_starts_a_negative_argument() {
+        let (ctx, env) = editor_with("");
+        keys(&ctx, &env, "~-");
+        assert_eq!(ctx.prefix_argument(), Some(PrefixArg::Negative));
+        assert_eq!(ctx.prefix_argument().unwrap().count(), -1);
+
+        let (ctx, env) = editor_with("");
+        keys(&ctx, &env, "~-5");
+        assert_eq!(ctx.prefix_argument(), Some(PrefixArg::Number(-5)));
+
+        let (ctx, env) = editor_with("");
+        keys(&ctx, &env, "^-");
+        assert_eq!(ctx.prefix_argument(), Some(PrefixArg::Negative), "C-- too");
+    }
+
+    #[test]
+    fn meta_minus_turns_an_argument_round_and_twice_takes_it_away() {
+        let (ctx, env) = editor_with("");
+        keys(&ctx, &env, "~5~-");
+        assert_eq!(ctx.prefix_argument(), Some(PrefixArg::Number(-5)));
+
+        let (ctx, env) = editor_with("");
+        keys(&ctx, &env, "^u~-");
+        assert_eq!(ctx.prefix_argument(), Some(PrefixArg::Negative));
+
+        let (ctx, env) = editor_with("");
+        keys(&ctx, &env, "~-~-");
+        assert_eq!(ctx.prefix_argument(), None, "as in Emacs");
+        assert_eq!(text_of(&ctx), "");
+    }
+
+    #[test]
+    fn a_meta_digit_argument_is_shown_while_it_is_built() {
+        let (ctx, env) = editor_with("");
+        keys(&ctx, &env, "~3");
+        assert_eq!(ctx.snapshot(&env, 80, 24).pending_input, "C-u 3-");
+    }
+
+    #[test]
+    fn meta_minus_meta_u_upcases_the_word_before_point() {
+        let (ctx, env) = editor_with("one two");
+        ctx.with_buffer_mut("*scratch*", |b| b.text.cursor_move(0, 7));
+        keys(&ctx, &env, "~-~u");
+        assert_eq!(text_of(&ctx), "one TWO");
+        assert_eq!(point_1d(&ctx), 7, "point stays after the word");
+    }
+
+    #[test]
+    fn a_count_reaches_the_case_verbs() {
+        let (ctx, env) = editor_with("one two three");
+        keys(&ctx, &env, "~2~c");
+        assert_eq!(text_of(&ctx), "One Two three");
+        assert_eq!(point_1d(&ctx), 7);
+    }
+
+    // ---------------- C-k with a count ----------------
+
+    fn kill_line_with(text: &str, at: usize, spec: &str) -> (String, String) {
+        let (ctx, env) = editor_with(text);
+        ctx.with_buffer_mut("*scratch*", |b| {
+            let (line, column) = b.text.cursor_1d_to_2d(at);
+            b.text.cursor_move(line, column);
+        });
+        keys(&ctx, &env, spec);
+        let killed = eval_str("(current-kill 0)", &env, &ctx).expect("a kill");
+        let LispExp::String(killed) = killed else {
+            panic!("the kill should be a string, got {killed:?}");
+        };
+        (text_of(&ctx), killed.to_string())
+    }
+
+    #[test]
+    fn c_k_with_a_count_kills_that_many_whole_lines() {
+        let (text, killed) = kill_line_with("a\nb\nc\nd\n", 0, "^u3^k");
+        assert_eq!(text, "d\n");
+        assert_eq!(killed, "a\nb\nc\n");
+
+        // From the middle of a line: the rest of it, and two more.
+        let (text, killed) = kill_line_with("ab\ncd\nef\ngh", 1, "~3^k");
+        assert_eq!(text, "agh");
+        assert_eq!(killed, "b\ncd\nef\n");
+    }
+
+    #[test]
+    fn c_u_1_c_k_takes_the_newline_where_c_k_does_not() {
+        let (text, killed) = kill_line_with("one\ntwo", 0, "^k");
+        assert_eq!((text.as_str(), killed.as_str()), ("\ntwo", "one"));
+        let (text, killed) = kill_line_with("one\ntwo", 0, "^u1^k");
+        assert_eq!((text.as_str(), killed.as_str()), ("two", "one\n"));
+    }
+
+    #[test]
+    fn a_count_past_the_last_line_kills_to_the_end() {
+        let (text, killed) = kill_line_with("a\nb", 0, "^u9^k");
+        assert_eq!(text, "");
+        assert_eq!(killed, "a\nb");
+    }
+
+    #[test]
+    fn c_u_0_c_k_kills_back_to_the_start_of_the_line() {
+        let (text, killed) = kill_line_with("one\nhello world", 10, "^u0^k");
+        assert_eq!(text, "one\nworld");
+        assert_eq!(killed, "hello ");
+    }
+
+    #[test]
+    fn a_negative_count_kills_back_over_the_lines_above() {
+        let (text, killed) = kill_line_with("a\nb\ncd", 5, "~-^k");
+        assert_eq!(text, "a\nd");
+        assert_eq!(killed, "b\nc");
     }
 
     // ---------------- spending it ----------------

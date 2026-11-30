@@ -104,6 +104,7 @@ TYPING AND INSERTING
         insert                    strings, one after another
         insert-newline            a newline, not indented
         overwrite-mode            type over the text, in this buffer
+        open-line                 split the line, point staying before it
         open-line-above           blank lines above this one, indented
         open-line-below           blank lines below this one, indented
         duplicate-line            a copy of this line, below it

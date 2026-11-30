@@ -32,7 +32,9 @@
 (define-key nil "C-<home>" 'beginning-of-buffer)
 (define-key nil "C-<end>" 'end-of-buffer)
 
-(define-key nil "C-o" 'open-line-above)
+;; As in Emacs: the line splits at point, and point stays. `open-line-above'
+;; and `open-line-below' are there by name.
+(define-key nil "C-o" 'open-line)
 
 ;; Going to a line. M-g is a prefix in Emacs, and both of the keys after it
 ;; reach the same command, so both are bound.
