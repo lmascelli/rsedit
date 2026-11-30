@@ -15,58 +15,196 @@ use rsedit_core::{Face, FrameSnapshot, Highlight, Rect, RenderableWindowView, St
 use std::io::{Write, stdout};
 
 /// Draws FRAME on the terminal, for DEPTH colours, below the menu bar when
-/// TOP gives it a row, and MENUS over it. Takes a frame already captured,
+/// TOP gives it a row, and MENUS over it, over ON_SCREEN, what the terminal
+/// shows, and returns what it shows after. Takes a frame already captured,
 /// never the editor: the I/O holds no lock.
 pub fn render_frame(
     frame: &FrameSnapshot,
     depth: ColorDepth,
     top: u16,
     menus: Option<&OpenMenus>,
-) -> std::io::Result<()> {
+    on_screen: Option<&Screen>,
+) -> std::io::Result<Screen> {
     let mut stdout = stdout();
-    render_screen(&mut stdout, frame, depth, top, menus)
+    render_screen(&mut stdout, frame, depth, top, menus, on_screen)
 }
 
 /// Draws into OUT what [`render_frame`] draws on the terminal: the frame from
 /// row TOP, the menu bar on row 0 while it has the row or a menu of it is
 /// open, and MENUS over everything, with the cursor hidden while they are.
+///
+/// Drawn into memory first and read back row by row: only the rows ON_SCREEN
+/// does not show as they are reach OUT, and every row, on a screen cleared
+/// first, when there is no ON_SCREEN or it is of another size or page. All
+/// of it between the escapes that ask the terminal to show it at once.
 pub fn render_screen<W: Write>(
     out: &mut W,
     frame: &FrameSnapshot,
     depth: ColorDepth,
     top: u16,
     menus: Option<&OpenMenus>,
-) -> std::io::Result<()> {
+    on_screen: Option<&Screen>,
+) -> std::io::Result<Screen> {
     let screen = (frame.width, frame.height + top as usize);
-    clear(out, frame, depth)?;
-    let mut cursor_at = draw_frame(out, frame, depth, top)?;
+    let mut drawn = Vec::new();
+    let mut cursor_at = draw_frame(&mut drawn, frame, depth, top)?;
     let open = menus.and_then(OpenMenus::bar_open);
     let labels = match menus.and_then(OpenMenus::bar_labels) {
         Some(labels) => labels,
         None => frame.menu_bar.clone(),
     };
     if top > 0 || open.is_some() {
-        draw_bar(out, &labels, open, &frame.theme, depth, frame.width)?;
+        draw_bar(&mut drawn, &labels, open, &frame.theme, depth, frame.width)?;
     }
     if let Some(menus) = menus {
-        menus.draw(out, &frame.theme, depth, screen)?;
+        menus.draw(&mut drawn, &frame.theme, depth, screen)?;
         cursor_at = None;
     }
-    finish(out, frame, cursor_at)
+    let mut page_pen = Vec::new();
+    apply_style(&mut page_pen, &page(&frame.theme), depth)?;
+    let next = Screen::read(
+        &drawn,
+        screen,
+        String::from_utf8_lossy(&page_pen).into_owned(),
+    );
+
+    out.queue(terminal::BeginSynchronizedUpdate)?;
+    let shown = on_screen.filter(|shown| shown.size == next.size && shown.page == next.page);
+    match shown {
+        Some(_) => {
+            out.queue(cursor::Hide)?;
+        }
+        None => clear(out, frame, depth)?,
+    }
+    next.draw_rows(out, shown)?;
+    finish(out, frame, cursor_at)?;
+    Ok(next)
 }
 
-/// Draws FRAME into OUT, for DEPTH colours, with no menu bar and no menus:
-/// any writer, so that a test reads the escapes. The cursor is placed last,
-/// since every row drawn moves it.
+/// Draws FRAME into OUT, for DEPTH colours, with no menu bar and no menus,
+/// on a screen cleared first: any writer, so that a test reads the escapes.
+/// The cursor is placed last, since every row drawn moves it.
 #[cfg(test)]
 pub fn render_to<W: Write>(
     out: &mut W,
     frame: &FrameSnapshot,
     depth: ColorDepth,
-) -> std::io::Result<()> {
-    clear(out, frame, depth)?;
-    let cursor_at = draw_frame(out, frame, depth, 0)?;
-    finish(out, frame, cursor_at)
+) -> std::io::Result<Screen> {
+    render_screen(out, frame, depth, 0, None, None)
+}
+
+/// What a frame left on the terminal, row by row: the runs of text drawn on
+/// each row, in the order they were, so that a row can be drawn again on its
+/// own and two frames compared row by row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen {
+    /// Its size in cells, columns and rows.
+    size: (usize, usize),
+    /// The escapes of the page's colours, which the screen was cleared in.
+    page: String,
+    rows: Vec<Vec<Run>>,
+}
+
+/// Text drawn from cell X of a row, in the face PEN writes: the escapes
+/// written since the last reset, written again after one.
+#[derive(Clone, Debug, PartialEq)]
+struct Run {
+    x: u16,
+    pen: String,
+    text: String,
+}
+
+impl Screen {
+    /// Reads back DRAWN, what the drawing functions wrote, for a screen SIZE
+    /// cells large on PAGE: cursor moves, the escapes of faces and text that
+    /// [`printable`] left with no escape in it, each run on the row the move
+    /// before it named.
+    fn read(drawn: &[u8], size: (usize, usize), page: String) -> Self {
+        let mut rows = vec![Vec::new(); size.1];
+        let mut pen = String::new();
+        let mut at: Option<(usize, u16)> = None;
+        let drawn = String::from_utf8_lossy(drawn);
+        let mut rest = drawn.as_ref();
+        while !rest.is_empty() {
+            if let Some(body) = rest.strip_prefix("\x1b[") {
+                // A control sequence: its parameters, then one final byte.
+                let Some(end) = body.find(|c: char| ('@'..='~').contains(&c)) else {
+                    break;
+                };
+                let params = &body[..end];
+                match &body[end..=end] {
+                    "m" if params.is_empty() || params == "0" => pen.clear(),
+                    "m" => pen.push_str(&rest[..end + 3]),
+                    "H" => {
+                        let (row, col) = params.split_once(';').unwrap_or((params, "1"));
+                        let row = row.parse::<usize>().unwrap_or(1).saturating_sub(1);
+                        let col = col.parse::<u16>().unwrap_or(1).saturating_sub(1);
+                        at = Some((row, col));
+                    }
+                    // Showing or hiding the cursor, which draws nothing.
+                    _ => (),
+                }
+                rest = &body[end + 1..];
+            } else {
+                // An escape of another kind goes with the text after it.
+                let skip = usize::from(rest.starts_with('\x1b'));
+                let end = rest[skip..]
+                    .find('\x1b')
+                    .map_or(rest.len(), |end| end + skip);
+                let text = &rest[..end];
+                rest = &rest[end..];
+                let Some((y, x)) = at else { continue };
+                if let Some(row) = rows.get_mut(y) {
+                    row.push(Run {
+                        x,
+                        pen: pen.clone(),
+                        text: text.to_string(),
+                    });
+                }
+                at = Some((y, x.saturating_add(cells(text) as u16)));
+            }
+        }
+        Screen { size, page, rows }
+    }
+
+    /// Writes into OUT the rows of this screen that SHOWN does not show as
+    /// they are, each erased first in the page's colours, or every row, on a
+    /// screen already cleared, when there is no SHOWN; and leaves the page's
+    /// colours in force.
+    fn draw_rows<W: Write>(&self, out: &mut W, shown: Option<&Screen>) -> std::io::Result<()> {
+        // The escapes in force, which a run in the same face does not write
+        // again: the page's, as clearing the screen and every frame leave them.
+        let mut pen: &str = &self.page;
+        for (y, row) in self.rows.iter().enumerate() {
+            if let Some(shown) = shown {
+                if shown.rows.get(y) == Some(row) {
+                    continue;
+                }
+                // Erased in the page's colours, as the whole screen would be.
+                if pen != self.page {
+                    out.queue(SetAttribute(Attribute::Reset))?;
+                    out.write_all(self.page.as_bytes())?;
+                    pen = &self.page;
+                }
+                out.queue(cursor::MoveTo(0, y as u16))?;
+                out.queue(terminal::Clear(terminal::ClearType::CurrentLine))?;
+            }
+            for run in row {
+                if pen != run.pen {
+                    out.queue(SetAttribute(Attribute::Reset))?;
+                    out.write_all(run.pen.as_bytes())?;
+                    pen = &run.pen;
+                }
+                out.queue(cursor::MoveTo(run.x, y as u16))?;
+                out.queue(Print(&run.text))?;
+            }
+        }
+        if pen != self.page {
+            out.queue(SetAttribute(Attribute::Reset))?;
+            out.write_all(self.page.as_bytes())?;
+        }
+        Ok(())
+    }
 }
 
 /// Hides the cursor and clears the screen in the colours of FRAME's page: a
@@ -90,7 +228,7 @@ pub(crate) fn clear<W: Write>(
 }
 
 /// Places the cursor at CURSOR_AT, or leaves it hidden, writes the text owed
-/// to the clipboard, and flushes: what ends every frame.
+/// to the clipboard, ends the update and flushes: what ends every frame.
 pub(crate) fn finish<W: Write>(
     out: &mut W,
     frame: &FrameSnapshot,
@@ -104,6 +242,7 @@ pub(crate) fn finish<W: Write>(
     if let Some(text) = &frame.clipboard {
         out.queue(Print(osc52_copy(text)))?;
     }
+    out.queue(terminal::EndSynchronizedUpdate)?;
     out.flush()
 }
 

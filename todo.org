@@ -5,9 +5,6 @@
 
 --------------------------------------------------
 * Fixes todo
-- [ ] aggiungere la primitiva save-excursion
-- [ ] aggiungere la primitiva string-trim
-- [ ] aggiungere la primitiva join
 
 --------------------------------------------------
 * Macro todo

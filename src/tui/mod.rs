@@ -11,7 +11,7 @@ pub(crate) mod render;
 use colour::ColorDepth;
 use input::{translate_key, translate_mouse};
 use menu::{OpenMenus, Outcome, bar_label_at};
-use render::render_frame;
+use render::{Screen, render_frame};
 
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
@@ -62,6 +62,10 @@ fn read_terminal(sink: Sender<Wakeup>) -> std::io::Result<()> {
 /// Whether the terminal is the editor's: in raw mode, with bracketed paste
 /// and maybe the mouse, and not yet given back.
 static TERMINAL_TAKEN: AtomicBool = AtomicBool::new(false);
+
+/// Whether something else wrote on the terminal, a panic's message on another
+/// thread: the next frame is drawn whole.
+static SCREEN_SPOILED: AtomicBool = AtomicBool::new(false);
 
 /// Gives the terminal back as the shell expects it, once: the mouse and
 /// bracketed paste off, the cursor shown, the main screen back with what was
@@ -127,6 +131,8 @@ fn give_back_terminal_on_panic() {
     std::panic::set_hook(Box::new(move |info| {
         if std::thread::current().id() == drawing_thread {
             restore_terminal();
+        } else {
+            SCREEN_SPOILED.store(true, Ordering::SeqCst);
         }
         previous(info);
     }));
@@ -212,9 +218,14 @@ pub fn tui_main<B: BufferTrait>(
     // changed nothing, as most mouse motion, composes no frame.
     let mut dirty = true;
     // Whether the next frame is drawn even if it is the one on screen: after
-    // anything the user did, so that a key repaints a terminal something else
-    // wrote on. One composed because time passed is drawn only if it differs.
+    // anything the user did, since the menus are not in it. Only the rows
+    // that differ from the screen's are written. One composed because time
+    // passed is drawn only if it differs.
     let mut forced = true;
+    // What the terminal shows, row by row; `None` when it is not known -- at
+    // the start, after a resize, after something else wrote on it -- and the
+    // next frame is drawn whole.
+    let mut on_screen: Option<Screen> = None;
     let (cols, rows) = terminal::size()?;
     let mut frame = state.snapshot(&env, cols as usize, rows.saturating_sub(top) as usize);
 
@@ -229,6 +240,12 @@ pub fn tui_main<B: BufferTrait>(
                 cols as usize,
                 rows.saturating_sub(top) as usize,
             );
+            on_screen = None;
+            dirty = true;
+            forced = true;
+        }
+        if SCREEN_SPOILED.swap(false, Ordering::SeqCst) {
+            on_screen = None;
             dirty = true;
             forced = true;
         }
@@ -259,7 +276,13 @@ pub fn tui_main<B: BufferTrait>(
             // A frame with text for the clipboard is drawn: the only way out
             // for the text the capture took.
             if forced || next != frame || next.clipboard.is_some() {
-                render_frame(&next, depth, top, menus.as_ref())?;
+                on_screen = Some(render_frame(
+                    &next,
+                    depth,
+                    top,
+                    menus.as_ref(),
+                    on_screen.as_ref(),
+                )?);
             }
             frame = next;
             dirty = false;
@@ -333,6 +356,7 @@ pub fn tui_main<B: BufferTrait>(
                     width as usize,
                     height.saturating_sub(top) as usize,
                 );
+                on_screen = None;
                 dirty = true;
                 forced = true;
             }

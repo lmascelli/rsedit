@@ -19,7 +19,7 @@ use crate::tests::tui_tests::ColorDepth::Ansi16;
 use crate::tests::tui_tests::ColorDepth::Ansi256;
 use crate::tui::colour::{ColorDepth, resolve};
 use crate::tui::input::translate_key;
-use crate::tui::render::{base64_encode, osc52_copy, printable, render_to};
+use crate::tui::render::{Screen, base64_encode, osc52_copy, printable, render_screen, render_to};
 
 const COLS: u16 = 80;
 const ROWS: u16 = 24;
@@ -1614,5 +1614,96 @@ fn a_window_with_no_gutter_starts_its_text_at_the_left_edge() {
             .iter()
             .any(|(x, y, text)| *x == 0 && *y == 0 && text.starts_with("alpha")),
         "the text still starts at the frame's left edge: {printed:?}"
+    );
+}
+
+// -----------------------------------------------------------------
+// Writing only the rows that changed
+// -----------------------------------------------------------------
+
+/// Returns what drawing NEXT over SHOWN, the screen an earlier frame left,
+/// writes.
+fn drawn_over(next: &FrameSnapshot, shown: &Screen) -> String {
+    let mut out = Vec::new();
+    render_screen(&mut out, next, TrueColor, 0, None, Some(shown)).expect("render");
+    String::from_utf8(out).expect("crossterm emits valid UTF-8")
+}
+
+#[test]
+fn a_frame_already_on_screen_rewrites_no_row() {
+    let (state, env) = editor();
+    let snapshot = state.snapshot(&env, COLS as usize, ROWS as usize);
+    let shown = render_to(&mut Vec::new(), &snapshot, TrueColor).expect("render");
+    let again = drawn_over(&snapshot, &shown);
+    assert!(
+        !again.contains("\x1b[2J") && !again.contains("\x1b[2K"),
+        "nothing is erased: {again:?}"
+    );
+    assert_eq!(
+        placements(&again),
+        vec![expected_cursor(&state, &env)],
+        "the cursor is placed and nothing is drawn: {again:?}"
+    );
+    assert!(
+        again.starts_with("\x1b[?2026h") && again.ends_with("\x1b[?2026l"),
+        "between the escapes of an update shown at once: {again:?}"
+    );
+}
+
+#[test]
+fn a_row_that_changed_is_the_only_one_rewritten() {
+    let (state, env) = editor();
+    let snapshot = state.snapshot(&env, COLS as usize, ROWS as usize);
+    let shown = render_to(&mut Vec::new(), &snapshot, TrueColor).expect("render");
+    let mut next = snapshot.clone();
+    let view = &mut next.views[0];
+    let row = 2;
+    view.lines
+        .resize(view.lines.len().max(row + 1), String::new());
+    view.lines[row] = "a row that changed".into();
+    let y = (view.rect.y + row as isize) as u16;
+    let cursor = expected_cursor(&state, &env);
+
+    let again = drawn_over(&next, &shown);
+    assert!(
+        !again.contains("\x1b[2J"),
+        "the screen is not cleared: {again:?}"
+    );
+    assert_eq!(
+        again.matches("\x1b[2K").count(),
+        1,
+        "one row is erased: {again:?}"
+    );
+    let drawn: Vec<(u16, u16, String)> = printed(&again)
+        .into_iter()
+        .filter(|&(x, y, _)| (x, y) != cursor)
+        .collect();
+    assert!(
+        drawn.iter().all(|(_, at, _)| *at == y)
+            && drawn
+                .iter()
+                .any(|(_, _, text)| text.starts_with("a row that changed")),
+        "only row {y} is drawn again, with its new text: {drawn:?}"
+    );
+}
+
+#[test]
+fn a_screen_of_another_size_is_drawn_whole() {
+    let (state, env) = editor();
+    let smaller = state.snapshot(&env, COLS as usize, ROWS as usize - 1);
+    let shown = render_to(&mut Vec::new(), &smaller, TrueColor).expect("render");
+    let snapshot = state.snapshot(&env, COLS as usize, ROWS as usize);
+    let again = drawn_over(&snapshot, &shown);
+    assert!(
+        again.contains("\x1b[2J"),
+        "the screen is cleared: {again:?}"
+    );
+    assert!(
+        !again.contains("\x1b[2K"),
+        "and no row erased on its own: {again:?}"
+    );
+    assert!(
+        placements(&again).iter().any(|&(_, y)| y == ROWS - 1),
+        "down to its last row: {again:?}"
     );
 }

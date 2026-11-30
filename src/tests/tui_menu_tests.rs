@@ -138,7 +138,7 @@ fn the_bar_draws_a_rule_between_the_editors_menus_the_modes_and_help() {
         ["File", "Edit", "Run", "--", "Mode", "--", "Help"]
     );
     let mut out = Vec::new();
-    render_screen(&mut out, &frame, ColorDepth::TrueColor, 1, None).expect("render");
+    render_screen(&mut out, &frame, ColorDepth::TrueColor, 1, None, None).expect("render");
     let drawn = String::from_utf8(out).expect("UTF-8");
     let rule = bar_layout(&frame.menu_bar)[3].0 + 1;
     assert!(drawn.contains(&format!("\u{1b}[1;{rule}H│")), "{drawn:?}");
@@ -342,7 +342,7 @@ fn with_the_bar_the_frame_is_drawn_a_row_down_and_the_bar_on_top() {
     let frame = ctx.snapshot(&env, SCREEN.0, SCREEN.1 - 1);
     assert_eq!(frame.menu_bar, ["File", "Edit", "Run"]);
     let mut out = Vec::new();
-    render_screen(&mut out, &frame, ColorDepth::TrueColor, 1, None).expect("render");
+    render_screen(&mut out, &frame, ColorDepth::TrueColor, 1, None, None).expect("render");
     let drawn = String::from_utf8(out).expect("UTF-8");
     // The bar's labels, on the first row.
     assert!(drawn.contains("\u{1b}[1;2HFile"), "{drawn:?}");
@@ -351,8 +351,8 @@ fn with_the_bar_the_frame_is_drawn_a_row_down_and_the_bar_on_top() {
     let status = format!("\u{1b}[{};1H", SCREEN.1 - 1);
     assert!(drawn.contains(&status), "{drawn:?}");
     assert!(
-        drawn.ends_with("\u{1b}[?25h"),
-        "the cursor shown at the end"
+        drawn.ends_with("\u{1b}[?25h\u{1b}[?2026l"),
+        "the cursor shown at the end, then the update ended"
     );
 }
 
@@ -362,7 +362,15 @@ fn while_a_menu_is_open_it_is_drawn_over_the_frame_and_the_cursor_is_hidden() {
     let frame = ctx.snapshot(&env, SCREEN.0, SCREEN.1);
     let menus = OpenMenus::bar(ctx.menu_bar(&env), 0, SCREEN, true);
     let mut out = Vec::new();
-    render_screen(&mut out, &frame, ColorDepth::TrueColor, 0, Some(&menus)).expect("render");
+    render_screen(
+        &mut out,
+        &frame,
+        ColorDepth::TrueColor,
+        0,
+        Some(&menus),
+        None,
+    )
+    .expect("render");
     let drawn = String::from_utf8(out).expect("UTF-8");
     assert!(drawn.contains("Open"), "the box");
     assert!(drawn.contains("Recent"), "{drawn:?}");
