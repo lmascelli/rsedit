@@ -292,14 +292,22 @@ impl LayoutNode {
                         // The cells of point's character, which virtual text,
                         // a Tab or a wide character make differ from its
                         // column: all of them are to be seen.
-                        let (c_screen, c_cells) = layout
-                            .row_of_line(c_line)
-                            .map(|(_, row)| (row.to_screen(c_col), row.cells_at(c_col)))
+                        let c_row = layout.row_of_line(c_line).map(|(_, row)| row);
+                        let (c_screen, c_cells) = c_row
+                            .map(|row| (row.to_screen(c_col), row.cells_at(c_col)))
                             .unwrap_or((c_col, 1));
-                        if c_screen < win.scroll_x {
-                            win.scroll_x = c_screen;
+                        // Nor under the `$` of a view scrolled sideways, in
+                        // its first cell, or of a line going on past it, in
+                        // its last.
+                        if c_screen < win.scroll_x + usize::from(win.scroll_x > 0) {
+                            win.scroll_x = c_screen.saturating_sub(1);
                         } else if c_screen + c_cells > win.scroll_x + rect.width {
                             win.scroll_x = (c_screen + c_cells).saturating_sub(rect.width);
+                        }
+                        if c_screen + c_cells == win.scroll_x + rect.width
+                            && c_row.is_some_and(|row| row.truncated(win.scroll_x, rect.width).1)
+                        {
+                            win.scroll_x += 1;
                         }
                     }
 
@@ -351,6 +359,7 @@ impl LayoutNode {
                 // The virtual text's own faces last, over the colouring around
                 // it.
                 highlights.extend(layout.virtual_highlights(win.scroll_x, rect.width));
+                highlights.extend(layout.truncation_highlights(win.scroll_x, rect.width));
                 if !win.is_prompt()
                     && let Some(guide) = settings.fill_guide
                 {

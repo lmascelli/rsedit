@@ -7,6 +7,7 @@
 
 (require 'commands)
 (require 'debug)
+(require 'visual-line)
 ;; Not `help': its key is used when it is loaded, and C-h when it is not.
 
 (make-mode 'manpage-mode)
@@ -116,8 +117,11 @@ word, so that a space, a `;' or a `*' in it reaches man and not the shell."
 
 (defun manpage--show (name text)
   "Put TEXT in the manual buffer as the page for NAME, emphasis and all."
-  (buffer-create manpage-buffer-name :mode 'manpage-mode :role 'document-view)
-  (switch-to-buffer manpage-buffer-name)
+  (let ((fresh (not (member manpage-buffer-name (all-buffer-names)))))
+    (buffer-create manpage-buffer-name :mode 'manpage-mode :role 'document-view)
+    (switch-to-buffer manpage-buffer-name)
+    ;; A line longer than the window wraps; turned off, it stays off.
+    (when fresh (visual-line-mode 1)))
   (let* ((parsed (parse-overstrike text))
          (plain (car parsed))
          (spans (nth 1 parsed)))

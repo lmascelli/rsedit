@@ -77,7 +77,7 @@ mod tests {
     fn the_mode_starts_off_and_is_local_to_each_buffer() {
         let (ctx, env) = editor("alpha beta gamma", 8);
         assert!(run("(minor-mode-p 'visual-line-mode)", &env, &ctx).is_nil());
-        assert_eq!(view(&ctx, &env, 8, 20).lines[0], "alpha be");
+        assert_eq!(view(&ctx, &env, 8, 20).lines[0], "alpha b$");
         run("(visual-line-mode)", &env, &ctx);
         assert!(run("(minor-mode-p 'visual-line-mode)", &env, &ctx).is_truthy());
         assert!(view(&ctx, &env, 8, 20).mode_line.unwrap().contains("Wrap"));
@@ -92,7 +92,7 @@ mod tests {
             &env,
             &ctx,
         );
-        assert_eq!(view(&ctx, &env, 8, 20).lines[0], "alpha be");
+        assert_eq!(view(&ctx, &env, 8, 20).lines[0], "alpha b$");
         run("(visual-line-mode 1) (visual-line-mode -1)", &env, &ctx);
         assert!(run("(minor-mode-p 'visual-line-mode)", &env, &ctx).is_nil());
     }

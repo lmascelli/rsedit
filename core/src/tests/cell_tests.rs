@@ -142,7 +142,7 @@ mod tests {
             (0..6).map(|s| line.to_buffer(s)).collect::<Vec<_>>(),
             vec![0, 0, 1, 1, 2, 3]
         );
-        assert_eq!(layout.visible_text(1, 4), vec![" 本x".to_string()]);
+        assert_eq!(cut(&line.text, 1, 4), " 本x");
     }
 
     // ----------------------------------------------------------------

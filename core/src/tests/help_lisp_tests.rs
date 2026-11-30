@@ -13,9 +13,9 @@ mod tests {
     type Ctx = EditorState<GapBuffer>;
 
     /// The modules a help page needs under it: `defcommand`, `message`, the
-    /// keymaps it reports on, the minibuffer its prompts open, and the manual
-    /// it hands `C-h m` to.
-    const SHIPPED: [(&str, &str); 7] = [
+    /// keymaps it reports on, the minibuffer its prompts open, the wrapping
+    /// its buffer starts with, and the manual it hands `C-h m` to.
+    const SHIPPED: [(&str, &str); 8] = [
         ("commands", include_str!("../../lisp/base/commands.lisp")),
         ("debug", include_str!("../../lisp/base/debug.lisp")),
         (
@@ -26,6 +26,10 @@ mod tests {
         (
             "minibuffer",
             include_str!("../../lisp/base/minibuffer.lisp"),
+        ),
+        (
+            "visual-line",
+            include_str!("../../lisp/features/visual-line.lisp"),
         ),
         ("manpage", include_str!("../../lisp/features/manpage.lisp")),
         ("help", include_str!("../../lisp/features/help.lisp")),

@@ -121,11 +121,15 @@ impl Face {
     pub const FINDING_INFO_SIGN: Face = Face(27);
     pub const FINDING_HINT_SIGN: Face = Face(28);
 
+    /// The `$` at the edge of a window where a line goes on past it, without
+    /// `visual-line-mode`.
+    pub const TRUNCATION_INDICATOR: Face = Face(29);
+
     /// The faces the editor names itself, with their ids: the first entries
     /// of the registry, so that Rust names them as constants. The order and
     /// the constants above agree, as
     /// `built_in_faces_are_interned_at_their_own_ids` checks.
-    pub const BUILT_IN: [(Face, &'static str); 29] = [
+    pub const BUILT_IN: [(Face, &'static str); 30] = [
         (Face::DEFAULT, "default"),
         (Face::REGION, "region"),
         (Face::MODE_LINE, "mode-line"),
@@ -155,6 +159,7 @@ impl Face {
         (Face::FINDING_WARNING_SIGN, "finding-warning-sign"),
         (Face::FINDING_INFO_SIGN, "finding-info-sign"),
         (Face::FINDING_HINT_SIGN, "finding-hint-sign"),
+        (Face::TRUNCATION_INDICATOR, "truncation-indicator"),
     ];
 
     /// Returns the face called NAME, defining it if nothing has named it yet.
@@ -450,6 +455,7 @@ impl Default for Theme {
         theme.set(Face::BUILTIN, Style::fg(Color::BLUE));
         theme.set(Face::LINE_NUMBER, Style::fg(Color::BRIGHT_BLACK));
         theme.set(Face::FILL_COLUMN_INDICATOR, Style::fg(Color::BRIGHT_BLACK));
+        theme.set(Face::TRUNCATION_INDICATOR, Style::fg(Color::BRIGHT_BLACK));
         theme.set(
             Face::REPLACE_MATCH,
             Style {

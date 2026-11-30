@@ -30,6 +30,7 @@ mod tests {
             include_str!("../../lisp/base/commands.lisp"),
             include_str!("../../lisp/base/debug.lisp"),
             include_str!("../../lisp/features/completion.lisp"),
+            include_str!("../../lisp/features/visual-line.lisp"),
             include_str!("../../lisp/features/manpage.lisp"),
         ] {
             eval_str(source, &env, &ctx).expect("loading the shipped lisp");

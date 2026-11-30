@@ -7,6 +7,7 @@
 
 (require 'commands)
 (require 'debug)
+(require 'visual-line)
 ;; Not `manpage': the manual's key and links are used when it is loaded.
 
 (make-mode 'help-mode)
@@ -387,9 +388,12 @@ it again: (KIND ARGUMENTS...).")
 (defun help--draw (page)
   "Put PAGE in the help buffer, leaving the history alone."
   ;; Built before the help buffer is shown, from the editor as it was left.
-  (let ((lines (help--build page)))
+  (let ((lines (help--build page))
+        (fresh (not (member help-buffer-name (all-buffer-names)))))
     (buffer-create help-buffer-name :mode 'help-mode :role 'document-view)
     (switch-to-buffer help-buffer-name)
+    ;; A docstring longer than the window wraps; turned off, it stays off.
+    (when fresh (visual-line-mode 1))
     (set-buffer-read-only nil)
     (clear-buffer)
     (insert (help--join lines))

@@ -68,6 +68,7 @@ mod listing_modified_tests;
 mod loading_tests;
 mod locate_tests;
 mod log_tests;
+mod long_lines_tests;
 mod lsp_tests;
 mod macro_tests;
 mod marker_tests;

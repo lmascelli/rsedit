@@ -43,6 +43,11 @@ pub const DEFAULT_TAB_WIDTH: usize = 4;
 /// a mistaken million would make one Tab a million spaces a frame.
 pub const MAX_TAB_WIDTH: usize = 64;
 
+/// What the first cell of a row shows when the view is scrolled past some of
+/// it, and the last when the row goes on past the window, as Emacs's `$`:
+/// drawn over the text there, in the `truncation-indicator` face.
+pub const TRUNCATION_INDICATOR: char = '$';
+
 /// One row of a window, composed: the text it shows, with Tabs drawn as the
 /// spaces they reach across, and where each column of the line is on it.
 #[derive(Clone, Debug, PartialEq)]
@@ -249,6 +254,19 @@ impl Row {
             .collect()
     }
 
+    /// Returns whether the row goes on past the left edge of a view scrolled
+    /// by SCROLL_X and WIDTH wide, and past its right edge: where it does, the
+    /// edge's cell shows [`TRUNCATION_INDICATOR`]. A wrapped row never does.
+    pub fn truncated(&self, scroll_x: usize, width: usize) -> (bool, bool) {
+        if self.wrapped {
+            return (false, false);
+        }
+        (
+            scroll_x > 0 && self.cells > 0,
+            self.cells > scroll_x + width,
+        )
+    }
+
     /// Returns the faces the virtual text on this row asked for, as
     /// highlights at ROW.
     fn virtual_highlights(&self, row: usize) -> impl Iterator<Item = Highlight> + '_ {
@@ -335,11 +353,49 @@ impl Layout {
     }
 
     /// Returns every row's text, scrolled sideways by SCROLL_X cells and cut
-    /// to WIDTH: what the renderer draws.
+    /// to WIDTH: what the renderer draws. A row that goes on past an edge has
+    /// [`TRUNCATION_INDICATOR`] in that edge's cell instead of its text.
     pub fn visible_text(&self, scroll_x: usize, width: usize) -> Vec<String> {
         self.rows
             .iter()
-            .map(|row| cut(&row.text, scroll_x, width))
+            .map(|row| {
+                let (left, right) = row.truncated(scroll_x, width);
+                if !left && !right {
+                    return cut(&row.text, scroll_x, width);
+                }
+                let left = usize::from(left).min(width);
+                let right = usize::from(right && width > left);
+                let mut text = TRUNCATION_INDICATOR.to_string().repeat(left);
+                // As many cells as asked: the row goes on past them, and a
+                // wide character cut in two is padded.
+                text.push_str(&cut(&row.text, scroll_x + left, width - left - right));
+                if right == 1 {
+                    text.push(TRUNCATION_INDICATOR);
+                }
+                text
+            })
+            .collect()
+    }
+
+    /// Returns the highlights of the indicators `visible_text` draws, in the
+    /// `truncation-indicator` face.
+    pub fn truncation_highlights(&self, scroll_x: usize, width: usize) -> Vec<Highlight> {
+        self.rows
+            .iter()
+            .enumerate()
+            .flat_map(|(index, row)| {
+                let (left, right) = row.truncated(scroll_x, width);
+                let at = |col: usize| Highlight {
+                    row: index,
+                    start_col: col,
+                    end_col: col + 1,
+                    face: Face::TRUNCATION_INDICATOR,
+                };
+                let left = left && width > 0;
+                let right = right && width > usize::from(left);
+                [left.then(|| at(0)), right.then(|| at(width - 1))]
+            })
+            .flatten()
             .collect()
     }
 
