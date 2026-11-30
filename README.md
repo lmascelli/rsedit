@@ -74,6 +74,7 @@ directory is and what to put in the file.
 | Developer manual | Rust developers: architecture, threads, locks and design decisions | [`doc/architettura-editor.typ`](doc/architettura-editor.typ) |
 | Documentation rules | contributors: where each kind of information goes, how it is written and how it is checked | [`doc/documentazione.typ`](doc/documentazione.typ) |
 | Problem report | maintainers: the known defects, each with an ID | [`doc/rapporto-problemi.typ`](doc/rapporto-problemi.typ) |
+| Remote work design | developers: the plan, not yet written, for files, shells and language servers on another machine over SSH | [`doc/progetto-remoto.typ`](doc/progetto-remoto.typ) |
 | Performance checks | developers: running the performance suite | [`PERFORMANCE.md`](PERFORMANCE.md) |
 | The Lisp | the interpreter itself, in its own repository | [lmascelli/risp](https://github.com/lmascelli/risp) |
 
