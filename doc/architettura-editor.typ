@@ -6384,7 +6384,8 @@ finestra sotto il puntatore, clic destro per il menu contestuale (@menu).
 Risponde `true` solo se ha cambiato qualcosa. Il secondo clic di un doppio
 clic chiede ai modi del buffer, i minori prima, la proprietà
 `double-click-command`: se uno la ha, esegue quel comando, come `<ret>` in un
-elenco, invece di `mouse-start-selection`. Le
+elenco, invece di `mouse-select-word`, che seleziona la parola sotto il
+puntatore. Le
 domande sulle finestre --- che cosa c'è sotto il puntatore, il trascinamento in
 corso, l'ultimo clic --- le fa a `windows.rs`; il punto di un clic diventa una
 colonna del buffer in `buffer_column`, che compone la sola riga cliccata,

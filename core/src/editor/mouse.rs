@@ -235,12 +235,13 @@ impl<B: BufferTrait> EditorState<B> {
                     ClickCount::Single => "mouse-set-point",
                     ClickCount::Double => {
                         // In a list, the entry the first click put point on is
-                        // chosen, as Return chooses it.
+                        // chosen, as Return chooses it; anywhere else, the
+                        // word under the pointer is selected.
                         if let Some(command) = self.double_click_command(window, env) {
                             self.run_command_form(command, env);
                             return true;
                         }
-                        "mouse-start-selection"
+                        "mouse-select-word"
                     }
                 };
                 Some(mouse_form(

@@ -956,20 +956,56 @@ mod tests {
         assert!(!mark.active);
     }
 
+    fn selected_text(ctx: &Ctx) -> String {
+        let (start, end) = selection(ctx).expect("a selection");
+        ctx.with_buffer("*scratch*", |b| b.text.slice(start, end))
+            .expect("*scratch*")
+    }
+
     #[test]
-    fn a_double_click_starts_a_new_selection() {
-        // Two presses in the same cell inside the double-click window. The
-        // region starts empty and grows as point moves, so a double click is
-        // the mouse's way of saying `set-mark`.
+    fn a_double_click_selects_the_word_under_the_pointer() {
+        // In a mode that names no command for the second click, as
+        // fundamental-mode names none: the mark at the start of the word,
+        // point at its end.
         let (ctx, env) = editor(20);
+        run("(set-major-mode 'fundamental-mode)", &env, &ctx);
         click(&ctx, &env, 2, 3);
         click(&ctx, &env, 2, 3);
+        assert_eq!(selected_text(&ctx), "line");
+        let (start, end) = selection(&ctx).expect("a selection");
+        assert_eq!(point_offset(&ctx), end, "point at the end of the word");
+        // And it grows from there, as with the keys.
+        run("(forward-char) (forward-char)", &env, &ctx);
+        assert_eq!(selection(&ctx), Some((start, end + 2)));
+    }
+
+    #[test]
+    fn a_double_click_just_past_a_word_selects_that_word() {
+        let (ctx, env) = editor(20);
+        // Past the end of `line 3': the column is the end of the line, where
+        // the digit ends.
+        click(&ctx, &env, 30, 3);
+        click(&ctx, &env, 30, 3);
+        assert_eq!(selected_text(&ctx), "3");
+    }
+
+    #[test]
+    fn a_double_click_off_a_word_starts_an_empty_selection_there() {
+        let (ctx, env) = editor(20);
+        let text: String = (0..20).map(|_| "alpha   beta\n").collect();
+        ctx.with_buffer_mut("*scratch*", |b| {
+            b.text = GapBuffer::from(text.as_str());
+            b.text.cursor_move(0, 0);
+        });
+        compose(&ctx, &env);
+        // The middle of the three spaces: no word on either side.
+        click(&ctx, &env, 6, 3);
+        click(&ctx, &env, 6, 3);
         assert_eq!(
             selection(&ctx),
             Some((point_offset(&ctx), point_offset(&ctx))),
             "an empty region anchored where the click landed"
         );
-        // And it grows from there rather than from wherever point used to be.
         run("(forward-char) (forward-char)", &env, &ctx);
         let (start, end) = selection(&ctx).expect("still selecting");
         assert_eq!(end - start, 2);

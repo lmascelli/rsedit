@@ -481,4 +481,204 @@ mod tests {
         press(&ctx, &env, KeyCode::Char('y'), ctrl());
         assert_eq!(text_of(&ctx), "alpha beta", "C-y should yank it back");
     }
+
+    // ----------------------------------------------------------------
+    // Selecting with Shift, and the region of an inactive mark
+    // ----------------------------------------------------------------
+
+    fn shift() -> KeyModifiers {
+        KeyModifiers {
+            shift: true,
+            ..Default::default()
+        }
+    }
+
+    fn ctrl_shift() -> KeyModifiers {
+        KeyModifiers {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        }
+    }
+
+    fn plain() -> KeyModifiers {
+        KeyModifiers::default()
+    }
+
+    /// An editor holding TEXT, with the keys `common-keymaps.lisp` binds.
+    fn editor_with_keys(text: &str) -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor_with(text);
+        eval_str(
+            include_str!("../../lisp/base/common-keymaps.lisp"),
+            &env,
+            &ctx,
+        )
+        .expect("common-keymaps.lisp must load");
+        (ctx, env)
+    }
+
+    fn region(ctx: &Ctx, env: &Arc<Env<Ctx>>) -> Option<(f64, f64)> {
+        if eval_str("(use-region-p)", env, ctx).expect("use-region-p") == LispExp::nil() {
+            return None;
+        }
+        let bound = |src| match eval_str(src, env, ctx).expect(src) {
+            LispExp::Number(n) => n,
+            other => panic!("{src} gave {other:?}"),
+        };
+        Some((bound("(region-beginning)"), bound("(region-end)")))
+    }
+
+    fn error_of(src: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> String {
+        format!("{:?}", eval_str(src, env, ctx).expect_err(src))
+    }
+
+    #[test]
+    fn shift_right_twice_and_c_w_kills_two_characters() {
+        let (ctx, env) = editor_with_keys("alpha beta");
+        press(&ctx, &env, KeyCode::Right, shift());
+        press(&ctx, &env, KeyCode::Right, shift());
+        assert_eq!(region(&ctx, &env), Some((0.0, 2.0)));
+        press(&ctx, &env, KeyCode::Char('w'), ctrl());
+        assert_eq!(text_of(&ctx), "pha beta");
+    }
+
+    #[test]
+    fn the_first_move_without_shift_ends_a_shift_region() {
+        let (ctx, env) = editor_with_keys("alpha beta");
+        press(&ctx, &env, KeyCode::Right, shift());
+        press(&ctx, &env, KeyCode::Right, shift());
+        press(&ctx, &env, KeyCode::Right, plain());
+        assert!(!mark_is_active(&ctx), "<right> ends it");
+        assert_eq!(point_1d(&ctx), 3);
+        // And Shift begins another, where point is now.
+        press(&ctx, &env, KeyCode::Right, shift());
+        assert_eq!(region(&ctx, &env), Some((3.0, 4.0)));
+        press(&ctx, &env, KeyCode::Char('f'), ctrl());
+        assert!(!mark_is_active(&ctx), "C-f ends it too");
+    }
+
+    #[test]
+    fn a_command_that_leaves_point_alone_keeps_a_shift_region() {
+        let (ctx, env) = editor_with_keys("alpha beta");
+        eval_str("(define-key nil \"C-c n\" '(+ 1 2))", &env, &ctx).expect("bind");
+        press(&ctx, &env, KeyCode::Right, shift());
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+        press(&ctx, &env, KeyCode::Char('n'), plain());
+        assert_eq!(region(&ctx, &env), Some((0.0, 1.0)));
+    }
+
+    #[test]
+    fn a_region_set_with_the_mark_is_extended_by_shift_and_kept_without() {
+        let (ctx, env) = editor_with_keys("alpha beta");
+        press(&ctx, &env, KeyCode::Char(' '), ctrl());
+        press(&ctx, &env, KeyCode::Right, plain());
+        press(&ctx, &env, KeyCode::Right, shift());
+        assert_eq!(region(&ctx, &env), Some((0.0, 2.0)), "from the mark");
+        press(&ctx, &env, KeyCode::Right, plain());
+        assert_eq!(region(&ctx, &env), Some((0.0, 3.0)), "and it goes on");
+    }
+
+    #[test]
+    fn shift_selects_by_lines_words_and_to_the_ends_of_the_line() {
+        let (ctx, env) = editor_with_keys("alpha beta\ngamma");
+        press(&ctx, &env, KeyCode::Right, ctrl_shift());
+        assert_eq!(region(&ctx, &env), Some((0.0, 5.0)), "C-S-<right>: a word");
+        press(&ctx, &env, KeyCode::End, shift());
+        assert_eq!(region(&ctx, &env), Some((0.0, 10.0)), "S-<end>: the line");
+        press(&ctx, &env, KeyCode::Down, shift());
+        assert_eq!(region(&ctx, &env), Some((0.0, 16.0)), "S-<down>: a line");
+        press(&ctx, &env, KeyCode::Home, shift());
+        assert_eq!(region(&ctx, &env), Some((0.0, 11.0)), "S-<home>");
+        press(&ctx, &env, KeyCode::Left, ctrl_shift());
+        assert_eq!(
+            region(&ctx, &env),
+            Some((0.0, 6.0)),
+            "C-S-<left>: back a word"
+        );
+        press(&ctx, &env, KeyCode::Left, shift());
+        assert_eq!(region(&ctx, &env), Some((0.0, 5.0)), "S-<left>");
+
+        press(&ctx, &env, KeyCode::Char('g'), ctrl());
+        eval_str("(end-of-buffer)", &env, &ctx).expect("to the end");
+        press(&ctx, &env, KeyCode::Up, shift());
+        assert_eq!(region(&ctx, &env), Some((5.0, 16.0)), "S-<up>: up a line");
+    }
+
+    #[test]
+    fn control_shift_up_and_down_select_by_paragraphs() {
+        let (ctx, env) = editor_with_keys(
+            "one
+
+two
+
+three",
+        );
+        press(&ctx, &env, KeyCode::Down, ctrl_shift());
+        assert_eq!(
+            region(&ctx, &env),
+            Some((0.0, 4.0)),
+            "to the blank line after"
+        );
+        press(&ctx, &env, KeyCode::Down, ctrl_shift());
+        assert_eq!(region(&ctx, &env), Some((0.0, 9.0)));
+        press(&ctx, &env, KeyCode::Up, ctrl_shift());
+        assert_eq!(region(&ctx, &env), Some((0.0, 4.0)), "and back");
+    }
+
+    #[test]
+    fn a_run_of_shift_down_keeps_the_goal_column_past_a_short_line() {
+        let (ctx, env) = editor_with_keys("abcdef\nab\nabcdef");
+        eval_str("(goto-char 4)", &env, &ctx).expect("column 4");
+        press(&ctx, &env, KeyCode::Down, shift());
+        assert_eq!(point_1d(&ctx), 9, "clamped to the short line");
+        press(&ctx, &env, KeyCode::Down, shift());
+        assert_eq!(point_1d(&ctx), 14, "back at column 4");
+        assert_eq!(region(&ctx, &env), Some((4.0, 14.0)));
+    }
+
+    #[test]
+    fn c_w_after_c_y_kills_what_was_yanked() {
+        let (ctx, env) = editor_with_keys("alpha beta");
+        eval_str("(kill-new \"gamma\") (end-of-buffer)", &env, &ctx).expect("set up");
+        press(&ctx, &env, KeyCode::Char('y'), ctrl());
+        assert_eq!(text_of(&ctx), "alpha betagamma");
+        assert!(!mark_is_active(&ctx), "a yank draws no region");
+        press(&ctx, &env, KeyCode::Char('w'), ctrl());
+        assert_eq!(text_of(&ctx), "alpha beta", "C-w kills it all the same");
+    }
+
+    #[test]
+    fn m_w_copies_between_an_inactive_mark_and_point() {
+        let (ctx, env) = editor_with("alpha beta");
+        eval_str(
+            "(set-mark) (forward-word) (deactivate-mark) (kill-ring-save)",
+            &env,
+            &ctx,
+        )
+        .expect("copy");
+        assert_eq!(
+            eval_str("(current-kill)", &env, &ctx).expect("current-kill"),
+            LispExp::string("alpha".to_string())
+        );
+        assert_eq!(text_of(&ctx), "alpha beta");
+    }
+
+    #[test]
+    fn with_no_mark_at_all_the_region_commands_say_the_mark_is_not_set() {
+        let (ctx, env) = editor_with("alpha beta");
+        for src in ["(kill-region)", "(kill-ring-save)", "(region-beginning)"] {
+            let why = error_of(src, &env, &ctx);
+            assert!(why.contains("The mark is not set now"), "{src}: {why}");
+        }
+        assert_eq!(text_of(&ctx), "alpha beta");
+    }
+
+    #[test]
+    fn with_an_inactive_mark_a_region_command_says_the_region_is_not_active() {
+        let (ctx, env) = editor_with("alpha beta");
+        eval_str("(set-mark) (forward-word) (deactivate-mark)", &env, &ctx).expect("mark");
+        let why = error_of("(region-beginning)", &env, &ctx);
+        assert!(why.contains("The region is not active"), "{why}");
+        assert!(!why.contains("The mark is not set"), "{why}");
+    }
 }

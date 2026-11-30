@@ -75,6 +75,20 @@
 (define-key nil "C-y" 'yank)
 (define-key nil "M-y" 'yank-pop)
 
+;; Selecting with Shift held, as Emacs does with shift-select-mode on: the
+;; `killing' manual page. Each key runs the motion of the same key without
+;; Shift, and the region it begins ends at the first move without Shift.
+(define-key nil "S-<left>" '(shift-select 'backward-char))
+(define-key nil "S-<right>" '(shift-select 'forward-char))
+(define-key nil "S-<up>" '(shift-select 'move-previous-line))
+(define-key nil "S-<down>" '(shift-select 'move-next-line))
+(define-key nil "S-<home>" '(shift-select 'move-beginning-of-line))
+(define-key nil "S-<end>" '(shift-select 'move-end-of-line))
+(define-key nil "C-S-<left>" '(shift-select 'backward-word))
+(define-key nil "C-S-<right>" '(shift-select 'forward-word))
+(define-key nil "C-S-<up>" '(shift-select 'backward-paragraph))
+(define-key nil "C-S-<down>" '(shift-select 'forward-paragraph))
+
 ;; The region is drawn in the face region, reverse video unless a theme says
 ;; otherwise: the `themes' manual page says how to change a face.
 

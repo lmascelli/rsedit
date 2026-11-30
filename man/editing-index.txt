@@ -180,6 +180,7 @@ THE REGION
         use-region-p              whether there is a region
         region-beginning          where the region begins
         region-end                where the region ends
+        shift-select              run a motion, selecting what it crosses
 
 CHANGING TEXT IN PLACE
     On the `editing' page:

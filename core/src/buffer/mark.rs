@@ -27,16 +27,22 @@ pub struct Mark {
     /// the region ends this too. The rectangle commands work from point and
     /// the mark either way.
     pub rectangle: bool,
+    /// Whether the region was begun by a motion with Shift held, as Emacs'
+    /// `shift-select-mode` does: such a region ends at the first command
+    /// that moves point without Shift, where one set with `set-mark` stays.
+    pub shift: bool,
 }
 
 impl Mark {
-    /// Creates an active mark at AT, neither inclusive nor a rectangle.
+    /// Creates an active mark at AT, neither inclusive, nor a rectangle, nor
+    /// one of Shift's.
     pub fn new(at: usize) -> Self {
         Self {
             at,
             active: true,
             inclusive: false,
             rectangle: false,
+            shift: false,
         }
     }
 }

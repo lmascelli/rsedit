@@ -6,7 +6,7 @@ use super::*;
 use crate::buffer::Buffer;
 use crate::primitives::args::movement_count;
 use crate::primitives::movement::{line_bounds, paragraph_backward, paragraph_forward};
-use crate::primitives::region::require_region;
+use crate::primitives::region::require_mark_region;
 use crate::text::kill_ring::Direction;
 
 /// Deletes the text between FROM and TO and returns it, or "" when there was
@@ -161,12 +161,13 @@ primitive!(backward_kill_paragraph, _args, env, ctx, {
 // The region, and the ring itself
 // ---------------------------------------------------------------------------
 
-pub const KILL_REGION_DOC: &str = "(kill-region): Kill the region, putting its text on the kill \
-         ring. Signal an error when there is no active region.";
+pub const KILL_REGION_DOC: &str = "(kill-region): Kill the text between the mark and point, \
+         putting it on the kill ring: the region, or the same text when the mark is not active, \
+         so that it kills what `yank' just inserted. Signal an error when no mark was ever set.";
 
 primitive!(kill_region, _args, env, ctx, {
     let killed = ctx.with_current_buffer_mut(|buf| {
-        let (start, end) = require_region(buf)?;
+        let (start, end) = require_mark_region(buf)?;
         let text = buf.text.slice(start, end);
         // Only what actually left the buffer reaches the ring. Saving the text
         // of a refused kill would offer a later `yank' a copy of something
@@ -181,13 +182,13 @@ primitive!(kill_region, _args, env, ctx, {
     Ok(ELispExp::nil())
 });
 
-pub const KILL_RING_SAVE_DOC: &str = "(kill-ring-save): Put the text of the region on the kill \
-         ring without deleting it, and end the region. Signal an error when there is no active \
-         region.";
+pub const KILL_RING_SAVE_DOC: &str = "(kill-ring-save): Put the text between the mark and \
+         point on the kill ring without deleting it, and end the region: the region, or the same \
+         text when the mark is not active. Signal an error when no mark was ever set.";
 
 primitive!(kill_ring_save, _args, env, ctx, {
     let text = ctx.with_current_buffer_mut(|buf| {
-        let (start, end) = require_region(buf)?;
+        let (start, end) = require_mark_region(buf)?;
         let text = buf.text.slice(start, end);
         // Copying is not an edit, so nothing else would deactivate the mark --
         // but leaving the region highlighted after a copy would suggest the

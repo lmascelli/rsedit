@@ -44,13 +44,32 @@ primitive!(mouse_set_point, args, _env, ctx, {
     Ok(ELispExp::boolean(click_at(args, ctx, Selecting::No)?))
 });
 
-pub const MOUSE_START_SELECTION_DOC: &str = "(mouse-start-selection WINDOW LINE COLUMN): Give \
-         WINDOW the focus, put point at LINE and COLUMN, and set the mark there; return t, or nil \
-         when there is no such window. What a double click runs.";
+pub const MOUSE_SELECT_WORD_DOC: &str = "(mouse-select-word WINDOW LINE COLUMN): Give WINDOW \
+         the focus and select the word at LINE and COLUMN, or the one ending there: the mark at \
+         its start, point at its end. Off a word, put point there and set the mark, to select \
+         from it. Return t, or nil when there is no such window. What a double click runs.";
 
-primitive!(mouse_start_selection, args, _env, ctx, {
+primitive!(mouse_select_word, args, _env, ctx, {
     Ok(ELispExp::boolean(click_at(args, ctx, Selecting::Yes)?))
 });
+
+/// Returns the word AT is in, or the one that ends at AT, as offsets; `None`
+/// when neither character beside AT belongs to a word.
+fn word_around<B: BufferTrait>(text: &B, at: usize) -> Option<(usize, usize)> {
+    let in_word = |pos: usize| text.at(pos).is_some_and(movement::is_word_char);
+    if !in_word(at) && !(at > 0 && in_word(at - 1)) {
+        return None;
+    }
+    let mut start = at;
+    while start > 0 && in_word(start - 1) {
+        start -= 1;
+    }
+    let mut end = at;
+    while in_word(end) {
+        end += 1;
+    }
+    Some((start, end))
+}
 
 /// Whether the click that lands here begins a region or ends one.
 #[derive(Clone, Copy, PartialEq)]
@@ -84,8 +103,14 @@ fn click_at<B: BufferTrait>(
         buf.text.cursor_move(line, column);
         match selecting {
             // Set *after* point has moved, so the region is anchored where the
-            // click landed rather than where the cursor used to be.
-            Selecting::Yes => buf.mark = Some(Mark::new(buf.text.cursor_pos_1d())),
+            // click landed rather than where the cursor used to be: around
+            // the word there, or at the click.
+            Selecting::Yes => {
+                let at = buf.text.cursor_pos_1d();
+                let (start, end) = word_around(&buf.text, at).unwrap_or((at, at));
+                movement::goto_offset(&mut buf.text, end);
+                buf.mark = Some(Mark::new(start));
+            }
             // A click ends the selection, which would otherwise stretch to
             // wherever the click landed. Deactivated rather than forgotten:
             // `exchange-point-and-mark' can still go back to it.
@@ -187,10 +212,10 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     // `post-command-hook'.
     into.command("mouse-set-point", mouse_set_point, &[], MOUSE_SET_POINT_DOC);
     into.command(
-        "mouse-start-selection",
-        mouse_start_selection,
+        "mouse-select-word",
+        mouse_select_word,
         &[],
-        MOUSE_START_SELECTION_DOC,
+        MOUSE_SELECT_WORD_DOC,
     );
     into.command("mouse-drag-to", mouse_drag_to, &[], MOUSE_DRAG_TO_DOC);
     into.command("mouse-resize", mouse_resize, &[], MOUSE_RESIZE_DOC);

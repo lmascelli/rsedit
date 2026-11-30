@@ -89,6 +89,14 @@ impl<B: BufferTrait> EditorState<B> {
         // Forgotten before the command, so that what a refusal before it left
         // is not said after it.
         crate::primitives::edits::take_refusal();
+        crate::primitives::movement::take_shift_selected();
+        // Where point is in a buffer with a region begun with Shift, which
+        // the first command to move point without Shift ends.
+        let shift_region = self.with_current_buffer(|buf| {
+            buf.mark
+                .is_some_and(|mark| mark.active && mark.shift)
+                .then(|| (buf.name.clone(), buf.text.cursor_pos_1d()))
+        });
         let outcome = {
             let _command = self.begin_command();
             let mode = self.with_current_buffer(|buf| buf.current_mode.clone());
@@ -117,6 +125,28 @@ impl<B: BufferTrait> EditorState<B> {
         // refused.
         if refused && !failed {
             self.set_echo_message("Buffer is read-only");
+        }
+        // A move with Shift goes on with the region; any other move ends it.
+        let shift_selected = crate::primitives::movement::take_shift_selected();
+        // Named by `shift-select', which an expression bound to a key does
+        // not name, so that a run of them is one for `last-command'.
+        let this_command = match this_command {
+            None if shift_selected => Some(Arc::new(
+                crate::primitives::movement::SHIFT_SELECT.to_string(),
+            )),
+            named => named,
+        };
+        if let Some((name, point)) = shift_region
+            && !shift_selected
+        {
+            self.with_current_buffer_mut(|buf| {
+                if buf.name == name
+                    && buf.text.cursor_pos_1d() != point
+                    && let Some(mark) = buf.mark.as_mut().filter(|mark| mark.shift)
+                {
+                    mark.active = false;
+                }
+            });
         }
 
         let current_mode_name = self.with_current_buffer(|buf| buf.current_mode.clone());

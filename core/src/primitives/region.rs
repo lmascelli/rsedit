@@ -12,13 +12,34 @@ fn region_of<B: BufferTrait>(buf: &Buffer<B>) -> Option<(usize, usize)> {
 
 /// Returns the active region of BUF, or the error a command gives when there
 /// is none: a command run without a selection says so rather than doing
-/// nothing.
+/// nothing, and which of the two is missing, the mark or its region.
 pub(super) fn require_region<B: BufferTrait>(
     buf: &Buffer<B>,
 ) -> Result<(usize, usize), EvalError<EditorState<B>>> {
-    region_of(buf).ok_or_else(|| {
-        EvalError::RuntimeMessage("The mark is not set now, so there is no region".into())
+    region_of(buf).ok_or_else(|| match buf.mark {
+        None => no_mark(),
+        Some(_) => EvalError::RuntimeMessage("The region is not active".into()),
     })
+}
+
+/// Returns the region of BUF between the mark and point whether or not the
+/// mark is active, as Emacs' `kill-region' and `kill-ring-save' take it with
+/// `mark-even-if-inactive': C-w straight after C-y kills what was yanked.
+/// The error is only for a buffer that has never had a mark.
+pub(super) fn require_mark_region<B: BufferTrait>(
+    buf: &Buffer<B>,
+) -> Result<(usize, usize), EvalError<EditorState<B>>> {
+    let mark = buf.mark.ok_or_else(no_mark)?;
+    let active = Mark {
+        active: true,
+        ..mark
+    };
+    region_bounds(Some(active), buf.text.cursor_pos_1d(), buf.text.len()).ok_or_else(no_mark)
+}
+
+/// Returns the error for a buffer with no mark at all.
+fn no_mark<B: BufferTrait>() -> EvalError<EditorState<B>> {
+    EvalError::RuntimeMessage("The mark is not set now, so there is no region".into())
 }
 
 pub const SET_MARK_DOC: &str = "(set-mark &optional POSITION INCLUSIVE): Put the mark at \

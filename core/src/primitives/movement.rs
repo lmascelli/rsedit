@@ -5,8 +5,10 @@
 //!
 //! Design: `doc/architettura-editor.typ, <movimento>`.
 use super::*;
+use crate::buffer::Mark;
 use crate::primitives::args::movement_count;
 use crate::text::positions::{self, Unit};
+use std::cell::Cell;
 
 /// Moves point to OFFSET, clamped to the text.
 pub(crate) fn goto_offset<B: BufferTrait>(text: &mut B, offset: usize) {
@@ -177,6 +179,7 @@ pub(super) fn move_line<B: BufferTrait>(
     // and the closure holds the buffer's work and nothing else.
     let continuing = ctx.last_command_is("next-line")
         || ctx.last_command_is("previous-line")
+        || ctx.last_command_is(SHIFT_SELECT)
         || (super::visual_lines::after_ordinary_vertical_move(ctx)
             && !super::visual_lines::wrapping(ctx));
     let remembered = ctx.goal_column();
@@ -362,6 +365,89 @@ primitive!(goto_line, args, _env, ctx, {
         buf.text.cursor_move(line, 0);
         Ok(ELispExp::nil())
     })
+});
+
+// ---------------------------------------------------------------------------
+// Selecting with Shift held
+// ---------------------------------------------------------------------------
+
+/// The command the keys with Shift held run, wrapping the motion of the same
+/// key without it.
+pub(crate) const SHIFT_SELECT: &str = "shift-select";
+
+thread_local! {
+    /// Whether `shift-select` has run on this thread since the last
+    /// [`take_shift_selected`]. Asked rather than the command's name, which a
+    /// key bound to an expression does not give.
+    static SHIFT_SELECTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Returns whether `shift-select` has run on this thread since the last
+/// call, and forgets it.
+///
+/// `run_command_form` asks before a command, to start clean, and after it:
+/// a command that moved point without it ends a region begun with Shift.
+pub(crate) fn take_shift_selected() -> bool {
+    SHIFT_SELECTED.with(|selected| selected.replace(false))
+}
+
+/// The motions that move by lines, whose goal column a run of Shift moves
+/// keeps as a run of plain ones does.
+const VERTICAL_MOTIONS: [&str; 4] = [
+    "next-line",
+    "previous-line",
+    "move-next-line",
+    "move-previous-line",
+];
+
+pub const SHIFT_SELECT_DOC: &str = "(shift-select COMMAND): Run the motion COMMAND, a symbol, as \
+         a key bound to it would, with its prefix argument, and select the text it moves over, as \
+         Emacs does with shift-select-mode on. Unless a region is active already, the mark is set \
+         where point was, and the region it begins ends at the first command that moves point \
+         without Shift. What the motion keys run with Shift held.\n\n\
+         Example:\n\
+         (define-key nil \"S-<next>\" '(shift-select 'scroll-up-command))";
+
+primitive!(shift_select, args, env, ctx, {
+    let name = match args.first() {
+        Some(ELispExp::Symbol(name)) | Some(ELispExp::String(name)) => name.to_string(),
+        Some(other) => {
+            return Err(EvalError::WrongArgumentType {
+                expected: "Symbol".into(),
+                got: other.clone(),
+            });
+        }
+        None => {
+            return Err(EvalError::WrongNumberOfArguments {
+                expected: 1,
+                got: 0,
+            });
+        }
+    };
+    SHIFT_SELECTED.with(|selected| selected.set(true));
+    // Set before the motion, where it starts. An active region, one of
+    // Shift's or one `set-mark' began, is extended rather than replaced.
+    ctx.with_current_buffer_mut(|buf| {
+        if !buf.mark.is_some_and(|mark| mark.active) {
+            buf.mark = Some(Mark {
+                shift: true,
+                ..Mark::new(buf.text.cursor_pos_1d())
+            });
+        }
+    });
+    // A run of these is one `last-command' for `move_line', so the goal
+    // column a sideways move left behind is forgotten here.
+    if !VERTICAL_MOTIONS.contains(&name.as_str()) {
+        ctx.set_goal_column(None);
+    }
+    risp::eval(
+        &ELispExp::form(vec![
+            ELispExp::symbol("call-interactively".into()),
+            ELispExp::string(name),
+        ]),
+        env.clone(),
+        ctx,
+    )
 });
 
 // ---------------------------------------------------------------------------
@@ -653,6 +739,8 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     );
     into.command("end-of-buffer", end_of_buffer, &[], END_OF_BUFFER_DOC);
     into.command("goto-line", goto_line, &["nGoto line: "], GOTO_LINE_DOC);
+    // Bound to an expression that names its motion, so it takes no prompt.
+    into.command(SHIFT_SELECT, shift_select, &[], SHIFT_SELECT_DOC);
     // Point as a number: functions, since nothing is usefully reached by
     // typing `M-x point', and every move by a described amount is a command.
     into.function("point", point, POINT_DOC);

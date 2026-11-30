@@ -27,6 +27,7 @@ SYNOPSIS
     (use-region-p)
     (region-beginning)
     (region-end)
+    (shift-select COMMAND)
 
     (insert-pasted-text STRING)
     (clipboard-sync-toggle)
@@ -38,7 +39,8 @@ DESCRIPTION
     Deleting, with Backspace or C-d, keeps nothing.
 
     The region is the text between the mark and point: set the mark, move,
-    and the region is what lies between. C-w kills it and M-w copies it.
+    and the region is what lies between, or move with Shift held. C-w
+    kills it and M-w copies it.
 
 KILLING
         C-k             to the end of the line
@@ -82,6 +84,30 @@ THE REGION
     C-x <space> makes the selection a block of columns: see the
     `rectangles' page.
 
+    C-w and M-w take the text between the mark and point even when the
+    region has ended, as Emacs does: C-w straight after C-y kills what was
+    yanked. Only a buffer that never had a mark says "The mark is not set
+    now"; the commands that want a region drawn, `region-beginning' and
+    those built on it, say "The region is not active" when it has ended.
+
+SELECTING WITH SHIFT
+    The motion keys with Shift held select what they move over, as Emacs
+    does with shift-select-mode on:
+
+        S-<left>  S-<right>         a character
+        S-<up>  S-<down>            a line
+        S-<home>  S-<end>           to the start or end of the line
+        C-S-<left>  C-S-<right>     a word
+        C-S-<up>  C-S-<down>        a paragraph
+
+    The first sets the mark where point was, and the next ones extend the
+    region; the first command that moves point without Shift ends it. A
+    region begun with C-<space> stays one: Shift extends it, and a move
+    without Shift does not end it. C-w, M-w and the other commands on the
+    region work on it as on any other. Each key runs `shift-select' with
+    the motion of the same key without Shift, which binds others:
+    `(shift-select 'COMMAND)' as the expression of `define-key'.
+
     A command of your own asks `use-region-p' whether there is a region to
     work on, and `region-beginning' and `region-end' give its ends in
     order.
@@ -119,6 +145,10 @@ EXAMPLES
     killing it:
 
         (kill-new (current-line))
+
+    Select to the end of the screenful with S-<next>:
+
+        (define-key nil "S-<next>" '(shift-select 'scroll-up-command))
 
     Count the characters in the region, or in the whole buffer when there
     is none:

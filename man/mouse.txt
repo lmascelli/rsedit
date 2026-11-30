@@ -4,7 +4,7 @@ NAME
 SYNOPSIS
     (mouse-mode-toggle)
     (mouse-set-point WINDOW LINE COLUMN)
-    (mouse-start-selection WINDOW LINE COLUMN)
+    (mouse-select-word WINDOW LINE COLUMN)
     (mouse-drag-to WINDOW LINE COLUMN)
     (mouse-resize DELTA)
     (mouse-scroll WINDOW NOTCHES)
@@ -21,15 +21,17 @@ DESCRIPTION
 
 WHAT THE MOUSE DOES
         click           put the cursor there, in that window
-        double click    set the mark there, to select from it; in a
-                        list, choose the line, as Return does
+        double click    select the word there; in a list, choose
+                        the line, as Return does
         drag            select from where the button went down
         drag a border   move the border between two windows
         wheel           scroll the window under the pointer
         right click     open the context menu there
         click the bar   open a menu of the menu bar
 
-    A click gives its window the focus and ends any selection. A drag
+    A click gives its window the focus and ends any selection. A double
+    click selects the word under the pointer, or the one that ends there;
+    off a word it sets the mark there, to select from it. A drag
     selects as the keys do, so C-w and M-w work on what it selected; a drag
     past the edge of the window selects up to the edge. A border is the
     line between windows side by side, or the status line between windows
@@ -44,7 +46,7 @@ WHAT THE MOUSE DOES
 THE DOUBLE CLICK IN A LIST
     The first click of a double click puts the cursor on a line; in a
     buffer whose mode names a command for the second, that command runs
-    instead of setting the mark. The lists the editor comes with name the
+    instead of selecting the word. The lists the editor comes with name the
     command Return runs in them: occur and grep, the compilation buffer,
     dired, the buffer list, the findings, the themes, the locations a
     language server found, and help, where it follows the name under the
