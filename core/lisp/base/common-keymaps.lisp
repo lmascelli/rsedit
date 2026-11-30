@@ -51,6 +51,8 @@
 (define-key nil "M-v" 'scroll-down-command)
 (define-key nil "<next>" 'scroll-up-command)
 (define-key nil "<prior>" 'scroll-down-command)
+(define-key nil "C-M-v" 'scroll-other-window)
+(define-key nil "C-M-S-v" 'scroll-other-window-down)
 
 ;; Deleting and killing: the `editing' and `killing' manual pages.
 ;; electric-pair.lisp takes Backspace, C-d and Delete over when it is loaded.
@@ -112,6 +114,10 @@
 (define-key nil "C-x 0" 'delete-window)
 (define-key nil "C-x 1" 'delete-other-windows)
 (define-key nil "C-x o" 'other-window)
+(define-key nil "C-x ^" 'enlarge-window)
+(define-key nil "C-x }" 'enlarge-window-horizontally)
+(define-key nil "C-x {" 'shrink-window-horizontally)
+(define-key nil "C-x +" 'balance-windows)
 
 (define-repeat-key 'other-window "o")
 

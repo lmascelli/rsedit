@@ -162,6 +162,68 @@ primitive!(window_buffer, _args, _env, ctx, {
     })
 });
 
+pub const ENLARGE_WINDOW_DOC: &str = "(enlarge-window &optional N): Make the focused window N \
+         rows taller, 1 by default, taking them from the window above or below it; a negative N \
+         makes it shorter. No window is left with less than a row of text and its status line: it \
+         goes as far as that allows, and says so when that is nowhere.\n\n\
+         Example:\n\
+         (enlarge-window 3)";
+
+primitive!(enlarge_window, args, _env, ctx, {
+    Ok(resized(ctx, Orientation::Horizontal, count(args)))
+});
+
+pub const ENLARGE_WINDOW_HORIZONTALLY_DOC: &str = "(enlarge-window-horizontally &optional N): \
+         Make the focused window N columns wider, 1 by default, taking them from the window \
+         beside it; a negative N makes it narrower. No window is left narrower than four \
+         columns.";
+
+primitive!(enlarge_window_horizontally, args, _env, ctx, {
+    Ok(resized(ctx, Orientation::Vertical, count(args)))
+});
+
+pub const SHRINK_WINDOW_HORIZONTALLY_DOC: &str = "(shrink-window-horizontally &optional N): \
+         Make the focused window N columns narrower, 1 by default, giving them to the window \
+         beside it; a negative N makes it wider. No window is left narrower than four columns.";
+
+primitive!(shrink_window_horizontally, args, _env, ctx, {
+    Ok(resized(ctx, Orientation::Vertical, -count(args)))
+});
+
+/// Resizes the focused window by N along ORIENTATION, and says so when it
+/// could not: as with a scroll, a key that does nothing and says nothing
+/// looks unbound.
+fn resized<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    orientation: Orientation,
+    n: isize,
+) -> ELispExp<B> {
+    if n == 0 {
+        return ELispExp::nil();
+    }
+    if ctx.windows_mut(|windows| windows.resize_window(windows.focused(), orientation, n)) {
+        return ELispExp::t();
+    }
+    ctx.set_echo_message(if n > 0 {
+        "Cannot enlarge selected window"
+    } else {
+        "Cannot shrink selected window"
+    });
+    ELispExp::nil()
+}
+
+pub const BALANCE_WINDOWS_DOC: &str = "(balance-windows): Make the tiled windows the same size, \
+         as many rows each one above another and as many columns each side by side, and return \
+         t when anything changed. A window given a size of its own -- a strip, a split made with \
+         ROWS or COLUMNS -- keeps it.";
+
+primitive!(balance_windows, _args, _env, ctx, {
+    Ok(match ctx.windows_mut(|windows| windows.balance()) {
+        true => ELispExp::t(),
+        false => ELispExp::nil(),
+    })
+});
+
 pub const SCROLL_UP_COMMAND_DOC: &str = "(scroll-up-command &optional N): Move the focused \
          window's view a screen forward, keeping two lines of the last screen in sight; with N, \
          N lines forward, as Emacs does: C-u 3 C-v three lines, and a bare `-' a screen back. \
@@ -232,6 +294,56 @@ fn scrolled<B: BufferTrait>(ctx: &EditorState<B>, amount: ScrollAmount) -> ELisp
         });
         ELispExp::nil()
     }
+}
+
+pub const SCROLL_OTHER_WINDOW_DOC: &str = "(scroll-other-window &optional N): Move the view of \
+         the next window a screen forward, as `scroll-up-command' moves this one's, and leave the \
+         focus here; with N, N lines, and a bare `-' a screen back. The next window is the tiled \
+         one after this, round the end, the minibuffer's passed over: the help or the \
+         compilation beside what you are editing. With one window, an error.";
+
+primitive!(scroll_other_window, args, _env, ctx, {
+    scrolled_other(ctx, scroll_amount(args)?)
+});
+
+pub const SCROLL_OTHER_WINDOW_DOWN_DOC: &str = "(scroll-other-window-down &optional N): Move \
+         the view of the next window a screen back, as `scroll-down-command' moves this one's, \
+         and leave the focus here; with N, N lines, and a bare `-' a screen forward. The window \
+         is the one `scroll-other-window' scrolls.";
+
+primitive!(scroll_other_window_down, args, _env, ctx, {
+    scrolled_other(ctx, scroll_amount(args)?.reversed())
+});
+
+/// Scrolls the window `scroll-other-window` names by AMOUNT, a screen being
+/// that window's and not this one's, and says so when there was nowhere to
+/// go, as [`scrolled`] does.
+fn scrolled_other<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    amount: ScrollAmount,
+) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
+    let Some((other, screen)) = ctx.windows(|windows| {
+        let other = windows.other_for_scrolling()?;
+        Some((other, windows.screenful(other) as isize))
+    }) else {
+        return Err(EvalError::RuntimeMessage("There is no other window".into()));
+    };
+    let lines = match amount {
+        ScrollAmount::Screens(n) => n * screen,
+        ScrollAmount::Lines(n) => n,
+    };
+    if lines == 0 {
+        return Ok(ELispExp::nil());
+    }
+    if ctx.scroll_window_by(other, lines) {
+        return Ok(ELispExp::t());
+    }
+    ctx.set_echo_message(if lines > 0 {
+        "End of buffer"
+    } else {
+        "Beginning of buffer"
+    });
+    Ok(ELispExp::nil())
 }
 
 pub const RECENTER_DOC: &str = "(recenter &optional WHERE): Scroll the window so that point's \
@@ -421,6 +533,35 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         SCROLL_DOWN_COMMAND_DOC,
     );
     into.command("recenter", recenter, &[], RECENTER_DOC);
+    // The view of the window beside this one, the help or the compilation
+    // read while typing here: `P`, as for `C-v`.
+    into.command(
+        "scroll-other-window",
+        scroll_other_window,
+        &["P"],
+        SCROLL_OTHER_WINDOW_DOC,
+    );
+    into.command(
+        "scroll-other-window-down",
+        scroll_other_window_down,
+        &["P"],
+        SCROLL_OTHER_WINDOW_DOWN_DOC,
+    );
+    // Resizing: `p`, so that C-u 3 C-x ^ is three rows.
+    into.command("enlarge-window", enlarge_window, &["p"], ENLARGE_WINDOW_DOC);
+    into.command(
+        "enlarge-window-horizontally",
+        enlarge_window_horizontally,
+        &["p"],
+        ENLARGE_WINDOW_HORIZONTALLY_DOC,
+    );
+    into.command(
+        "shrink-window-horizontally",
+        shrink_window_horizontally,
+        &["p"],
+        SHRINK_WINDOW_HORIZONTALLY_DOC,
+    );
+    into.command("balance-windows", balance_windows, &[], BALANCE_WINDOWS_DOC);
     into.function(
         "display-buffer-at-bottom",
         display_buffer_at_bottom,

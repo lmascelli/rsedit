@@ -156,6 +156,47 @@ fn text_column(win: &Window, x: isize) -> usize {
     (x - win.rect.x - win.gutter_width as isize).max(0) as usize
 }
 
+/// Returns how many windows NODE lines up along ORIENTATION: a split the
+/// other way counts as one, since each of its windows spans the whole of it.
+fn windows_along(node: &LayoutNode, orientation: Orientation) -> usize {
+    match node {
+        LayoutNode::Split {
+            orientation: divides,
+            left,
+            right,
+            ..
+        } if *divides == orientation => {
+            windows_along(left, orientation) + windows_along(right, orientation)
+        }
+        _ => 1,
+    }
+}
+
+/// Shares every split by a ratio under NODE out by the windows on each side,
+/// and returns whether one changed. See [`Windows::balance`].
+fn balance(node: &mut LayoutNode) -> bool {
+    let LayoutNode::Split {
+        orientation,
+        division,
+        left,
+        right,
+    } = node
+    else {
+        return false;
+    };
+    let mut changed = balance(left);
+    changed |= balance(right);
+    if let Division::Ratio(ratio) = division {
+        let first = windows_along(left, *orientation) as f32;
+        let wanted = first / (first + windows_along(right, *orientation) as f32);
+        if *ratio != wanted {
+            *ratio = wanted;
+            changed = true;
+        }
+    }
+    changed
+}
+
 impl Windows {
     // ------------------------------------------------------------------
     // The pieces, for the operations that still live on the facade
@@ -680,6 +721,82 @@ impl Windows {
     pub fn resize_split(&mut self, path: &[Side], delta: isize) -> bool {
         let rect = self.bounds();
         self.root.resize_split(path, rect, delta)
+    }
+
+    /// Makes window ID DELTA rows taller, or DELTA columns wider when
+    /// ORIENTATION is `Vertical`, smaller for a negative DELTA, and returns
+    /// false when it could not change. The space comes from the other side of
+    /// the nearest split that divides that way, and only as far as a drag
+    /// goes: [`LayoutNode::resize_split`] keeps the floors. The minibuffer's
+    /// split is passed over, since its height is its prompt's.
+    pub fn resize_window(&mut self, id: WindowId, orientation: Orientation, delta: isize) -> bool {
+        if delta == 0 || self.is_prompt(id) {
+            return false;
+        }
+        let Some(path) = self.root.path_to_window(id) else {
+            return false;
+        };
+        let prompts: Vec<SplitPath> = self
+            .root
+            .window_ids()
+            .into_iter()
+            .filter(|other| self.is_prompt(*other))
+            .filter_map(|prompt| self.root.path_to_window(prompt))
+            .collect();
+        let Some(cut) = (0..path.len()).rev().find(|&cut| {
+            let mut sibling = path[..cut].to_vec();
+            sibling.push(match path[cut] {
+                Side::First => Side::Second,
+                Side::Second => Side::First,
+            });
+            self.root.orientation_at(&path[..cut]) == Some(orientation)
+                && !prompts.contains(&sibling)
+        }) else {
+            return false;
+        };
+        // A positive delta moves the boundary towards the second child, which
+        // grows the window only when it is in the first.
+        let delta = match path[cut] {
+            Side::First => delta,
+            Side::Second => -delta,
+        };
+        self.resize_split(&path[..cut], delta)
+    }
+
+    /// Gives every window along a split by a share as much of it as each of
+    /// the others, and returns whether anything changed. A split by a size --
+    /// a strip, the minibuffer, a window split to ROWS or COLUMNS -- keeps it.
+    pub fn balance(&mut self) -> bool {
+        balance(&mut self.root)
+    }
+
+    /// Returns the window `scroll-other-window` scrolls: the next tiled one
+    /// after the focused, round the end, the minibuffer's passed over. None
+    /// when there is no other.
+    pub fn other_for_scrolling(&self) -> Option<WindowId> {
+        let ids = self.root.window_ids();
+        // From a float, which is not in the tree, the first tiled window.
+        let start = ids
+            .iter()
+            .position(|id| *id == self.focused)
+            .map_or(0, |here| here + 1);
+        ids.iter()
+            .cycle()
+            .skip(start)
+            .take(ids.len())
+            .copied()
+            .find(|id| *id != self.focused && !self.is_prompt(*id))
+    }
+
+    /// Returns how many rows a screen of window ID is: its height less the
+    /// lines kept in sight, as [`Windows::scroll_focused`] counts it.
+    pub fn screenful(&self, id: WindowId) -> usize {
+        self.root.window(id).map_or(1, |win| {
+            win.text_height
+                .max(1)
+                .saturating_sub(NEXT_SCREEN_CONTEXT_LINES)
+                .max(1)
+        })
     }
 
     /// Opens the minibuffer's window: LINES rows across the bottom of the

@@ -136,6 +136,7 @@ mod virtual_text_tests;
 mod visual_line_tests;
 mod watcher_tests;
 mod window_point_tests;
+mod window_resize_tests;
 mod window_tests;
 mod work_core_tests;
 mod work_manager_tests;

@@ -7,12 +7,18 @@ SYNOPSIS
     (delete-window &optional ID)
     (delete-other-windows)
     (other-window &optional N)
+    (enlarge-window &optional N)
+    (enlarge-window-horizontally &optional N)
+    (shrink-window-horizontally &optional N)
+    (balance-windows)
     (selected-window)
     (select-window ID)
     (window-buffer)
     (count-windows)
     (scroll-up-command &optional N)
     (scroll-down-command &optional N)
+    (scroll-other-window &optional N)
+    (scroll-other-window-down &optional N)
     (recenter &optional WHERE)
     (display-buffer-at-bottom BUFFER HEIGHT)
     (make-floating-window BUFFER-NAME X Y WIDTH HEIGHT ... &key :role ...)
@@ -44,6 +50,27 @@ SPLITTING AND CLOSING
     split *keeps*: (split-window-right 40) leaves this window 40 columns
     wide, and the new one takes the rest, however the terminal is resized.
 
+RESIZING
+        C-x ^           make this window a row taller
+        C-x }           make it a column wider
+        C-x {           make it a column narrower
+        C-x +           make the windows the same size
+
+    With a count they go that many rows or columns: after C-x 2, C-u 3
+    C-x ^ makes this window three rows taller and the other three shorter,
+    and a negative count goes the other way. The space comes from the
+    window on the other side of the nearest line between windows that runs
+    that way, and none is left with less than a row of text and its status
+    line, or narrower than four columns: a window goes as far as that
+    allows, and when it cannot move at all the echo area says so. With
+    the mouse, the same is done by dragging a status line or the line
+    between two windows.
+
+    C-x + shares the frame out evenly again, the same number of rows to
+    each window stacked and of columns to each side by side. A window
+    that was given a size of its own -- a strip along the bottom, a split
+    made from Lisp with ROWS or COLUMNS -- keeps it.
+
 SCROLLING
     C-v, or Page Down, moves the view a screen forward and M-v, or Page Up,
     a screen back. Two lines of the last screen stay in sight, so you can
@@ -51,6 +78,13 @@ SCROLLING
     the window. With a count they move that many lines instead, as in
     Emacs: C-u 3 C-v, or M-3 C-v, scrolls three lines forward, and M--
     C-v a screen back.
+
+    C-M-v scrolls the next window instead, the one after this in the same
+    order as C-x o, and C-M-S-v scrolls it back, while the cursor stays
+    here: read the help or the compilation beside the file you are
+    editing without going to it. Counts work as for C-v, a screen being
+    the other window's. With only one window there is nothing to scroll,
+    and it is an error.
 
     C-l puts the line the cursor is on in the middle of the window, and
     leaves the cursor where it is; pressed again straight away it puts the
@@ -127,10 +161,16 @@ KEYS
     C-x 0                   delete-window
     C-x 1                   delete-other-windows
     C-x o                   other-window
+    C-x ^                   enlarge-window
+    C-x }                   enlarge-window-horizontally
+    C-x {                   shrink-window-horizontally
+    C-x +                   balance-windows
     C-v                     scroll-up-command
     M-v                     scroll-down-command
     <next>                  scroll-up-command
     <prior>                 scroll-down-command
+    C-M-v                   scroll-other-window
+    C-M-S-v                 scroll-other-window-down
     C-l                     recenter
 
 SEE ALSO
