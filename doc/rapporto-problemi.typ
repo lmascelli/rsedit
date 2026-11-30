@@ -411,6 +411,14 @@
     commit: "4ec00df",
     titolo: [Senza la directory della cache l'editor gira senza file di registro, e non lo dice],
   ),
+  (
+    id: "AVV-9",
+    gravita: "media",
+    verificato: true,
+    stato: "risolto",
+    commit: "6f6a2b3",
+    titolo: [Un percorso della configurazione che non è UTF-8, o un eseguibile senza percorso, mandano l'editor in panic all'avvio],
+  ),
   // ------------------------------------------------------------------ BKG
   (
     id: "BKG-1",
@@ -805,7 +813,7 @@ I fuzzer del lettore e delle forme speciali, che hanno trovato le schede dell'in
 
 Ogni scheda è stata poi verificata sulla revisione `3d846f1`. Il codice che descrive è stato riletto, e la storia di git ha detto quale commit lo ha cambiato. Dove la scheda dice «verificato», la riproduzione è stata eseguita di nuovo, con lo stesso esecutore di scenari o con due editor veri in un terminale virtuale. Le misure di tempo e di memoria non sono state ripetute dove il codice misurato non è cambiato, e la scheda lo dice. Il campo *Dove* nomina ora file e funzioni, non righe.
 
-Delle 51 schede di rsedit, 11 sono risolte. Sette lo sono in parte e restano aperte con il testo aggiornato a ciò che manca: BUF-1, CMD-1, CMD-3, CMD-6, MIN-3, FIL-5 e DOC-1. La verifica ne ha trovate quattro nuove: AVV-6, BKG-2, RIC-7 e DOC-5. Le schede trovate dopo, nei passi della documentazione che riscrivono il codice, dicono nella verifica dove sono state riprodotte, o che vengono dalla lettura del codice: RIC-8, BUF-4, CMD-7, CMD-8, BKG-3, SHL-5, MIN-4, RIC-9, MIN-5, FIL-6, SIN-7, SIN-8, SIN-9, AVV-7, AVV-8, GUI-1 e CMD-9. RIC-10 è stata trovata, con un test, mentre si correggeva la visita dei risultati per la directory di lavoro, e risolta nello stesso commit: è tra le risolte. Così CMD-10, trovata con un test mentre si correggeva CMD-9: il confronto sul testo intero metteva una `a` scritta davanti a un'altra `a` dopo di essa, e `.` la ripeteva tanti caratteri più avanti; una sessione che non aveva scritto nulla, come `cw` ed Esc, risultava cambiata alla fine del buffer, e `.` portava il cursore lì.
+Delle 51 schede di rsedit, 11 sono risolte. Sette lo sono in parte e restano aperte con il testo aggiornato a ciò che manca: BUF-1, CMD-1, CMD-3, CMD-6, MIN-3, FIL-5 e DOC-1. La verifica ne ha trovate quattro nuove: AVV-6, BKG-2, RIC-7 e DOC-5. Le schede trovate dopo, nei passi della documentazione che riscrivono il codice, dicono nella verifica dove sono state riprodotte, o che vengono dalla lettura del codice: RIC-8, BUF-4, CMD-7, CMD-8, BKG-3, SHL-5, MIN-4, RIC-9, MIN-5, FIL-6, SIN-7, SIN-8, SIN-9, AVV-7, AVV-8, GUI-1 e CMD-9. RIC-10 è stata trovata, con un test, mentre si correggeva la visita dei risultati per la directory di lavoro, e risolta nello stesso commit: è tra le risolte. Così CMD-10, trovata con un test mentre si correggeva CMD-9: il confronto sul testo intero metteva una `a` scritta davanti a un'altra `a` dopo di essa, e `.` la ripeteva tanti caratteri più avanti; una sessione che non aveva scritto nulla, come `cw` ed Esc, risultava cambiata alla fine del buffer, e `.` portava il cursore lì. Anche AVV-9 è venuta dopo, ed è stata risolta con un test che riproduce il panic, su Unix: è tra le risolte.
 
 == Riepilogo
 

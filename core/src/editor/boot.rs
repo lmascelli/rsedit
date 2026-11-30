@@ -44,16 +44,25 @@ pub(crate) const DEFAULT_INIT_LISP: &str = r#";; rsedit init.lisp
 /// in Emacs, and not the editor: one that does not start leaves nothing to
 /// correct the file with. It is said in the echo area, where it is seen at
 /// once, and in the log, which keeps it for the file `main` opens next.
+///
+/// A PATH that is not UTF-8, which `eval_file` cannot be given, is said the
+/// same way, and none of the file is evaluated.
 pub(crate) fn load_init<B: BufferTrait>(
     editor_state: &EditorState<B>,
     env: &Arc<Env<EditorState<B>>>,
     path: &std::path::Path,
 ) -> bool {
-    let Err(why) = editor_state.eval_file(
-        path.to_str()
-            .expect("Failed to retrieve a valid String from user_config_path"),
-        env.clone(),
-    ) else {
+    let Some(file) = path.to_str() else {
+        editor_state.log_diagnostic(&format!(
+            "[ERROR] {} not loaded: its path is not valid UTF-8",
+            path.display()
+        ));
+        editor_state.set_echo_message(
+            "init.lisp not loaded: its path is not valid UTF-8 -- the log has more, M-x switch-to-messages",
+        );
+        return false;
+    };
+    let Err(why) = editor_state.eval_file(file, env.clone()) else {
         return true;
     };
     let backtrace = editor_state.take_backtrace_suffix();
@@ -601,13 +610,22 @@ pub fn create_global_env<B: BufferTrait>()
     install_password(&editor_state, env.clone());
     install_isearch(&editor_state, env.clone());
 
-    // The configuration, and before it `rsedit-path`, the executable's path.
-    let current_exe_path =
-        std::env::current_exe().expect("Failed to locate the path of rsedit executable");
-    env.set_variable(
-        "rsedit-path".into(),
-        ELispExp::string(format!("{}", current_exe_path.display())),
-    );
+    // The configuration, and before it `rsedit-path`, the executable's path:
+    // empty when the system does not give it, which is said and does not stop
+    // the editor, since nothing else at the start needs it.
+    let current_exe_path = match std::env::current_exe() {
+        Ok(path) => path.display().to_string(),
+        Err(why) => {
+            editor_state.log_diagnostic(&format!(
+                "[ERROR] rsedit-path is empty: the executable's path is not available: {why}"
+            ));
+            editor_state.set_echo_message(
+                "rsedit-path is empty: the executable's path is not available -- the log has more, M-x switch-to-messages",
+            );
+            String::new()
+        }
+    };
+    env.set_variable("rsedit-path".into(), ELispExp::string(current_exe_path));
 
     // The configuration's directory, made if it is not there yet, and its
     // `init.lisp`, written from the default first when it is missing. Where

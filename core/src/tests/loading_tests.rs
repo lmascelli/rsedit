@@ -698,4 +698,40 @@ mod tests {
         assert_eq!(run("all-of-it", &env, &ctx), LispExp::t());
         assert_eq!(ctx.get_echo_message(), "");
     }
+
+    /// A configuration directory whose name is not UTF-8, as a home directory
+    /// can have on Unix, took the editor down with a panic before it started.
+    #[cfg(unix)]
+    #[test]
+    fn an_init_lisp_whose_path_is_not_utf8_is_not_loaded_and_says_why() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let (ctx, env) = editor();
+        let sandbox = Sandbox::new("init-not-utf8");
+        let dir = sandbox.0.join(std::ffi::OsStr::from_bytes(b"conf\xff"));
+        let init = dir.join("init.lisp");
+        // Where the file system takes such a name, a file is there to be
+        // refused; where it does not, the path alone is enough.
+        if std::fs::create_dir_all(&dir).is_ok() {
+            let _ = std::fs::write(&init, "(setq evaluated-anyway t)\n");
+        }
+
+        assert!(!crate::editor::boot::load_init(&ctx, &env, &init));
+
+        assert!(
+            try_run("evaluated-anyway", &env, &ctx).is_err(),
+            "none of it evaluated"
+        );
+        let said = ctx.get_echo_message();
+        assert!(said.starts_with("init.lisp not loaded"), "{said}");
+        assert!(said.contains("not valid UTF-8"), "{said}");
+        assert!(
+            ctx.get_logs()
+                .iter()
+                .any(|line| line.contains(&init.display().to_string())
+                    && line.contains("not valid UTF-8")),
+            "the log names the file and the reason: {:?}",
+            ctx.get_logs()
+        );
+    }
 }

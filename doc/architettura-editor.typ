@@ -344,7 +344,9 @@ c'è.
   (@decisioni-buffer).
 + `install_primitives`, `install_minibuffer` e `install_isearch` registrano le
   primitive, i comandi, il modo `minibuffer-mode` e il modo `isearch-mode`.
-+ `rsedit-path` riceve il percorso dell'eseguibile.
++ `rsedit-path` riceve il percorso dell'eseguibile. Se il sistema non lo dà
+  (`current_exe` fallisce), resta una stringa vuota, e il log e l'area dei
+  messaggi dicono perché (@decisioni-avvio).
 + `set_search_paths` crea, se manca, la cartella `plugins` nella directory dei
   dati, vi cerca i plugin, li registra in
   `Loader`, vi scrive i moduli, i temi e le pagine dell'editor se il timbro
@@ -356,8 +358,11 @@ c'è.
   moduli Lisp con `require`. Un errore, di sintassi o di valutazione, ferma il
   resto del file ma non l'avvio: `load_init` lo scrive nel log e nell'area dei
   messaggi, e l'editor parte con ciò che è stato valutato prima
-  (@decisioni-avvio). Solo ciò che fallisce prima, nell'ambiente stesso, è un
-  errore di `create_global_env`, e `main` esce con un codice diverso da 0.
+  (@decisioni-avvio). Un percorso di `init.lisp` che non è UTF-8 è detto
+  allo stesso modo, e del file non viene valutato nulla: `load_init` risponde
+  `false` senza chiamare `eval_file`. Solo ciò che fallisce prima,
+  nell'ambiente stesso, è un errore di `create_global_env`, e `main` esce con
+  un codice diverso da 0.
 + Il WorkManager riceve `FileWatcher` e `AutoSaver`, che a ogni passo leggono
   le loro impostazioni (`watch-file-interval`, `auto-save`,
   `auto-save-interval`). Il quinto lavoro, `SessionSaver`, lo avvia `main.rs`
@@ -750,6 +755,14 @@ chiudono nulla; le altre varianti, più rare, con il loro nome.
   chiamate; il log, ancora in memoria, finisce nel file che `main` apre
   subito dopo. Scartato: valutare ogni forma anche dopo un errore, che
   porterebbe avanti una configurazione a metà con errori a catena.
++ *Un percorso che manca o non è UTF-8 non ferma l'avvio.* Per la stessa
+  ragione: un eseguibile di cui il sistema non dà il percorso lascia vuoto
+  `rsedit-path`, che all'avvio nessuno legge; una directory della
+  configurazione con un nome che non è UTF-8, come una home su Unix può
+  averne, fa partire l'editor senza `init.lisp`. In tutti e due i casi
+  l'area dei messaggi e il log dicono perché. Scartato: valutare lo stesso
+  quell'`init.lisp`, che chiederebbe a `eval_file`, e con lui a
+  `expand_path`, un percorso invece di una stringa, per un caso solo.
 + *Il file predefinito carica moduli e imposta variabili, niente di più.* I
   moduli che chiede non sono sempre presenti --- un binario di test non li
   ha accanto, e `require` registra il modulo mancante e risponde nil ---:
