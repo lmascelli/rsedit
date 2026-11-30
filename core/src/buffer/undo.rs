@@ -204,6 +204,12 @@ pub struct UndoHistory {
     /// Bytes of deleted text held in `done`, against [`Self::limit`].
     bytes: usize,
     limit: usize,
+    /// How many groups of `done` the text had when it was last the file's --
+    /// read or written -- so that an undo or a redo that comes back to it
+    /// finds the buffer unmodified again. `None` once that text cannot be
+    /// reached: its groups were dropped, or a fresh edit discarded the redo
+    /// branch it was on.
+    saved: Option<usize>,
 }
 
 impl Default for UndoHistory {
@@ -215,6 +221,8 @@ impl Default for UndoHistory {
             open_epoch: NO_COMMAND.epoch,
             bytes: 0,
             limit: DEFAULT_UNDO_LIMIT,
+            // A history starts with the text as it was read, or with nothing.
+            saved: Some(0),
         }
     }
 }
@@ -236,6 +244,24 @@ impl UndoHistory {
         self.trim();
     }
 
+    /// Records that the text as it is now is the file's: closes the open
+    /// group, so that the next edit starts one of its own, and remembers
+    /// this place.
+    pub fn mark_saved(&mut self) {
+        self.boundary();
+        self.saved = Some(self.done.len());
+    }
+
+    /// Records that no text in this history is the file's.
+    pub fn forget_saved(&mut self) {
+        self.saved = None;
+    }
+
+    /// Returns whether the text is the one [`Self::mark_saved`] last saw.
+    pub fn at_saved(&self) -> bool {
+        self.open.is_none() && self.saved == Some(self.done.len())
+    }
+
     /// Records that LEN characters were inserted at AT. POINT is where point
     /// was before the edit, kept when the edit opens a group.
     pub fn record_insert(&mut self, at: usize, len: usize, point: usize) {
@@ -255,6 +281,10 @@ impl UndoHistory {
         // cost of a plain two-stack model over a tree, and it is the behaviour
         // people expect from an editor.
         self.undone.clear();
+        // The saved text with it, when it was on that branch.
+        if self.saved > Some(self.done.len() + usize::from(self.open.is_some())) {
+            self.saved = None;
+        }
 
         // The group belongs to the command that opened it. An edit arriving
         // under a different command closes it first -- unless the two are a
@@ -440,6 +470,9 @@ impl UndoHistory {
             self.bytes = self
                 .bytes
                 .saturating_sub(dropped.changes.iter().map(Change::weight).sum());
+            // Counted from the oldest group, which has gone; the text before
+            // it with it.
+            self.saved = self.saved.and_then(|saved| saved.checked_sub(1));
         }
     }
 }

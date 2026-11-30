@@ -235,8 +235,13 @@ mod tests {
         assert_eq!(text(&ctx, &name), "!one");
     }
 
+    fn is_modified(ctx: &Ctx, name: &str) -> bool {
+        ctx.with_buffer(name, |buf| buf.is_modified)
+            .unwrap_or(false)
+    }
+
     #[test]
-    fn reloading_forgets_the_undo_history_rather_than_offering_a_state_the_file_never_had() {
+    fn undoing_a_reload_brings_back_the_text_before_it() {
         let sandbox = Sandbox::new("undo");
         let path = sandbox.file("a.txt", "before");
         let (ctx, env) = editor();
@@ -244,12 +249,23 @@ mod tests {
 
         sandbox.rewrite("a.txt", "after");
         sweep(&ctx);
+        assert_eq!(text(&ctx, &name), "after");
+        assert_eq!(ctx.get_echo_message(), format!("Reverted {name}"));
+
         run("(undo)", &env, &ctx);
         assert_eq!(
             text(&ctx, &name),
-            "after",
-            "undo cannot walk back into text that was never edited"
+            "before",
+            "the reload is one change, and undo takes it back"
         );
+        assert!(
+            is_modified(&ctx, &name),
+            "what the buffer holds is no longer the file"
+        );
+
+        run("(redo)", &env, &ctx);
+        assert_eq!(text(&ctx, &name), "after");
+        assert!(!is_modified(&ctx, &name), "the file's text again");
     }
 
     // ----------------------------------------------------------------
@@ -583,6 +599,31 @@ mod tests {
         run("(revert-buffer--reread)", &env, &ctx);
         assert_eq!(text(&ctx, &name), "theirs");
         assert!(!is_stale(&ctx, &name));
+    }
+
+    #[test]
+    fn undoing_a_revert_brings_back_the_edits_it_discarded() {
+        let sandbox = Sandbox::new("revert-undo");
+        let path = sandbox.file("a.txt", "before");
+        let (ctx, env) = editor();
+        let name = open(&path, &env, &ctx);
+        dirty(&ctx, &name, "MINE ", &env);
+        sandbox.rewrite("a.txt", "theirs");
+
+        run("(revert-buffer--reread)", &env, &ctx);
+        assert_eq!(text(&ctx, &name), "theirs");
+        assert!(!is_modified(&ctx, &name));
+
+        run("(undo)", &env, &ctx);
+        assert_eq!(text(&ctx, &name), "MINE before", "the edits are back");
+        assert!(is_modified(&ctx, &name), "and they are not in the file");
+
+        run("(undo)", &env, &ctx);
+        assert_eq!(
+            text(&ctx, &name),
+            "before",
+            "the history before the revert is still there"
+        );
     }
 
     // ----------------------------------------------------------------

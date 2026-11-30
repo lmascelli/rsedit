@@ -339,7 +339,7 @@ impl<B: BufferTrait> EditorState<B> {
                     eol,
                     stamp,
                 } => {
-                    buf.adopt_text(&text);
+                    buf.reread_text(&text);
                     buf.coding = coding;
                     buf.eol = eol;
                     buf.file_stamp = stamp;
@@ -353,6 +353,7 @@ impl<B: BufferTrait> EditorState<B> {
         }
         if reverted == Some(true) {
             self.log_diagnostic(&format!("[INFO] {buffer} reloaded: {path} changed on disk"));
+            self.set_echo_message(&format!("Reverted {buffer}"));
         }
         reverted == Some(true)
     }

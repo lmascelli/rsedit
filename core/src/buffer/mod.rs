@@ -322,6 +322,26 @@ impl<B: BufferTrait> Buffer<B> {
         self.changed.emit();
     }
 
+    /// Replaces everything in this buffer with TEXT, read again from its
+    /// file, as [`Self::adopt_text`] does but as one change undo takes back:
+    /// the history stays, with a group that puts the old text back, and the
+    /// new text is the one the history knows as saved.
+    pub fn reread_text(&mut self, text: &str) {
+        let old = self.text.to_string();
+        let point = self.text.cursor_pos_1d();
+        let history = std::mem::take(&mut self.undo);
+        self.adopt_text(text);
+        self.undo = history;
+        if old != text {
+            // A group of its own, not a part of what this command edited
+            // before.
+            self.undo.boundary();
+            self.undo.record_delete(0, old, point);
+            self.undo.record_insert(0, self.text.len(), point);
+        }
+        self.undo.mark_saved();
+    }
+
     /// Creates a buffer called NAME holding TEXT, in `fundamental-mode`.
     pub fn from_text(name: &str, text: &str) -> Self {
         Self {

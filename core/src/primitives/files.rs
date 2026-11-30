@@ -260,6 +260,11 @@ pub(crate) fn mark_written<B: BufferTrait>(
         let all_of_it = buf.version == version;
         if all_of_it {
             buf.is_modified = false;
+            buf.undo.mark_saved();
+        } else {
+            // What the file holds is somewhere behind in the history, and
+            // where is not known.
+            buf.undo.forget_saved();
         }
         all_of_it
     })
@@ -672,6 +677,8 @@ primitive!(recover_file_adopt, _args, env, ctx, {
         // the file, and saying otherwise would let it be quit away silently --
         // which is the exact loss the auto-save file exists to undo.
         buf.is_modified = true;
+        // Nor may an undo back to the copy say it.
+        buf.undo.forget_saved();
         // The stamp still describes the real file, which has not been touched,
         // so the watcher goes on comparing against the right thing.
     });
@@ -688,8 +695,8 @@ primitive!(recover_file_adopt, _args, env, ctx, {
 pub(crate) const AFTER_REVERT_HOOK: &str = "after-revert-hook";
 
 pub const REVERT_BUFFER_DOC: &str = "(revert-buffer): Read the current buffer's file again, \
-         asking first when there are unsaved changes to lose. The undo history, the mark and the \
-         overlays go with the old text. Run \"after-revert-hook\" once the text is the file's.";
+         asking first when there are unsaved changes to lose. The mark and the overlays go with \
+         the old text, which undo brings back. Run \"after-revert-hook\" once the text is the file's.";
 
 primitive!(revert_buffer, _args, env, ctx, {
     let Some((path, modified)) =
@@ -773,7 +780,7 @@ fn reread<B: BufferTrait>(
         None
     };
     ctx.with_current_buffer_mut(|buf| {
-        buf.adopt_text(&text);
+        buf.reread_text(&text);
         buf.coding = coding;
         buf.eol = eol;
         buf.file_stamp = Some(stamp);

@@ -662,4 +662,114 @@ mod tests {
         eval_str("(undo)", &env, &ctx).expect("undo");
         assert_eq!(virtual_text(&ctx), vec![6]);
     }
+
+    // ---------------- the text that is the file's ----------------
+
+    /// Writes CONTENTS to a file in a directory of TEST's own, and returns
+    /// its path.
+    fn file_for(test: &str, contents: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("rsedit-undo-{test}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("creating the directory");
+        let path = dir.join("a.txt");
+        std::fs::write(&path, contents).expect("writing the file");
+        path.display().to_string()
+    }
+
+    fn visit(path: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> String {
+        match eval_str(&format!(r#"(find-file "{path}")"#), env, ctx).expect("find-file") {
+            LispExp::String(name) => name.to_string(),
+            other => panic!("find-file answered {other:?}"),
+        }
+    }
+
+    fn text_in(ctx: &Ctx, name: &str) -> String {
+        ctx.with_buffer(name, |b| b.text.to_string())
+            .expect("the buffer")
+    }
+
+    fn modified(ctx: &Ctx, name: &str) -> bool {
+        ctx.with_buffer(name, |b| b.is_modified)
+            .expect("the buffer")
+    }
+
+    #[test]
+    fn undoing_what_was_typed_since_the_file_was_read_leaves_it_unmodified() {
+        let path = file_for("read", "text\n");
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        eval_str(
+            include_str!("../../lisp/base/common-keymaps.lisp"),
+            &env,
+            &ctx,
+        )
+        .expect("common-keymaps.lisp must load");
+        let name = visit(&path, &env, &ctx);
+        for c in "abc".chars() {
+            type_char(&ctx, &env, c);
+        }
+        assert_eq!(text_in(&ctx, &name), "abctext\n");
+        assert!(modified(&ctx, &name));
+
+        press(&ctx, &env, KeyCode::Char('/'), ctrl());
+        assert_eq!(text_in(&ctx, &name), "text\n");
+        assert!(
+            !modified(&ctx, &name),
+            "the text is the one read from the file again"
+        );
+    }
+
+    #[test]
+    fn the_saved_text_is_unmodified_from_either_side_and_nothing_else_is() {
+        let path = file_for("saved", "");
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let name = visit(&path, &env, &ctx);
+        for c in "abc".chars() {
+            type_char(&ctx, &env, c);
+        }
+        eval_str("(save-buffer)", &env, &ctx).expect("save");
+        assert!(!modified(&ctx, &name));
+        type_char(&ctx, &env, 'd');
+        assert!(modified(&ctx, &name));
+
+        eval_str("(undo)", &env, &ctx).expect("undo");
+        assert_eq!(text_in(&ctx, &name), "abc");
+        assert!(!modified(&ctx, &name), "undone back to the save");
+
+        eval_str("(undo)", &env, &ctx).expect("undo");
+        assert_eq!(text_in(&ctx, &name), "");
+        assert!(
+            modified(&ctx, &name),
+            "the text read before the save is no longer the file's"
+        );
+
+        eval_str("(redo)", &env, &ctx).expect("redo");
+        assert_eq!(text_in(&ctx, &name), "abc");
+        assert!(!modified(&ctx, &name), "redone up to the save");
+
+        eval_str("(redo)", &env, &ctx).expect("redo");
+        assert_eq!(text_in(&ctx, &name), "abcd");
+        assert!(modified(&ctx, &name), "redone past it");
+    }
+
+    #[test]
+    fn an_edit_after_undoing_past_the_save_leaves_no_way_back_to_it() {
+        let path = file_for("branch", "");
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let name = visit(&path, &env, &ctx);
+        for c in "abc".chars() {
+            type_char(&ctx, &env, c);
+        }
+        eval_str("(save-buffer)", &env, &ctx).expect("save");
+        eval_str("(undo)", &env, &ctx).expect("undo");
+        assert_eq!(text_in(&ctx, &name), "");
+
+        // The saved text was on the redo branch this edit throws away.
+        type_char(&ctx, &env, 'x');
+        eval_str("(undo)", &env, &ctx).expect("undo");
+        assert_eq!(text_in(&ctx, &name), "");
+        assert!(modified(&ctx, &name), "the file holds abc");
+        eval_str("(redo)", &env, &ctx).expect("redo");
+        assert_eq!(text_in(&ctx, &name), "x");
+        assert!(modified(&ctx, &name));
+    }
 }

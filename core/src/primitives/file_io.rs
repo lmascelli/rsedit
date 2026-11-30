@@ -506,7 +506,7 @@ fn start_revert<B: BufferTrait>(
             match result {
                 Ok(Read::File(text, coding, eol, stamp)) => {
                     state.with_buffer_mut(&name, |buf| {
-                        buf.adopt_text(&text);
+                        buf.reread_text(&text);
                         buf.coding = coding;
                         buf.eol = eol;
                         buf.file_stamp = Some(stamp);

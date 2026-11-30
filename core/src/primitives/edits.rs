@@ -190,7 +190,8 @@ pub(crate) fn replay<B: BufferTrait>(buf: &mut Buffer<B>, way: Replay) -> Replay
         return Replayed::Nothing;
     };
     buf.mark = deactivated(buf.mark);
-    buf.is_modified = true;
+    // Back at the text last read or written, the buffer is the file's again.
+    buf.is_modified = !buf.undo.at_saved();
     changed(buf, applied.from);
     Replayed::Applied(applied)
 }
