@@ -34,6 +34,12 @@ scritto, il documento dice i mattoni che usa e ciò che manca al nucleo; quando
 il codice ci sarà, ciò che resta valido passerà nel manuale e il progetto si
 toglierà.
 
+L'editor si può tagliare in due in due punti. Quasi tutto il documento taglia
+al disco: il testo resta qui, e un agente sull'altra macchina fa ciò che
+tocca i suoi file e i suoi processi. Nel taglio allo schermo (@schermo) un
+rsedit gira là con tutto dentro, e quello locale manda i tasti e disegna; i due
+tagli condividono ssh e il protocollo, e si completano.
+
 Due vincoli lo guidano: le prestazioni, e il minor numero di crate esterni. Al
 secondo la risposta è zero: nessun crate nuovo. Le misure citate sono state
 prese su un `sshd` locale (OpenSSH 9.6, Linux) con piccoli programmi di prova,
@@ -66,6 +72,8 @@ M-x eshell        (in un buffer di dev)          una shell su dev
 M-x compile, C-x p ...                           compilano e cercano su dev
 M-x lsp-mode      (in un file di dev)            rust-analyzer gira su dev
 M-x remote-list                                  le connessioni, il loro stato
+rsedit --attach dev:lavoro                       la sessione «lavoro» su dev,
+                                                 ripresa dov'era (@schermo)
 ```
 
 `dev` è un nome di `~/.ssh/config`: chiavi, utente, porta, `ProxyJump` e
@@ -87,6 +95,8 @@ cifrari sono quelli che l'utente ha già scritto per ssh.
   [`../../.github/workflows/release.yml`], [Il job `agents`, che il job `build` aspetta.],
   [`../lisp/features/remote.lisp` (nuovo)], [Il comando `remote-list` e la lettura degli host di `~/.ssh/config` per il completamento.],
   [`eshell.lisp`, `lsp.lisp`, `manpage.lisp`], [Pochi cambiamenti, elencati in @eshell, @lsp e @processi.],
+  [`screen/` (nuovo)], [Il taglio allo schermo: la fotografia e gli eventi sul filo, con le differenze per riga (@schermo).],
+  [`../../src/server/` (nuovo), `../../src/main.rs`], [Il server di una sessione (`--server`), il ponte (`--attach-stdio`) e il client (`--attach`), che disegna con `tui/` e `gui/`.],
 )
 
 // ===========================================================================
@@ -1145,6 +1155,170 @@ piccola nella coda interattiva.
   assoluto prende il prefisso con `on_host_of`.
 
 // ===========================================================================
+= Il taglio allo schermo <schermo>
+// ===========================================================================
+
+I capitoli precedenti tagliano l'editor al disco: il testo, i buffer e il Lisp
+restano qui, e passano dall'agente solo i file e i processi. Si può tagliare
+anche allo schermo. Un rsedit senza terminale né finestra gira sull'altra
+macchina con tutto dentro, buffer, Lisp, shell e server dei linguaggi, e un
+rsedit locale manda i tasti e disegna le fotografie che riceve. È lo stesso
+eseguibile nei due ruoli, server e client.
+
+rsedit si presta a questo taglio più della maggior parte degli editor, perché
+`rsedit_core` è già senza testa #manuale("panoramica-editor"). Un front-end
+gli chiede poche cose, e quelle poche sono il protocollo intero:
+
+#ref-table(
+  columns: (5.6cm, 1fr),
+  header: ([Chiamata], [Sul filo]),
+  [`handle_key_event`, `handle_paste`, `handle_mouse_event`, `resize`], [eventi dal client al server],
+  [`snapshot`, con `next_redraw_in`, `drag_scroll_in`, `tick` e `on_background_change`], [il server decide quando comporre una fotografia, e la manda],
+  [`menu_bar`, `context_menu`, `run_menu_item`, `run_named_command`], [domande e risposte dei menu],
+  [`is_running`, `request_quit`], [la fine della sessione, la chiusura della finestra],
+)
+
+`FrameSnapshot` è già un valore che basta a se stesso: non tiene lock né
+riferimenti dentro l'editor, e `layering_tests` controlla che `ui/` non nomini
+`editor/`. Porta anche gli appunti (`clipboard`) e il menu da aprire (`menu`),
+che così arrivano al client: una sessione remota scrive negli appunti della
+macchina locale.
+
+#figure(
+  canvas(height: 4.9cm)[
+    #group(0.1cm, 0.35cm, 6.5cm, 4.3cm, [macchina locale])
+    #group(7.3cm, 0.35cm, 8.8cm, 4.3cm, [macchina remota])
+
+    #node(3.35cm, 1.3cm, 5.8cm, 0.95cm, [`rsedit --attach dev:lavoro` \ TUI o finestra: disegna e manda i tasti], fill: accent.lighten(85%))
+    #node(3.35cm, 3.1cm, 3.4cm, 0.8cm, [processo `ssh`])
+    #node(11.7cm, 1.3cm, 8.0cm, 0.95cm, [`rsedit --server lavoro` \ `EditorState`, Lisp, buffer, shell, server LSP], fill: paper)
+    #node(10.0cm, 3.1cm, 5.0cm, 0.8cm, [`rsedit --attach-stdio lavoro`])
+    #node(14.3cm, 3.1cm, 3.2cm, 0.8cm, [disco e processi])
+
+    #carrow((2.6cm, 1.78cm), (2.6cm, 2.7cm), label: [eventi], dx: -0.55cm)
+    #carrow((4.1cm, 2.7cm), (4.1cm, 1.78cm), label: [fotografie], dx: 0.8cm)
+    #carrow((5.05cm, 3.1cm), (7.5cm, 3.1cm), label: [TCP, cifrato], dy: -0.27cm)
+    #carrow((10.0cm, 2.7cm), (10.0cm, 1.78cm), label: [socket Unix], dx: 0.85cm)
+    #carrow((14.3cm, 1.78cm), (14.3cm, 2.7cm))
+    #note(7.6cm, 3.75cm)[il server resta quando il client se ne va; \ un altro client si attacca allo stesso socket]
+  ],
+  caption: [
+    Il taglio allo schermo. Il client non ha un `EditorState`: disegna con
+    `render.rs` o `paint.rs`. Il ponte che ssh avvia passa i byte tra il canale
+    e il socket della sessione. In azzurro ciò che l'utente vede.
+  ],
+)
+
+== Le misure <schermo-misure>
+
+Misurato con rsedit release nel terminale, in uno pseudoterminale, su un file
+di 1 154 righe: i byte che la TUI scrive per ogni azione, e il tempo dal tasto al
+primo byte. Il terminale manda già solo ciò che cambia; una fotografia
+strutturata con le differenze per riga sarebbe dello stesso ordine.
+
+#ref-table(
+  columns: (6.4cm, 2.6cm, 2.6cm, 1fr),
+  header: ([Azione], [120 × 40], [200 × 60], [Note]),
+  [un carattere scritto], [0,7 KB], [0,9 KB], [la riga, la riga di stato],
+  [una riga in giù (`C-n`)], [0,2 KB], [0,3 KB], [],
+  [una schermata (`C-v`)], [7,0 KB], [15,4 KB], [],
+  [una ricerca (`C-s`), con le corrispondenze evidenziate], [8,3 KB], [12,8 KB], [],
+  [lo schermo intero, all'avvio], [17,6 KB], [37,9 KB], [],
+  [tempo dell'editor per tasto], [1,2--1,4 ms], [1,4--1,9 ms], [dal tasto al primo byte],
+)
+
+La banda non è il problema: a 1 Mbit/s un carattere passa in meno di 10 ms, e
+uno schermo intero di 200 × 60 in un terzo di secondo. Il problema è il
+ritardo: l'eco di un tasto costa un giro di rete più circa 1,5 ms. Su una rete
+locale, una VM, WSL o un container non si sente; a 30--50 ms si nota; oltre i
+100 ms disturba. Nel taglio al disco un tasto non aspetta mai la rete.
+
+L'eseguibile che fa da server è l'editor intero: 5,7 MB per un sostituto senza
+finestra né terminale (nucleo, interprete, dati), 11,4 MB l'editor completo,
+contro 1,2--1,7 MB dell'agente. L'editor completo può fare da server su una
+macchina senza grafica: al caricamento chiede solo libc, libm e libgcc_s, e le
+librerie della finestra le apre quando apre una finestra (verificato con
+`ldd`). Conta però la versione della glibc, come per l'agente: la variante musl
+della release, che oggi c'è per le distribuzioni vecchie e non ha la finestra,
+è il server ideale.
+
+== Come funziona <schermo-come>
+
+- *Il server* è un terzo front-end, `src/server/`, accanto a `tui/` e `gui/`:
+  `rsedit --server NOME` crea l'editor come gli altri, con `create_global_env`,
+  ma non apre un terminale né una finestra. Il suo ciclo è quello di
+  `tui_main`, con gli eventi che vengono dai client invece che dal terminale.
+  Vive senza client, e finisce quando l'editor finisce (`quit`), con le domande
+  sui buffer da salvare fatte al client attaccato. `--server` si decide in
+  `main` prima di guardare se lo stdin è un terminale, perché oggi uno stdin
+  che non lo è sceglie la finestra.
+- *Il socket.* Ogni sessione ha un socket Unix in una directory `0700`,
+  `$XDG_RUNTIME_DIR/rsedit/` o `/tmp/rsedit-UID/`, con un nome corto: il percorso
+  di un socket ha un limite di 108 byte (@askpass). Solo l'utente si attacca, e
+  da un'altra macchina ci si arriva con ssh. Nessuna porta TCP.
+- *Il ponte.* `rsedit --attach-stdio NOME` è ciò che ssh esegue sull'altra
+  macchina: passa i byte tra lo stdin e lo stdout del canale e il socket della
+  sessione, e se la sessione non c'è avvia il server in una sessione di sistema
+  propria (`in_own_session`), che sopravvive a ssh. È ciò che fa
+  `tmux attach` attraverso ssh.
+- *Il client.* `rsedit --attach [HOST:]NOME`, nel terminale o con `--gui`, non
+  crea un `EditorState`: manda gli eventi, disegna le fotografie con il
+  `render.rs` della TUI o il `paint.rs` della finestra, chiede i menu al
+  server, e mette negli appunti locali ciò che la fotografia porta in
+  `clipboard`. Con un HOST avvia ssh con le opzioni di @aprire. Nel terminale,
+  ssh chiede la password sul terminale prima che il client prenda lo schermo;
+  nella finestra servono chiavi o l'agente delle chiavi (@domande).
+- *Le fotografie sul filo.* `FrameSnapshot` e gli eventi si scrivono con i campi
+  di `wire/`, in un modulo `screen/` che sta nella mappa dopo `ui/`. Si manda la
+  differenza per riga rispetto all'ultima fotografia che quel client ha
+  confermato, e il tema solo quando cambia.
+- *Sempre l'ultima fotografia.* Per ogni client al più una fotografia è in
+  volo. Se il client è indietro, il server non accoda le fotografie intermedie:
+  quando la conferma arriva manda lo stato di adesso. Su una rete lenta lo
+  schermo salta degli stati, ma non accumula ritardo. Gli eventi del client,
+  invece, non si perdono mai.
+- *Più client.* Si attaccano alla stessa sessione e vedono la stessa
+  fotografia. La dimensione della sessione è quella del client che ha scritto
+  per ultimo; gli altri disegnano la fotografia tagliata o con un margine.
+- *Le versioni.* Il server resta vivo mentre il client si aggiorna, e i due
+  possono essere di versioni diverse: il contrario dell'agente, che si
+  sostituisce a ogni connessione. Il saluto dice la versione del protocollo
+  dello schermo, che è piccolo e cambia di rado. Un client che non lo parla
+  dice quale versione ha la sessione, e non si attacca.
+- *Dove si prende il server.* rsedit va installato sull'altra macchina: con
+  5,7--11,4 MB per piattaforma non si porta dentro l'eseguibile come gli
+  agenti. Se manca e il sistema è lo stesso, il client copia se stesso
+  (`current_exe`) con lo script di @aprire; altrimenti dice che cosa
+  installare, o lo fa scaricare dalla release come in @peso.
+- *La configurazione* è quella della macchina remota: `init.lisp`, plugin, temi,
+  storia e file recenti di là.
+
+== Insieme al taglio al disco <schermo-insieme>
+
+I due tagli non si escludono, e condividono quasi tutto ciò che sta sotto:
+l'`ssh` di sistema con le sue opzioni, le cornici e i campi di `wire/`, le
+regole del socket, le compilazioni della release. Un rsedit locale può aprire
+file remoti con il taglio al disco e, in un'altra finestra, attaccarsi a una
+sessione remota.
+
+#ref-table(
+  columns: (4.6cm, 1fr, 1fr),
+  header: ([], [Al disco], [Allo schermo]),
+  [un tasto], [nessun giro di rete], [un giro, più circa 1,5 ms],
+  [aprire, salvare, cercare], [un giro, più i byte del file], [nessuna rete: passa solo lo schermo],
+  [il nucleo e i moduli], [le fasi 0--7: primitive, nomi, eshell e lsp toccati], [sei passi, un front-end nuovo, nessun modulo toccato],
+  [una rete che cade], [la connessione si riapre; shell e server LSP ripartono], [la sessione resta: buffer, shell, server LSP, compilazioni],
+  [file locali e remoti insieme], [sì, nella stessa sessione], [no: due sessioni],
+  [configurazione e storia], [quelle locali], [quelle della macchina remota],
+  [sull'altra macchina], [l'agente, 1,2--1,7 MB, installato dall'editor], [rsedit, 5,7--11,4 MB, installato],
+  [versioni diverse], [l'agente si sostituisce], [il protocollo dello schermo resta compatibile],
+)
+
+Il taglio al disco serve sulle reti lente e quando si lavora su file locali e
+remoti insieme; il taglio allo schermo sulle reti vicine e per riprendere una
+sessione. Le fasi del secondo sono in @fasi.
+
+// ===========================================================================
 = Le prestazioni <prestazioni>
 // ===========================================================================
 
@@ -1193,6 +1367,9 @@ una domanda sincrona senza memoria costa un giro sul thread dei comandi, e un
 ciclo che ne fa cento su una rete da 50 ms ferma l'editor cinque secondi. Le
 domande per molti file esistono per questo.
 
+Il taglio allo schermo rovescia i conti: nessuna operazione attraversa la
+rete, e ogni tasto ne paga un giro (@schermo-misure).
+
 // ===========================================================================
 = La sicurezza <sicurezza>
 // ===========================================================================
@@ -1236,6 +1413,7 @@ Nessuno nuovo. `Cargo.lock` cambia solo per il nuovo membro del workspace.
   [ricerca nei file dell'agente], [`regex`, che il nucleo usa già: lo stesso crate e la stessa versione, quindi lo stesso significato dei pattern],
   [sessione, gruppi, segnali], [ciò che `child_process.rs` fa già: `setsid` con un `extern "C"` e `kill` della shell],
   [gli agenti per gli altri sistemi], [strumenti della compilazione, non crate del progetto: `rust-lld`, che Rust porta con sé, per Linux; cargo-zigbuild e Zig per macOS e Windows (@incrociata)],
+  [il taglio allo schermo], [`std::os::unix::net` per il socket delle sessioni, i campi di `wire/` per le fotografie; il disegno è quello di crossterm ed egui, che l'editor ha già],
 )
 
 Le alternative scartate sono in @decisioni; quella che contava di più è un SSH
@@ -1307,18 +1485,43 @@ senza un agente (FreeBSD, ARM a 32 bit) o su cui non si può eseguire nulla;
 una riga di comando per metodo, e usano lo stesso agente; il client su Windows
 (@domande).
 
+== Le fasi del taglio allo schermo <fasi-schermo>
+
+Il taglio allo schermo (@schermo) ha fasi sue, indicate con S. Dipendono solo
+dalle cornici di `wire/`, che arrivano con la fase 1, e dalle opzioni di ssh di
+@aprire; nessuna tocca le primitive o i moduli Lisp.
+
+#ref-table(
+  columns: (0.8cm, 5.5cm, 4.6cm, 1fr),
+  header: ([], [Che cosa], [Come si prova], [Alla fine]),
+  [S1], [la fotografia e gli eventi sul filo: `screen/`, con le differenze per riga e il tema solo quando cambia], [andata e ritorno di ogni tipo; una differenza applicata alla fotografia vecchia dà quella nuova], [nulla di visibile],
+  [S2], [il server: `rsedit --server NOME`, il socket, l'ultima fotografia per client, i menu, la fine della sessione], [un client di prova sul socket: un tasto dà una fotografia; due client; un client lento salta stati], [una sessione a cui ci si attacca da un altro terminale della stessa macchina],
+  [S3], [il client: `rsedit --attach NOME`, nel terminale e con `--gui`; menu e appunti], [i test della TUI contro un server di prova], [rsedit diviso in due sulla stessa macchina],
+  [S4], [attraverso ssh: `--attach HOST:NOME`, il ponte `--attach-stdio`, il server avviato dal ponte], [un falso `ssh`, quello della fase 2 o uno di S4 se viene prima; un `sshd` vero, saltato se `RSEDIT_SSH_TEST_HOST` non c'è], [lavorare su una sessione remota],
+  [S5], [le sessioni: elencarle, staccarsi, chiuderle; più client, la dimensione dell'ultimo che scrive], [test sul socket: staccarsi e riattaccarsi ritrova buffer e shell], [riprendere il lavoro dopo una caduta],
+  [S6], [il server sull'altra macchina: rsedit cercato nel `PATH`, la copia di sé per lo stesso sistema, la versione del protocollo nel saluto], [il falso `ssh` con un rsedit di un'altra versione], [una macchina nuova al primo collegamento],
+)
+
+Le fasi S possono venire dopo la fase 7, come complemento, oppure subito dopo
+la fase 1. La seconda strada conviene se le macchine su cui si lavora sono
+vicine --- la stessa rete, una VM, WSL, un container ---: il taglio allo
+schermo dà da solo quasi tutto, con sei passi invece di otto fasi, e il taglio
+al disco arriva dopo per le reti lente.
+
 // ===========================================================================
 = Le decisioni <decisioni>
 // ===========================================================================
 
-+ *L'editor qui, i file là.* Già oggi `ssh dev rsedit` funziona: l'editor
-  gira nel terminale dell'altra macchina, e tutto è vicino ai file. Ma ogni
-  tasto aspetta un giro prima di vedersi, la configurazione e i plugin sono
-  quelli di là, e i file locali non stanno nella stessa sessione. Lo stesso
-  vale per il nucleo che girasse là e mandasse qui la fotografia dello schermo
-  (`FrameSnapshot`): la separazione c'è già, ma il tasto resterebbe a un giro
-  di distanza. Qui il testo si modifica in locale, senza ritardo, e la rete
-  serve solo a leggere, salvare e far girare i programmi.
++ *Due tagli, non uno.* Il taglio al disco tiene il testo qui: un tasto non
+  aspetta mai la rete, la configurazione è quella locale, e file locali e
+  remoti stanno nella stessa sessione. Il taglio allo schermo (@schermo) tiene
+  tutto di là: nessuna primitiva cambia, le operazioni pesanti non
+  attraversano la rete e la sessione sopravvive al client, ma ogni tasto
+  aspetta un giro. Il primo serve sulle reti lente, il secondo su quelle
+  vicine e per riprendere il lavoro; condividono ssh, le cornici e le regole
+  dei socket. Scartati: sceglierne uno solo, che lascerebbe scoperto l'altro
+  caso; e il solo `ssh dev rsedit`, che è già un taglio allo schermo, ma senza
+  la finestra grafica e con le sessioni affidate a tmux.
 + *Non un disco montato.* Con sshfs i file remoti sarebbero, per l'editor,
   file locali, e non ci sarebbe niente da scrivere. Ma ogni `stat` e ogni
   lettura sarebbe un giro, un server LSP che indicizza un progetto lo leggerebbe
@@ -1438,10 +1641,39 @@ una riga di comando per metodo, e usano lo stesso agente; il client su Windows
   remoto è il login di quella macchina, più `:environment`. Scartato: copiare
   le variabili cambiate, che porterebbe `PATH` e `HOME` locali dove sono
   sbagliati.
-+ *Niente sessioni che sopravvivono, per ora.* Un agente che resta vivo dopo
-  la caduta e a cui ci si riattacca, come tmux, salverebbe una shell e un
-  server LSP da una rete che va e viene, ma è un demone, con un socket da
-  proteggere e uno stato da ritrovare. Prima si vede quanto serve.
++ *Le sessioni che sopravvivono sono del taglio allo schermo.* Un agente che
+  restasse vivo dopo la caduta dovrebbe ritrovare canali, processi e richieste
+  a metà, e il client un editor che non sa che cosa sia successo nel frattempo.
+  Il server di @schermo tiene l'editor intero, e riattaccarsi è il suo modo
+  normale di lavorare. L'agente resta senza stato: finisce con la connessione.
++ *Il server è un front-end.* `rsedit --server` usa solo la superficie
+  pubblica di `rsedit_core`, come la TUI e la finestra: il nucleo non sa di
+  essere remoto, e nessuna sua parte cambia. Scartato: un server dentro il
+  nucleo, che gli darebbe un protocollo e un socket che nessun altro usa.
++ *Fotografie strutturate, non i byte di un terminale.* Mandare l'output della
+  TUI è ciò che `ssh dev rsedit` fa già; la fotografia porta anche i menu, le
+  facce e gli appunti, e la finestra grafica la sa disegnare. Scartato: il
+  flusso del terminale, che solo un terminale sa leggere.
++ *Sempre l'ultima fotografia.* Al più una in volo per client: se il client è
+  indietro, il server manda lo stato di adesso e non quelli intermedi. Su una
+  rete lenta lo schermo salta degli stati ma non accumula ritardo, e gli
+  eventi del client non si perdono mai. Scartato: una coda di fotografie, che
+  su una rete lenta mostra un passato sempre più lontano.
++ *Un socket Unix, non una porta.* Come tmux: lo apre solo l'utente, in una
+  directory `0700`, e da un'altra macchina ci si arriva con ssh, che ha già
+  autenticato. Scartato: una porta TCP con un gettone, come il server di VS
+  Code, che è una superficie in più da difendere.
++ *Niente eco predetta.* mosh mostra subito il carattere scritto e lo
+  corregge dopo. Qui ogni tasto è un comando Lisp --- vim in Normal,
+  electric-pair, overwrite --- e una predizione sbagliata sarebbe frequente.
+  Sulle reti lente c'è il taglio al disco.
++ *Una dimensione per sessione.* La fotografia ha la dimensione del client che
+  ha scritto per ultimo; gli altri la disegnano tagliata o con un margine.
+  Scartato: la dimensione del client più piccolo, che stringe tutti gli altri.
++ *rsedit installato sull'altra macchina.* L'editor intero pesa 5,7--11,4 MB
+  per piattaforma: non si porta dentro l'eseguibile come gli agenti. Il client
+  copia se stesso quando il sistema è lo stesso, e altrimenti dice che cosa
+  installare. Scartato: incorporare l'editor per ogni sistema.
 
 // ===========================================================================
 = Domande aperte <domande>
@@ -1473,3 +1705,19 @@ una riga di comando per metodo, e usano lo stesso agente; il client su Windows
   remoto.
 - *Un `.bashrc` lento* allunga ogni connessione e la lettura dell'ambiente di
   login: quanto aspettare prima di arrendersi, e se dirlo all'utente.
+- *Quale taglio per primo.* Dipende dal ritardo delle macchine su cui si
+  lavora davvero: va misurato l'eco di un tasto nel taglio allo schermo su una
+  rete locale, sul Wi-Fi di casa e su una rete mobile, prima di decidere
+  l'ordine delle fasi (@fasi-schermo).
+- *La password nella finestra.* Il client grafico non ha un terminale su cui
+  ssh possa chiedere, né un minibuffer: chiavi e agente delle chiavi,
+  l'askpass del sistema, o una finestra di dialogo del client.
+- *La configurazione locale in una sessione remota.* Portare il proprio
+  `init.lisp` sul server all'avvio della sessione, e che cosa fare quando la
+  macchina remota ne ha uno suo.
+- *Le sessioni su una macchina Windows*, che non ha socket Unix nella libreria
+  standard: un socket TCP su `127.0.0.1` con un gettone, come per il ponte
+  delle password.
+- *Due client di dimensioni diverse.* La regola dell'ultimo che scrive è
+  semplice; va vista nell'uso, per esempio con il portatile e il fisso
+  attaccati insieme.
