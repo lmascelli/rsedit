@@ -931,10 +931,12 @@ l'editor non gliene dà uno, e ssh le fa attraverso il programma di
   finestra si connette al socket, manda la domanda e il suo genere, stampa la
   risposta ed esce con 0; con 1 se la domanda è stata rifiutata, e ssh prova
   un altro metodo o si arrende.
-- *Il socket* è un `UnixListener` della libreria standard in una directory
-  `0700`, `$XDG_RUNTIME_DIR/rsedit-PID/`, o `/tmp/rsedit-UID/` se la variabile
-  manca. Il percorso di un socket Unix ha un limite, 108 byte su Linux (provato:
-  ssh rifiuta un `ControlPath` più lungo), e per questo i nomi sono corti.
+- *Il socket* è un `UnixListener` della libreria standard, `askpass-PID`,
+  nella directory dei socket dell'editor: `$XDG_RUNTIME_DIR/rsedit/`, o
+  `/tmp/rsedit-UID/` se la variabile manca, `0700`, con il proprietario e i
+  permessi controllati; è la stessa delle sessioni (@schermo-come). Il
+  percorso di un socket Unix ha un limite, 108 byte su Linux (provato: ssh
+  rifiuta un `ControlPath` più lungo), e per questo i nomi sono corti.
 - *Il thread `askpass`*, un thread dedicato del WorkManager, accetta, legge la
   domanda e lascia una callback dovuta. La callback apre `read-passwd` con una
   richiesta la cui risposta scrive i byte nel socket, come `process-send-password`
@@ -1252,10 +1254,13 @@ della release, che oggi c'è per le distribuzioni vecchie e non ha la finestra,
   sui buffer da salvare fatte al client attaccato. `--server` si decide in
   `main` prima di guardare se lo stdin è un terminale, perché oggi uno stdin
   che non lo è sceglie la finestra.
-- *Il socket.* Ogni sessione ha un socket Unix in una directory `0700`,
-  `$XDG_RUNTIME_DIR/rsedit/` o `/tmp/rsedit-UID/`, con un nome corto: il percorso
-  di un socket ha un limite di 108 byte (@askpass). Solo l'utente si attacca, e
-  da un'altra macchina ci si arriva con ssh. Nessuna porta TCP.
+- *Il socket.* Ogni sessione ha un socket Unix con il suo nome nella
+  directory dei socket dell'editor, la stessa del ponte delle password
+  (@askpass): `$XDG_RUNTIME_DIR/rsedit/` o `/tmp/rsedit-UID/`, `0700`, che
+  `app_dir` trova come le altre directory dell'editor (`AppDir::Runtime`). Il
+  percorso di un socket ha un limite di 108 byte, e i nomi sono corti. Solo
+  l'utente si attacca, e da un'altra macchina ci si arriva con ssh. Nessuna
+  porta TCP.
 - *Il ponte.* `rsedit --attach-stdio NOME` è ciò che ssh esegue sull'altra
   macchina: passa i byte tra lo stdin e lo stdout del canale e il socket della
   sessione, e se la sessione non c'è avvia il server in una sessione di sistema

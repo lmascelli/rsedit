@@ -12,8 +12,21 @@
 - [ ] Macros are not listed in describe-function and not documented. (risp)
 - [ ] multiple cursors
 - [ ] gestione dei file molto grandi.
-- [ ] possibilità di connettersi via SSH e lavorare su file remoti (probabilmente un plugin
-      nativo una volta che la feature è disponibile in Risp)
+- [ ] lavoro remoto via SSH: progetto in doc/progetto-remoto.typ; un prompt
+      «modalità PATCH-DOC» per passo, in ordine (prompt-remoto.md)
+      - [ ] R0 un punto solo per il disco: 0.1 nomi (fatto), 0.2 disco, 0.3 file,
+            0.4 ricerca, 0.5 processi, 0.6 confine
+      - [ ] R1 protocollo e agente: 1.1 cornici e fotografia, 1.2-1.5 agente,
+            1.6 rsedit-agent, 1.7 connessione, 1.8 Host::Remote
+      - [ ] RS taglio allo schermo, dopo 1.1 o alla fine: 1 server e sessioni,
+            2 client, 3 attraverso ssh
+      - [ ] R2 ssh: 2.1 avvio, 2.2 vita, 2.3 askpass, 2.4 agenti nell'eseguibile
+      - [ ] R3 file remoti: 3.1 lettura, 3.2 scrittura, 3.3 elenchi, 3.4 sorveglianza
+      - [ ] R4 processi: 4.1 processi, 4.2 primitive dell'host, 4.3 eshell
+      - [ ] R5 progetti e LSP: 5.1 risalita, indice, ricerca; 5.2 lsp
+      - [ ] R6 macOS come macchina remota
+      - [ ] R7 Windows come macchina remota: 7.1 nomi, 7.2 avvio, 7.3 agente
+      - [ ] R8 chiusura: il progetto passa nel manuale
 - [ ] Comandi di testo
       - sort-lines, spostare una riga su o giù, align-regexp.
       - Registri e segnalibri: C-x r è libero per questo.
@@ -48,3 +61,65 @@ Regole (tutte obbligatorie). $REPO = radice del repo, $SCRATCH = la tua scratchp
    git -C $REPO apply --check $SCRATCH/<<nome-breve>>.patch
 6. Inviami il file con SendUserFile. NON riportare il diff in chat: rispondi solo
    con il percorso del patch e al massimo 3 righe su cosa cambia.
+
+--------------------------------------------------
+
+[rsedit · modalità PATCH-DOC]
+
+Passo: <<ID — titolo>>
+Prerequisiti: <<il file che HEAD deve già avere>>
+Modifica: <<cosa cambia e comportamento atteso>>
+Dove: <<file → simbolo: nient'altro si legge>>
+Progetto: <<etichette di doc/progetto-remoto.typ da leggere>>
+Documentazione: <<pagine di man/, sezioni del manuale (etichette), decisioni>>
+Test: <<file di test e comportamenti>>
+Nome patch: <<nome-breve>>
+
+Regole (tutte obbligatorie). $REPO = radice del repo, $SCRATCH = la tua scratchpad.
+1. Niente push; niente edit, commit o branch in $REPO. Controlla i prerequisiti
+   (il file che il prompt nomina) e lavora in un worktree:
+   git -C $REPO worktree add -q --detach $SCRATCH/wt HEAD
+2. Contesto minimo: leggi solo ciò che «Dove», «Progetto» e «Documentazione»
+   nominano, e solo le parti che servono: Grep del simbolo o dell'etichetta
+   (<etichetta>), poi Read con offset/limit, al più ~150 righe per volta.
+   doc/architettura-editor.typ, doc/progetto-remoto.typ, i moduli Lisp e i
+   file oltre 500 righe non si leggono interi. Niente esplorazione, subagenti,
+   piani; non rileggere un file dopo averlo modificato. Se manca
+   un'informazione, o il progetto contraddice il codice, fermati e chiedimela.
+3. Modifiche con Edit (spostamenti di file con git mv), minime e nello stile del
+   codice; nessun refactoring, commento o riformattazione non richiesti. Le
+   decisioni di doc/progetto-remoto.typ valgono; il codice non lo nomina mai.
+4. Documentazione (doc/documentazione.typ, <lista>):
+   - nome pubblico nuovo → docstring (prima riga `(nome ARGS):`, al più 600
+     caratteri, nomi citati come `nome') e SYNOPSIS della sua pagina in man/;
+     comportamento visibile → la pagina, con un esempio in EXAMPLES; pagina
+     nuova → indice di man/guide.txt;
+   - impostazione letta dal Rust → SETTINGS in editor/settings.rs e valore
+     iniziale in create_global_env (editor/boot.rs);
+   - struttura, thread, lock → la sezione del manuale nominata, con le sue
+     decisioni (problema, scelta, costo, «Scartato:»); un file Rust nuovo apre
+     con //! di una-cinque righe e Design: `doc/architettura-editor.typ, <etichetta>`.
+     con un'etichetta che esiste; un modulo nuovo → mappa di lib.rs e
+     tests/layering_tests.rs;
+   - modulo Lisp nuovo → intestazione ;;; NOME --- , «User manual:» e Design,
+     caricato da default-configuration, voce in MODULES di man/rsedit.txt;
+   - .typ cambiato → il suo PDF nello stesso commit, da doc/:
+     python3 -c "import typst; typst.compile('X.typ', output='X.pdf')"
+     (se manca: pip install -q typst==0.15.2).
+5. Verifica nel worktree, con CARGO_TARGET_DIR=$REPO/target:
+   cargo check -q --workspace 2>&1 | tail -n 30
+   cargo test -q -p rsedit_core 2>&1 | grep -E 'test result|FAILED|panicked' | tail -n 20
+   (--workspace al posto di -p rsedit_core se tocchi src/ o agent/).
+   Correggi finché non passa tutto. Test nuovi: il nome dice il comportamento;
+   thread e processi veri solo dove servono, con scadenze, mai attese fisse.
+6. Commit nel worktree e patch per git am, con i PDF come binari:
+   cd $SCRATCH/wt && git add -A
+   git commit -q -m "<soggetto breve, in inglese, come nel repo>" -m "<che cosa cambia, perché, che cosa c'era>"
+   printf '*.pdf binary\n' > $SCRATCH/attr
+   rm -rf $SCRATCH/out
+   git -c core.attributesFile=$SCRATCH/attr format-patch -q --binary -1 -o $SCRATCH/out
+   cd $SCRATCH && git -C $REPO worktree remove --force $SCRATCH/wt
+   git -C $REPO apply --check $SCRATCH/out/*.patch
+7. Inviami il patch con SendUserFile. NON riportare il diff in chat: rispondi
+   con il percorso e al più 3 righe su cosa cambia, più una riga se resta
+   qualcosa per il passo dopo.
