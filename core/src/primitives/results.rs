@@ -208,9 +208,9 @@ fn visit<B: BufferTrait>(
     if entry.kind == KIND_FILE {
         // Read in the listing's directory, not the current buffer's: a build
         // prints names relative to where it ran, which `cd` may have left
-        // since, and `next-error` is asked from any buffer.
-        let path =
-            crate::paths::expand_path_in(&entry.source, Path::new(&ctx.directory_of(listing)));
+        // since, and `next-error` is asked from any buffer. An absolute name
+        // in a remote listing was printed by that host, and is of it.
+        let path = crate::paths::on_host_of(&entry.source, &ctx.directory_of(listing));
         // Said rather than opened: a path that is not there was written by a
         // build run somewhere else, and an empty buffer of the same name would
         // look like the file.

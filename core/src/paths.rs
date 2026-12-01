@@ -294,7 +294,36 @@ pub(crate) fn expand_path_from_start(path: &str) -> String {
 /// What `expand-file-name`'s second argument is for: a relative name typed into
 /// a directory listing means "in the directory being listed", which is not
 /// where the editor happens to have been started.
+///
+/// A remote name, `/ssh:HOST:PATH`, is shaped by POSIX rules on its path, and
+/// a relative name read in a remote directory is remote; an absolute one, or
+/// one from `~`, is local even there, because a name written absolute is
+/// absolute.
 pub(crate) fn expand_path_in(path: &str, base: &std::path::Path) -> String {
+    if let Some((host, rest)) = split_remote(path) {
+        return format!("{host}{}", normalise_posix(rest));
+    }
+    if let Some((host, directory)) = base.to_str().and_then(split_remote) {
+        let home = path
+            .strip_prefix('~')
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(std::path::is_separator));
+        let relative = matches!(
+            std::path::Path::new(path).components().next(),
+            None | Some(
+                std::path::Component::Normal(_)
+                    | std::path::Component::CurDir
+                    | std::path::Component::ParentDir
+            )
+        );
+        if relative && !home {
+            let joined = if directory.is_empty() || directory.ends_with('/') {
+                format!("{directory}{path}")
+            } else {
+                format!("{directory}/{path}")
+            };
+            return format!("{host}{}", normalise_posix(&joined));
+        }
+    }
     // The base is made absolute too, which is what lets everything below
     // assume it is working on an absolute path. A relative base would hand
     // back a relative answer -- from a function whose whole purpose is that
@@ -312,6 +341,81 @@ pub(crate) fn expand_path_in(path: &str, base: &std::path::Path) -> String {
         base.join(expanded)
     };
     normalise(&joined)
+}
+
+/// Splits NAME into the prefix that names its host, `/ssh:[USER@]HOST[#PORT]:`
+/// up to its second `:`, and the path on that host; `None` for a local name.
+/// An IPv6 address goes between brackets, `/ssh:[::1]:/tmp`, so a `:` between
+/// them does not end the host.
+pub(crate) fn split_remote(name: &str) -> Option<(&str, &str)> {
+    const METHOD: &str = "/ssh:";
+    let rest = name.strip_prefix(METHOD)?;
+    let mut bracketed = false;
+    for (at, character) in rest.char_indices() {
+        match character {
+            '[' => bracketed = true,
+            ']' => bracketed = false,
+            ':' if !bracketed => {
+                if at == 0 {
+                    return None;
+                }
+                let cut = METHOD.len() + at + 1;
+                return Some((&name[..cut], &name[cut..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Returns NAME made absolute as a name that came from the host DIRECTORY is
+/// on: the output of a build, a line of `grep`. Read in a remote directory, an
+/// absolute name, or one from `~`, is of that host and takes its prefix;
+/// anything else is read as [`expand_path_in`] reads it.
+pub(crate) fn on_host_of(name: &str, directory: &str) -> String {
+    match split_remote(directory) {
+        Some((host, _))
+            if split_remote(name).is_none()
+                && (name.starts_with('/') || name == "~" || name.starts_with("~/")) =>
+        {
+            format!("{host}{}", normalise_posix(name))
+        }
+        _ => expand_path_in(name, std::path::Path::new(directory)),
+    }
+}
+
+/// Collapses `.` and `..` in PATH, a path on a remote host, by POSIX rules
+/// whatever the platform: only `/` separates, and `\` is a character.
+///
+/// An absolute path keeps its root, so `..` stops at the remote root and never
+/// climbs into the local disk. Any other is read from the remote home -- `~`,
+/// `~/src`, or nothing at all -- which only the host knows: it stays as it is,
+/// and a `..` above it is kept.
+fn normalise_posix(path: &str) -> String {
+    let absolute = path.starts_with('/');
+    let mut kept: Vec<&str> = Vec::new();
+    for name in path.split('/') {
+        match name {
+            "" | "." => {}
+            ".." => {
+                let home = !absolute && kept.len() == 1 && kept[0].starts_with('~');
+                match kept.last() {
+                    Some(&last) if last != ".." && !home => {
+                        kept.pop();
+                    }
+                    _ if absolute => {}
+                    _ => kept.push(".."),
+                }
+            }
+            other => kept.push(other),
+        }
+    }
+    let joined = kept.join("/");
+    if absolute {
+        format!("/{joined}")
+    } else {
+        joined
+    }
 }
 
 /// Returns the directory the editor was started in, or the root if even that
@@ -400,9 +504,37 @@ fn normalise(path: &std::path::Path) -> String {
 /// the disk says less than the absolute path it stands for.
 ///
 /// Read by name, as `expand_path_in` reads: `.` and `..` are collapsed first,
-/// and no link is followed.
+/// and no link is followed. Two remote names on the same host are compared by
+/// POSIX rules; a remote name and a local one, or two hosts, share nothing.
 pub(crate) fn relative_path(path: &std::path::Path, base: &std::path::Path) -> Option<String> {
     use std::path::{Component, PathBuf};
+    let (name, from) = (path.to_string_lossy(), base.to_string_lossy());
+    match (split_remote(&name), split_remote(&from)) {
+        (None, None) => {}
+        (Some((host, path)), Some((other, base))) if host == other => {
+            let (path, base) = (normalise_posix(path), normalise_posix(base));
+            if path.starts_with('/') != base.starts_with('/') {
+                return None;
+            }
+            let path: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
+            let base: Vec<&str> = base.split('/').filter(|name| !name.is_empty()).collect();
+            let shared = path
+                .iter()
+                .zip(base.iter())
+                .take_while(|(one, other)| one == other)
+                .count();
+            if shared == 0 {
+                return None;
+            }
+            let mut out = vec![".."; base.len() - shared];
+            out.extend_from_slice(&path[shared..]);
+            if out.is_empty() {
+                return Some(".".into());
+            }
+            return Some(out.join("/"));
+        }
+        _ => return None,
+    }
     let path = PathBuf::from(normalise(path));
     let base = PathBuf::from(normalise(base));
     let path: Vec<Component> = path.components().collect();
@@ -443,8 +575,14 @@ pub(crate) fn listed_name(path: &str, base: Option<&str>) -> String {
 }
 
 /// Returns PATH with a trailing separator, so that a name can be joined onto
-/// it.
+/// it. A remote home, `/ssh:HOST:`, is a directory already.
 pub(crate) fn as_directory(path: &str) -> String {
+    if let Some((_, rest)) = split_remote(path) {
+        if rest.is_empty() || rest.ends_with('/') {
+            return path.to_string();
+        }
+        return format!("{path}/");
+    }
     if path.ends_with(std::path::is_separator) {
         return path.to_string();
     }
@@ -458,6 +596,13 @@ pub(crate) fn as_directory(path: &str) -> String {
 /// without it is `C:`, which names the drive's working directory rather than
 /// its root.
 pub(crate) fn without_trailing_separator(path: &str) -> String {
+    if let Some((host, rest)) = split_remote(path) {
+        let trimmed = rest.trim_end_matches('/');
+        if trimmed.is_empty() {
+            return path.to_string();
+        }
+        return format!("{host}{trimmed}");
+    }
     let trimmed = path.trim_end_matches(std::path::is_separator);
     if trimmed.is_empty() || std::path::Path::new(trimmed).parent().is_none() {
         return path.to_string();
@@ -470,14 +615,25 @@ pub(crate) fn without_trailing_separator(path: &str) -> String {
 ///
 /// Lexical, like Emacs's `file-name-directory`: `"/a/b"` gives `"/a/"` and
 /// `"/a/b/"` gives itself, because the question is about the *name*, not about
-/// what is on disk.
+/// what is on disk. A remote name with no `/` in its path is in the remote
+/// home: `"/ssh:dev:x"` gives `"/ssh:dev:"`.
 pub(crate) fn directory_part(path: &str) -> Option<String> {
+    if let Some((host, rest)) = split_remote(path) {
+        let directory = rest.rfind('/').map_or("", |cut| &rest[..=cut]);
+        return Some(format!("{host}{directory}"));
+    }
     let cut = path.rfind(std::path::is_separator)?;
     Some(path[..=cut].to_string())
 }
 
 /// Returns the last component of PATH: everything after its last separator.
 pub(crate) fn last_component(path: &str) -> String {
+    if let Some((_, rest)) = split_remote(path) {
+        return rest
+            .rfind('/')
+            .map_or(rest, |cut| &rest[cut + 1..])
+            .to_string();
+    }
     match path.rfind(std::path::is_separator) {
         Some(cut) => path[cut + 1..].to_string(),
         None => path.to_string(),

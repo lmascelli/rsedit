@@ -10,7 +10,7 @@ mod tests {
     use crate::editor::{EditorState, create_global_env};
     use crate::paths::{
         as_directory, directory_part, expand_path_from_start, expand_path_in, last_component,
-        listed_name, relative_path, without_trailing_separator,
+        listed_name, on_host_of, relative_path, split_remote, without_trailing_separator,
     };
     use crate::tests::home_guard::guard::HomeAs;
     use risp::{Env, EvalError, LispExp, Parser, eval};
@@ -457,5 +457,169 @@ mod tests {
         assert_eq!(listed_name("/a/b/c.txt", Some("/a")), "b/c.txt");
         assert_eq!(listed_name("/a/b/c.txt", None), "/a/b/c.txt");
         assert_eq!(listed_name("/etc/hosts", Some("/home/me")), "/etc/hosts");
+    }
+
+    // ----------------------------------------------------------------
+    // Remote names: POSIX rules on every platform
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn a_remote_name_is_split_at_the_colon_that_ends_its_host() {
+        assert_eq!(split_remote("/ssh:dev:/x"), Some(("/ssh:dev:", "/x")));
+        assert_eq!(
+            split_remote("/ssh:leo@10.0.0.7#2222:/etc/hosts"),
+            Some(("/ssh:leo@10.0.0.7#2222:", "/etc/hosts"))
+        );
+        assert_eq!(split_remote("/ssh:dev:"), Some(("/ssh:dev:", "")));
+        assert_eq!(
+            split_remote("/ssh:[::1]:/tmp"),
+            Some(("/ssh:[::1]:", "/tmp"))
+        );
+        assert_eq!(
+            split_remote("/ssh:leo@[fe80::1]#22:a:b"),
+            Some(("/ssh:leo@[fe80::1]#22:", "a:b"))
+        );
+        assert_eq!(split_remote("/home/leo/x"), None);
+        assert_eq!(split_remote("/ssh:dev"), None);
+        assert_eq!(split_remote("/ssh::/x"), None);
+    }
+
+    #[test]
+    fn expand_file_name_follows_the_table_of_remote_names() {
+        let (ctx, env) = setup();
+        let expand = |name: &str, directory: &str| {
+            run(
+                &format!(r#"(expand-file-name "{name}" "{directory}")"#),
+                &env,
+                &ctx,
+            )
+        };
+        assert_eq!(
+            expand("src/a.rs", "/ssh:dev:/home/leo/"),
+            LispExp::string("/ssh:dev:/home/leo/src/a.rs".to_string())
+        );
+        assert_eq!(
+            expand("../../..", "/ssh:dev:/home/leo/"),
+            LispExp::string("/ssh:dev:/".to_string())
+        );
+        // A name written absolute is absolute: local, in a remote directory.
+        let local = expand_path_in("/etc/hosts", Path::new("/ssh:dev:/home/leo/"));
+        assert_eq!(split_remote(&local), None);
+        #[cfg(unix)]
+        assert_eq!(local, "/etc/hosts");
+        // From the remote home, which only the connection knows: as written.
+        assert_eq!(
+            expand("/ssh:dev:x", "/home/leo/"),
+            LispExp::string("/ssh:dev:x".to_string())
+        );
+    }
+
+    #[test]
+    fn an_ipv6_host_keeps_its_colons_through_expansion() {
+        assert_eq!(
+            expand_path_in("/ssh:[::1]:/tmp/../etc/./hosts", Path::new("/")),
+            "/ssh:[::1]:/etc/hosts"
+        );
+        assert_eq!(
+            expand_path_in("x", Path::new("/ssh:leo@[::1]#22:/tmp")),
+            "/ssh:leo@[::1]#22:/tmp/x"
+        );
+    }
+
+    #[test]
+    fn dot_dot_above_the_remote_root_stays_at_the_remote_root() {
+        let base = Path::new("/ssh:dev:/a/");
+        assert_eq!(expand_path_in("../../../..", base), "/ssh:dev:/");
+        assert_eq!(expand_path_in("/ssh:dev:/../../x", base), "/ssh:dev:/x");
+        assert_eq!(expand_path_in("..", Path::new("/ssh:dev:/")), "/ssh:dev:/");
+    }
+
+    #[test]
+    fn a_backslash_in_a_remote_name_is_a_character() {
+        assert_eq!(
+            expand_path_in("x\\..\\y", Path::new("/ssh:dev:/d/")),
+            "/ssh:dev:/d/x\\..\\y"
+        );
+        assert_eq!(last_component("/ssh:dev:/a/b\\c"), "b\\c");
+        assert_eq!(
+            directory_part("/ssh:dev:/a\\b/c").as_deref(),
+            Some("/ssh:dev:/a\\b/")
+        );
+        assert_eq!(as_directory("/ssh:dev:/a\\"), "/ssh:dev:/a\\/");
+    }
+
+    #[test]
+    fn the_remote_home_stays_as_written_until_the_host_says_where_it_is() {
+        let here = Path::new("/");
+        assert_eq!(expand_path_in("/ssh:dev:~/proj/../x", here), "/ssh:dev:~/x");
+        assert_eq!(expand_path_in("/ssh:dev:~/..", here), "/ssh:dev:~/..");
+        assert_eq!(expand_path_in("/ssh:dev:", here), "/ssh:dev:");
+        assert_eq!(expand_path_in("x", Path::new("/ssh:dev:")), "/ssh:dev:x");
+        assert_eq!(
+            expand_path_in("x", Path::new("/ssh:dev:~/p")),
+            "/ssh:dev:~/p/x"
+        );
+        // `~` written in a remote directory is the local home.
+        let local = expand_path_in("~/x", Path::new("/ssh:dev:/home/leo"));
+        assert_eq!(split_remote(&local), None);
+    }
+
+    #[test]
+    fn the_name_shaping_functions_keep_the_host_of_a_remote_name() {
+        assert_eq!(as_directory("/ssh:dev:/a"), "/ssh:dev:/a/");
+        assert_eq!(as_directory("/ssh:dev:/a/"), "/ssh:dev:/a/");
+        assert_eq!(as_directory("/ssh:dev:"), "/ssh:dev:");
+        assert_eq!(without_trailing_separator("/ssh:dev:/a/"), "/ssh:dev:/a");
+        assert_eq!(without_trailing_separator("/ssh:dev:/"), "/ssh:dev:/");
+        assert_eq!(without_trailing_separator("/ssh:dev:"), "/ssh:dev:");
+        assert_eq!(
+            directory_part("/ssh:dev:/a/b").as_deref(),
+            Some("/ssh:dev:/a/")
+        );
+        assert_eq!(directory_part("/ssh:dev:x").as_deref(), Some("/ssh:dev:"));
+        assert_eq!(last_component("/ssh:dev:/a/b"), "b");
+        assert_eq!(last_component("/ssh:dev:x"), "x");
+        assert_eq!(last_component("/ssh:dev:"), "");
+        // The parent of a remote directory, and of its root.
+        let parent = |path: &str| directory_part(&without_trailing_separator(path));
+        assert_eq!(parent("/ssh:dev:/a/b/").as_deref(), Some("/ssh:dev:/a/"));
+        assert_eq!(parent("/ssh:dev:/").as_deref(), Some("/ssh:dev:/"));
+    }
+
+    #[test]
+    fn a_remote_name_is_named_only_from_a_directory_on_its_host() {
+        let from = |path: &str, base: &str| relative_path(Path::new(path), Path::new(base));
+        assert_eq!(
+            from("/ssh:dev:/a/b/c.txt", "/ssh:dev:/a/d").as_deref(),
+            Some("../b/c.txt")
+        );
+        assert_eq!(from("/ssh:dev:/a", "/ssh:dev:/a/").as_deref(), Some("."));
+        assert_eq!(from("/ssh:dev:/etc/hosts", "/ssh:dev:/home"), None);
+        assert_eq!(from("/ssh:dev:/a/b", "/ssh:other:/a"), None);
+        assert_eq!(from("/ssh:dev:/a/b", "/a"), None);
+        assert_eq!(from("/a/b", "/ssh:dev:/a"), None);
+        assert_eq!(listed_name("/ssh:dev:/a/b.rs", Some("/ssh:dev:/a")), "b.rs");
+        assert_eq!(
+            listed_name("/ssh:dev:/a/b.rs", Some("/a")),
+            "/ssh:dev:/a/b.rs"
+        );
+    }
+
+    #[test]
+    fn a_name_read_in_a_remote_directory_is_of_that_host() {
+        let directory = "/ssh:dev:/home/leo";
+        assert_eq!(on_host_of("/src/a.rs", directory), "/ssh:dev:/src/a.rs");
+        assert_eq!(
+            on_host_of("src/../a.rs", directory),
+            "/ssh:dev:/home/leo/a.rs"
+        );
+        assert_eq!(on_host_of("~/a.rs", directory), "/ssh:dev:~/a.rs");
+        assert_eq!(on_host_of("/ssh:other:/x", directory), "/ssh:other:/x");
+        // In a local directory it reads as a written name does.
+        let local = abs(&["home", "leo"]);
+        assert_eq!(
+            on_host_of(&abs(&["src", "a.rs"]), &local),
+            expand_path_in(&abs(&["src", "a.rs"]), Path::new(&local))
+        );
     }
 }

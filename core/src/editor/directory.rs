@@ -128,8 +128,22 @@ impl<B: BufferTrait> EditorState<B> {
 }
 
 /// The folder holding the file at PATH, absolute, without a trailing
-/// separator; `None` for a path with no parent, as `/`.
+/// separator; `None` for a path with no parent, as `/`. A remote file's folder
+/// keeps the prefix of its host, by POSIX rules: `/ssh:dev:x` is in the remote
+/// home, `/ssh:dev:`.
 fn folder_of(path: &str) -> Option<String> {
+    if let Some((host, rest)) = crate::paths::split_remote(path) {
+        let name = rest.trim_end_matches('/');
+        if name.is_empty() {
+            return None;
+        }
+        let folder = match name.rfind('/') {
+            Some(0) => "/",
+            Some(cut) => &name[..cut],
+            None => "",
+        };
+        return Some(format!("{host}{folder}"));
+    }
     let parent = std::path::Path::new(path).parent()?;
     let shown = parent.display().to_string();
     (!shown.is_empty()).then_some(shown)

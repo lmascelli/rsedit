@@ -7188,6 +7188,31 @@ file nascosti solo dopo un punto: lo usa il completamento del codice `f`, in
 di Vim, per esempio --- completi i nomi con la stessa regola e non con una
 copia.
 
+Un nome remoto, `/ssh:[UTENTE@]HOST[#PORTA]:PERCORSO`, resta una stringa come
+gli altri: `split_remote` lo divide nel prefisso, fino al secondo `:` (un
+indirizzo IPv6 va tra parentesi quadre, `/ssh:[::1]:/tmp`), e nel percorso
+dell'host. `expand_path_in`, `relative_path`, `as_directory`,
+`without_trailing_separator`, `directory_part`, `last_component` e `folder_of`
+di `editor/directory.rs` guardano prima se il nome è remoto: se sì, lavorano
+sul percorso con le regole POSIX di `normalise_posix`, senza `std::path`, e
+rimettono il prefisso. Anche su Windows `\` vi è un carattere e non un
+separatore, e `..` si ferma alla radice remota: un nome remoto non risale mai
+nel disco locale. Un nome relativo letto in una directory remota è remoto. Un
+percorso che parte dalla home remota --- `~/src`, o nessuno, come `/ssh:dev:`,
+che è già una directory --- resta com'è, perché dove sia la sa solo l'host.
+`relative_path` nomina un file da una directory solo sullo stesso host.
+
++ *Un nome assoluto scritto è assoluto, uno ricevuto è dell'host.* In una
+  directory remota, `/etc/hosts` scritto in un prompt è ancora il file locale,
+  come in Emacs, e così `~/x`: ciò che un nome scritto vuol dire non cambia
+  con la directory in cui lo si scrive. Un nome che la macchina remota stampa
+  --- una riga di `grep`, l'errore di un compilatore --- è invece di quella
+  macchina: `on_host_of(nome, directory)` gli dà il prefisso della directory, e
+  la usa la visita delle liste di risultati (@risultati) al posto di
+  `expand_path_in`. Costa due letture dello stesso testo, secondo chi l'ha
+  scritto. Scartato: un nome assoluto sempre dell'host della directory, che da
+  un buffer remoto renderebbe irraggiungibili i file locali.
+
 === La directory di lavoro <directory-di-lavoro>
 
 Ogni buffer ha una directory, come il `default-directory` di Emacs, e non
