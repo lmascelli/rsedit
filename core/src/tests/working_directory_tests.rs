@@ -246,7 +246,7 @@ mod tests {
         let (ctx, _env) = editor_in(&sandbox);
 
         assert_eq!(
-            crate::paths::file_completions("no", &ctx.default_directory()),
+            crate::host::local::file_completions("no", &ctx.default_directory()),
             vec!["notes.txt".to_string()]
         );
     }

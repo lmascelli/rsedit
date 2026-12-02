@@ -6,7 +6,6 @@ use super::*;
 use crate::primitives::args;
 use crate::text::results::{Entry, KIND_FILE, Placed, RESULTS_KEY, Results};
 use risp::eval;
-use std::path::Path;
 
 /// Attaches RESULTS to the buffer called NAME, in place of what was there.
 ///
@@ -214,7 +213,8 @@ fn visit<B: BufferTrait>(
         // Said rather than opened: a path that is not there was written by a
         // build run somewhere else, and an empty buffer of the same name would
         // look like the file.
-        if !Path::new(&path).exists() {
+        let (host, there) = ctx.host_of(&path);
+        if !host.resolves(&there) {
             ctx.set_echo_message(&format!("No such file: {}", entry.source));
             return Ok(false);
         }

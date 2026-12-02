@@ -11,6 +11,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <directory-di-lavoro>`.
 use super::*;
+use crate::host::Host;
 use crate::paths::expand_path_in;
 use std::cell::RefCell;
 
@@ -107,11 +108,19 @@ impl<B: BufferTrait> EditorState<B> {
     /// the message that says it does not otherwise.
     pub(crate) fn existing_directory(&self, path: &str) -> Result<String, String> {
         let directory = self.expand_path(path);
-        if std::path::Path::new(&directory).is_dir() {
+        let (host, there) = self.host_of(&directory);
+        if host.is_dir(&there) {
             Ok(directory)
         } else {
             Err(format!("{directory} is not a directory"))
         }
+    }
+
+    /// Returns the machine the file NAME is on, and the path that names it
+    /// there: what every operation on the user's files asks first. For now
+    /// always this one, with NAME whole.
+    pub(crate) fn host_of(&self, name: &str) -> (Host, String) {
+        (Host::Local, name.to_string())
     }
 
     /// Returns the directory relative names are read in now: the scope's,

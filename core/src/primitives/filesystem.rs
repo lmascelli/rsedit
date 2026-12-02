@@ -1,111 +1,29 @@
 //! Asking the disk and changing it: whether a path exists, deleting and
 //! renaming, walking a tree, keeping an index of one, looking upwards for a
 //! name, reading a file whole. A failure is logged and answered with nil, and nothing here asks
-//! the user anything.
+//! the user anything. The disk itself is reached through the host of each
+//! path, `EditorState::host_of`.
 //!
 //! Design: `doc/architettura-editor.typ, <disco>`.
 use super::*;
 use crate::editor::file_index::{self, Progress, Rules};
 use crate::editor::locate::{self, Located, Question};
-
-/// Collects every file under ROOT, depth-first, as paths relative to it, and
-/// answers whether the walk stopped early.
-///
-/// PRUNE is a set of directory *names* -- not paths -- that the walk never
-/// descends into. A file whose relative path ends in one of SUFFIXES is left
-/// out, and not counted. LIMIT is how many files the walk collects before it
-/// gives up.
-///
-/// KEEP_GOING is asked before each directory is read, since reading one is
-/// what can be slow: when it says no, the walk ends there as if the limit had
-/// stopped it. What a search on a thread of its own passes, so that being
-/// asked to stop is heard during the walk too.
-pub(crate) fn walk_files(
-    root: &std::path::Path,
-    prune: &std::collections::HashSet<String>,
-    suffixes: &[String],
-    limit: usize,
-    keep_going: &dyn Fn() -> bool,
-) -> (Vec<String>, bool) {
-    let mut found = Vec::new();
-    // Explicit stack rather than recursion: a deep tree -- or a symlink loop
-    // that `read_dir` happens to follow -- would otherwise overflow, and an
-    // editor should not be able to be crashed by a directory.
-    let mut pending = vec![(root.to_path_buf(), String::new())];
-    while let Some((directory, prefix)) = pending.pop() {
-        if !keep_going() {
-            return (found, true);
-        }
-        let Ok(entries) = std::fs::read_dir(&directory) else {
-            // Unreadable directories are skipped rather than reported: a walk
-            // from the home directory crosses several, and a permission error
-            // for one of them is not a failure of the search.
-            continue;
-        };
-        // Sorted per directory rather than at the end, so the order is stable
-        // across filesystems -- `read_dir` promises nothing about it.
-        let mut names: Vec<_> = entries
-            .flatten()
-            .map(|entry| (entry.file_name().to_string_lossy().to_string(), entry))
-            .collect();
-        names.sort_by(|a, b| a.0.cmp(&b.0));
-        for (name, entry) in names {
-            let relative = if prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{prefix}/{name}")
-            };
-            // `file_type` rather than `metadata`: it does not follow symlinks,
-            // so a link to a parent directory is listed as the link it is
-            // instead of sending the walk round in a circle.
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_dir() {
-                if !prune.contains(&name) {
-                    pending.push((entry.path(), relative));
-                }
-            } else {
-                // Dropped here rather than by the caller: filtering in Lisp
-                // costs an evaluation per file per suffix, and a 5,000-file
-                // tree with forty `*.ext` patterns in its .gitignore would
-                // spend a whole command's fuel on it and return nothing.
-                if suffixes.iter().any(|suffix| relative.ends_with(suffix)) {
-                    continue;
-                }
-                // Counted against LIMIT only once it is kept, so the limit
-                // bounds what the caller is offered rather than what the walk
-                // happened to step over.
-                if found.len() >= limit {
-                    return (found, true);
-                }
-                found.push(relative);
-            }
-        }
-    }
-    found.sort();
-    (found, false)
-}
+use crate::host::Refusal;
 
 pub const FILE_EXISTS_P_DOC: &str = "(file-exists-p PATH): Return t when something is at PATH, a \
          broken symbolic link included, nil otherwise. A leading ~ is expanded.";
 
 primitive!(file_exists_p, args, _env, ctx, {
-    let path = path_arg(ctx, args.first())?;
-    // `symlink_metadata` rather than `exists`, which follows the link and so
-    // calls a dangling symlink absent -- when in fact it is there, and is
-    // exactly the kind of thing a file manager is asked to delete.
-    Ok(bool_exp(
-        std::fs::symlink_metadata(&path).is_ok() || std::path::Path::new(&path).exists(),
-    ))
+    let (host, path) = ctx.host_of(&path_arg(ctx, args.first())?);
+    Ok(bool_exp(host.exists(&path)))
 });
 
 pub const FILE_DIRECTORY_P_DOC: &str = "(file-directory-p PATH): Return t when PATH is a \
          directory, or a symbolic link to one, nil otherwise. A leading ~ is expanded.";
 
 primitive!(file_directory_p, args, _env, ctx, {
-    let path = path_arg(ctx, args.first())?;
-    Ok(bool_exp(std::path::Path::new(&path).is_dir()))
+    let (host, path) = ctx.host_of(&path_arg(ctx, args.first())?);
+    Ok(bool_exp(host.is_dir(&path)))
 });
 
 pub const DIRECTORY_ENTRY_COUNT_DOC: &str = "(directory-entry-count PATH): Return how many \
@@ -116,8 +34,9 @@ pub const DIRECTORY_ENTRY_COUNT_DOC: &str = "(directory-entry-count PATH): Retur
 
 primitive!(directory_entry_count, args, _env, ctx, {
     let path = path_arg(ctx, args.first())?;
-    match std::fs::read_dir(&path) {
-        Ok(entries) => Ok(ELispExp::number(entries.count() as f64)),
+    let (host, there) = ctx.host_of(&path);
+    match host.entry_count(&there) {
+        Ok(count) => Ok(ELispExp::number(count as f64)),
         Err(why) => {
             ctx.log_diagnostic(&format!("Cannot count {path}: {why}"));
             Ok(ELispExp::nil())
@@ -142,27 +61,8 @@ primitive!(delete_file, args, _env, ctx, {
     }
     let path = path_arg(ctx, args.first())?;
     let recursive = args.get(1).is_some_and(|flag| flag.is_truthy());
-    let as_given = std::path::Path::new(&path);
-    // The link itself, not its target: `is_dir` follows symlinks, and a link
-    // to a directory removed with `remove_dir_all` would take the target's
-    // contents with it. `symlink_metadata` is what distinguishes them.
-    let is_symlink = std::fs::symlink_metadata(as_given)
-        .map(|meta| meta.file_type().is_symlink())
-        .unwrap_or(false);
-    let outcome = if as_given.is_dir() && !is_symlink {
-        if recursive {
-            std::fs::remove_dir_all(as_given)
-        } else {
-            // Not `remove_dir_all` with a pre-flight emptiness check: between
-            // the check and the call the directory could have gained a file.
-            // `remove_dir` refuses a non-empty directory itself, so the
-            // decision is made by the one call that acts on it.
-            std::fs::remove_dir(as_given)
-        }
-    } else {
-        std::fs::remove_file(as_given)
-    };
-    match outcome {
+    let (host, there) = ctx.host_of(&path);
+    match host.delete(&there, recursive) {
         Ok(()) => Ok(ELispExp::t()),
         Err(why) => {
             ctx.log_diagnostic(&format!("Cannot delete {path}: {why}"));
@@ -181,27 +81,15 @@ primitive!(rename_file, args, _env, ctx, {
     exact_arity(args, 2)?;
     let from = path_arg(ctx, args.first())?;
     let to = path_arg(ctx, args.get(1))?;
-    let from_path = std::path::Path::new(&from);
-    let to_path = std::path::Path::new(&to);
-    // Same file, so there is nothing to refuse and nothing to do. Checked
-    // before the existence test below, which would otherwise reject
-    // `(rename-file "a" "a")` as clobbering a file that is the one being
-    // renamed.
-    let same = std::fs::canonicalize(from_path)
-        .ok()
-        .zip(std::fs::canonicalize(to_path).ok())
-        .is_some_and(|(a, b)| a == b);
-    if same {
-        return Ok(ELispExp::t());
-    }
-    if std::fs::symlink_metadata(to_path).is_ok() {
-        ctx.log_diagnostic(&format!("Cannot rename {from} to {to}: it already exists"));
-        return Ok(ELispExp::nil());
-    }
-    match std::fs::rename(from_path, to_path) {
+    let (host, from_there) = ctx.host_of(&from);
+    let (_, to_there) = ctx.host_of(&to);
+    match host.rename(&from_there, &to_there) {
         Ok(()) => Ok(ELispExp::t()),
-        Err(why) => {
-            ctx.log_diagnostic(&format!("Cannot rename {from} to {to}: {why}"));
+        Err(refusal) => {
+            ctx.log_diagnostic(&match refusal {
+                Refusal::Failed(why) => format!("Cannot rename {from} to {to}: {why}"),
+                _ => format!("Cannot rename {from} to {to}: it already exists"),
+            });
             Ok(ELispExp::nil())
         }
     }
@@ -225,72 +113,23 @@ primitive!(copy_file, args, _env, ctx, {
     let from = path_arg(ctx, args.first())?;
     let to = path_arg(ctx, args.get(1))?;
     let recursive = args.get(2).is_some_and(|flag| flag.is_truthy());
-    let from_path = std::path::Path::new(&from);
-    let to_path = std::path::Path::new(&to);
-    // Refused before anything is written, as a rename is: a copy that
-    // replaced what was there could not be taken back.
-    if std::fs::symlink_metadata(to_path).is_ok() {
-        ctx.log_diagnostic(&format!("Cannot copy {from} to {to}: it already exists"));
-        return Ok(ELispExp::nil());
-    }
-    let is_dir = std::fs::symlink_metadata(from_path)
-        .map(|meta| meta.is_dir())
-        .unwrap_or(false);
-    if is_dir && !recursive {
-        ctx.log_diagnostic(&format!(
-            "Cannot copy {from}: it is a directory, and the copy was not recursive"
-        ));
-        return Ok(ELispExp::nil());
-    }
-    // A directory into itself would never end.
-    if is_dir
-        && let (Ok(source), Some(parent)) = (
-            std::fs::canonicalize(from_path),
-            to_path.parent().and_then(|p| std::fs::canonicalize(p).ok()),
-        )
-        && parent.starts_with(&source)
-    {
-        ctx.log_diagnostic(&format!("Cannot copy {from} into itself"));
-        return Ok(ELispExp::nil());
-    }
-    match copy_tree(from_path, to_path) {
+    let (host, from_there) = ctx.host_of(&from);
+    let (_, to_there) = ctx.host_of(&to);
+    match host.copy(&from_there, &to_there, recursive) {
         Ok(()) => Ok(ELispExp::t()),
-        Err(why) => {
-            ctx.log_diagnostic(&format!("Cannot copy {from} to {to}: {why}"));
+        Err(refusal) => {
+            ctx.log_diagnostic(&match refusal {
+                Refusal::Exists => format!("Cannot copy {from} to {to}: it already exists"),
+                Refusal::Directory => {
+                    format!("Cannot copy {from}: it is a directory, and the copy was not recursive")
+                }
+                Refusal::IntoItself => format!("Cannot copy {from} into itself"),
+                Refusal::Failed(why) => format!("Cannot copy {from} to {to}: {why}"),
+            });
             Ok(ELispExp::nil())
         }
     }
 });
-
-/// Copies FROM to TO: a file's contents, a directory with everything under
-/// it, a symbolic link as a link where the platform has them.
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(from)?;
-    if meta.file_type().is_symlink() {
-        // The link, not what it points to: following one inside a tree could
-        // copy the disk, or loop.
-        #[cfg(unix)]
-        {
-            let target = std::fs::read_link(from)?;
-            return std::os::unix::fs::symlink(target, to);
-        }
-        #[cfg(not(unix))]
-        {
-            std::fs::copy(from, to)?;
-            return Ok(());
-        }
-    }
-    if meta.is_dir() {
-        std::fs::create_dir(to)?;
-        for entry in std::fs::read_dir(from)? {
-            let entry = entry?;
-            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
-        }
-        Ok(())
-    } else {
-        std::fs::copy(from, to).map(|_| ())
-    }
-}
 
 /// Reads a path argument: a string, expanded, so that every one of these
 /// takes `~`.
@@ -387,13 +226,12 @@ primitive!(directory_files_recursive, args, _env, ctx, {
         }
     }
 
-    let root = ctx.expand_path(&directory);
-    let root = std::path::Path::new(&root);
-    if !root.is_dir() {
+    let (host, root) = ctx.host_of(&ctx.expand_path(&directory));
+    if !host.is_dir(&root) {
         ctx.log_diagnostic(&format!("Cannot walk {directory}: not a directory"));
         return Ok(ELispExp::nil());
     }
-    let (paths, truncated) = walk_files(root, &prune, &suffixes, limit, &|| true);
+    let (paths, truncated) = host.walk_files(&root, &prune, &suffixes, limit, &|| true);
     // Charged for what it found, not for the one call it was: fuel is there
     // to bound time, and a walk the meter does not see makes a loop of walks
     // that the guard never stops. The rule is written at `expect_list`, in
@@ -413,8 +251,9 @@ pub const READ_FILE_TO_STRING_DOC: &str = "(read-file-to-string PATH): Return th
 
 primitive!(read_file_to_string, args, _env, ctx, {
     let path = path_arg(ctx, args.first())?;
-    match crate::buffer::coding::read_text(&path) {
-        Ok((contents, ..)) => Ok(ELispExp::string(contents)),
+    let (host, there) = ctx.host_of(&path);
+    match host.read_to_string(&there) {
+        Ok(contents) => Ok(ELispExp::string(contents)),
         Err(why) => {
             ctx.log_diagnostic(&format!("Cannot read {path}: {why}"));
             Ok(ELispExp::nil())

@@ -7,7 +7,8 @@ mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
     use crate::input::{KeyCode, KeyEvent, KeyModifiers};
-    use crate::paths::{expand_path_from_start, file_completions, split_for_completion};
+    use crate::host::local::file_completions;
+    use crate::paths::{expand_path_from_start, split_for_completion};
     use crate::tests::home_guard::guard::HomeAs;
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::path::PathBuf;

@@ -404,7 +404,7 @@ mod tests {
     /// what a user reads to know that Enter will descend.
     #[test]
     fn a_listing_marks_a_directory_with_the_platforms_separator() {
-        use crate::paths::directory_entries;
+        use crate::host::local::directory_entries;
 
         let sandbox = std::env::temp_dir().join(format!("rsedit-sep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&sandbox);

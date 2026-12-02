@@ -8,8 +8,7 @@
 use super::*;
 use crate::editor::DirectoryScope;
 use crate::paths::{
-    as_directory, directory_entries_ordered, directory_part, expand_path_in, file_completions,
-    last_component, without_trailing_separator,
+    as_directory, directory_part, expand_path_in, last_component, without_trailing_separator,
 };
 
 pub const LIST_DIR_DOC: &str = "(list-dir &optional DIRECTORY ORDER): Return the names in \
@@ -50,7 +49,8 @@ primitive!(list_dir, args, _env, ctx, {
             });
         }
     };
-    match directory_entries_ordered(&ctx.expand_path(&directory), dirs_first) {
+    let (host, there) = ctx.host_of(&ctx.expand_path(&directory));
+    match host.list_dir(&there, dirs_first) {
         Ok(names) => Ok(ELispExp::proper_list(
             names.into_iter().map(ELispExp::string).collect(),
         )),
@@ -99,8 +99,9 @@ primitive!(file_name_completions, args, _env, ctx, {
             });
         }
     };
+    let (host, _) = ctx.host_of(&expand_path_in(prefix, std::path::Path::new(&base)));
     Ok(ELispExp::proper_list(
-        file_completions(prefix, &base)
+        host.file_completions(prefix, &base)
             .into_iter()
             .map(ELispExp::string)
             .collect(),

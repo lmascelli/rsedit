@@ -3,10 +3,9 @@
 //! for a directory by what it is for, and answers with where that is on this
 //! system, making it when asked to.
 //!
-//! And file names, shaped without asking the disk, which is read only to list
-//! a directory: a path made absolute against a directory, taken apart, the
-//! entries of a directory, and the candidates file-name completion offers.
-//! Which directory a typed name is read in is the editor's to say, in
+//! And file names, shaped without asking the disk: a path made absolute
+//! against a directory, taken apart. Listing a directory, and the candidates
+//! file-name completion offers, are in [`crate::host::local`]. Which directory a typed name is read in is the editor's to say, in
 //! [`crate::editor::EditorState::expand_path`].
 //!
 //! Design: `doc/architettura-editor.typ, <directory>`, and
@@ -640,55 +639,6 @@ pub(crate) fn last_component(path: &str) -> String {
     }
 }
 
-/// Returns everything in DIRECTORY, sorted, with the platform's separator
-/// after each subdirectory. DIRECTORY is read as it is given: the caller
-/// makes it absolute, in the directory it means.
-///
-/// The trailing separator is the whole reason this is useful for completion:
-/// it is what tells the caller -- and the user reading a cycled candidate --
-/// that pressing Tab again will descend rather than confirm, and it is what
-/// makes a completed directory name a legal prefix for the next component.
-///
-/// `.` and `..` are not listed. They are always there, they are never what
-/// somebody is looking for, and they would sit at the top of every listing.
-pub(crate) fn directory_entries(directory: &str) -> Result<Vec<String>, std::io::Error> {
-    directory_entries_ordered(directory, false)
-}
-
-/// Returns the same, with directories gathered before files when DIRS_FIRST.
-///
-/// Ordered here rather than by the caller because the answer is already in
-/// hand: `file_type` has been asked for anyway, to decide the trailing
-/// separator. A caller sorting afterwards would work out what each entry is
-/// all over again, at a `stat` and an evaluation apiece from Lisp, which on a
-/// large tree is more than `find-file-recursive` can afford.
-///
-/// Reading the separator back off the name would be cheaper still and is
-/// wrong: which character it is depends on the platform, and `dired--visit`
-/// already declines to do it for that reason. The separator is there to be
-/// read by a person.
-pub(crate) fn directory_entries_ordered(
-    directory: &str,
-    dirs_first: bool,
-) -> Result<Vec<String>, std::io::Error> {
-    let mut names: Vec<(bool, String)> = Vec::new();
-    for entry in std::fs::read_dir(directory)? {
-        let entry = entry?;
-        let mut name = entry.file_name().to_string_lossy().to_string();
-        // `file_type` rather than `metadata`, so a symlink to a directory is
-        // reported as the link it is instead of failing when it dangles.
-        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        if is_dir {
-            name.push(std::path::MAIN_SEPARATOR);
-        }
-        // `false` sorts before `true`, so the flag is "is this a file" when
-        // directories are wanted first, and a constant when they are not.
-        names.push((dirs_first && !is_dir, name));
-    }
-    names.sort();
-    Ok(names.into_iter().map(|(_, name)| name).collect())
-}
-
 /// Splits a part-typed path into the directory to list and the name to match
 /// inside it.
 ///
@@ -708,33 +658,4 @@ pub(crate) fn split_for_completion(prefix: &str) -> (String, &str) {
         Some(cut) => (prefix[..=cut].to_string(), &prefix[cut + 1..]),
         None => (String::new(), prefix),
     }
-}
-
-/// Returns the file names that could complete PREFIX, read in BASE when it is
-/// relative, as whole paths ready to be confirmed.
-///
-/// Whole paths rather than bare names because the minibuffer replaces its
-/// entire contents with the candidate it is showing: handing back `hosts` for
-/// `/etc/ho` would complete the prompt to `hosts` and open the wrong file.
-///
-/// Hidden files are offered only once the typed name starts with a dot, which
-/// is the convention every shell uses and the reason a listing of a home
-/// directory is readable at all.
-pub(crate) fn file_completions(prefix: &str, base: &str) -> Vec<String> {
-    let (directory, name) = split_for_completion(prefix);
-    let listed = directory_entries(&expand_path_in(
-        if directory.is_empty() {
-            "."
-        } else {
-            &directory
-        },
-        std::path::Path::new(base),
-    ));
-    listed
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|entry| entry.starts_with(name))
-        .filter(|entry| name.starts_with('.') || !entry.starts_with('.'))
-        .map(|entry| format!("{directory}{entry}"))
-        .collect()
 }

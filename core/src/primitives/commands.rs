@@ -354,8 +354,10 @@ primitive!(command_arg_complete, args, env, ctx, {
         // Whole paths, filtered already: a file name completes a component
         // at a time, which the filter below knows nothing of.
         ArgSpec::File { .. } => {
+            let typed = typed_file_name(&prefix);
+            let (host, _) = ctx.host_of(&ctx.expand_path(typed));
             return Ok(ELispExp::proper_list(
-                crate::paths::file_completions(typed_file_name(&prefix), &ctx.default_directory())
+                host.file_completions(typed, &ctx.default_directory())
                     .into_iter()
                     .map(ELispExp::string)
                     .collect(),

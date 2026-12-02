@@ -189,7 +189,7 @@ impl TreeSearch {
         };
         let prune: HashSet<String> = PRUNE.iter().map(|name| name.to_string()).collect();
         let (paths, walk_truncated) =
-            crate::primitives::filesystem::walk_files(&self.root, &prune, &[], FILE_LIMIT, &|| {
+            crate::host::local::walk_files(&self.root, &prune, &[], FILE_LIMIT, &|| {
                 !stop.is_cancelled()
             });
         if walk_truncated {

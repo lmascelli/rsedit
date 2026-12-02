@@ -118,7 +118,7 @@ qui, si toglie il rimando, e la scheda passa tra le risolte.
 e, di quelli sotto, solo ciò che la sua voce dichiara. La figura li mostra dal
 basso verso l'alto, cioè nella direzione in cui si costruisce.
 
-#canvas(height: 8.4cm)[
+#canvas(height: 9.4cm)[
   #node(8.1cm, 0.4cm, 15.8cm, 0.7cm, [`src/` --- i front-end, il terminale (crossterm) e la finestra (egui): traducono gli eventi, disegnano la fotografia], fill: accent.lighten(85%))
   #group(0.1cm, 1.2cm, 16.0cm, 2.2cm, [uno strato: si usano a vicenda])
   #node(4.0cm, 1.9cm, 7.6cm, 0.7cm, [`editor/` --- `EditorState`, la facciata], fill: paper)
@@ -128,17 +128,19 @@ basso verso l'alto, cioè nella direzione in cui si costruisce.
   #node(13.43cm, 2.85cm, 5.13cm, 0.7cm, [`feature/` --- minibuffer, isearch])
   #node(8.1cm, 3.95cm, 15.8cm, 0.7cm, [`managers/` --- lo stato, in compartimenti, ognuno sotto un lock], fill: paper)
   #node(8.1cm, 4.95cm, 15.8cm, 0.7cm, [`ui/` --- la descrizione dello schermo: finestre, layout, facce, `FrameSnapshot`. Non disegna nulla])
-  #node(4.0cm, 5.95cm, 7.6cm, 0.7cm, [`input.rs`, `commands.rs` --- tasti, keymap, comandi])
-  #node(12.15cm, 5.95cm, 7.7cm, 0.7cm, [`text/` --- ricerca, rettangoli, kill ring])
-  #node(4.0cm, 6.95cm, 7.6cm, 0.7cm, [`paths.rs` --- le directory dell'editor])
-  #node(12.15cm, 6.95cm, 7.7cm, 0.7cm, [`buffer/` --- testo, undo, cache], fill: paper)
-  #node(8.1cm, 7.9cm, 15.8cm, 0.6cm, [`work/` --- il lavoro in background: il WorkManager, l'esecutore, i thread dedicati], fill: paper)
+  #node(4.0cm, 6.45cm, 7.6cm, 1.7cm, [`input.rs`, `commands.rs` --- tasti, keymap, comandi])
+  #node(12.15cm, 5.95cm, 7.7cm, 0.7cm, [`host/` --- la macchina di un file, il suo disco])
+  #node(12.15cm, 6.95cm, 7.7cm, 0.7cm, [`text/` --- ricerca, rettangoli, kill ring])
+  #node(4.0cm, 7.95cm, 7.6cm, 0.7cm, [`paths.rs` --- le directory dell'editor])
+  #node(12.15cm, 7.95cm, 7.7cm, 0.7cm, [`buffer/` --- testo, undo, cache], fill: paper)
+  #node(8.1cm, 8.9cm, 15.8cm, 0.6cm, [`work/` --- il lavoro in background: il WorkManager, l'esecutore, i thread dedicati], fill: paper)
 ]
 
 Fino a `managers/` le frecce sono omesse perché la regola è una sola: ogni
 livello può usare tutti quelli disegnati sotto di lui. `work/` non conosce
 l'editor: un buffer emette un suo argomento senza sapere chi lo ascolta
-(@argomenti). I cinque moduli in alto sono uno strato solo, non un ordine:
+(@argomenti). Nemmeno `host/` lo conosce: fa ciò che si chiede a una
+macchina, e quale macchina lo dice l'editor (@smistamento). I cinque moduli in alto sono uno strato solo, non un ordine:
 si usano a vicenda --- `editor/` installa le primitive e avvia i lavori, che
 agiscono sull'editor --- e la mappa li elenca per ciò che sono.
 L'interprete non è nella figura: è il crate `risp`, che non conosce l'editor;
@@ -170,6 +172,7 @@ lì e nella mappa di `lib.rs`.
   [`shipped_data.rs`], [I moduli, i temi e le pagine che l'eseguibile porta con sé, e la loro scrittura nella directory dei dati: `ensure_in`, `restore_data` (@dati-distribuiti).],
   [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, undo, mark, overlay, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
   [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
+  [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`) (@smistamento).],
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
   [`managers/`], [I compartimenti dello stato: `Buffers`, `Windows`, `Modes`, `Commands`, `KillYank`, `Macros`, `History`, `Visits`, `KeptValues`, `Findings`, `Log`, `Runtime`, `Loader`.],
@@ -7146,7 +7149,7 @@ e i lavori Lisp sono nel capitolo sul lavoro in background (@comandi-shell,
   header: ([File], [Contenuto]),
   [`files.rs`], [Visitare un file e riscriverlo: `find-file`, `save-buffer`, `write-file`, `revert-buffer`, `recover-file`, con le metà che le loro domande chiamano una volta risposte; `write_buffer` (@file-su-disco).],
   [`file_names.rs`], [I nomi dei file dal Lisp: `list-dir`, `file-name-completions`, `expand-file-name` e le funzioni che smontano un nome, sopra quelle di `paths.rs` (@nomi-file); la directory di lavoro, `working-directory`, `cd` e `pwd` (@directory-di-lavoro).],
-  [`filesystem.rs`], [Il disco: `file-exists-p`, `delete-file`, `rename-file`, `directory-files-recursive` con `walk_files`, `read-file-to-string` (@disco); `locate-dominating-file` e `locate-dominating-file-forget` (@risalita); `file-index` e `file-index-forget` (@indice-file).],
+  [`filesystem.rs`], [Il disco: `file-exists-p`, `delete-file`, `rename-file`, `directory-files-recursive`, `read-file-to-string` (@disco); `locate-dominating-file` e `locate-dominating-file-forget` (@risalita); `file-index` e `file-index-forget` (@indice-file).],
   [`environment.rs`], [`getenv`, `getenv-names`, `setenv`, `path-separator`, `data-directory`.],
   [`quit.rs`], [`quit` e `save-some-buffers`, e `has_unsaved_work`, che dice se chiudere un buffer perderebbe qualcosa.],
   [`buffers.rs`], [Creare, cambiare, leggere e chiudere buffer; i valori Lisp appesi a un buffer; ciò che un buffer dice di sé.],
@@ -7178,9 +7181,10 @@ del salvataggio automatico.
 Le altre funzioni smontano un nome senza toccare il disco: `as_directory`
 aggiunge il separatore finale, `without_trailing_separator` lo toglie (una
 radice lo tiene), `directory_part` e `last_component` dividono all'ultimo
-separatore. `directory_entries` elenca in ordine una directory, che riceve già
-assoluta, con il separatore dopo ogni sottodirectory, e `list-dir` può mettere
-prima le directory. `file_completions` ne prende i nomi che continuano ciò che
+separatore. `directory_entries` e `file_completions` chiedono invece al disco,
+e stanno in `host/local.rs` (@smistamento). `directory_entries` elenca in
+ordine una directory, che riceve già assoluta, con il separatore dopo ogni
+sottodirectory, e `list-dir` può mettere prima le directory. `file_completions` ne prende i nomi che continuano ciò che
 è stato scritto, letto nella directory che riceve, come percorsi interi, e i
 file nascosti solo dopo un punto: lo usa il completamento del codice `f`, in
 `commands.rs`, con la directory di lavoro, e lo offre al Lisp
@@ -7294,13 +7298,15 @@ di `spawn`, che è del linguaggio.
 
 === Il disco <disco>
 
-Le primitive del disco espandono il percorso che ricevono. `directory-entry-count`,
+Le primitive del disco espandono il percorso che ricevono, chiedono a
+`host_of` su quale macchina sta e fanno il lavoro con l'`Host` che risponde,
+cioè, per ora, con `host/local.rs` (@smistamento). `directory-entry-count`,
 `delete-file`, `rename-file` e `read-file-to-string`, quando non riescono,
 rispondono nil e scrivono il motivo nel log. `delete-file` toglie un link
 simbolico e mai ciò a cui punta, e una directory piena solo con RECURSIVE;
 `rename-file` non sostituisce un file che c'è.
 
-`walk_files` visita un albero in profondità, con una pila invece della
+`walk_files` (`host/local.rs`) visita un albero in profondità, con una pila invece della
 ricorsione, e restituisce i percorsi relativi alla radice. Non entra nelle
 directory che PRUNE nomina, scarta i file che finiscono con uno dei suffissi,
 si ferma al limite, e prima di leggere una directory chiede se continuare. La
@@ -8241,6 +8247,61 @@ dell'utente li descrive.
   proprietà in più, domani, a cambiarlo; una lista di proprietà si legge per
   nome e si allarga senza rompere nessuno. risp non ha `plist-get`: si legge
   con `memq` e `nth`, come mostra la pagina.
+
+// ===========================================================================
+= Il lavoro remoto <remoto>
+// ===========================================================================
+
+Un file può stare su un'altra macchina, e il suo nome lo dice:
+`/ssh:[UTENTE@]HOST[#PORTA]:PERCORSO` (@nomi-file). Questo capitolo descrive
+come l'editor arriva a un file partendo dal nome. Per ora la macchina è una
+sola, questa: i nomi remoti si riconoscono e si smontano, ma ogni operazione
+va al disco locale.
+
+== Lo smistamento <smistamento>
+
+Un'operazione sui file dell'utente comincia chiedendo su quale macchina va
+fatta. `EditorState::host_of(nome)` (`editor/directory.rs`) risponde con un
+`Host` e il percorso che nomina il file su quella macchina. `Host` ha per ora
+una variante sola, `Local`, e `host_of` risponde sempre `Local` con il nome
+intero, anche quando il nome è remoto. Le operazioni sono metodi di `Host`
+(`host/mod.rs`), e `Local` le fa con le funzioni di `host/local.rs`:
+
+#ref-table(
+  columns: (4.4cm, 1fr),
+  header: ([Metodo], [Chi lo usa]),
+  [`exists`], [`file-exists-p`: c'è qualcosa, anche un collegamento simbolico rotto.],
+  [`resolves`], [La visita dei risultati: c'è il file a cui il nome porta.],
+  [`is_dir`], [`file-directory-p`, `directory-files-recursive`, e `cd` e chi vuole una directory attraverso `existing_directory`.],
+  [`entry_count`, `delete`], [`directory-entry-count`, `delete-file`.],
+  [`rename`, `copy`], [`rename-file`, `copy-file`. Un rifiuto è un `Refusal`: il nome d'arrivo c'è già, una directory da copiare senza RECURSIVE o dentro se stessa, un errore del disco.],
+  [`walk_files`], [`directory-files-recursive`.],
+  [`read_to_string`], [`read-file-to-string`.],
+  [`list_dir`, `file_completions`], [`list-dir`, `file-name-completions` e il completamento del codice `f`.],
+)
+
+`host/` sta nella mappa di `lib.rs` dopo `text/` e non conosce l'editor: ciò
+che gli serve glielo passa chi lo chiama, e `layering_tests` controlla che
+non nomini `EditorState` e che non usi nulla di ciò che gli sta sotto nella
+mappa. Ci passano per ora le primitive del disco (@disco), `list-dir`, il
+completamento dei nomi e il controllo della visita dei risultati; la lettura e
+la scrittura dei file, la risalita, l'indice, la ricerca nei file, che chiama
+`walk_files` di `host/local.rs` direttamente, e i processi toccano ancora il
+disco da sé.
+
+Una decisione:
+
++ *Un punto solo per il disco.* Perché un file possa stare su un'altra
+  macchina, le primitive non devono sapere dove sta: se ognuna chiamasse
+  `std::fs` e guardasse il nome da sé, la scelta tra le macchine sarebbe
+  ripetuta, e a modo suo, in ogni file. Le operazioni sui file dell'utente
+  passano quindi da `host_of` e da `Host`, e il disco di questa macchina lo
+  chiede `host/local.rs`; un'altra macchina cambierà `Host`, non le primitive.
+  Il costo è un passaggio in più per ogni operazione, e alcune funzioni senza
+  editor spostate lontano da chi le usa. Restano fuori i file dell'editor
+  stesso --- configurazione, dati distribuiti, cache, sessione, log ---, che
+  sono sempre di questa macchina (@directory). Scartato: un controllo del
+  prefisso remoto in ogni primitiva.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

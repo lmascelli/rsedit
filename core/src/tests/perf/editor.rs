@@ -791,7 +791,7 @@ fn file_index(report: &mut Report) {
     let plain = repeat_elapsed(|| {
         let start = Instant::now();
         let (paths, _) =
-            crate::primitives::filesystem::walk_files(&tree.0, &prune, &[], 100_000, &|| true);
+            crate::host::local::walk_files(&tree.0, &prune, &[], 100_000, &|| true);
         let elapsed = start.elapsed();
         assert_eq!(paths.len(), kept);
         elapsed

@@ -24,7 +24,11 @@
 //!                BufferTrait: searching and the sessions of incremental
 //!                search and replace, rectangles, the kill ring, lists of
 //!                places.
-//!   input.rs     keys, mouse events and keymaps: the vocabulary the editor
+//!   host/        the machine a file is on, Host, and what is done to the
+//!                user's files there: local.rs is the one place this
+//!                machine's disk is asked about them. Knows nothing of
+//!                editors: EditorState::host_of says which host a name is on.
+//!   input.rs    keys, mouse events and keymaps: the vocabulary the editor
 //!                takes input in. Of what is below, it uses only what a key
 //!                is bound to: ELispExp, whose type names EditorState.
 //!   commands.rs  the registry of what a name can mean as a command.
@@ -82,6 +86,9 @@
 // -- the text, and what can be worked out about it ---------------------------
 pub(crate) mod buffer;
 pub(crate) mod text;
+
+// -- the machine a file is on, and its disk -----------------------------------
+pub(crate) mod host;
 
 // -- where the editor's own directories are, and the data it carries --------
 pub(crate) mod paths;

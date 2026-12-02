@@ -1,0 +1,116 @@
+//! The machine a file is on, and what can be done to it there: `Host`, for
+//! now only this one, whose operations are in `local.rs`. A primitive that
+//! touches the user's files asks `EditorState::host_of` which host a name is
+//! on, and acts through what it answers; nothing here knows the editor.
+//!
+//! Design: `doc/architettura-editor.typ, <smistamento>`.
+pub mod local;
+
+pub(crate) use local::Refusal;
+
+/// The machine a file is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Host {
+    /// The one the editor runs on.
+    Local,
+}
+
+impl Host {
+    /// Whether something is at PATH, a broken symbolic link included.
+    pub(crate) fn exists(&self, path: &str) -> bool {
+        match self {
+            Host::Local => local::exists(path),
+        }
+    }
+
+    /// Whether PATH is there and, when it is a symbolic link, so is what it
+    /// points to.
+    pub(crate) fn resolves(&self, path: &str) -> bool {
+        match self {
+            Host::Local => local::resolves(path),
+        }
+    }
+
+    /// Whether PATH is a directory, or a symbolic link to one.
+    pub(crate) fn is_dir(&self, path: &str) -> bool {
+        match self {
+            Host::Local => local::is_dir(path),
+        }
+    }
+
+    /// How many entries the directory PATH holds.
+    pub(crate) fn entry_count(&self, path: &str) -> std::io::Result<usize> {
+        match self {
+            Host::Local => local::entry_count(path),
+        }
+    }
+
+    /// Deletes what is at PATH; a full directory only when RECURSIVE.
+    pub(crate) fn delete(&self, path: &str, recursive: bool) -> std::io::Result<()> {
+        match self {
+            Host::Local => local::delete(path, recursive),
+        }
+    }
+
+    /// Renames FROM to TO, never over something that is there.
+    pub(crate) fn rename(&self, from: &str, to: &str) -> Result<(), Refusal> {
+        match self {
+            Host::Local => local::rename(from, to),
+        }
+    }
+
+    /// Copies FROM to TO, never over something that is there; a directory
+    /// only when RECURSIVE.
+    pub(crate) fn copy(&self, from: &str, to: &str, recursive: bool) -> Result<(), Refusal> {
+        match self {
+            Host::Local => local::copy(from, to, recursive),
+        }
+    }
+
+    /// The files under ROOT, as `local::walk_files` collects them.
+    pub(crate) fn walk_files(
+        &self,
+        root: &str,
+        prune: &std::collections::HashSet<String>,
+        suffixes: &[String],
+        limit: usize,
+        keep_going: &dyn Fn() -> bool,
+    ) -> (Vec<String>, bool) {
+        match self {
+            Host::Local => local::walk_files(
+                std::path::Path::new(root),
+                prune,
+                suffixes,
+                limit,
+                keep_going,
+            ),
+        }
+    }
+
+    /// The contents of the file at PATH, decoded.
+    pub(crate) fn read_to_string(&self, path: &str) -> std::io::Result<String> {
+        match self {
+            Host::Local => local::read_to_string(path),
+        }
+    }
+
+    /// The names in DIRECTORY, as `local::directory_entries_ordered` lists
+    /// them.
+    pub(crate) fn list_dir(
+        &self,
+        directory: &str,
+        dirs_first: bool,
+    ) -> std::io::Result<Vec<String>> {
+        match self {
+            Host::Local => local::directory_entries_ordered(directory, dirs_first),
+        }
+    }
+
+    /// The paths PREFIX, read in BASE, can be completed to, as
+    /// `local::file_completions` finds them.
+    pub(crate) fn file_completions(&self, prefix: &str, base: &str) -> Vec<String> {
+        match self {
+            Host::Local => local::file_completions(prefix, base),
+        }
+    }
+}

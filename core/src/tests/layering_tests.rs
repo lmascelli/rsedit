@@ -4,6 +4,8 @@
 //!   be used by a program that is not an editor.
 //! - `ui/` knows nothing of `editor/`: a renderer is written against what it
 //!   describes, not against this crate's internals.
+//! - `host/` knows nothing of the editor: what it needs of it, its caller
+//!   hands it.
 //! - Each module checked here uses, of what is below it in the map, only what
 //!   the map declares: nothing, but for `buffer/` and `managers/` (the types
 //!   they store), `input.rs` (`ELispExp`) and `ui/` (`ELispExp`, and the
@@ -29,6 +31,12 @@ mod tests {
         ("text/replace.rs", include_str!("../text/replace.rs")),
         ("text/results.rs", include_str!("../text/results.rs")),
         ("text/search.rs", include_str!("../text/search.rs")),
+    ];
+
+    /// Every file under `host/`.
+    const HOST: &[(&str, &str)] = &[
+        ("host/mod.rs", include_str!("../host/mod.rs")),
+        ("host/local.rs", include_str!("../host/local.rs")),
     ];
 
     /// The crate's root, whose documentation is the map.
@@ -150,6 +158,7 @@ mod tests {
             ],
         ),
         ("text/", TEXT, &[]),
+        ("host/", HOST, &[]),
         ("input.rs", INPUT, &["crate::ELispExp"]),
         ("commands.rs", COMMANDS, &[]),
         ("ui/", UI, &["crate::ELispExp", "crate::managers::Buffers"]),
@@ -335,6 +344,19 @@ mod tests {
     }
 
     #[test]
+    fn the_host_knows_nothing_of_the_editor() {
+        for forbidden in ["EditorState", "crate::editor", "crate::primitives"] {
+            assert_never_names(
+                HOST,
+                forbidden,
+                "`host/` does what is asked of a machine, and is handed by its caller \
+                 whatever it needs of the editor: the same code runs where there is \
+                 no editor at all.",
+            );
+        }
+    }
+
+    #[test]
     fn the_view_knows_nothing_of_the_editors_state() {
         for forbidden in ["EditorState", "crate::editor", "crate::primitives"] {
             assert_never_names(
@@ -363,6 +385,7 @@ mod tests {
             (WORK, "work", &[] as &[&str]),
             (BUFFER, "buffer", &[] as &[&str]),
             (TEXT, "text", &[] as &[&str]),
+            (HOST, "host", &[] as &[&str]),
             (MANAGERS, "managers", &[] as &[&str]),
             (UI, "ui", &[] as &[&str]),
         ] {
