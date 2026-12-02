@@ -6,6 +6,8 @@
 //!   describes, not against this crate's internals.
 //! - `host/` knows nothing of the editor: what it needs of it, its caller
 //!   hands it.
+//! - `wire/` and `screen/` know nothing of the editor: what crosses to another
+//!   process is a snapshot, an input, a request.
 //! - Each module checked here uses, of what is below it in the map, only what
 //!   the map declares: nothing, but for `buffer/` and `managers/` (the types
 //!   they store), `input.rs` (`ELispExp`) and `ui/` (`ELispExp`, and the
@@ -62,6 +64,21 @@ mod tests {
     ];
 
     /// The modules of one file the map orders.
+    /// Every file under `wire/`.
+    const WIRE: &[(&str, &str)] = &[
+        ("wire/mod.rs", include_str!("../wire/mod.rs")),
+        ("wire/agent.rs", include_str!("../wire/agent.rs")),
+        ("wire/fields.rs", include_str!("../wire/fields.rs")),
+        ("wire/frame.rs", include_str!("../wire/frame.rs")),
+    ];
+
+    /// Every file under `screen/`.
+    const SCREEN: &[(&str, &str)] = &[
+        ("screen/mod.rs", include_str!("../screen/mod.rs")),
+        ("screen/events.rs", include_str!("../screen/events.rs")),
+        ("screen/snapshot.rs", include_str!("../screen/snapshot.rs")),
+    ];
+
     const PATHS: &[(&str, &str)] = &[("paths.rs", include_str!("../paths.rs"))];
     const INPUT: &[(&str, &str)] = &[("input.rs", include_str!("../input.rs"))];
     const COMMANDS: &[(&str, &str)] = &[("commands.rs", include_str!("../commands.rs"))];
@@ -147,6 +164,7 @@ mod tests {
     /// below it in the map, sorted: the exceptions the map declares, and
     /// nothing else, so that they cannot grow unnoticed.
     const FROM_BELOW: &[(&str, Files, &[&str])] = &[
+        ("wire/", WIRE, &[]),
         ("work/", WORK, &[]),
         ("paths.rs", PATHS, &[]),
         (
@@ -165,6 +183,7 @@ mod tests {
         ("input.rs", INPUT, &["crate::ELispExp"]),
         ("commands.rs", COMMANDS, &[]),
         ("ui/", UI, &["crate::ELispExp", "crate::managers::Buffers"]),
+        ("screen/", SCREEN, &[]),
         (
             "managers/",
             MANAGERS,
@@ -391,6 +410,8 @@ mod tests {
             (HOST, "host", &[] as &[&str]),
             (MANAGERS, "managers", &[] as &[&str]),
             (UI, "ui", &[] as &[&str]),
+            (WIRE, "wire", &[] as &[&str]),
+            (SCREEN, "screen", &[] as &[&str]),
         ] {
             let (_, root) = files
                 .iter()

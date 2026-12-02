@@ -8,6 +8,9 @@
 //! `risp` crate; of what is below, only what its entry names:
 //!
 //! ```text
+//!   wire/        frames and the fields written in them by hand: what two
+//!                processes say to each other, the editor and its agent, a
+//!                server and its screen. Knows nothing of editors.
 //!   work/        where asynchronous work runs: the WorkManager, its
 //!                scheduler and its dedicated threads. Knows nothing of
 //!                editors: the state a job works on is a type parameter.
@@ -40,7 +43,10 @@
 //!                there is no terminal, no window system and no crossterm in
 //!                here. Of what is below, it uses only the buffer table it
 //!                composes against, Buffers, and ELispExp.
-//!   managers/    the editor's state, in compartments, each under one lock.
+//!   screen/      a snapshot and a front end's input written with wire/: a
+//!                snapshot whole or by the rows it changed, for a front end in
+//!                another process.
+//!   managers/   the editor's state, in compartments, each under one lock.
 //!                Of what is below, it uses only what it stores: the modes
 //!                and syntax tables of modes/, and ELispExp for what Lisp
 //!                registers.
@@ -60,7 +66,7 @@
 //! The last five are one layer, not an order: they use one another --
 //! `editor/` installs the primitives and starts the jobs, which act on the
 //! editor -- and the map lists them by what they are. `layering_tests`
-//! holds each module from `work/` to `managers/` to what its entry names.
+//! holds each module from `wire/` to `managers/` to what its entry names.
 //!
 //! Two boundaries are the load-bearing ones. The interpreter is a crate of its
 //! own, so it cannot name an editor type: that is what lets it be tested, and
@@ -113,6 +119,13 @@ pub(crate) mod primitives;
 
 // -- where work runs, and what the screen is asked to show -------------------
 pub(crate) mod ui;
+// The screen and the wire, for a front end or an agent in another process.
+// Design: `doc/architettura-editor.typ, <remoto-protocollo>`. Without the
+// allow, the compiler would call dead code what only the tests use yet.
+#[allow(dead_code, unused_imports)]
+pub(crate) mod screen;
+#[allow(dead_code, unused_imports)]
+pub(crate) mod wire;
 // Where all asynchronous work runs. Design:
 // `doc/architettura-editor.typ, <sfondo>`. Without the allow, the compiler
 // would call dead code what only the tests use: the manual mode's drives, the

@@ -118,7 +118,7 @@ qui, si toglie il rimando, e la scheda passa tra le risolte.
 e, di quelli sotto, solo ciò che la sua voce dichiara. La figura li mostra dal
 basso verso l'alto, cioè nella direzione in cui si costruisce.
 
-#canvas(height: 9.4cm)[
+#canvas(height: 10.4cm)[
   #node(8.1cm, 0.4cm, 15.8cm, 0.7cm, [`src/` --- i front-end, il terminale (crossterm) e la finestra (egui): traducono gli eventi, disegnano la fotografia], fill: accent.lighten(85%))
   #group(0.1cm, 1.2cm, 16.0cm, 2.2cm, [uno strato: si usano a vicenda])
   #node(4.0cm, 1.9cm, 7.6cm, 0.7cm, [`editor/` --- `EditorState`, la facciata], fill: paper)
@@ -127,20 +127,24 @@ basso verso l'alto, cioè nella direzione in cui si costruisce.
   #node(8.1cm, 2.85cm, 5.13cm, 0.7cm, [`jobs/` --- i lavori dell'editor])
   #node(13.43cm, 2.85cm, 5.13cm, 0.7cm, [`feature/` --- minibuffer, isearch])
   #node(8.1cm, 3.95cm, 15.8cm, 0.7cm, [`managers/` --- lo stato, in compartimenti, ognuno sotto un lock], fill: paper)
-  #node(8.1cm, 4.95cm, 15.8cm, 0.7cm, [`ui/` --- la descrizione dello schermo: finestre, layout, facce, `FrameSnapshot`. Non disegna nulla])
-  #node(4.0cm, 6.45cm, 7.6cm, 1.7cm, [`input.rs`, `commands.rs` --- tasti, keymap, comandi])
-  #node(12.15cm, 5.95cm, 7.7cm, 0.7cm, [`host/` --- la macchina di un file, il suo disco])
-  #node(12.15cm, 6.95cm, 7.7cm, 0.7cm, [`text/` --- ricerca, rettangoli, kill ring])
-  #node(4.0cm, 7.95cm, 7.6cm, 0.7cm, [`paths.rs` --- le directory dell'editor])
-  #node(12.15cm, 7.95cm, 7.7cm, 0.7cm, [`buffer/` --- testo, undo, cache], fill: paper)
-  #node(8.1cm, 8.9cm, 15.8cm, 0.6cm, [`work/` --- il lavoro in background: il WorkManager, l'esecutore, i thread dedicati], fill: paper)
+  #node(8.1cm, 4.95cm, 15.8cm, 0.7cm, [`screen/` --- la fotografia e gli eventi sul filo, per un front-end in un altro processo])
+  #node(8.1cm, 5.95cm, 15.8cm, 0.7cm, [`ui/` --- la descrizione dello schermo: finestre, layout, facce, `FrameSnapshot`. Non disegna nulla])
+  #node(4.0cm, 7.45cm, 7.6cm, 1.7cm, [`input.rs`, `commands.rs` --- tasti, keymap, comandi])
+  #node(12.15cm, 6.95cm, 7.7cm, 0.7cm, [`host/` --- la macchina di un file, il suo disco])
+  #node(12.15cm, 7.95cm, 7.7cm, 0.7cm, [`text/` --- ricerca, rettangoli, kill ring])
+  #node(4.0cm, 8.95cm, 7.6cm, 0.7cm, [`paths.rs` --- le directory dell'editor])
+  #node(12.15cm, 8.95cm, 7.7cm, 0.7cm, [`buffer/` --- testo, undo, cache], fill: paper)
+  #node(5.4cm, 9.9cm, 10.4cm, 0.6cm, [`work/` --- il lavoro in background: WorkManager, esecutore, thread], fill: paper)
+  #node(13.45cm, 9.9cm, 5.1cm, 0.6cm, [`wire/` --- cornici e campi], fill: paper)
 ]
 
 Fino a `managers/` le frecce sono omesse perché la regola è una sola: ogni
 livello può usare tutti quelli disegnati sotto di lui. `work/` non conosce
 l'editor: un buffer emette un suo argomento senza sapere chi lo ascolta
 (@argomenti). Nemmeno `host/` lo conosce: fa ciò che si chiede a una
-macchina, e quale macchina lo dice l'editor (@smistamento). I cinque moduli in alto sono uno strato solo, non un ordine:
+macchina, e quale macchina lo dice l'editor (@smistamento). Né `wire/`, che
+l'agente userà così com'è, né `screen/`, che scrive la fotografia con i suoi
+campi (@remoto-protocollo). I cinque moduli in alto sono uno strato solo, non un ordine:
 si usano a vicenda --- `editor/` installa le primitive e avvia i lavori, che
 agiscono sull'editor --- e la mappa li elenca per ciò che sono.
 L'interprete non è nella figura: è il crate `risp`, che non conosce l'editor;
@@ -157,7 +161,7 @@ un modo mette nella riga di stato. E
 `managers/` conserva i modi maggiori e le tabelle sintattiche di `modes/`, e le
 espressioni Lisp che i comandi, i legami e gli hook registrano
 (@compartimenti); le finestre, le facce e il tema che conserva vengono da
-`ui/`, che gli sta sotto. Per ogni modulo da `work/` a `managers/`,
+`ui/`, che gli sta sotto. Per ogni modulo da `wire/` a `managers/`,
 `layering_tests` tiene l'elenco di ciò che usa da più in alto: vuoto, tranne
 per questi quattro. Un uso nuovo fa fallire il test finché non lo si aggiunge
 lì e nella mappa di `lib.rs`.
@@ -181,8 +185,10 @@ lì e nella mappa di `lib.rs`.
   [`modes/`], [`MajorMode` (`mod.rs`), la grammatica di colorazione (`grammar.rs`), la tabella sintattica (`syntax_table.rs`) e lo scanner delle espressioni, che la legge (`sexp.rs`) (@modi).],
   [`jobs/`], [I lavori di sfondo dell'editor: `Highlighter`, `Prescanner`, `FileWatcher` e `AutoSaver` (@lavori-editor).],
   [`feature/`], [Le due funzionalità che non possono dipendere da un file Lisp: il minibuffer e la ricerca incrementale (@minibuffer).],
+  [`wire/`], [Le cornici (`frame.rs`) e i campi scritti a mano, `Writer` e `Reader` (`fields.rs`); i tipi, le operazioni, il saluto e `Install` dell'agente (`agent.rs`) (@remoto-protocollo).],
   [`work/`], [Il WorkManager: il nucleo dello scheduler, l'esecutore, il registro, i thread dedicati, il watchdog, gli argomenti e le opzioni (@sfondo).],
   [`ui/`], [La descrizione dello schermo: l'albero delle finestre e le flottanti (`windows.rs`), la composizione di una finestra (`compose.rs`), le righe e le loro colonne (`layout.rs`), il margine dei numeri (`gutter.rs`), le segnalazioni sullo schermo (`findings.rs`), la riga di stato (`mode_line.rs`), facce e temi (`faces.rs`), `FrameSnapshot` (`frame.rs`) (@frame).],
+  [`screen/`], [La fotografia sul filo, intera o per righe, con il tema solo quando cambia (`snapshot.rs`); gli eventi del front-end, `Input` (`events.rs`); i tipi dei messaggi e il saluto dello schermo (`mod.rs`) (@remoto-protocollo).],
   [`tests/`], [Circa cento file di test dell'editor, più `perf/` (@test).],
   [`../lisp/`], [I venticinque moduli Lisp distribuiti con l'editor, in tre cartelle: `base/`, `features/`, `languages/` (@moduli-lisp).],
   [`../build.rs`], [Scrive in `OUT_DIR/shipped_data.rs` la tabella dei moduli, dei temi e delle pagine del manuale, presi con `include_bytes!`, e il timbro che dice quali dati sono (@dati-distribuiti).],
@@ -8375,6 +8381,101 @@ Due decisioni:
   le variabili copiate in un elenco a ogni avvio, e un `Child` che resta il
   tipo del processo finché `Process` non avrà un caso remoto. Scartato:
   passare a `host/` un `Command` già pronto.
+
+== Il protocollo <remoto-protocollo>
+
+Due processi che lavorano insieme --- l'editor e il suo agente sull'altra
+macchina, un server e lo schermo di un client --- si parlano con cornici.
+`wire/` le scrive e le legge, con i loro campi; `screen/` ci scrive le
+fotografie e gli eventi del front-end. Per ora li usano solo `wire_tests` e
+`screen_tests`, e in `lib.rs` portano `#[allow(dead_code, unused_imports)]`,
+come `work/`. `wire/` è il primo della mappa e non conosce l'editor: l'agente
+lo userà così com'è. `screen/` viene dopo `ui/`, e usa solo ciò che gli sta
+sopra: `ui/`, `input.rs`, `wire/`.
+
+Una cornice (`wire/frame.rs`) ha nove byte di testata, little-endian --- la
+lunghezza del contenuto in un `u32`, il tipo in un `u8`, il numero in un
+`u32` --- e poi il contenuto, al più `MAX_FRAME`, 1 MiB. Il numero è quello
+della richiesta, del canale o della fotografia. I tipi sono di un protocollo:
+`FrameKind` è il tratto che li legge e li scrive in un byte, e lo hanno `Kind`
+per l'agente e `Message` per lo schermo. `read_frame` risponde `None` quando
+lo stream finisce tra due cornici; uno stream che finisce dentro una è
+`Truncated`, e una lunghezza oltre `MAX_FRAME` o un tipo sconosciuto sono
+errori trovati prima di leggere il contenuto. `write_frame` rifiuta un
+contenuto troppo lungo prima di scriverne un byte.
+
+Il contenuto è una fila di campi senza nome, che `Writer` scrive e `Reader`
+rilegge nello stesso ordine (`wire/fields.rs`):
+
+#ref-table(
+  columns: (3.4cm, 1fr),
+  header: ([Campo], [Sul filo]),
+  [`u8` … `i64`], [Interi a larghezza fissa, little-endian. `bool` è un `u8`, 0 o 1.],
+  [`count`, `bytes`, `text`], [Una lunghezza `u32`, poi gli elementi o i byte. `text` è UTF-8. Un conteggio oltre i byte che restano si rifiuta prima di allocare.],
+  [`path`], [I byte del nome: su Unix un nome non è per forza UTF-8.],
+  [`stamp`], [Il timbro di un file: i secondi dall'epoca in un `i64`, i nanosecondi in un `u32` --- `NO_INSTANT` se l'istante manca --- e la lunghezza in un `u64`. Si scrive da una lunghezza e un istante, senza nominare il tipo di `buffer/`.],
+  [`failure`], [Un errore, `Failure`: il genere, come indice in `ERROR_KINDS`; il codice del sistema che l'ha dato, in un `i32`, zero per nessuno; il messaggio.],
+)
+
+Un campo tagliato è `Truncated`, uno che contiene ciò che non può --- un
+`bool` che vale 2, un testo non UTF-8 --- è `Invalid`, e `finish` rifiuta i
+byte che avanzano. `wire/agent.rs` ha i tredici tipi dell'agente, `Kind`, le
+operazioni di una richiesta in un `u8`, `Op`, e le due forme stabili: il
+saluto, `Hello`, e gli argomenti di `Install`.
+
+`screen/` scrive una `FrameSnapshot` con `write_snapshot` e la rilegge con
+`read_snapshot`, intera o come differenza da una fotografia che l'altra parte
+ha, nominata dal suo numero. Una differenza scrive per intero ciò che è
+piccolo --- la riga dell'eco, il menu, i separatori, la testata di ogni vista
+--- e di ogni vista allo stesso indice dice se è uguale, nuova, o quali righe
+sono cambiate: il testo, la cella del margine e le evidenziazioni di ogni riga
+diversa. Le facce viaggiano come id: le disegna il tema della stessa
+fotografia, che viene dallo stesso processo (`Face::from_id`,
+`Theme::styles`, `Theme::from_styles`, visibili solo nel crate). Gli eventi
+del front-end sono `Input` --- un tasto, un incolla, il mouse, la dimensione
+--- e la conferma di una fotografia è una cornice `Ack` con il suo numero. Il
+saluto dello schermo, `ScreenHello`, dice `SCREEN_PROTOCOL` e la versione di
+rsedit.
+
+Tre decisioni:
+
++ *Binario scritto a mano.* L'agente deve essere piccolo, i byte di un file e
+  i messaggi di un server LSP devono passare come sono, e le stesse cornici
+  servono all'agente e allo schermo. Cornici e campi sono quindi scritti a
+  mano: un `Writer` e un `Reader` di qualche centinaio di righe, nessun crate,
+  nessun ricodificare. Il costo è che ogni tipo si scrive due volte, in
+  scrittura e in lettura, e che un campo aggiunto da una parte va aggiunto
+  dall'altra: le andate e ritorno dei test se ne accorgono, e `write_head` e
+  `write_view_head` nominano ogni campo di `FrameSnapshot` e di
+  `RenderableWindowView`, così che un campo nuovo non compila finché non si
+  scrive. Scartato: `serde` con un formato binario, una dipendenza e un
+  formato deciso altrove anche nell'agente; JSON o MessagePack, che
+  ricodificano i byte.
++ *Saluto e Install stabili.* Un editor parla solo con l'agente che porta con
+  sé, e il protocollo può cambiare senza compatibilità; ma un editor nuovo
+  deve riconoscere un agente vecchio e sostituirlo. Restano quindi per sempre
+  la testata della cornice, i codici di `Hello`, `Request`, `Part`, `Fail` e
+  di `Op::Install`, il contenuto di `Hello`, gli argomenti di `Install` e la
+  forma di un `Failure`, la cui tabella dei generi cresce solo in fondo (un
+  genere sconosciuto si legge come `Other`). Lo stesso vale per lo schermo,
+  dove il codice e la forma di `ScreenHello` non cambiano e
+  `SCREEN_PROTOCOL` è separato da `PROTOCOL`: il server sopravvive agli
+  aggiornamenti del client. `the_hello_and_install_keep_their_bytes` fissa i
+  byte. Il costo è che il saluto non si arricchisce: ciò che servirà in più si
+  chiede dopo, con una richiesta. Scartato: una versione per messaggio, o una
+  trattativa delle capacità, inutili con un agente che si sostituisce.
++ *La fotografia per righe, il tema quando cambia.* A ogni tasto il server
+  manda una fotografia, e intera porta ogni riga di ogni finestra; il tema,
+  uno stile per faccia, non cambia quasi mai. Si manda quindi la differenza
+  per righe dalla fotografia confermata, e il tema solo se è diverso da
+  quello di lei, per `Arc` o per valore: chi legge tiene l'`Arc` che ha.
+  L'ordine delle evidenziazioni tra righe diverse non cambia il disegno, ma
+  la fotografia riletta deve essere uguale a quella scritta: viaggia come
+  serie di righe, e solo quando è cambiato. Il costo è una fotografia tenuta
+  per client, il confronto di ogni vista con la sua vecchia, e una vista che
+  cambia indice mandata intera. Scartato: la differenza dei byte della
+  fotografia intera, che la codifica tutta a ogni tasto e non sa dove comincia
+  una riga; il tema in ogni fotografia.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

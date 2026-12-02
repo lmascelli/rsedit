@@ -193,8 +193,14 @@ impl Face {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .name(self)
             // Only for a `Face` built out of a raw id, which only this module
-            // can do.
+            // and a snapshot read from the wire can do.
             .unwrap_or_else(|| "default".into())
+    }
+
+    /// Returns the face whose id is ID, named here or not: one a snapshot
+    /// read from the wire carries, which its own theme draws.
+    pub(crate) fn from_id(id: u32) -> Face {
+        Face(id)
     }
 
     /// Returns every face named so far, the built-in ones first and then in
@@ -408,6 +414,18 @@ impl Theme {
             .into_iter()
             .map(|f| (f, self.style(f)))
             .collect()
+    }
+
+    /// Returns the styles in the order of the ids, as many as the theme
+    /// holds: what goes on the wire.
+    pub(crate) fn styles(&self) -> &[Style] {
+        &self.styles
+    }
+
+    /// Returns the theme of STYLES, in the order of the ids: one read from
+    /// the wire.
+    pub(crate) fn from_styles(styles: Vec<Style>) -> Theme {
+        Theme { styles }
     }
 }
 
