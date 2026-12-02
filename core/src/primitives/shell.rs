@@ -3,46 +3,38 @@
 //! the buffer stops; or at once, for its output as a string.
 //!
 //! Design: `doc/architettura-editor.typ, <comandi-shell>`.
-use super::child_process::{
-    BATCH, Process, abandon, in_own_group, incomplete_tail, read_some, reap, stop_process,
-};
 use super::*;
+use crate::host::local::{self, Leads, Spec};
+use crate::host::process::{
+    BATCH, Process, abandon, cannot_run, incomplete_tail, read_some, reap, stop_process,
+};
 use crate::work::{Stop, WorkId};
 use std::io::{PipeReader, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin};
 use std::sync::{Arc, Mutex};
 
 /// The buffer the first shell command writes into.
 const OUTPUT_BUFFER: &str = "*Shell Output*";
 
-/// Builds the command that runs COMMAND through the platform's shell, so
-/// that what is typed means what it would at a prompt: pipes, redirection,
-/// globs and all. It starts in DIRECTORY, and stays there whatever the editor
-/// does next: the process's own directory is never what it is given. It has
-/// the environment of CTX, with what `setenv` changed.
-fn shell_invocation<B: BufferTrait>(
-    ctx: &EditorState<B>,
-    command: &str,
-    directory: &str,
-) -> Command {
+/// Returns how COMMAND runs through the platform's shell, so that what is
+/// typed means what it would at a prompt: pipes, redirection, globs and all.
+/// It starts in DIRECTORY, and stays there whatever the editor does next: the
+/// process's own directory is never what it is given. It has the environment
+/// of CTX, with what `setenv` changed, and nothing types at it.
+fn shell_invocation<B: BufferTrait>(ctx: &EditorState<B>, command: &str, directory: &str) -> Spec {
     #[cfg(windows)]
-    let mut child = {
-        let mut c = Command::new("cmd");
-        c.arg("/C").arg(command);
-        c
-    };
+    let (program, flag) = ("cmd", "/C");
     #[cfg(not(windows))]
-    let mut child = {
-        let mut c = Command::new("/bin/sh");
-        c.arg("-c").arg(command);
-        c
-    };
-    child.current_dir(directory);
-    ctx.apply_environment(&mut child);
-    // Nothing types at it. Without this a command that reads standard input
-    // inherits the terminal and fights the editor for keystrokes.
-    child.stdin(Stdio::null());
-    child
+    let (program, flag) = ("/bin/sh", "-c");
+    Spec {
+        program: program.to_string(),
+        arguments: vec![flag.to_string(), command.to_string()],
+        directory: directory.to_string(),
+        variables: ctx.apply_environment(),
+        input: false,
+        merged: false,
+        leads: Leads::Nothing,
+    }
 }
 
 /// Starts COMMAND in DIRECTORY with its standard output and error going into
@@ -54,19 +46,13 @@ fn start<B: BufferTrait>(
     directory: &str,
     input: bool,
 ) -> std::io::Result<(Child, PipeReader)> {
-    let (output, writer) = std::io::pipe()?;
     let mut invocation = shell_invocation(ctx, command, directory);
-    invocation.stdout(writer.try_clone()?).stderr(writer);
-    if input {
-        invocation.stdin(Stdio::piped());
-    }
+    invocation.input = input;
+    invocation.merged = true;
     // A group of its own, led by the shell: what stopping it reaches.
-    in_own_group(&mut invocation);
-    let child = invocation.spawn()?;
-    // The writing ends the command still holds go with it. Until they have,
-    // the pipe never ends, however long ago the process did.
-    drop(invocation);
-    Ok((child, output))
+    invocation.leads = Leads::Group;
+    let (child, output) = local::spawn(invocation)?;
+    Ok((child, output.expect("merged output has a pipe")))
 }
 
 /// Writes INPUT into STDIN, a command's standard input, on a thread of its
@@ -238,11 +224,7 @@ primitive!(shell_command_start, args, env, ctx, {
     let (mut child, output) = match start(ctx, command, &directory, input.is_some()) {
         Ok(started) => started,
         Err(why) => {
-            ctx.set_echo_message(&super::child_process::cannot_run(
-                "the shell",
-                &directory,
-                &why,
-            ));
+            ctx.set_echo_message(&cannot_run("the shell", &directory, &why));
             return Ok(ELispExp::nil());
         }
     };
@@ -408,34 +390,23 @@ primitive!(shell_command_to_string, args, _env, ctx, {
     let input = optional_input(args, 1)?;
     let directory = ctx.default_directory();
     let mut invocation = shell_invocation(ctx, command, &directory);
-    let output = match &input {
-        None => invocation.output(),
-        Some(input) => invocation
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .and_then(|mut child| {
-                if let Some(stdin) = child.stdin.take()
-                    && let Err(why) = feed(stdin, input)
-                {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(why);
-                }
-                child.wait_with_output()
-            }),
-    };
+    invocation.input = input.is_some();
+    let output = local::spawn(invocation).and_then(|(mut child, _)| {
+        if let (Some(stdin), Some(input)) = (child.stdin.take(), &input)
+            && let Err(why) = feed(stdin, input)
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(why);
+        }
+        child.wait_with_output()
+    });
     match output {
         Ok(output) => Ok(ELispExp::string(
             String::from_utf8_lossy(&output.stdout).to_string(),
         )),
         Err(why) => {
-            ctx.set_echo_message(&super::child_process::cannot_run(
-                "the shell",
-                &directory,
-                &why,
-            ));
+            ctx.set_echo_message(&cannot_run("the shell", &directory, &why));
             Ok(ELispExp::nil())
         }
     }

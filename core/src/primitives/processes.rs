@@ -5,15 +5,16 @@
 //! messages before it is delivered.
 //!
 //! Design: `doc/architettura-editor.typ, <processi-dialoganti>`.
-use super::child_process::{
-    BATCH, Process, Signal, abandon, cannot_run, in_own_session, incomplete_tail, read_some,
-    reap, signal, stop_process,
-};
 use super::*;
 use crate::editor::processes::{Delivery, Exchange, Form, INPUT_QUEUE, Status, status_value};
+use crate::host::local::{self, Leads, Spec, Variables};
+use crate::host::process::{
+    BATCH, Process, Signal, abandon, cannot_run, incomplete_tail, read_some, reap, signal,
+    stop_process,
+};
 use crate::work::Stop;
 use std::io::{Read, Write};
-use std::process::{ChildStderr, ChildStdin, Command, Stdio};
+use std::process::{ChildStderr, ChildStdin};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
@@ -172,10 +173,6 @@ struct Pipes {
     errors: Option<ChildStderr>,
 }
 
-/// Variables given to one process: a value, or `None` to take the variable
-/// away.
-type Variables = Vec<(String, Option<String>)>;
-
 /// How a process is started, past its program and its arguments.
 struct Options {
     /// Its standard error goes into the pipe of its output, in the order it
@@ -196,40 +193,17 @@ fn start<B: BufferTrait>(
     directory: &str,
     options: &Options,
 ) -> std::io::Result<(std::process::Child, Pipes)> {
-    let mut command = Command::new(program);
-    command
-        .args(arguments)
-        .current_dir(directory)
-        .stdin(Stdio::piped());
-    let merged = if options.merged {
-        let (reader, writer) = std::io::pipe()?;
-        command.stdout(writer.try_clone()?).stderr(writer);
-        Some(reader)
-    } else {
-        command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        None
-    };
-    ctx.apply_environment(&mut command);
-    for (name, value) in &options.environment {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
-    }
-    in_own_session(&mut command);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // A console program started from the graphical editor would open a
-        // console window of its own: nobody types at it.
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    let mut child = command.spawn()?;
-    // The writing ends of a merged pipe that the command still holds go with
-    // it: until they have, the pipe never ends, however long ago the process
-    // did.
-    drop(command);
+    let mut variables = ctx.apply_environment();
+    variables.extend(options.environment.iter().cloned());
+    let (mut child, merged) = local::spawn(Spec {
+        program: program.to_string(),
+        arguments: arguments.to_vec(),
+        directory: directory.to_string(),
+        variables,
+        input: true,
+        merged: options.merged,
+        leads: Leads::Session,
+    })?;
     let output: Option<Box<dyn Read + Send>> = match merged {
         Some(reader) => Some(Box::new(reader)),
         None => child

@@ -172,7 +172,7 @@ lì e nella mappa di `lib.rs`.
   [`shipped_data.rs`], [I moduli, i temi e le pagine che l'eseguibile porta con sé, e la loro scrittura nella directory dei dati: `ensure_in`, `restore_data` (@dati-distribuiti).],
   [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, undo, mark, overlay, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
   [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
-  [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare; la sintassi dei file di esclusione (`ignore.rs`) (@smistamento).],
+  [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento).],
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
   [`managers/`], [I compartimenti dello stato: `Buffers`, `Windows`, `Modes`, `Commands`, `KillYank`, `Macros`, `History`, `Visits`, `KeptValues`, `Findings`, `Log`, `Runtime`, `Loader`.],
@@ -5188,7 +5188,8 @@ rilegge.
 con `spawn_writer`, con il nome del buffer in cui scrivono: `*Shell Output*`, o
 `<2>`, `<3>`… se il nome è preso tra i buffer o tra i lavori
 (`free_name_for_work`). Il comando passa dalla shell della piattaforma
-(`/bin/sh -c`, o `cmd /C`), nella directory di lavoro del buffer corrente
+(`/bin/sh -c`, o `cmd /C`: lo `Spec` di `shell_invocation`, che
+`host::local::spawn` avvia), nella directory di lavoro del buffer corrente
 (@directory-di-lavoro), con l'input vuoto e stdout e stderr in una sola pipe,
 che il thread legge come byte: ciò che arriva va nel buffer subito, anche una
 riga non ancora finita, con ciò che non è UTF-8 sostituito e un carattere
@@ -5206,8 +5207,8 @@ debole, i processi dei suoi comandi (`remember_child_process`): `shutdown`,
 finita la sua attesa di mezzo secondo, manda `KILL` ai gruppi di quelli ancora
 vivi (`kill_left_over`), e un comando che ignora `TERM` non sopravvive
 all'editor. La lista è dell'editor e non del processo, così che un editor non
-uccida i comandi di un altro, come in un processo di test. Tutto questo è in
-`primitives/child_process.rs`, comune ai processi dialoganti
+uccida i comandi di un altro, come in un processo di test. Tutto questo, la
+lista a parte, è in `host/process.rs`, comune ai processi dialoganti
 (@processi-figli). Ciò che ha lasciato il gruppo, come un demone, non viene
 raggiunto, e se tiene l'output che ha ricevuto la lettura resta aperta: la riga
 finale aspetta che lo lasci. `shell-command-to-string`, invece, aspetta il comando sul thread che
@@ -5226,11 +5227,18 @@ in un buffer e consegna il risultato con una callback dovuta (@conteggio).
 
 === I processi figli <processi-figli>
 
-Ciò che vale per ogni processo che l'editor avvia sta in
-`primitives/child_process.rs`, e due moduli ne sono clienti: i comandi di shell
+Ciò che vale per ogni processo che l'editor avvia sta in `host/`
+(@smistamento), e due moduli ne sono clienti: i comandi di shell
 (@comandi-shell) e i processi dialoganti (@processi-dialoganti).
 
-- *Il processo* è un `ChildProcess`, `Arc<Mutex<Option<Child>>>`, condiviso
+- *L'avvio*: `host::local::spawn` riceve uno `Spec` --- programma, argomenti,
+  directory, variabili, input in una pipe o nullo, stderr in una pipe sua o in
+  quella dello stdout, e se il processo guida una sessione, un gruppo o niente
+  (`Leads`) --- e ne fa il `Command` e lo avvia; restituisce il `Child` con le
+  pipe che non ha unito, e l'estremità di lettura di quella unita. Le
+  variabili sono l'elenco che dà `apply_environment`, con sopra quelle del
+  chiamante. Il resto sta in `host/process.rs`.
+- *Il processo* è un `Process`, `Arc<Mutex<Option<Child>>>`, condiviso
   tra i thread che lo leggono e chi lo ferma. `reap` lo aspetta guardando a
   intervalli sotto il lock, e lo toglie quando è finito; `stop_process` e
   `kill` mandano i segnali sotto lo stesso lock, e non trovano niente dopo
@@ -5260,7 +5268,8 @@ Ciò che vale per ogni processo che l'editor avvia sta in
   `process-signal` chiama.
 - *L'uscita dell'editor*: ogni processo si registra con
   `remember_child_process`, per riferimento debole, e `kill_left_over`, alla
-  fine di `shutdown`, uccide i gruppi di quelli ancora vivi.
+  fine di `shutdown`, uccide i gruppi di quelli ancora vivi. Sono dell'editor
+  (`editor/runtime.rs`), come `wait_for_finishing`: `host/` non lo conosce.
 - *La lettura*: `read_some` legge ciò che c'è nella pipe, fino a `BATCH`
   byte, e riprova dopo un'interruzione; `incomplete_tail` dice quanti byte in
   fondo sono l'inizio di un carattere non ancora arrivato intero.
@@ -5269,7 +5278,8 @@ Ciò che vale per ogni processo che l'editor avvia sta in
 
 Un processo dialogante è un programma che resta e risponde: un server di un
 linguaggio, una REPL, un filtro. `process-start` (`primitives/processes.rs`)
-lo avvia con i suoi argomenti, senza shell, nella directory di lavoro, con tre
+lo avvia con `host::local::spawn` (@processi-figli), con i suoi argomenti,
+senza shell, nella directory di lavoro, in una sessione sua, con tre
 pipe, o due quando `:errors merged` manda lo stderr nella pipe dello stdout;
 ciò che stampa arriva a una funzione Lisp, tra un comando e l'altro. Il
 mattone non sa chi parla con lui né in che lingua: cornice a parte, il
@@ -5311,8 +5321,8 @@ cosa vede chi lo usa.
   copie dell'estremità di scrittura di una sola `std::io::pipe`, come per i
   comandi di shell (@comandi-shell), e il thread `NOME errors` non c'è: ciò che
   il programma scrive arriva nell'ordine in cui l'ha scritto, tagliato secondo
-  la forma, come `output`. Il `Command` si lascia andare subito dopo lo
-  `spawn`, perché le copie che tiene dell'estremità di scrittura non lascino
+  la forma, come `output`. `host::local::spawn` lascia andare il `Command`
+  subito dopo averlo avviato, perché le copie che tiene dell'estremità di scrittura non lascino
   la pipe aperta oltre la fine del processo. È ciò che serve a una shell, che
   scrive il prompt sullo stderr e l'output dei comandi sullo stdout: con due
   pipe due thread li consegnano in un ordine che nessuno sa ricostruire.
@@ -7175,7 +7185,7 @@ e i lavori Lisp sono nel capitolo sul lavoro in background (@comandi-shell,
   [`ask.rs`], [Le domande: `y-or-n`, `yes-or-no`, e `ask_with_keys` per chi ne fa di sue.],
   [`args.rs`], [I lettori degli argomenti, che usano tutti gli altri file.],
   [`shell.rs`], [I comandi di shell (@comandi-shell).],
-  [`processes.rs`, `child_process.rs`], [I processi dialoganti (@processi-dialoganti), e ciò che ogni processo avviato ha in comune: il gruppo, l'arresto, i segnali (@processi-figli).],
+  [`processes.rs`], [I processi dialoganti (@processi-dialoganti). Ciò che ogni processo avviato ha in comune --- l'avvio, il gruppo, l'arresto, i segnali --- è in `host/` (@processi-figli).],
   [`workers.rs`, `lisp_job.rs`], [I lavori Lisp e le opzioni dello scheduler (@lavori-lisp).],
 )
 
@@ -7552,8 +7562,9 @@ lo schermo ne mostra è in @segnalazioni-schermo.
 `setenv` non cambia l'ambiente del processo: scrive in una tabella
 dell'editor (`EditorState::environment`) un valore, o che la variabile è
 tolta. `getenv` legge prima la tabella e poi il processo, e ogni programma
-avviato riceve la tabella sopra l'ambiente del processo (`apply_environment`,
-con `Command::env` ed `env_remove`). Cambiare l'ambiente del processo era
+avviato riceve la tabella sopra l'ambiente del processo (`apply_environment`
+ne dà l'elenco, che `host::local::spawn` applica con `Command::env` ed
+`env_remove`). Cambiare l'ambiente del processo era
 `unsafe`: il lock di `std` mette in fila le sue letture e l'avvio dei processi,
 non il codice C che legge l'ambiente da sé, come le librerie di sistema della
 finestra grafica su un thread loro. `setenv` rifiuta un nome vuoto, o con `=`
@@ -8317,23 +8328,38 @@ non nomini `EditorState` e che non usi nulla di ciò che gli sta sotto nella
 mappa. Ci passano per ora le primitive del disco (@disco), `list-dir`, il
 completamento dei nomi, il controllo della visita dei risultati, la lettura e
 la scrittura dei file visitati, la risalita, l'indice e la ricerca nei file.
-Restano nell'editor ciò che non tocca il disco --- `dominating_directory` in
-`editor/locate.rs`, lo stato dell'indice in `editor/file_index.rs` --- e i
-processi, che toccano ancora il disco da sé.
+Ci passano anche i processi: `process-start`, `shell-command-start` e
+`shell-command-to-string` descrivono il loro con uno `Spec`, che
+`host::local::spawn` avvia, e ciò che si fa a un processo avviato è in
+`host/process.rs` (@processi-figli); non ancora attraverso `Host`, che non ha
+un metodo per avviarli. Restano nell'editor ciò che non tocca il disco ---
+`dominating_directory` in `editor/locate.rs`, lo stato dell'indice in
+`editor/file_index.rs` --- e, dei processi, l'elenco delle variabili di
+`setenv` (`apply_environment`) e la lista di quelli da uccidere all'uscita
+(`remember_child_process`, `kill_left_over`).
 
-Una decisione:
+Due decisioni:
 
 + *Un punto solo per il disco.* Perché un file possa stare su un'altra
   macchina, le primitive non devono sapere dove sta: se ognuna chiamasse
   `std::fs` e guardasse il nome da sé, la scelta tra le macchine sarebbe
   ripetuta, e a modo suo, in ogni file. Le operazioni sui file dell'utente
   passano quindi da `host_of` e da `Host`, e il disco di questa macchina lo
-  chiede `host/local.rs`; un'altra macchina cambierà `Host`, non le primitive.
+  chiede `host/local.rs`, che ne avvia anche i processi; un'altra macchina
+  cambierà `Host`, non le primitive.
   Il costo è un passaggio in più per ogni operazione, e alcune funzioni senza
   editor spostate lontano da chi le usa. Restano fuori i file dell'editor
   stesso --- configurazione, dati distribuiti, cache, sessione, log ---, che
   sono sempre di questa macchina (@directory). Scartato: un controllo del
   prefisso remoto in ogni primitiva.
++ *Un processo descritto, non costruito.* Le primitive costruivano ciascuna
+  il suo `Command`, con l'ambiente, le pipe e il gruppo messi a modo loro; un
+  `Command` però non lascia la macchina. Ora dicono che cosa vogliono con uno
+  `Spec`, dati e nient'altro, e il `Command` lo fa `host::local::spawn`, in un
+  posto solo: lo stesso `Spec` potrà andare a un'altra macchina. Il costo sono
+  le variabili copiate in un elenco a ogni avvio, e un `Child` che resta il
+  tipo del processo finché `Process` non avrà un caso remoto. Scartato:
+  passare a `host/` un `Command` già pronto.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

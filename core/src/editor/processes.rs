@@ -5,7 +5,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <processi-dialoganti>`.
 use super::*;
-use crate::primitives::child_process::Process;
+use crate::host::process::Process;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};

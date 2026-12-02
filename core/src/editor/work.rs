@@ -217,7 +217,7 @@ impl<B: BufferTrait> EditorState<B> {
         self.work.shutdown(self, within);
         // What of the processes did not go on its `TERM` within the wait goes
         // now: their `KILL` would come after the editor has gone.
-        crate::primitives::child_process::kill_left_over(self);
+        self.kill_left_over();
     }
 
     /// Exits the editor: runs `kill-editor-hook` and waits for the processes
@@ -260,7 +260,7 @@ impl<B: BufferTrait> EditorState<B> {
                 ));
             }
         }
-        crate::primitives::child_process::wait_for_finishing(self, until);
+        self.wait_for_finishing(until);
     }
 
     /// Returns the WorkManager: for the primitives that start, stop and list

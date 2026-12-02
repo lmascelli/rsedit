@@ -1,15 +1,18 @@
 //! The disk of this machine, for the user's files: whether a path is there,
 //! deleting, renaming and copying, listing a directory and walking a tree,
 //! the walk of an index under its rules, reading a file whole or to search
-//! it. The one place they are done, with `disk.rs` for the files the user
-//! visits; what the editor keeps for itself is in `paths.rs` and its
-//! neighbours.
+//! it; and starting a process. The one place they are done, with `disk.rs`
+//! for the files the user visits and `process.rs` for the processes started;
+//! what the editor keeps for itself is in `paths.rs` and its neighbours.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
 use super::ignore::{self, Pattern, Verdict};
+use super::process::{in_own_group, in_own_session};
 use crate::paths::{expand_path_in, split_for_completion};
 use std::collections::VecDeque;
+use std::io::PipeReader;
 use std::path::Path;
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -507,4 +510,90 @@ pub(crate) fn file_completions(prefix: &str, base: &str) -> Vec<String> {
         .filter(|entry| name.starts_with('.') || !entry.starts_with('.'))
         .map(|entry| format!("{directory}{entry}"))
         .collect()
+}
+
+/// Variables given to one process over the environment of this one: a
+/// value, or `None` to take the variable away. In order: of two for the same
+/// name, the later wins.
+pub(crate) type Variables = Vec<(String, Option<String>)>;
+
+/// What a process leads, so that stopping it reaches all it starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Leads {
+    /// Nothing: it stays in the editor's group.
+    Nothing,
+    /// A group of its own: see `in_own_group`.
+    Group,
+    /// A session of its own, and so a group, with no terminal: see
+    /// `in_own_session`.
+    Session,
+}
+
+/// A process to start: its program, with its arguments as they are and no
+/// shell between, the directory it starts in, the variables it is given, and
+/// how its pipes and its group are made.
+pub(crate) struct Spec {
+    pub(crate) program: String,
+    pub(crate) arguments: Vec<String>,
+    /// Where it starts, and stays whatever the editor does next.
+    pub(crate) directory: String,
+    pub(crate) variables: Variables,
+    /// Its standard input is a pipe. Otherwise it is nothing, never the
+    /// terminal: a program that reads it would fight the editor for keys.
+    pub(crate) input: bool,
+    /// Its standard error goes into the pipe of its output, in the order it
+    /// was written, rather than a pipe of its own.
+    pub(crate) merged: bool,
+    pub(crate) leads: Leads,
+}
+
+/// Starts on this machine the process SPEC describes, with pipes for its
+/// output and its errors -- one for both when SPEC merges them -- and returns
+/// it, with the reading end of that one pipe when there is one. The other
+/// pipes are left in the process, as the standard library gives them.
+pub(crate) fn spawn(spec: Spec) -> std::io::Result<(Child, Option<PipeReader>)> {
+    let mut command = Command::new(&spec.program);
+    command
+        .args(&spec.arguments)
+        .current_dir(&spec.directory)
+        .stdin(if spec.input {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+    let merged = if spec.merged {
+        let (reader, writer) = std::io::pipe()?;
+        command.stdout(writer.try_clone()?).stderr(writer);
+        Some(reader)
+    } else {
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        None
+    };
+    for (name, value) in &spec.variables {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    match spec.leads {
+        Leads::Nothing => {}
+        Leads::Group => in_own_group(&mut command),
+        Leads::Session => {
+            in_own_session(&mut command);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                // A console program started from the graphical editor would
+                // open a console window of its own: nobody types at it.
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                command.creation_flags(CREATE_NO_WINDOW);
+            }
+        }
+    }
+    let child = command.spawn()?;
+    // The writing ends of a merged pipe that the command still holds go with
+    // it: until they have, the pipe never ends, however long ago the process
+    // did.
+    drop(command);
+    Ok((child, merged))
 }

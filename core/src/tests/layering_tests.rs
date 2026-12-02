@@ -39,6 +39,7 @@ mod tests {
         ("host/disk.rs", include_str!("../host/disk.rs")),
         ("host/ignore.rs", include_str!("../host/ignore.rs")),
         ("host/local.rs", include_str!("../host/local.rs")),
+        ("host/process.rs", include_str!("../host/process.rs")),
     ];
 
     /// The crate's root, whose documentation is the map.

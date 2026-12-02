@@ -1,15 +1,14 @@
-//! What every process the editor starts shares, whoever reads it: a group of
-//! its own, stopping it -- `TERM`, then `KILL` after a grace -- or sending
-//! its group one signal, waiting for it without keeping a stop out, giving
-//! those told to finish a moment at the editor's exit and killing what is
-//! left, and reading its output a piece at a time. `shell` and `processes`
-//! use it.
+//! What every process started on this machine shares, whoever reads it: a
+//! group or a session of its own, stopping it -- `TERM`, then `KILL` after a
+//! grace -- or sending its group one signal, waiting for it without keeping a
+//! stop out, and reading its output a piece at a time. `local::spawn` starts
+//! it; the shell commands and the dialogues of `primitives/` use the rest.
 //!
 //! Design: `doc/architettura-editor.typ, <processi-figli>`.
-use crate::{BufferTrait, EditorState};
 use std::io::{ErrorKind, Read};
-use std::process::{Command, ExitStatus};
-use std::time::{Duration, Instant};
+use std::process::{Child, Command, ExitStatus};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// How long a process asked to stop is given to go before it is killed.
 ///
@@ -25,15 +24,16 @@ const GRACE: Duration = Duration::from_secs(2);
 /// a few pieces rather than one per line.
 pub(crate) const BATCH: usize = 64 * 1024;
 
-/// The process, for as long as it has not been waited for: shared between the
-/// threads reading it and whoever asks it to stop.
+/// A process started -- a shell command, a dialogue -- for as long as it has
+/// not been waited for: shared between the threads reading it, whoever asks
+/// it to stop, and the editor, which kills what is left of it at the end.
 ///
 /// Waited for under the same lock that a signal is sent under. Once a process
 /// has been waited for, its number is free to be given to another, and a
 /// signal sent to that number then would reach a stranger.
-pub(crate) type Process = crate::editor::ChildProcess;
+pub(crate) type Process = Arc<Mutex<Option<Child>>>;
 
-fn lock(process: &Process) -> std::sync::MutexGuard<'_, Option<std::process::Child>> {
+fn lock(process: &Process) -> std::sync::MutexGuard<'_, Option<Child>> {
     // A poisoned lock still guards a process that has to be stopped.
     process
         .lock()
@@ -115,7 +115,7 @@ fn signal_group(group: u32, signals: &[&str]) {
 /// that asked: so it waits for nothing. The `KILL` comes from a thread of its
 /// own, which finds nothing to do when the process went on the `TERM`. An
 /// editor that exits sooner than that takes the thread with it, and kills what
-/// is left itself: see [`kill_left_over`].
+/// is left itself, with `kill_left_over`.
 pub(crate) fn stop_process(process: &Process) {
     #[cfg(unix)]
     {
@@ -196,34 +196,6 @@ pub(crate) fn signal(process: &Process, signal: Signal) -> bool {
             true
         }
         Signal::Interrupt | Signal::Quit | Signal::Hangup => false,
-    }
-}
-
-/// Kills, with their groups, the processes of CTX that have not ended: at the
-/// end of [`EditorState::shutdown`], once the wait for them to go on their
-/// `TERM` is over. Without it, one that ignored `TERM` outlived the editor, in
-/// a group no terminal was watching, since the `KILL` after [`GRACE`] comes
-/// later than an exit.
-pub(crate) fn kill_left_over<B: BufferTrait>(ctx: &EditorState<B>) {
-    for process in ctx.child_processes() {
-        kill(&process);
-    }
-}
-
-/// Waits, until UNTIL at the latest, for the processes of CTX whose input has
-/// been closed to end by themselves: at the start of [`EditorState::exit`],
-/// once `kill-editor-hook` has told them to finish, before the `TERM`. The
-/// others are not waited for: a shell command still running would hold up
-/// every exit for nothing.
-pub(crate) fn wait_for_finishing<B: BufferTrait>(ctx: &EditorState<B>, until: Instant) {
-    let mut pause = Duration::from_millis(1);
-    while ctx.dialogue_finishing() {
-        let now = Instant::now();
-        if now >= until {
-            return;
-        }
-        std::thread::sleep(pause.min(until - now));
-        pause = (pause * 2).min(Duration::from_millis(20));
     }
 }
 

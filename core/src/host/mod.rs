@@ -1,14 +1,16 @@
 //! The machine a file is on, and what can be done to it there: `Host`, for
 //! now only this one, whose operations are in `local.rs` and, for the files
 //! the user visits, `disk.rs`; the patterns of ignore files are read in
-//! `ignore.rs`. A primitive that touches the user's files asks
-//! `EditorState::host_of` which host a name is on, and acts through what it
-//! answers; nothing here knows the editor.
+//! `ignore.rs`, and what is done to a process started in `process.rs`. A
+//! primitive that touches the user's files asks `EditorState::host_of` which
+//! host a name is on, and acts through what it answers; nothing here knows
+//! the editor.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
 pub mod disk;
 pub mod ignore;
 pub mod local;
+pub mod process;
 
 use crate::buffer::{Eol, FileStamp, coding::Coding};
 pub(crate) use disk::{Stat, WriteFailure};

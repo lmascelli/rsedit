@@ -91,7 +91,6 @@ pub(crate) use loader::MODULE_KINDS;
 #[cfg(test)]
 pub(crate) use modes::MinorModeOn;
 pub(crate) use replace::REPLACE_QUESTION;
-pub(crate) use runtime::ChildProcess;
 pub use settings::*;
 pub(crate) use work::{BUFFER_CHANGED, SYNTAX_CHANGED, WorkerTurn, in_worker};
 // For the tests, which count the restarts.

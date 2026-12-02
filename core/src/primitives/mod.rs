@@ -30,7 +30,6 @@ macro_rules! primitive {
 pub(crate) mod args;
 pub(crate) mod ask;
 mod buffers;
-pub(crate) mod child_process;
 mod commands;
 mod comments;
 mod completion;

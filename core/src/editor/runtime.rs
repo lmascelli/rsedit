@@ -5,6 +5,8 @@
 //! Design: `doc/architettura-editor.typ, <coppie>`.
 
 use super::*;
+use crate::host::local::Variables;
+use crate::host::process::{Process, kill};
 
 /// Takes one off COUNTER, and never goes below zero: a stray extra call leaves
 /// the count at zero, rather than at `usize::MAX` with the renderer waking for
@@ -17,12 +19,6 @@ fn finish_one(counter: &AtomicUsize) {
         Some(n.saturating_sub(1))
     });
 }
-
-/// A process the editor started -- a shell command, a dialogue -- for as long
-/// as it has not been waited for: shared between the threads reading it,
-/// whoever asks it to stop, and the editor, which kills what is left of it at
-/// the end.
-pub(crate) type ChildProcess = Arc<std::sync::Mutex<Option<std::process::Child>>>;
 
 /// The processes an editor remembers, by weak reference: see
 /// `EditorState::remember_child_process`.
@@ -142,25 +138,23 @@ impl<B: BufferTrait> EditorState<B> {
             .insert(name.to_string(), value);
     }
 
-    /// Gives COMMAND the variables `setenv` has set or taken away, over the
-    /// process's own environment: the program sees them, and the editor's
-    /// process is not touched.
-    pub(crate) fn apply_environment(&self, command: &mut std::process::Command) {
+    /// Returns the variables `setenv` has set or taken away, for a program the
+    /// editor starts to have over the process's own environment: the program
+    /// sees them, and the editor's process is not touched.
+    pub(crate) fn apply_environment(&self) -> Variables {
         let environment = self
             .environment
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (name, value) in environment.iter() {
-            match value {
-                Some(value) => command.env(name, value),
-                None => command.env_remove(name),
-            };
-        }
+        environment
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect()
     }
 
     /// Remembers PROCESS, a shell command's or a dialogue's, until it ends:
     /// see [`Self::child_processes`].
-    pub(crate) fn remember_child_process(&self, process: &ChildProcess) {
+    pub(crate) fn remember_child_process(&self, process: &Process) {
         let mut processes = self
             .child_processes
             .lock()
@@ -170,13 +164,41 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// Returns the processes the editor started that have not ended.
-    pub(crate) fn child_processes(&self) -> Vec<ChildProcess> {
+    pub(crate) fn child_processes(&self) -> Vec<Process> {
         self.child_processes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .filter_map(std::sync::Weak::upgrade)
             .collect()
+    }
+
+    /// Kills, with their groups, the processes that have not ended: at the
+    /// end of [`Self::shutdown`], once the wait for them to go on their `TERM`
+    /// is over. Without it, one that ignored `TERM` outlived the editor, in a
+    /// group no terminal was watching, since the `KILL` after the grace of
+    /// `stop_process` comes later than an exit.
+    pub(crate) fn kill_left_over(&self) {
+        for process in self.child_processes() {
+            kill(&process);
+        }
+    }
+
+    /// Waits, until UNTIL at the latest, for the processes whose input has
+    /// been closed to end by themselves: at the start of [`Self::exit`], once
+    /// `kill-editor-hook` has told them to finish, before the `TERM`. The
+    /// others are not waited for: a shell command still running would hold up
+    /// every exit for nothing.
+    pub(crate) fn wait_for_finishing(&self, until: Instant) {
+        let mut pause = Duration::from_millis(1);
+        while self.dialogue_finishing() {
+            let now = Instant::now();
+            if now >= until {
+                return;
+            }
+            std::thread::sleep(pause.min(until - now));
+            pause = (pause * 2).min(Duration::from_millis(20));
+        }
     }
 
     /// Returns how many shell commands are running.
