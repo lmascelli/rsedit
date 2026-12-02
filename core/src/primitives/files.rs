@@ -659,7 +659,11 @@ primitive!(recover_file_adopt, _args, env, ctx, {
     };
     let directory = auto_save_directory(&env).map_err(EvalError::RuntimeMessage)?;
     let copy = auto_save_path(&path, directory.as_deref());
-    let text = match std::fs::read_to_string(&copy) {
+    let read = crate::host::disk::read(&copy).and_then(|bytes| {
+        String::from_utf8(bytes)
+            .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidData, why))
+    });
+    let text = match read {
         Ok(text) => text,
         Err(why) => {
             ctx.set_echo_message(&format!("Cannot read {}: {why}", copy.display()));

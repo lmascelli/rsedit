@@ -1,7 +1,7 @@
 //! The disk of this machine, for the files the user visits: one `stat` for a
-//! file's stamp, reading its bytes, and writing it whole or not at all. What
-//! the bytes say is `buffer/coding.rs`'s to decide, and what a stamp is,
-//! `buffer/disk.rs`'s.
+//! file's stamp, reading its bytes, writing it whole or not at all, and
+//! removing the editor's recovery copies. What the bytes say is
+//! `buffer/coding.rs`'s to decide, and what a stamp is, `buffer/disk.rs`'s.
 //!
 //! Design: `doc/architettura-editor.typ, <file-su-disco>`.
 use crate::buffer::FileStamp;
@@ -44,6 +44,15 @@ pub(crate) fn try_stamp(path: impl AsRef<Path>) -> std::io::Result<Option<FileSt
 /// Returns the bytes of the file at PATH, for `coding::decode` to make text of.
 pub(crate) fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
     std::fs::read(path)
+}
+
+/// Removes the file at PATH. One that is already gone is not an error: what
+/// was asked for is so.
+pub(crate) fn remove(path: impl AsRef<Path>) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(why) if is_missing(&why) => Ok(()),
+        result => result,
+    }
 }
 
 /// Reads the bytes of the file at PATH, and its stamp, to be decoded by the

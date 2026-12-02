@@ -2660,12 +2660,15 @@ log.
 
 Ciò che chiede il disco è in `host/disk.rs`: `stat` (il timbro e se è una
 directory), `try_stamp`, `read`, `read_stable_bytes`, `write_atomically`,
-`write_checked` e i loro aiuti. `buffer/disk.rs` tiene ciò che si confronta e
-si mostra: `FileStamp`, `OnDisk`, `compare` e i marcatori degli attachment.
+`write_checked` e i loro aiuti, e `remove`, per cui un file che non c'è più è
+già tolto. `buffer/disk.rs` tiene ciò che si confronta e si mostra:
+`FileStamp`, `OnDisk`, `compare` e i marcatori degli attachment.
 `find-file`, `revert-buffer`, i salvataggi, le varianti asincrone e il
 controllo del watcher chiedono prima `host_of`; le copie di recupero e la
 sessione, file dell'editor e sempre di questa macchina, chiamano `host::disk`
-direttamente.
+direttamente: `write_recovery` le scrive con `write_atomically`,
+`recover-file--adopt` le legge con `read`, `remove_recovery` e
+`discard_recovery` le tolgono con `remove`.
 
 Il testo si copia sotto il lock con la sua `version`, si scrive senza
 lock, e `mark_written` toglie «modificato» solo se la versione è ancora

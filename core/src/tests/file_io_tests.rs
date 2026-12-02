@@ -412,6 +412,15 @@ fn checked_write_refuses_a_missing_or_changed_known_file() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "external text");
 }
 
+#[test]
+fn removing_a_file_that_is_already_gone_is_not_an_error() {
+    let files = Files::new();
+    let path = files.file();
+    disk::remove(&path).unwrap();
+    assert!(!std::path::Path::new(&path).exists());
+    disk::remove(&path).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn a_symlink_loop_is_an_access_error_and_cannot_create_an_empty_buffer() {

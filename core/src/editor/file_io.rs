@@ -180,10 +180,7 @@ impl<B: BufferTrait> EditorState<B> {
                 return Ok(false);
             }
         }
-        match std::fs::remove_file(path) {
-            Err(why) if crate::buffer::io_status::is_missing(&why) => {}
-            result => result?,
-        }
+        crate::host::disk::remove(path)?;
         handle
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -203,10 +200,7 @@ impl<B: BufferTrait> EditorState<B> {
             .recovery_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match std::fs::remove_file(path) {
-            Err(why) if crate::buffer::io_status::is_missing(&why) => {}
-            result => result?,
-        }
+        crate::host::disk::remove(path)?;
         handle
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
