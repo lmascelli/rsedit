@@ -37,6 +37,7 @@ mod tests {
     const HOST: &[(&str, &str)] = &[
         ("host/mod.rs", include_str!("../host/mod.rs")),
         ("host/disk.rs", include_str!("../host/disk.rs")),
+        ("host/ignore.rs", include_str!("../host/ignore.rs")),
         ("host/local.rs", include_str!("../host/local.rs")),
     ];
 

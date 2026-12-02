@@ -3,8 +3,10 @@
 //! goes on.
 //!
 //! Design: `doc/architettura-editor.typ, <indice-file>`.
-use crate::editor::file_index::{self, INDEXES, Rules, Walked, walk};
-use crate::editor::ignore::{self, Verdict, parse, parse_line};
+use crate::editor::file_index::{self, INDEXES};
+use crate::host::ignore::{self, Verdict, parse, parse_line};
+use crate::host::local::walk;
+use crate::host::{Rules, Walked};
 use crate::{ELispExp, EditorState, Env, GapBuffer, Parser, create_global_env, eval};
 use std::{
     path::PathBuf,

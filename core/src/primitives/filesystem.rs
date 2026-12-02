@@ -6,9 +6,9 @@
 //!
 //! Design: `doc/architettura-editor.typ, <disco>`.
 use super::*;
-use crate::editor::file_index::{self, Progress, Rules};
+use crate::editor::file_index::{self, Progress};
 use crate::editor::locate::{self, Located, Question};
-use crate::host::Refusal;
+use crate::host::{Refusal, Rules};
 
 pub const FILE_EXISTS_P_DOC: &str = "(file-exists-p PATH): Return t when something is at PATH, a \
          broken symbolic link included, nil otherwise. A leading ~ is expanded.";
@@ -317,8 +317,8 @@ primitive!(locate_dominating_file, args, env, ctx, {
         names,
         topmost,
     };
-    // `symlink_metadata`, so that a link that points nowhere counts as there.
-    let holds = |path: &std::path::Path| std::fs::symlink_metadata(path).is_ok();
+    let (host, _) = ctx.host_of(&question.start);
+    let holds = move |path: &std::path::Path| host.holds(path);
     Ok(match ctx.locate(question, locate::timeout(&env), holds) {
         Located::Known(Some(directory)) => ELispExp::string(directory),
         Located::Known(None) => ELispExp::nil(),

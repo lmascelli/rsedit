@@ -152,19 +152,6 @@ fn collect<B: BufferTrait>(
     added
 }
 
-/// Returns the text of the file at PATH, read in its coding as `find-file`
-/// reads it, so that a place found is where the file opens; `None` for a
-/// file that cannot be read or looks binary. Skipped rather than reported:
-/// every repository has some, and a page of "cannot read" between the
-/// matches would be worse than silence.
-fn file_text(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    if crate::buffer::coding::looks_binary(&bytes) {
-        return None;
-    }
-    Some(crate::buffer::coding::decode(&bytes).0)
-}
-
 /// A search of a tree, which runs on a thread of its own.
 pub(crate) struct TreeSearch {
     pub(crate) pattern: Pattern,
@@ -188,10 +175,9 @@ impl TreeSearch {
             writer: Some(me),
         };
         let prune: HashSet<String> = PRUNE.iter().map(|name| name.to_string()).collect();
+        let (host, there) = state.host_of(&self.root.to_string_lossy());
         let (paths, walk_truncated) =
-            crate::host::local::walk_files(&self.root, &prune, &[], FILE_LIMIT, &|| {
-                !stop.is_cancelled()
-            });
+            host.walk_files(&there, &prune, &[], FILE_LIMIT, &|| !stop.is_cancelled());
         if walk_truncated {
             listing.with_results_mut(state, |results| results.truncated = true);
         }
@@ -212,7 +198,7 @@ impl TreeSearch {
             // The buffer first, when one is open and ahead of the file.
             let text = match unsaved_text(state, &path) {
                 Some(text) => Some(text),
-                None => file_text(&path),
+                None => host.file_text(&Path::new(&there).join(&relative).to_string_lossy()),
             };
             let Some(text) = text else {
                 continue;

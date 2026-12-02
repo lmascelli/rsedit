@@ -1,16 +1,19 @@
 //! The machine a file is on, and what can be done to it there: `Host`, for
 //! now only this one, whose operations are in `local.rs` and, for the files
-//! the user visits, `disk.rs`. A primitive that touches the user's files asks
+//! the user visits, `disk.rs`; the patterns of ignore files are read in
+//! `ignore.rs`. A primitive that touches the user's files asks
 //! `EditorState::host_of` which host a name is on, and acts through what it
 //! answers; nothing here knows the editor.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
 pub mod disk;
+pub mod ignore;
 pub mod local;
 
 use crate::buffer::{Eol, FileStamp, coding::Coding};
 pub(crate) use disk::{Stat, WriteFailure};
-pub(crate) use local::Refusal;
+pub(crate) use local::{Refusal, Rules, Walked};
+use std::sync::Arc;
 
 /// The machine a file is on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,10 +94,40 @@ impl Host {
         }
     }
 
+    /// The files under ROOT that RULES keep, and how the walk ended, as
+    /// `local::walk` finds them.
+    pub(crate) fn index(
+        &self,
+        root: &str,
+        rules: &Rules,
+        keep_going: &dyn Fn() -> bool,
+        show: &mut dyn FnMut(&[Arc<str>]),
+    ) -> (Vec<Arc<str>>, Walked) {
+        match self {
+            Host::Local => local::walk(std::path::Path::new(root), rules, keep_going, show),
+        }
+    }
+
+    /// Whether something is at PATH, a broken symbolic link included: what a
+    /// climb asks of each directory.
+    pub(crate) fn holds(&self, path: &std::path::Path) -> bool {
+        match self {
+            Host::Local => local::holds(path),
+        }
+    }
+
     /// The contents of the file at PATH, decoded.
     pub(crate) fn read_to_string(&self, path: &str) -> std::io::Result<String> {
         match self {
             Host::Local => local::read_to_string(path),
+        }
+    }
+
+    /// The text of the file at PATH to search, as `local::file_text` reads
+    /// it; `None` for one that cannot be read or looks binary.
+    pub(crate) fn file_text(&self, path: &str) -> Option<String> {
+        match self {
+            Host::Local => local::file_text(std::path::Path::new(path)),
         }
     }
 

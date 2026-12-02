@@ -27,8 +27,9 @@
 //!   host/        the machine a file is on, Host, and what is done to the
 //!                user's files there: local.rs, and disk.rs for the files
 //!                visited, are where this machine's disk is asked about
-//!                them. Knows nothing of
-//!                editors: EditorState::host_of says which host a name is on.
+//!                them; ignore.rs reads the patterns of ignore files. Knows
+//!                nothing of editors: EditorState::host_of says which host a
+//!                name is on.
 //!   input.rs    keys, mouse events and keymaps: the vocabulary the editor
 //!                takes input in. Of what is below, it uses only what a key
 //!                is bound to: ELispExp, whose type names EditorState.

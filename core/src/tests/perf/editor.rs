@@ -761,7 +761,8 @@ impl Drop for IndexTree {
 /// The index of a 50,000-file tree: the walk, how soon the first files can be
 /// had, and what handing the list to Lisp and narrowing it on a Tab costs.
 fn file_index(report: &mut Report) {
-    use crate::editor::file_index::{Rules, Walked, walk};
+    use crate::host::local::walk;
+    use crate::host::{Rules, Walked};
 
     let tree = IndexTree::new();
     let rules = Rules {

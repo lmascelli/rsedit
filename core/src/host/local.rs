@@ -1,12 +1,23 @@
 //! The disk of this machine, for the user's files: whether a path is there,
 //! deleting, renaming and copying, listing a directory and walking a tree,
-//! reading a file whole. The one place they are done, with `disk.rs` for the
-//! files the user visits; what the editor keeps for itself is in `paths.rs`
-//! and its neighbours.
+//! the walk of an index under its rules, reading a file whole or to search
+//! it. The one place they are done, with `disk.rs` for the files the user
+//! visits; what the editor keeps for itself is in `paths.rs` and its
+//! neighbours.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
+use super::ignore::{self, Pattern, Verdict};
 use crate::paths::{expand_path_in, split_for_completion};
+use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// How many files a first walk finds before it shows them, at most.
+const BATCH: usize = 512;
+
+/// How long a first walk goes without showing what it found, at most.
+const BATCH_EVERY: Duration = Duration::from_millis(20);
 
 /// Why a rename or a copy did not happen.
 #[derive(Debug)]
@@ -27,6 +38,13 @@ pub(crate) fn exists(path: &str) -> bool {
     // calls a dangling symlink absent -- when in fact it is there, and is
     // exactly the kind of thing a file manager is asked to delete.
     std::fs::symlink_metadata(path).is_ok() || Path::new(path).exists()
+}
+
+/// Whether something is at PATH, a link that points nowhere included: what a
+/// climb asks of each directory it passes.
+pub(crate) fn holds(path: &Path) -> bool {
+    // `symlink_metadata`, so that a link that points nowhere counts as there.
+    std::fs::symlink_metadata(path).is_ok()
 }
 
 /// Whether PATH is there and, when it is a symbolic link, so is what it
@@ -157,6 +175,19 @@ pub(crate) fn read_to_string(path: &str) -> std::io::Result<String> {
     super::disk::read(path).map(|bytes| crate::buffer::coding::decode(&bytes).0)
 }
 
+/// Returns the text of the file at PATH, read in its coding as `find-file`
+/// reads it, so that a place found is where the file opens; `None` for a
+/// file that cannot be read or looks binary. Skipped rather than reported:
+/// every repository has some, and a page of "cannot read" between the
+/// matches would be worse than silence.
+pub(crate) fn file_text(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    if crate::buffer::coding::looks_binary(&bytes) {
+        return None;
+    }
+    Some(crate::buffer::coding::decode(&bytes).0)
+}
+
 /// Collects every file under ROOT, depth-first, as paths relative to it, and
 /// answers whether the walk stopped early.
 ///
@@ -234,6 +265,170 @@ pub(crate) fn walk_files(
     }
     found.sort();
     (found, false)
+}
+
+/// What a walk leaves out, and where it stops.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Rules {
+    /// Lines in the syntax of a .gitignore, for the root of the walk, below
+    /// what the ignore files say.
+    pub(crate) exclude: Vec<String>,
+    /// The names of the files whose lines are patterns for the directory
+    /// they are in and the ones under it.
+    pub(crate) ignore_files: Vec<String>,
+    /// How many files the walk keeps before it stops.
+    pub(crate) limit: usize,
+}
+
+/// What a walk ended with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Walked {
+    Complete,
+    Truncated,
+    /// KEEP_GOING said no.
+    Stopped,
+    /// The root is not a directory that can be read.
+    NotADirectory,
+}
+
+/// The patterns of one directory of a walk, and those of the directories
+/// above it, nearest first.
+struct Scope {
+    /// The directory, relative to the root and written with `/`; empty for
+    /// the root.
+    base: String,
+    patterns: Vec<Pattern>,
+    above: Option<Arc<Scope>>,
+}
+
+impl Scope {
+    /// Whether PATH, relative to the root, whose last part is NAME, is left
+    /// out: the nearest directory whose patterns name it decides.
+    fn excludes(self: &Arc<Self>, path: &str, name: &str, directory: bool) -> bool {
+        let mut scope = Some(self);
+        while let Some(here) = scope {
+            let relative = if here.base.is_empty() {
+                Some(path)
+            } else {
+                path.strip_prefix(here.base.as_str())
+                    .and_then(|rest| rest.strip_prefix('/'))
+            };
+            if let Some(relative) = relative
+                && let Some(verdict) = ignore::verdict(&here.patterns, relative, name, directory)
+            {
+                return verdict == Verdict::Excluded;
+            }
+            scope = here.above.as_ref();
+        }
+        false
+    }
+}
+
+/// Collects the files under ROOT that RULES keep, breadth first, as paths
+/// relative to it written with `/`, and returns them sorted, with how the
+/// walk ended.
+///
+/// A directory a pattern leaves out is not entered, so a `!` line cannot
+/// bring back what is under it. KEEP_GOING is asked before each directory is
+/// read; SHOW is given the files found since it was last called, at most
+/// every [`BATCH`] files or [`BATCH_EVERY`], and at the end. Symbolic links
+/// are listed, not followed, and a directory that cannot be read is skipped.
+pub(crate) fn walk(
+    root: &std::path::Path,
+    rules: &Rules,
+    keep_going: &dyn Fn() -> bool,
+    show: &mut dyn FnMut(&[Arc<str>]),
+) -> (Vec<Arc<str>>, Walked) {
+    let mut found: Vec<Arc<str>> = Vec::new();
+    let mut shown = 0;
+    let mut last_shown = Instant::now();
+    let given = Arc::new(Scope {
+        base: String::new(),
+        patterns: rules
+            .exclude
+            .iter()
+            .filter_map(|line| ignore::parse_line(line))
+            .collect(),
+        above: None,
+    });
+    let mut pending = VecDeque::from([(root.to_path_buf(), String::new(), given)]);
+    let mut first = true;
+    let outcome = loop {
+        let Some((directory, prefix, scope)) = pending.pop_front() else {
+            break Walked::Complete;
+        };
+        if !keep_going() {
+            break Walked::Stopped;
+        }
+        let entries = match std::fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(_) if first => break Walked::NotADirectory,
+            Err(_) => continue,
+        };
+        first = false;
+        let mut entries: Vec<_> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let kind = entry.file_type().ok()?;
+                Some((entry.file_name().to_string_lossy().to_string(), kind, entry))
+            })
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut patterns = Vec::new();
+        for (name, kind, entry) in &entries {
+            if !kind.is_dir() && rules.ignore_files.iter().any(|file| file == name) {
+                // Read as bytes: an ignore file that is not UTF-8 still has
+                // its ASCII lines.
+                if let Ok(bytes) = std::fs::read(entry.path()) {
+                    patterns.extend(ignore::parse(&String::from_utf8_lossy(&bytes)));
+                }
+            }
+        }
+        let scope = if patterns.is_empty() {
+            scope
+        } else {
+            Arc::new(Scope {
+                base: prefix.clone(),
+                patterns,
+                above: Some(scope),
+            })
+        };
+        let mut truncated = false;
+        for (name, kind, entry) in entries {
+            let relative = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let directory = kind.is_dir();
+            if scope.excludes(&relative, &name, directory) {
+                continue;
+            }
+            if directory {
+                pending.push_back((entry.path(), relative, scope.clone()));
+            } else if found.len() >= rules.limit {
+                truncated = true;
+                break;
+            } else {
+                found.push(relative.into());
+            }
+        }
+        if found.len() - shown >= BATCH
+            || (found.len() > shown && last_shown.elapsed() >= BATCH_EVERY)
+        {
+            show(&found[shown..]);
+            shown = found.len();
+            last_shown = Instant::now();
+        }
+        if truncated {
+            break Walked::Truncated;
+        }
+    };
+    if shown < found.len() {
+        show(&found[shown..]);
+    }
+    found.sort();
+    (found, outcome)
 }
 
 /// Returns everything in DIRECTORY, sorted, with the platform's separator

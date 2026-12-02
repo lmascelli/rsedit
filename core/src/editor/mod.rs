@@ -61,7 +61,6 @@ pub(crate) mod file_index;
 pub(crate) mod file_io;
 pub(crate) mod findings;
 mod frame;
-pub(crate) mod ignore;
 mod keys;
 mod kill_yank;
 mod loader;

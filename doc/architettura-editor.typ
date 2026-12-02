@@ -172,7 +172,7 @@ lì e nella mappa di `lib.rs`.
   [`shipped_data.rs`], [I moduli, i temi e le pagine che l'eseguibile porta con sé, e la loro scrittura nella directory dei dati: `ensure_in`, `restore_data` (@dati-distribuiti).],
   [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, undo, mark, overlay, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
   [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
-  [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`) (@smistamento).],
+  [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare; la sintassi dei file di esclusione (`ignore.rs`) (@smistamento).],
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
   [`managers/`], [I compartimenti dello stato: `Buffers`, `Windows`, `Modes`, `Commands`, `KillYank`, `Macros`, `History`, `Visits`, `KeptValues`, `Findings`, `Log`, `Runtime`, `Loader`.],
@@ -7340,8 +7340,10 @@ delle due --- e `dominating_directory` (`editor/locate.rs`) la risolve
 percorrendo gli antenati per nome, senza risolvere i collegamenti simbolici:
 la risposta è sempre un prefisso della partenza. La funzione non tocca il disco
 da sé: riceve `holds`, che dice se un percorso c'è, e `keep_going`, che chiede
-prima di ogni directory. La primitiva passa `symlink_metadata`; i test, un
-disco che non risponde finché non lo si lascia andare.
+prima di ogni directory. La primitiva passa `Host::holds` dell'host della
+partenza, che su questa macchina chiede `symlink_metadata` (`host/local.rs`,
+@smistamento); i test, un disco che non risponde finché non lo si lascia
+andare.
 
 `Locate`, un campo di `EditorState` con un `Mutex` suo, tiene tre cose: le
 risposte date, per domanda, nil compreso; le domande la cui risalita non è
@@ -7395,8 +7397,10 @@ mai attraverso il disco. `EditorState::locate` fa tutto il resto.
 `file-index` risponde con i file che stanno sotto una directory, come percorsi
 relativi, senza aspettare il disco: ciò che sa finora, e a che punto è. Lo
 stato è in `FileIndex` (`editor/file_index.rs`), un campo di `EditorState` con
-un `Mutex` suo, come `Locate`; la sintassi dei pattern è in `editor/ignore.rs`,
-che non sa nulla dell'editor.
+un `Mutex` suo, come `Locate`. La visita che legge il disco, `walk`, sta in
+`host/local.rs` con le `Rules` e `Walked`, il modo in cui è finita, e il thread
+la chiede a `Host::index` dell'host della radice (@smistamento); la sintassi
+dei pattern è in `host/ignore.rs`. Nessuna delle due sa nulla dell'editor.
 
 Un indice vale per una coppia: la directory, già assoluta, e le `Rules` ---
 `exclude`, righe nella sintassi di un `.gitignore` che valgono dalla radice;
@@ -7766,7 +7770,9 @@ lettura. Alla fine la lista è segnata come completa e riceve una riga di chiusu
 
 La ricerca nei file non entra nelle directory di `PRUNE`, le stesse che salta
 `find-file-recursive` (`.git`, `target`, `node_modules` e simili), si ferma a
-20 000 file e a 10 000 corrispondenze. Legge ogni file nella sua codifica, come
+20 000 file e a 10 000 corrispondenze. La visita e il testo dei file li chiede
+all'host della directory, `Host::walk_files` e `Host::file_text`
+(@smistamento). Legge ogni file nella sua codifica, come
 `find-file` (@codifiche), così una corrispondenza in un file Windows-1252 si
 trova e si apre dove è; salta senza dirlo un file che non si legge e uno
 binario, quello che `looks_binary` riconosce da un byte nullo tra i primi 8000,
@@ -8150,7 +8156,7 @@ dell'utente li descrive.
   prompt per tutta la visita.
 + *La sintassi di `.gitignore` è scritta a mano.* Serve una parte piccola di
   ciò che un crate come `ignore` fa: leggere le righe, confrontarle con un
-  percorso, sapere quale vince. Scritta qui è `editor/ignore.rs`, senza
+  percorso, sapere quale vince. Scritta qui è `host/ignore.rs`, senza
   dipendenze, e la visita resta una, con il suo `keep_going` e i suoi blocchi.
   Comporta che non si leggono `.git/info/exclude`, `core.excludesFile` e i
   `.gitignore` sopra la radice, che maiuscole e minuscole contano sempre, e che
@@ -8293,8 +8299,11 @@ file visitati, di `host/disk.rs` (@file-su-disco):
   [`is_dir`], [`file-directory-p`, `directory-files-recursive`, e `cd` e chi vuole una directory attraverso `existing_directory`.],
   [`entry_count`, `delete`], [`directory-entry-count`, `delete-file`.],
   [`rename`, `copy`], [`rename-file`, `copy-file`. Un rifiuto è un `Refusal`: il nome d'arrivo c'è già, una directory da copiare senza RECURSIVE o dentro se stessa, un errore del disco.],
-  [`walk_files`], [`directory-files-recursive`.],
+  [`walk_files`], [`directory-files-recursive` e `grep--scan`.],
+  [`index`], [`file-index`: la visita dell'indice, `walk`, con le `Rules` e i file di esclusione letti da `host/ignore.rs` (@indice-file).],
+  [`holds`], [`locate-dominating-file`: c'è qualcosa, anche un collegamento rotto, in una directory della risalita (@risalita).],
   [`read_to_string`], [`read-file-to-string`.],
+  [`file_text`], [`grep--scan`: il testo di un file nella sua codifica, nessuno se non si legge o sembra binario (@ricerche).],
   [`list_dir`, `file_completions`], [`list-dir`, `file-name-completions` e il completamento del codice `f`.],
   [`stat`], [`find-file` e `find-file-async`: se il nome è una directory, o non c'è.],
   [`try_stamp`], [`save-buffer`, `write-file`, `start_save` e il controllo del watcher: il timbro del file ora.],
@@ -8306,10 +8315,11 @@ file visitati, di `host/disk.rs` (@file-su-disco):
 che gli serve glielo passa chi lo chiama, e `layering_tests` controlla che
 non nomini `EditorState` e che non usi nulla di ciò che gli sta sotto nella
 mappa. Ci passano per ora le primitive del disco (@disco), `list-dir`, il
-completamento dei nomi, il controllo della visita dei risultati, e la lettura
-e la scrittura dei file visitati; la risalita, l'indice, la ricerca nei file,
-che chiama `walk_files` di `host/local.rs` direttamente, e i processi toccano
-ancora il disco da sé.
+completamento dei nomi, il controllo della visita dei risultati, la lettura e
+la scrittura dei file visitati, la risalita, l'indice e la ricerca nei file.
+Restano nell'editor ciò che non tocca il disco --- `dominating_directory` in
+`editor/locate.rs`, lo stato dell'indice in `editor/file_index.rs` --- e i
+processi, che toccano ancora il disco da sé.
 
 Una decisione:
 
