@@ -43,7 +43,6 @@ use risp::{
 };
 
 use std::{
-    fs::{self, File},
     path::PathBuf,
     sync::{
         Arc, RwLock,

@@ -4,7 +4,7 @@
 //! Design: `doc/architettura-editor.typ, <coppie>`.
 
 use super::*;
-use std::fs::{OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 
 /// Opens PATH for this editor alone: locked, emptied, and written at its end;

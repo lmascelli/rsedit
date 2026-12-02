@@ -54,6 +54,7 @@ mod help_lisp_tests;
 mod help_tests;
 mod highlight_tests;
 mod history_tests;
+mod host_boundary_tests;
 mod host_tests;
 mod home_guard;
 mod hooks_tests;

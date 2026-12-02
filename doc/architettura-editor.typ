@@ -8338,6 +8338,20 @@ un metodo per avviarli. Restano nell'editor ciò che non tocca il disco ---
 `setenv` (`apply_environment`) e la lista di quelli da uccidere all'uscita
 (`remember_child_process`, `kill_left_over`).
 
+La regola: fuori da `host/` nessuno tocca il disco né avvia un processo. La
+controlla `host_boundary_tests`, che legge dal disco ogni file di `core/src`
+fuori da `host/` e dai test, commenti esclusi, e fallisce se uno nomina
+`std::fs`, `fs::`, `.exists()`, `.is_dir()`, `.is_file()`, `metadata(`,
+`read_dir(`, `canonicalize(` o `Command::new`. Fanno eccezione i file
+dell'elenco `ALLOWED`, ciascuno con il suo motivo: quelli che toccano solo i
+file dell'editor stesso --- configurazione, dati distribuiti, cache, copie di
+recupero, sessione, log --- cioè `paths.rs`, `shipped_data.rs`,
+`editor/boot.rs`, `editor/loader.rs`, `editor/session.rs`, `editor/log.rs`,
+`managers/log.rs`, `editor/file_io.rs`, `jobs/autosave.rs`, e
+`primitives/files.rs` e `primitives/file_io.rs` per la copia di recupero di un
+file. Un file nuovo è controllato senza essere elencato; uno dell'elenco che
+non tocca più il disco ne esce, perché il test lo segnala.
+
 Due decisioni:
 
 + *Un punto solo per il disco.* Perché un file possa stare su un'altra
@@ -8349,8 +8363,9 @@ Due decisioni:
   cambierà `Host`, non le primitive.
   Il costo è un passaggio in più per ogni operazione, e alcune funzioni senza
   editor spostate lontano da chi le usa. Restano fuori i file dell'editor
-  stesso --- configurazione, dati distribuiti, cache, sessione, log ---, che
-  sono sempre di questa macchina (@directory). Scartato: un controllo del
+  stesso --- configurazione, dati distribuiti, cache, copie di recupero,
+  sessione, log ---, che sono sempre di questa macchina (@directory), e
+  `host_boundary_tests` ne tiene l'elenco. Scartato: un controllo del
   prefisso remoto in ogni primitiva.
 + *Un processo descritto, non costruito.* Le primitive costruivano ciascuna
   il suo `Command`, con l'ambiente, le pipe e il gruppo messi a modo loro; un
@@ -10337,6 +10352,7 @@ con il rimando `Design:` alla parte del manuale che lo spiega.
 
 Alcuni file meritano di essere conosciuti prima di cambiare il codice che
 proteggono: `layering_tests` (i confini e la mappa di `lib.rs`),
+`host_boundary_tests` (il disco e i processi solo da `host/`),
 `deadlock_tests` (i lock attraverso Lisp), `primitive_shape_tests` (le forme
 condivise dalle primitive), `edit_protection_tests` (sola lettura),
 `undo_tests`, `frame_snapshot_tests`. `perf::editor_performance_suite` misura

@@ -337,7 +337,8 @@ primitive!(grep_scan, args, env, ctx, {
     )
     .map_err(EvalError::RuntimeMessage)?;
     let root = PathBuf::from(ctx.expand_path(&directory));
-    if !root.is_dir() {
+    let (host, there) = ctx.host_of(&root.to_string_lossy());
+    if !host.is_dir(&there) {
         ctx.set_echo_message(&format!("{directory} is not a directory"));
         return Ok(ELispExp::nil());
     }

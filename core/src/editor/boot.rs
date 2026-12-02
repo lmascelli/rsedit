@@ -655,7 +655,7 @@ pub fn create_global_env<B: BufferTrait>()
     // and which comes with each version, so a module added later reaches it.
     if !user_config_path.as_os_str().is_empty()
         && !user_config_path.exists()
-        && let Err(err) = fs::write(&user_config_path, DEFAULT_INIT_LISP)
+        && let Err(err) = std::fs::write(&user_config_path, DEFAULT_INIT_LISP)
     {
         editor_state.log_diagnostic(&format!(
             "[ERROR] Failed to write default user configuration {}",
