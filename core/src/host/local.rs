@@ -1,7 +1,8 @@
 //! The disk of this machine, for the user's files: whether a path is there,
 //! deleting, renaming and copying, listing a directory and walking a tree,
-//! reading a file whole. The one place they are done; what the editor keeps
-//! for itself is in `paths.rs` and its neighbours.
+//! reading a file whole. The one place they are done, with `disk.rs` for the
+//! files the user visits; what the editor keeps for itself is in `paths.rs`
+//! and its neighbours.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
 use crate::paths::{expand_path_in, split_for_completion};
@@ -153,7 +154,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 /// Returns the contents of the file at PATH; one that is not UTF-8 is read as
 /// windows-1252.
 pub(crate) fn read_to_string(path: &str) -> std::io::Result<String> {
-    crate::buffer::coding::read_text(path).map(|(contents, ..)| contents)
+    super::disk::read(path).map(|bytes| crate::buffer::coding::decode(&bytes).0)
 }
 
 /// Collects every file under ROOT, depth-first, as paths relative to it, and

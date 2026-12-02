@@ -5,7 +5,6 @@
 //! byte, a binary file included.
 //!
 //! Design: `doc/architettura-editor.typ, <codifiche>`.
-use std::path::Path;
 
 /// How a file's bytes are its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -253,37 +252,6 @@ const SNIFFED: usize = 8000;
 /// Windows-1252, so decoding is no test of being text.
 pub fn looks_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(SNIFFED).any(|&byte| byte == 0)
-}
-
-/// Reads the file at PATH as text, and says which coding it was in and how
-/// its lines end. Fails only when the file cannot be read: what is in it
-/// always decodes.
-pub fn read_text(path: impl AsRef<Path>) -> std::io::Result<(String, Coding, Eol)> {
-    Ok(decode(&std::fs::read(path)?))
-}
-
-/// A snapshot is adopted only when its stamp stayed stable across the read.
-pub(crate) fn read_stable(
-    path: &str,
-) -> std::io::Result<(String, Coding, Eol, super::FileStamp)> {
-    let (bytes, stamp) = read_stable_bytes(path)?;
-    let (text, coding, eol) = decode(&bytes);
-    Ok((text, coding, eol, stamp))
-}
-
-/// Reads the bytes of the file at PATH, as [`read_stable`] does, to be
-/// decoded by the caller.
-pub(crate) fn read_stable_bytes(path: &str) -> std::io::Result<(Vec<u8>, super::FileStamp)> {
-    let before = super::FileStamp::try_of(path)?;
-    let bytes = std::fs::read(path)?;
-    let after = super::FileStamp::try_of(path)?;
-    match (before, after) {
-        (Some(before), Some(after)) if before == after => Ok((bytes, after)),
-        _ => Err(std::io::Error::new(
-            std::io::ErrorKind::WouldBlock,
-            "file changed while being read; try again",
-        )),
-    }
 }
 
 /// Returns the character Windows-1252 gives BYTE.

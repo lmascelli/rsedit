@@ -219,7 +219,7 @@ fn write_session_file(path: &Path, text: &str) -> std::io::Result<()> {
             Err(why) => return Err(why),
         }
     }
-    crate::buffer::disk::write_atomically(path, text.as_bytes())
+    crate::host::disk::write_atomically(path, text.as_bytes())
 }
 
 impl<B: BufferTrait> EditorState<B> {

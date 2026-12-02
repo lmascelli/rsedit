@@ -15,10 +15,7 @@ pub(crate) fn settle(ctx: &EditorState<GapBuffer>, env: &Arc<Env<EditorState<Gap
     }
 }
 
-use crate::buffer::{
-    FileStamp,
-    disk::{self, WriteFailure},
-};
+use crate::host::disk::{self, WriteFailure};
 use crate::editor::file_io::{self, Lane};
 use crate::jobs::autosave::{auto_save_directory, auto_save_path};
 use crate::{ELispExp, KeyCode, KeyEvent, KeyModifiers, Parser, create_global_env, eval};
@@ -400,7 +397,7 @@ fn existing_lisp_file_calls_remain_synchronous() {
 fn checked_write_refuses_a_missing_or_changed_known_file() {
     let files = Files::new();
     let path = files.file();
-    let stamp = FileStamp::try_of(&path).unwrap();
+    let stamp = disk::try_stamp(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert!(matches!(
         disk::write_checked(&path, b"mine", stamp),
@@ -422,7 +419,7 @@ fn a_symlink_loop_is_an_access_error_and_cannot_create_an_empty_buffer() {
     let (ctx, env) = files.editor();
     let path = files.path("loop");
     std::os::unix::fs::symlink("loop", &path).unwrap();
-    assert!(FileStamp::try_of(&path).is_err());
+    assert!(disk::try_stamp(&path).is_err());
     assert!(
         call(
             &ctx,

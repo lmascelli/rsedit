@@ -3,11 +3,9 @@
 //! Design: `doc/architettura-editor.typ, <file-su-disco>`.
 use super::*;
 use crate::buffer::io_status::{FileIssue, IoCause};
-use crate::buffer::{
-    Buffer, FileStamp, coding,
-    disk::{self, WriteFailure},
-};
+use crate::buffer::{Buffer, FileStamp, coding};
 use crate::editor::file_io::{self, Completion, ERROR, Handle, Lane};
+use crate::host::{Host, WriteFailure};
 use crate::jobs::autosave::{auto_save_directory, auto_save_path};
 use std::sync::Arc;
 
@@ -17,16 +15,15 @@ enum Read {
     Directory,
 }
 
-fn read(path: &str) -> std::io::Result<Read> {
-    let metadata = match std::fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(why) if crate::buffer::io_status::is_missing(&why) => return Ok(Read::Missing),
-        Err(why) => return Err(why),
+fn read(host: &Host, path: &str) -> std::io::Result<Read> {
+    let found = match host.stat(path)? {
+        Some(found) => found,
+        None => return Ok(Read::Missing),
     };
-    if metadata.is_dir() {
+    if found.is_dir {
         return Ok(Read::Directory);
     }
-    coding::read_stable(path)
+    host.read_stable(path)
         .map(|(text, coding, eol, stamp)| Read::File(text, coding, eol, stamp))
 }
 
@@ -74,7 +71,7 @@ primitive!(find_file_async, args, env, ctx, {
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .version;
-    let target = path.clone();
+    let (host, target) = ctx.host_of(&path);
     let recovery = auto_save_directory(&env)
         .ok()
         .map(|directory| auto_save_path(&path, directory.as_deref()));
@@ -86,7 +83,7 @@ primitive!(find_file_async, args, env, ctx, {
             "Opening",
             Some(marker),
             file_io::timeout(&env),
-            move || read(&target).map(|read| (read, recovery.is_some_and(|copy| copy.exists()))),
+            move || read(&host, &target).map(|read| (read, recovery.is_some_and(|copy| copy.exists()))),
             move |state, env, result| {
                 let may_show = state.get_focused_window_id() == window
                     && state.windows(|windows| windows.buffer_of(window))
@@ -232,6 +229,7 @@ fn start_save<B: BufferTrait>(
     callback: ELispExp<B>,
 ) -> bool {
     let target = save.path.clone();
+    let (host, there) = ctx.host_of(&target);
     let saying =
         super::files::with_short_path(ctx, env, &target, |path| format!("Saving {path}..."));
     let said = saying.clone();
@@ -246,7 +244,7 @@ fn start_save<B: BufferTrait>(
             // none is made before an existing destination may be replaced.
             let fileless = work.source.is_none();
             if fileless && !work.confirmed {
-                match FileStamp::try_of(&work.path) {
+                match host.try_stamp(&there) {
                     Ok(None) => {}
                     found => {
                         let result = found.map_err(WriteFailure::Io).and_then(|found| Err(WriteFailure::Conflict(found)));
@@ -259,9 +257,9 @@ fn start_save<B: BufferTrait>(
             let recovery = recovery_worker.prepare_recovery(&recovery_handle,
                 work.source.as_deref().unwrap_or(&work.path), work.recovery.clone(), work.version, &work.recovery_text).map(Some);
             let result = if work.stale && !work.confirmed {
-                FileStamp::try_of(&work.path).map_err(WriteFailure::Io).and_then(|found| Err(WriteFailure::Conflict(found)))
+                host.try_stamp(&there).map_err(WriteFailure::Io).and_then(|found| Err(WriteFailure::Conflict(found)))
             } else {
-                disk::write_checked(&work.path, &work.text, work.expected)
+                host.write_checked(&there, &work.text, work.expected)
             };
             // A refused or failed write leaves no copy under that name.
             let mut kept = None;
@@ -481,14 +479,14 @@ fn start_revert<B: BufferTrait>(
     path: String,
     version: u64,
 ) -> bool {
-    let target = path.clone();
+    let (host, target) = ctx.host_of(&path);
     ctx.start_file_io(
         Lane::Read,
         format!("file:{path}"),
         "Reverting",
         Some(handle.clone()),
         file_io::timeout(env),
-        move || read(&target),
+        move || read(&host, &target),
         move |state, env, result| {
             let Some(name) = state.file_handle_name(&handle) else {
                 return;

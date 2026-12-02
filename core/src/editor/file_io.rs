@@ -113,7 +113,7 @@ impl<B: BufferTrait> EditorState<B> {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            crate::buffer::disk::write_atomically(path, text.as_bytes())
+            crate::host::disk::write_atomically(path, text.as_bytes())
         })();
         let at = std::time::SystemTime::now();
         let mut buf = handle

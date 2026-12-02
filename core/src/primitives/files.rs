@@ -32,7 +32,7 @@ fn write_buffer_expected<B: BufferTrait>(
     name: &str,
     confirmed: Option<Option<crate::buffer::FileStamp>>,
 ) -> bool {
-    use crate::buffer::disk::{self, WriteFailure};
+    use crate::host::WriteFailure;
     let Some(handle) = ctx.file_handle(name) else {
         return false;
     };
@@ -75,7 +75,8 @@ fn write_buffer_expected<B: BufferTrait>(
     let written = if stale && confirmed.is_none() {
         Err(WriteFailure::Conflict(stamp))
     } else {
-        disk::write_checked(&path, &bytes, confirmed.unwrap_or(stamp))
+        let (host, there) = ctx.host_of(&path);
+        host.write_checked(&there, &bytes, confirmed.unwrap_or(stamp))
     };
     match written {
         Ok(stamp) => {
@@ -103,9 +104,9 @@ fn report_write_failure<B: BufferTrait>(
     ctx: &EditorState<B>,
     name: &str,
     path: &str,
-    why: crate::buffer::disk::WriteFailure,
+    why: crate::host::WriteFailure,
 ) {
-    use crate::buffer::disk::WriteFailure;
+    use crate::host::WriteFailure;
     let conflict = matches!(&why, WriteFailure::Conflict(_));
     let reason = match why {
         WriteFailure::Conflict(_) => {
@@ -431,7 +432,6 @@ primitive!(find_file, args, env, ctx, {
     // Expanded before anything else looks at it, so that the `~/...` a
     // completion candidate offers is a path that can actually be opened.
     let path_str = ctx.expand_path(path_str);
-    let path = std::path::Path::new(&path_str);
     let buf_name = match buffer_name_for(ctx, &path_str) {
         // Already open. Going back to it is what was meant, and reading the
         // file again would throw away whatever had been typed into it.
@@ -446,9 +446,9 @@ primitive!(find_file, args, env, ctx, {
     // A directory is somebody else's job. The editor knows only that there is
     // a variable to ask; what answers it -- `dired', or something else
     // entirely -- it never learns.
-    let metadata = match std::fs::metadata(path) {
-        Ok(metadata) => Some(metadata),
-        Err(why) if crate::buffer::io_status::is_missing(&why) => None,
+    let (host, there) = ctx.host_of(&path_str);
+    let found = match host.stat(&there) {
+        Ok(found) => found,
         Err(why) => {
             ctx.with_current_buffer_mut(|buf| {
                 buf.put_data(crate::editor::file_io::ERROR, FileIssue::from_io(&why))
@@ -458,7 +458,7 @@ primitive!(find_file, args, env, ctx, {
             return Ok(ELispExp::nil());
         }
     };
-    if metadata.as_ref().is_some_and(|metadata| metadata.is_dir()) {
+    if found.is_some_and(|found| found.is_dir) {
         return match env.get_variable(crate::editor::OPEN_DIRECTORY_CALLBACK) {
             Some(callback) if callback.is_truthy() => risp::call_callable(
                 &callback,
@@ -473,7 +473,7 @@ primitive!(find_file, args, env, ctx, {
         };
     }
 
-    if metadata.is_none() {
+    if found.is_none() {
         let name = ctx.new_file_buffer(&buf_name, &path_str, None, &env);
         ctx.record_visit(&path_str, &env);
         // Said out loud, because an empty buffer for a file that does not
@@ -549,7 +549,8 @@ primitive!(save_buffer, _args, env, ctx, {
         ctx.set_echo_message("File operation already pending; no overlapping save was started");
         return Ok(ELispExp::nil());
     }
-    let found = match crate::buffer::FileStamp::try_of(&path) {
+    let (host, there) = ctx.host_of(&path);
+    let found = match host.try_stamp(&there) {
         Ok(found) => found,
         Err(why) => {
             ctx.with_buffer_mut(&name, |buf| {
@@ -598,7 +599,8 @@ primitive!(save_buffer_overwrite, _args, env, ctx, {
         .with_buffer(&name, |buf| buf.file_path.clone())
         .flatten()
     {
-        match crate::buffer::FileStamp::try_of(&path) {
+        let (host, there) = ctx.host_of(&path);
+        match host.try_stamp(&there) {
             Ok(found) => {
                 write_buffer_expected(ctx, &env, &name, Some(found));
             }
@@ -749,7 +751,8 @@ fn reread<B: BufferTrait>(
     let name = ctx.get_current_buffer_name();
     // Read with no lock held, for the reason every other file operation here
     // does it: a slow disk must not stop the threads walking the buffer.
-    let (bytes, stamp) = match coding::read_stable_bytes(path) {
+    let (host, there) = ctx.host_of(path);
+    let (bytes, stamp) = match host.read_stable_bytes(&there) {
         Ok(read) => read,
         Err(why) => {
             ctx.with_current_buffer_mut(|buf| {
@@ -932,7 +935,8 @@ primitive!(write_file, args, env, ctx, {
     {
         ctx.with_current_buffer(|buf| buf.file_stamp)
     } else {
-        match crate::buffer::FileStamp::try_of(&path) {
+        let (host, there) = ctx.host_of(&path);
+        match host.try_stamp(&there) {
             Ok(stamp) => stamp,
             Err(why) => {
                 ctx.set_echo_message(&format!("Cannot check {path}: {why}"));
@@ -963,7 +967,8 @@ primitive!(write_file, args, env, ctx, {
     if let Err(why) = &recovery {
         ctx.log_diagnostic(&format!("[ERROR] Recovery copy unavailable: {why}"));
     }
-    let stamp = match crate::buffer::disk::write_checked(&path, &bytes, expected) {
+    let (host, there) = ctx.host_of(&path);
+    let stamp = match host.write_checked(&there, &bytes, expected) {
         Ok(stamp) => Some(stamp),
         Err(why) => {
             report_write_failure(ctx, &current, &path, why);

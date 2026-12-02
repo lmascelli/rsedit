@@ -5,7 +5,7 @@
 //! Design: `doc/architettura-editor.typ, <file-su-disco>`.
 #[cfg(test)]
 mod tests {
-    use crate::buffer::disk::write_atomically;
+    use crate::host::disk::write_atomically;
     use std::path::{Path, PathBuf};
 
     /// A directory of this test's own, removed when it goes.

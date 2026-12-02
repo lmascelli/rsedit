@@ -35,7 +35,8 @@ impl<B: BufferTrait> EditorState<B> {
         env: &Arc<Env<EditorState<B>>>,
     ) -> Option<String> {
         if let Some(file_path) = path {
-            match crate::buffer::coding::read_stable(file_path) {
+            let (host, there) = self.host_of(file_path);
+            match host.read_stable(&there) {
                 Ok((content, coding, eol, stamp)) => {
                     let mut new_buf = Buffer::from_text(name, &content).with_role(role);
                     new_buf.coding = coding;

@@ -2633,13 +2633,15 @@ stessa che si farebbe senza cache.
 
 `find-file` legge il file, imposta `file_path` e il timbro (`FileStamp`:
 istante di modifica e lunghezza, un solo `stat`), e sceglie il modo secondo le
-espressioni regolari di `add-auto-mode`. Il file si legge con `read_text`, che
-riconosce la sua codifica (@codifiche) e non fallisce per ciò che contiene; un
-file che non si può leggere affatto lo dice nell'area messaggi e nel log.
+espressioni regolari di `add-auto-mode`. Il file si legge attraverso
+`host_of` (@smistamento): `Host::read_stable` ne prende i byte e il timbro, e
+`decode` riconosce la codifica (@codifiche) e non fallisce per ciò che
+contiene; un file che non si può leggere affatto lo dice nell'area messaggi e
+nel log.
 Le primitive sono in `primitives/files.rs`, e `save-some-buffers` e l'uscita,
 che salvano con lo stesso `write_buffer`, in `primitives/quit.rs` (@uscire).
 Salvare scrive l'intero testo, nella codifica del buffer, con
-`disk::write_checked`, e aggiorna il timbro, altrimenti ogni salvataggio
+`Host::write_checked`, e aggiorna il timbro, altrimenti ogni salvataggio
 sembrerebbe la scrittura di qualcun altro. `write_atomically` scrive il testo
 in un file nuovo accanto al vecchio (`create_new`, con un nome nascosto che
 nessun altro ha), gli dà i permessi del vecchio, lo porta sul disco con
@@ -2654,7 +2656,18 @@ non può scrivere si scrivono sul posto, perché un file nuovo non avrebbe gli
 altri nomi, sarebbe di chi scrive, o non si potrebbe creare. Ogni
 salvataggio, che venga da `save-buffer`, da `save-some-buffers` o da
 `write-file`, scrive l'esito, riuscito o fallito, nell'area messaggi e nel
-log. Il testo si copia sotto il lock con la sua `version`, si scrive senza
+log.
+
+Ciò che chiede il disco è in `host/disk.rs`: `stat` (il timbro e se è una
+directory), `try_stamp`, `read`, `read_stable_bytes`, `write_atomically`,
+`write_checked` e i loro aiuti. `buffer/disk.rs` tiene ciò che si confronta e
+si mostra: `FileStamp`, `OnDisk`, `compare` e i marcatori degli attachment.
+`find-file`, `revert-buffer`, i salvataggi, le varianti asincrone e il
+controllo del watcher chiedono prima `host_of`; le copie di recupero e la
+sessione, file dell'editor e sempre di questa macchina, chiamano `host::disk`
+direttamente.
+
+Il testo si copia sotto il lock con la sua `version`, si scrive senza
 lock, e `mark_written` toglie «modificato» solo se la versione è ancora
 quella: una modifica arrivata nel frattempo, da un lavoro o da un callback,
 lascia il buffer modificato e la copia di ripristino al suo posto, e il
@@ -2775,7 +2788,7 @@ modifiche, non sostituisce testo digitato durante una lettura e non seleziona
 una finestra che l'utente ha lasciato. Chiudere un buffer in scrittura, o
 uscire normalmente, aspetta l'esito.
 
-`FileStamp::try_of` distingue solo `NotFound` dagli altri errori. La scrittura
+`disk::try_stamp` distingue solo `NotFound` dagli altri errori. La scrittura
 ricontrolla il timbro prima di preparare il temporaneo e subito prima del
 rename; la conferma vale per quel timbro e quella versione, non per modifiche
 successive. Il controllo usa mtime e lunghezza e non è un lock distribuito:
@@ -2822,7 +2835,8 @@ Latin-1, come nella tabella WHATWG: così ogni byte ha un carattere suo, la
 lettura non fallisce mai, nemmeno su un file binario, e un file letto e
 riscritto senza modifiche torna identico byte per byte.
 
-`decode` sceglie la codifica e `read_text` legge un file con essa; ne passano
+`decode` sceglie la codifica dei byte che l'host ha letto (`host/disk.rs`): la
+lettura è della macchina del file, la decodifica di qui. Ne passano
 `find-file` (in `new_buffer`), `revert-buffer`, il watcher e
 `read-file-to-string`, e `grep--scan` decodifica allo stesso modo, saltando i
 file binari (@ricerche). Il buffer ricorda la codifica in `Buffer::coding`, e
@@ -8265,7 +8279,8 @@ fatta. `EditorState::host_of(nome)` (`editor/directory.rs`) risponde con un
 `Host` e il percorso che nomina il file su quella macchina. `Host` ha per ora
 una variante sola, `Local`, e `host_of` risponde sempre `Local` con il nome
 intero, anche quando il nome è remoto. Le operazioni sono metodi di `Host`
-(`host/mod.rs`), e `Local` le fa con le funzioni di `host/local.rs`:
+(`host/mod.rs`), e `Local` le fa con le funzioni di `host/local.rs` e, per i
+file visitati, di `host/disk.rs` (@file-su-disco):
 
 #ref-table(
   columns: (4.4cm, 1fr),
@@ -8278,16 +8293,20 @@ intero, anche quando il nome è remoto. Le operazioni sono metodi di `Host`
   [`walk_files`], [`directory-files-recursive`.],
   [`read_to_string`], [`read-file-to-string`.],
   [`list_dir`, `file_completions`], [`list-dir`, `file-name-completions` e il completamento del codice `f`.],
+  [`stat`], [`find-file` e `find-file-async`: se il nome è una directory, o non c'è.],
+  [`try_stamp`], [`save-buffer`, `write-file`, `start_save` e il controllo del watcher: il timbro del file ora.],
+  [`read_stable`, `read_stable_bytes`], [`find-file`, `revert-buffer`, `start_revert`, `find-file-async` e il watcher: i byte e il timbro, letti dall'host; `read_stable` li decodifica qui.],
+  [`write_checked`], [`save-buffer`, `write-file` e `start_save`.],
 )
 
 `host/` sta nella mappa di `lib.rs` dopo `text/` e non conosce l'editor: ciò
 che gli serve glielo passa chi lo chiama, e `layering_tests` controlla che
 non nomini `EditorState` e che non usi nulla di ciò che gli sta sotto nella
 mappa. Ci passano per ora le primitive del disco (@disco), `list-dir`, il
-completamento dei nomi e il controllo della visita dei risultati; la lettura e
-la scrittura dei file, la risalita, l'indice, la ricerca nei file, che chiama
-`walk_files` di `host/local.rs` direttamente, e i processi toccano ancora il
-disco da sé.
+completamento dei nomi, il controllo della visita dei risultati, e la lettura
+e la scrittura dei file visitati; la risalita, l'indice, la ricerca nei file,
+che chiama `walk_files` di `host/local.rs` direttamente, e i processi toccano
+ancora il disco da sé.
 
 Una decisione:
 

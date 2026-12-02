@@ -1,11 +1,15 @@
 //! The machine a file is on, and what can be done to it there: `Host`, for
-//! now only this one, whose operations are in `local.rs`. A primitive that
-//! touches the user's files asks `EditorState::host_of` which host a name is
-//! on, and acts through what it answers; nothing here knows the editor.
+//! now only this one, whose operations are in `local.rs` and, for the files
+//! the user visits, `disk.rs`. A primitive that touches the user's files asks
+//! `EditorState::host_of` which host a name is on, and acts through what it
+//! answers; nothing here knows the editor.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
+pub mod disk;
 pub mod local;
 
+use crate::buffer::{Eol, FileStamp, coding::Coding};
+pub(crate) use disk::{Stat, WriteFailure};
 pub(crate) use local::Refusal;
 
 /// The machine a file is on.
@@ -91,6 +95,52 @@ impl Host {
     pub(crate) fn read_to_string(&self, path: &str) -> std::io::Result<String> {
         match self {
             Host::Local => local::read_to_string(path),
+        }
+    }
+
+    /// What is at PATH, as `disk::stat` finds it.
+    pub(crate) fn stat(&self, path: &str) -> std::io::Result<Option<Stat>> {
+        match self {
+            Host::Local => disk::stat(path),
+        }
+    }
+
+    /// The stamp of the file at PATH, `None` when there is none.
+    pub(crate) fn try_stamp(&self, path: &str) -> std::io::Result<Option<FileStamp>> {
+        match self {
+            Host::Local => disk::try_stamp(path),
+        }
+    }
+
+    /// The bytes of the file at PATH and its stamp, as
+    /// `disk::read_stable_bytes` reads them.
+    pub(crate) fn read_stable_bytes(&self, path: &str) -> std::io::Result<(Vec<u8>, FileStamp)> {
+        match self {
+            Host::Local => disk::read_stable_bytes(path),
+        }
+    }
+
+    /// The file at PATH as text, its coding, how its lines end and its stamp:
+    /// the bytes read there, decoded here.
+    pub(crate) fn read_stable(
+        &self,
+        path: &str,
+    ) -> std::io::Result<(String, Coding, Eol, FileStamp)> {
+        let (bytes, stamp) = self.read_stable_bytes(path)?;
+        let (text, coding, eol) = crate::buffer::coding::decode(&bytes);
+        Ok((text, coding, eol, stamp))
+    }
+
+    /// Writes CONTENTS over the file at PATH, as `disk::write_checked` does,
+    /// if its stamp is still EXPECTED.
+    pub(crate) fn write_checked(
+        &self,
+        path: &str,
+        contents: &[u8],
+        expected: Option<FileStamp>,
+    ) -> Result<FileStamp, WriteFailure> {
+        match self {
+            Host::Local => disk::write_checked(path, contents, expected),
         }
     }
 

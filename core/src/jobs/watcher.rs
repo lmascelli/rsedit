@@ -227,7 +227,8 @@ impl<B: BufferTrait> EditorState<B> {
                 })
             })??;
 
-        let found = FileStamp::try_of(&path);
+        let (host, there) = self.host_of(&path);
+        let found = host.try_stamp(&there);
         let verdict = match found {
             Err(why) => Verdict::Unavailable(FileIssue::from_io(&why)),
             Ok(found) => match compare(recorded, found) {
@@ -241,7 +242,7 @@ impl<B: BufferTrait> EditorState<B> {
                 // saves reading a file whose contents would be thrown away, and
                 // the one there is the one that keeps the buffer safe.
                 OnDisk::Changed if modified => Verdict::Flag,
-                OnDisk::Changed => match crate::buffer::coding::read_stable(&path) {
+                OnDisk::Changed => match host.read_stable(&there) {
                     Ok((_, _, _, stamp)) if Some(stamp) != found => Verdict::Flag,
                     Ok((text, coding, eol, stamp)) => Verdict::Adopt {
                         text,
