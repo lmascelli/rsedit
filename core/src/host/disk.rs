@@ -46,6 +46,23 @@ pub(crate) fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
     std::fs::read(path)
 }
 
+/// Opens the file at PATH to be read, and returns it with its stamp, taken
+/// from the file opened: a rename over PATH after this changes neither.
+pub(crate) fn open(path: impl AsRef<Path>) -> std::io::Result<(File, FileStamp)> {
+    let file = File::open(path)?;
+    let stamp = stamp_of(&file)?;
+    Ok((file, stamp))
+}
+
+/// Returns the stamp of FILE, an open file.
+pub(crate) fn stamp_of(file: &File) -> std::io::Result<FileStamp> {
+    let metadata = file.metadata()?;
+    Ok(FileStamp {
+        modified: metadata.modified().ok(),
+        len: metadata.len(),
+    })
+}
+
 /// Removes the file at PATH. One that is already gone is not an error: what
 /// was asked for is so.
 pub(crate) fn remove(path: impl AsRef<Path>) -> std::io::Result<()> {
@@ -110,10 +127,11 @@ impl std::fmt::Display for Changed {
 impl std::error::Error for Changed {}
 
 pub(crate) fn write_checked(
-    path: &str,
+    path: impl AsRef<Path>,
     contents: &[u8],
     expected: Option<FileStamp>,
 ) -> Result<FileStamp, WriteFailure> {
+    let path = path.as_ref();
     let check = &mut || {
         let found = try_stamp(path)?;
         if found != expected {
@@ -125,7 +143,7 @@ pub(crate) fn write_checked(
             Ok(())
         }
     };
-    if let Err(why) = check().and_then(|()| write_with_check(Path::new(path), contents, check)) {
+    if let Err(why) = check().and_then(|()| write_with_check(path, contents, check)) {
         return Err(
             match why
                 .get_ref()

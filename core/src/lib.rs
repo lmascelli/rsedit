@@ -34,6 +34,9 @@
 //!                done to one started; ignore.rs reads the patterns of ignore
 //!                files. Knows nothing of editors: EditorState::host_of says
 //!                which host a name is on.
+//!   agent/       the agent: answers on its stdin and stdout what the editor
+//!                asks of another machine, with host/ and wire/ as they are.
+//!                Knows nothing of editors.
 //!   input.rs    keys, mouse events and keymaps: the vocabulary the editor
 //!                takes input in. Of what is below, it uses only what a key
 //!                is bound to: ELispExp, whose type names EditorState.
@@ -99,6 +102,9 @@ pub(crate) mod text;
 // -- the machine a file is on, and its disk -----------------------------------
 pub(crate) mod host;
 
+// -- the agent, which serves another machine's disk to the editor -------------
+pub(crate) mod agent;
+
 // -- where the editor's own directories are, and the data it carries --------
 pub(crate) mod paths;
 pub(crate) mod shipped_data;
@@ -124,7 +130,6 @@ pub(crate) mod ui;
 // allow, the compiler would call dead code what only the tests use yet.
 #[allow(dead_code, unused_imports)]
 pub(crate) mod screen;
-#[allow(dead_code, unused_imports)]
 pub(crate) mod wire;
 // Where all asynchronous work runs. Design:
 // `doc/architettura-editor.typ, <sfondo>`. Without the allow, the compiler
@@ -144,6 +149,7 @@ pub mod tests;
 pub type ELispExp<B> = risp::LispExp<editor::EditorState<B>>;
 
 pub use crate::{
+    agent::serve_agent,
     buffer::{BufferTrait, gap_buffer::GapBuffer},
     editor::{
         EditorState, MENU_BAR_MODE, MOUSE_MODE, create_global_env, isolate_config_for_tests,

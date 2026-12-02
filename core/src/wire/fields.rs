@@ -321,6 +321,7 @@ impl<'a> Reader<'a> {
         Ok((len, Some(instant)))
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
     pub fn failure(&mut self) -> Result<Failure, WireError> {
         let kind = self.u8()?;
         let code = self.i32()?;

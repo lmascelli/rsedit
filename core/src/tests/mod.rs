@@ -1,3 +1,4 @@
+mod agent_tests;
 mod atomic_write_tests;
 mod autosave_tests;
 mod background_tests;

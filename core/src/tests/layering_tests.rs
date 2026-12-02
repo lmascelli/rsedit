@@ -6,8 +6,9 @@
 //!   describes, not against this crate's internals.
 //! - `host/` knows nothing of the editor: what it needs of it, its caller
 //!   hands it.
-//! - `wire/` and `screen/` know nothing of the editor: what crosses to another
-//!   process is a snapshot, an input, a request.
+//! - `wire/`, `screen/` and `agent/` know nothing of the editor: what crosses
+//!   to another process is a snapshot, an input, a request, and the agent
+//!   answers one with `host/` alone.
 //! - Each module checked here uses, of what is below it in the map, only what
 //!   the map declares: nothing, but for `buffer/` and `managers/` (the types
 //!   they store), `input.rs` (`ELispExp`) and `ui/` (`ELispExp`, and the
@@ -70,6 +71,14 @@ mod tests {
         ("wire/agent.rs", include_str!("../wire/agent.rs")),
         ("wire/fields.rs", include_str!("../wire/fields.rs")),
         ("wire/frame.rs", include_str!("../wire/frame.rs")),
+    ];
+
+    /// Every file under `agent/`.
+    const AGENT: &[(&str, &str)] = &[
+        ("agent/mod.rs", include_str!("../agent/mod.rs")),
+        ("agent/hello.rs", include_str!("../agent/hello.rs")),
+        ("agent/ops.rs", include_str!("../agent/ops.rs")),
+        ("agent/writer.rs", include_str!("../agent/writer.rs")),
     ];
 
     /// Every file under `screen/`.
@@ -180,6 +189,7 @@ mod tests {
         ),
         ("text/", TEXT, &[]),
         ("host/", HOST, &[]),
+        ("agent/", AGENT, &[]),
         ("input.rs", INPUT, &["crate::ELispExp"]),
         ("commands.rs", COMMANDS, &[]),
         ("ui/", UI, &["crate::ELispExp", "crate::managers::Buffers"]),
@@ -412,6 +422,7 @@ mod tests {
             (UI, "ui", &[] as &[&str]),
             (WIRE, "wire", &[] as &[&str]),
             (SCREEN, "screen", &[] as &[&str]),
+            (AGENT, "agent", &[] as &[&str]),
         ] {
             let (_, root) = files
                 .iter()

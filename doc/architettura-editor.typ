@@ -118,7 +118,7 @@ qui, si toglie il rimando, e la scheda passa tra le risolte.
 e, di quelli sotto, solo ciò che la sua voce dichiara. La figura li mostra dal
 basso verso l'alto, cioè nella direzione in cui si costruisce.
 
-#canvas(height: 10.4cm)[
+#canvas(height: 11.4cm)[
   #node(8.1cm, 0.4cm, 15.8cm, 0.7cm, [`src/` --- i front-end, il terminale (crossterm) e la finestra (egui): traducono gli eventi, disegnano la fotografia], fill: accent.lighten(85%))
   #group(0.1cm, 1.2cm, 16.0cm, 2.2cm, [uno strato: si usano a vicenda])
   #node(4.0cm, 1.9cm, 7.6cm, 0.7cm, [`editor/` --- `EditorState`, la facciata], fill: paper)
@@ -129,13 +129,14 @@ basso verso l'alto, cioè nella direzione in cui si costruisce.
   #node(8.1cm, 3.95cm, 15.8cm, 0.7cm, [`managers/` --- lo stato, in compartimenti, ognuno sotto un lock], fill: paper)
   #node(8.1cm, 4.95cm, 15.8cm, 0.7cm, [`screen/` --- la fotografia e gli eventi sul filo, per un front-end in un altro processo])
   #node(8.1cm, 5.95cm, 15.8cm, 0.7cm, [`ui/` --- la descrizione dello schermo: finestre, layout, facce, `FrameSnapshot`. Non disegna nulla])
-  #node(4.0cm, 7.45cm, 7.6cm, 1.7cm, [`input.rs`, `commands.rs` --- tasti, keymap, comandi])
-  #node(12.15cm, 6.95cm, 7.7cm, 0.7cm, [`host/` --- la macchina di un file, il suo disco])
-  #node(12.15cm, 7.95cm, 7.7cm, 0.7cm, [`text/` --- ricerca, rettangoli, kill ring])
-  #node(4.0cm, 8.95cm, 7.6cm, 0.7cm, [`paths.rs` --- le directory dell'editor])
-  #node(12.15cm, 8.95cm, 7.7cm, 0.7cm, [`buffer/` --- testo, undo, cache], fill: paper)
-  #node(5.4cm, 9.9cm, 10.4cm, 0.6cm, [`work/` --- il lavoro in background: WorkManager, esecutore, thread], fill: paper)
-  #node(13.45cm, 9.9cm, 5.1cm, 0.6cm, [`wire/` --- cornici e campi], fill: paper)
+  #node(4.0cm, 7.95cm, 7.6cm, 2.7cm, [`input.rs`, `commands.rs` --- tasti, keymap, comandi])
+  #node(12.15cm, 6.95cm, 7.7cm, 0.7cm, [`agent/` --- l'agente, con `host/` e `wire/`])
+  #node(12.15cm, 7.95cm, 7.7cm, 0.7cm, [`host/` --- la macchina di un file, il suo disco])
+  #node(12.15cm, 8.95cm, 7.7cm, 0.7cm, [`text/` --- ricerca, rettangoli, kill ring])
+  #node(4.0cm, 9.95cm, 7.6cm, 0.7cm, [`paths.rs` --- le directory dell'editor])
+  #node(12.15cm, 9.95cm, 7.7cm, 0.7cm, [`buffer/` --- testo, undo, cache], fill: paper)
+  #node(5.4cm, 10.9cm, 10.4cm, 0.6cm, [`work/` --- il lavoro in background: WorkManager, esecutore, thread], fill: paper)
+  #node(13.45cm, 10.9cm, 5.1cm, 0.6cm, [`wire/` --- cornici e campi], fill: paper)
 ]
 
 Fino a `managers/` le frecce sono omesse perché la regola è una sola: ogni
@@ -143,8 +144,9 @@ livello può usare tutti quelli disegnati sotto di lui. `work/` non conosce
 l'editor: un buffer emette un suo argomento senza sapere chi lo ascolta
 (@argomenti). Nemmeno `host/` lo conosce: fa ciò che si chiede a una
 macchina, e quale macchina lo dice l'editor (@smistamento). Né `wire/`, che
-l'agente userà così com'è, né `screen/`, che scrive la fotografia con i suoi
-campi (@remoto-protocollo). I cinque moduli in alto sono uno strato solo, non un ordine:
+l'agente usa così com'è, né `screen/`, che scrive la fotografia con i suoi
+campi (@remoto-protocollo), né `agent/`, che risponde con `host/` e `wire/`
+soltanto (@remoto-agente). I cinque moduli in alto sono uno strato solo, non un ordine:
 si usano a vicenda --- `editor/` installa le primitive e avvia i lavori, che
 agiscono sull'editor --- e la mappa li elenca per ciò che sono.
 L'interprete non è nella figura: è il crate `risp`, che non conosce l'editor;
@@ -177,6 +179,7 @@ lì e nella mappa di `lib.rs`.
   [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, undo, mark, overlay, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
   [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
   [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento).],
+  [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
   [`managers/`], [I compartimenti dello stato: `Buffers`, `Windows`, `Modes`, `Commands`, `KillYank`, `Macros`, `History`, `Visits`, `KeptValues`, `Findings`, `Log`, `Runtime`, `Loader`.],
@@ -185,7 +188,7 @@ lì e nella mappa di `lib.rs`.
   [`modes/`], [`MajorMode` (`mod.rs`), la grammatica di colorazione (`grammar.rs`), la tabella sintattica (`syntax_table.rs`) e lo scanner delle espressioni, che la legge (`sexp.rs`) (@modi).],
   [`jobs/`], [I lavori di sfondo dell'editor: `Highlighter`, `Prescanner`, `FileWatcher` e `AutoSaver` (@lavori-editor).],
   [`feature/`], [Le due funzionalità che non possono dipendere da un file Lisp: il minibuffer e la ricerca incrementale (@minibuffer).],
-  [`wire/`], [Le cornici (`frame.rs`) e i campi scritti a mano, `Writer` e `Reader` (`fields.rs`); i tipi, le operazioni, il saluto e `Install` dell'agente (`agent.rs`) (@remoto-protocollo).],
+  [`wire/`], [Le cornici (`frame.rs`) e i campi scritti a mano, `Writer` e `Reader` (`fields.rs`); i tipi, le operazioni, il saluto e `Install` dell'agente, lo stato di un percorso, `Status` (`agent.rs`) (@remoto-protocollo).],
   [`work/`], [Il WorkManager: il nucleo dello scheduler, l'esecutore, il registro, i thread dedicati, il watchdog, gli argomenti e le opzioni (@sfondo).],
   [`ui/`], [La descrizione dello schermo: l'albero delle finestre e le flottanti (`windows.rs`), la composizione di una finestra (`compose.rs`), le righe e le loro colonne (`layout.rs`), il margine dei numeri (`gutter.rs`), le segnalazioni sullo schermo (`findings.rs`), la riga di stato (`mode_line.rs`), facce e temi (`faces.rs`), `FrameSnapshot` (`frame.rs`) (@frame).],
   [`screen/`], [La fotografia sul filo, intera o per righe, con il tema solo quando cambia (`snapshot.rs`); gli eventi del front-end, `Input` (`events.rs`); i tipi dei messaggi e il saluto dello schermo (`mod.rs`) (@remoto-protocollo).],
@@ -207,7 +210,8 @@ compartimenti `Buffers` e `Windows`, le directory dell'editor (`app_dir`,
 `AppDir`, `DirOptions`, `DirError` e i nomi delle variabili `CONFIG_DIR`,
 `CACHE_DIR`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, @directory), più
 `mouse_mode`, `MOUSE_MODE`, `isolate_config_for_tests` e l'alias
-`ELispExp<B>` (`LispExp<EditorState<B>>`). I metodi di `EditorState` che un
+`ELispExp<B>` (`LispExp<EditorState<B>>`). A parte, per l'eseguibile
+dell'agente, `serve_agent` (@remoto-agente). I metodi di `EditorState` che un
 front-end usa sono pochi:
 
 #ref-table(
@@ -8387,11 +8391,14 @@ Due decisioni:
 Due processi che lavorano insieme --- l'editor e il suo agente sull'altra
 macchina, un server e lo schermo di un client --- si parlano con cornici.
 `wire/` le scrive e le legge, con i loro campi; `screen/` ci scrive le
-fotografie e gli eventi del front-end. Per ora li usano solo `wire_tests` e
-`screen_tests`, e in `lib.rs` portano `#[allow(dead_code, unused_imports)]`,
-come `work/`. `wire/` è il primo della mappa e non conosce l'editor: l'agente
-lo userà così com'è. `screen/` viene dopo `ui/`, e usa solo ciò che gli sta
-sopra: `ui/`, `input.rs`, `wire/`.
+fotografie e gli eventi del front-end. `wire/` è il primo della mappa e non
+conosce l'editor: l'agente lo usa così com'è (@remoto-agente). Ciò che solo
+l'editor ne userà --- `Hello::read`, `Status::read`, `Install`,
+`Reader::failure` --- per ora lo leggono soltanto i test, e fuori dai test
+porta `#[cfg_attr(not(test), expect(dead_code))]`: l'aspettativa fallisce, e
+si toglie, quando l'editor lo usa. `screen/` lo usano solo `screen_tests`, e
+in `lib.rs` porta `#[allow(dead_code, unused_imports)]`, come `work/`; viene
+dopo `ui/`, e usa solo ciò che gli sta sopra: `ui/`, `input.rs`, `wire/`.
 
 Una cornice (`wire/frame.rs`) ha nove byte di testata, little-endian --- la
 lunghezza del contenuto in un `u32`, il tipo in un `u8`, il numero in un
@@ -8476,6 +8483,123 @@ Tre decisioni:
   cambia indice mandata intera. Scartato: la differenza dei byte della
   fotografia intera, che la codifica tutta a ogni tasto e non sa dove comincia
   una riga; il tema in ogni fotografia.
+
+== L'agente <remoto-agente>
+
+L'agente risponde all'editor sull'altra macchina. È `serve_agent` (`agent/`),
+pubblica in `lib.rs`: parla il protocollo su un input e un output --- lo stdin
+e lo stdout del suo eseguibile --- ed esegue le operazioni con `host::local` e
+`host::disk`, le funzioni dell'editor. Nella mappa viene dopo `host/`, e usa
+solo ciò che gli sta sopra: `wire/`, `host/` e il timbro di `buffer/`.
+
+Prima di tutto scrive il saluto, `Hello`, con il numero 0: la versione del
+protocollo e quella di `rsedit_core`; l'hash FNV-1a a 64 bit del suo
+eseguibile, in sedici cifre esadecimali, letto una volta per processo; il
+sistema e l'architettura di `std::env::consts`; il nome della macchina,
+`local::machine_name` (`gethostname` su Unix, `COMPUTERNAME` altrove);
+l'utente, la home e la shell dell'ambiente (`USER`, `HOME`, `SHELL`, o
+`/bin/sh`; `USERNAME`, `USERPROFILE`, `COMSPEC` su Windows); il `PATH`, per
+ora quello del suo processo. Poi risponde finché l'input non finisce, ed
+esce: ciò che è ancora in volo non ha più nessuno che lo legga, e si perde.
+
+#figure(
+  canvas(height: 3.2cm)[
+    #node(2.4cm, 1.5cm, 3.6cm, 1.3cm, [input: \ legge e smista], fill: paper)
+    #node(7.9cm, 0.6cm, 4.4cm, 0.8cm, [quattro thread del disco])
+    #node(7.9cm, 2.5cm, 4.4cm, 0.8cm, [controllo, interattivo, grosso], fill: paper)
+    #node(13.6cm, 2.5cm, 3.6cm, 0.8cm, [scrittore → output], fill: accent.lighten(85%))
+    #carrow((4.2cm, 1.2cm), (5.7cm, 0.7cm), label: [richieste], dx: -0.1cm, dy: -0.35cm)
+    #carrow((4.2cm, 1.8cm), (5.7cm, 2.4cm), label: [`Pong`], dx: 0.2cm, dy: 0.35cm)
+    #carrow((7.9cm, 1.0cm), (7.9cm, 2.1cm), label: [risposte], dx: 0.8cm)
+    #carrow((10.1cm, 2.5cm), (11.8cm, 2.5cm))
+  ],
+  caption: [I thread dell'agente. Chi legge non tocca il disco, e chi tocca il disco non scrive l'output.],
+)
+
+- *Chi legge.* Il thread che chiama `serve_agent` legge le cornici e le
+  smista: risponde a un `Ping` con un `Pong` dello stesso numero e contenuto,
+  dà allo scrittore i `Pong` dei suoi `Ping`, raccoglie i pezzi di una
+  `Write` e passa ogni richiesta completa al pool. Non tocca mai il disco,
+  così un `Ping` ha sempre risposta.
+- *Il pool.* Quattro thread (`agent/ops.rs`) eseguono le operazioni: una
+  `stat` appesa su un disco di rete ferma un thread, non l'agente.
+- *Lo scrittore* (`agent/writer.rs`) tiene tre code e le svuota nell'output,
+  e lo svuota a sua volta quando non ha altro da scrivere. Il controllo --- il
+  saluto, le risposte brevi, i `Pong` --- esce tutto appena c'è. Poi
+  l'interattivo, i dati dei processi, e il grosso, le risposte a pezzi, a
+  turno, al più `PIECE`, 16 KiB, per turno. Una risposta lunga si taglia in
+  pezzi di 16 KiB, e tutte le cornici di una richiesta passano dalla stessa
+  coda, perché la fine non sorpassi i pezzi. Chi aggiunge al grosso aspetta
+  quando in coda c'è già 1 MiB: un file grande non finisce tutto in memoria,
+  e chi si ferma è un thread del pool.
+
+*La finestra del grosso.* Del grosso, lo scrittore scrive al più una finestra
+di byte che l'altra parte non ha ancora letto. Lo sa dai suoi `Ping`: ne manda
+uno dopo ogni quarto di finestra, e uno quando la finestra è chiusa e gli
+ultimi byte non ne hanno; il `Pong` dice che tutto ciò che c'era prima è
+arrivato, perché l'altra parte legge in ordine. Dagli stessi `Pong` misura il
+ritardo minimo e la banda --- i byte che due risposte successive confermano,
+nel tempo tra loro, la più alta misurata, che cala di un ottavo a ogni misura
+--- e la finestra è il doppio del loro prodotto, tra 64 KiB e 4 MiB; prima del
+primo `Pong`, 64 KiB. Il doppio, perché con il prodotto soltanto una finestra
+che non riempie la linea misurerebbe se stessa, e non crescerebbe. Chi legge
+l'agente deve rispondere ai suoi `Ping`: chi non risponde gli chiude il grosso.
+
+Le operazioni, con i campi di `wire/fields.rs` (@remoto-protocollo); il
+numero di ogni cornice è quello della richiesta:
+
+#ref-table(
+  columns: (2.4cm, 4.6cm, 1fr),
+  header: ([Operazione], [Argomenti], [Risposta]),
+  [`Stat`], [un percorso], [`Reply`: lo stato del percorso.],
+  [`StatMany`], [quanti, poi i percorsi], [`Reply`: quanti, poi lo stato di ogni percorso, nell'ordine.],
+  [`Read`], [un percorso, il limite, `u64`], [Nel grosso: un `Part` con il timbro del file aperto, i suoi byte in `Part` di al più 16 KiB, una `Reply` vuota. `Fail` se il file non si apre, è più lungo del limite (`FileTooLarge`, prima di un byte) o è cambiato mentre lo si leggeva (`WouldBlock`): il timbro, ripreso dal file aperto alla fine, è diverso.],
+  [`Write`], [un percorso; il timbro atteso, `bool` e timbro se ci deve essere un file; la lunghezza, `u64`; poi i byte, in `Part` dello stesso numero], [`Reply` con un `u8`: 0 e il timbro nuovo; 1, un conflitto, e il timbro trovato, `bool` e timbro; 2 e il testo di un esito incerto. Un errore è un `Fail`. È `write_checked` (@file-su-disco).],
+  [`List`], [una directory], [Nel grosso: `Part` di circa 16 KiB, ognuno nomi e stati fino alla fine del contenuto, ordinati per nome; una `Reply` vuota; o un `Fail`.],
+)
+
+Lo stato, `Status` di `wire/agent.rs`, è il genere in un `u8` (`FileKind`:
+altro, file, directory, link), il timbro e i permessi in un `u32`, i bit di
+Unix o, altrove, `0o444` per ciò che è in sola lettura e `0o666` per il resto.
+Uno stato che può mancare, `Found`, è un `u8`: 0 per niente, 1 e lo stato, 2 e
+un `Failure`. `Stat` segue i link, come `disk::stat`, e assente vuol dire ciò
+che vuol dire per lui; `List` no, e un link è un link. Una richiesta
+malformata ha un `Fail` `InvalidData`, una che l'agente non serve un `Fail`
+`Unsupported`, una risposta più lunga di `MAX_FRAME` un `Fail`
+`InvalidInput`; le cornici che l'agente non serve si scartano. Per l'agente
+`host::local` ha `status` e `list`, che rispondono con lo `Status` di `wire/`
+--- `host/` lo vede, perché gli sta sopra nella mappa --- e `machine_name`;
+`host::disk` ha `open` e `stamp_of`, il timbro di un file aperto; e
+`write_checked` prende un percorso qualunque, non solo un testo.
+
+Due decisioni:
+
++ *Lo stesso codice dall'altra parte.* Un file remoto deve scriversi,
+  elencarsi e confrontarsi come uno locale: la scrittura che non lascia mai
+  un file a metà, il conflitto con il timbro, ciò che conta come assente.
+  L'agente chiama quindi `host::local` e `host::disk`, `write_checked`
+  compreso, e sta nel crate: il suo comportamento è quello dell'editor per
+  costruzione, e un test dell'uno vale per l'altro. Il costo è che `host/` ha
+  funzioni che solo l'agente chiama, e che l'agente porta con sé il crate, che
+  il linker riduce a ciò che chiama. Scartato: un agente scritto a parte, una
+  seconda copia della scrittura sicura e del significato di un timbro, che
+  divergerebbe in silenzio.
++ *Tre code, il grosso con una finestra.* Ciò che lo scrittore ha dato
+  all'output non si scavalca più, e dietro l'output ci sono la finestra di ssh
+  e i buffer di TCP: un `Pong` o la risposta a una `Stat` aspetterebbero
+  dietro i megabyte di un file. Lo scrittore tiene quindi tre code, il
+  controllo prima e le altre due a turno a pezzi di 16 KiB, e del grosso ha
+  in volo al più la sua finestra, misurata dai `Pong` dei suoi `Ping`: una
+  cornice di controllo aspetta dietro una finestra, non dietro un file. Il
+  costo è un `Ping` ogni quarto di finestra e il suo `Pong`; un editor che
+  deve rispondere ai `Ping` dell'agente, sempre; e una banda limitata a 64 KiB
+  per giro su una linea lunga, finché la misura non allarga la finestra.
+  `a_ping_in_the_middle_of_a_long_read_comes_back_before_its_end` lo prova
+  con un file di 8 MiB. Scartato: una coda sola, che mette il controllo dietro
+  il file; scrivere il grosso finché la pipe lo prende, che riempie la
+  finestra di ssh prima della pipe; una finestra fissa, troppo piccola su una
+  linea lunga e troppo grande su una lenta; una conferma per ogni pezzo, una
+  cornice in più per 16 KiB.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

@@ -1,9 +1,11 @@
 //! The agent's protocol: the types of its frames, the operations a request
-//! names, and the two forms that never change, the hello and `Install`.
+//! names, the two forms that never change, the hello and `Install`, and what
+//! `Stat` and `List` say of a path.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-protocollo>`.
-use super::{FrameKind, Reader, WireError, Writer};
+use super::{Failure, FrameKind, Reader, WireError, Writer};
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 /// The version of the agent's protocol, which the hello carries. An editor
 /// speaks only to the agent it carries, so a change asks for no
@@ -175,6 +177,7 @@ impl Hello {
             .bytes(&self.path);
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
     pub fn read(r: &mut Reader) -> Result<Hello, WireError> {
         Ok(Hello {
             protocol: r.u32()?,
@@ -196,11 +199,13 @@ impl Hello {
 /// will carry. The new agent answers with its hello. Its form never changes,
 /// as the hello's does not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code))]
 pub struct Install {
     pub length: u64,
     pub hash: String,
 }
 
+#[cfg_attr(not(test), expect(dead_code))]
 impl Install {
     /// Writes the arguments, after the `u8` of [`Op::Install`].
     pub fn write(&self, w: &mut Writer) {
@@ -212,5 +217,93 @@ impl Install {
             length: r.u64()?,
             hash: r.text()?,
         })
+    }
+}
+
+/// What is at a path, as a `u8`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum FileKind {
+    /// Neither of the others: a device, a pipe, a socket.
+    Other = 0,
+    File = 1,
+    Directory = 2,
+    /// A symbolic link, which `List` does not follow.
+    Link = 3,
+}
+
+/// What `Stat` finds at a path, and `List` at each name of a directory: what
+/// it is, its stamp, and its permissions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub kind: FileKind,
+    pub len: u64,
+    pub modified: Option<SystemTime>,
+    /// The permission bits as Unix writes them, `0o7777` at most; elsewhere
+    /// `0o444` for what is read-only, `0o666` for the rest.
+    pub mode: u32,
+}
+
+/// What a `Stat` answers for a path: what is there, nothing, or why it could
+/// not tell.
+pub type Found = Result<Option<Status>, Failure>;
+
+impl Status {
+    /// Writes the status: the kind as a `u8`, the stamp, the mode as a `u32`.
+    pub fn write(&self, w: &mut Writer) {
+        w.u8(self.kind as u8)
+            .stamp(self.len, self.modified)
+            .u32(self.mode);
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn read(r: &mut Reader) -> Result<Status, WireError> {
+        let kind = match r.u8()? {
+            0 => FileKind::Other,
+            1 => FileKind::File,
+            2 => FileKind::Directory,
+            3 => FileKind::Link,
+            _ => {
+                return Err(WireError::Invalid(
+                    "a kind of file the protocol does not have",
+                ));
+            }
+        };
+        let (len, modified) = r.stamp()?;
+        Ok(Status {
+            kind,
+            len,
+            modified,
+            mode: r.u32()?,
+        })
+    }
+
+    /// Writes FOUND: a `u8`, 0 for nothing there, 1 and a status, 2 and a
+    /// failure.
+    pub fn write_found(found: &Found, w: &mut Writer) {
+        match found {
+            Ok(None) => {
+                w.u8(0);
+            }
+            Ok(Some(status)) => {
+                w.u8(1);
+                status.write(w);
+            }
+            Err(failure) => {
+                w.u8(2).failure(failure);
+            }
+        }
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn read_found(r: &mut Reader) -> Result<Found, WireError> {
+        match r.u8()? {
+            0 => Ok(Ok(None)),
+            1 => Ok(Ok(Some(Status::read(r)?))),
+            2 => Ok(Err(r.failure()?)),
+            _ => Err(WireError::Invalid(
+                "a stat neither absent, found nor failed",
+            )),
+        }
     }
 }

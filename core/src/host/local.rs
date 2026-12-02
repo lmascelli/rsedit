@@ -1,15 +1,19 @@
-//! The disk of this machine, for the user's files: whether a path is there,
-//! deleting, renaming and copying, listing a directory and walking a tree,
-//! the walk of an index under its rules, reading a file whole or to search
-//! it; and starting a process. The one place they are done, with `disk.rs`
-//! for the files the user visits and `process.rs` for the processes started;
-//! what the editor keeps for itself is in `paths.rs` and its neighbours.
+//! The disk of this machine, for the user's files: whether a path is there
+//! and what it is, deleting, renaming and copying, listing a directory and
+//! walking a tree, the walk of an index under its rules, reading a file whole
+//! or to search it; starting a process; the machine's name. The one place
+//! they are done, with `disk.rs` for the files the user visits and
+//! `process.rs` for the processes started; what the editor keeps for itself
+//! is in `paths.rs` and its neighbours.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
 use super::ignore::{self, Pattern, Verdict};
 use super::process::{in_own_group, in_own_session};
+use crate::buffer::io_status::is_missing;
 use crate::paths::{expand_path_in, split_for_completion};
+use crate::wire::{FileKind, Status};
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::io::PipeReader;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -481,6 +485,87 @@ pub(crate) fn directory_entries_ordered(
     }
     names.sort();
     Ok(names.into_iter().map(|(_, name)| name).collect())
+}
+
+/// Returns what is at PATH, following a symbolic link, or `None` when nothing
+/// is: what an agent answers a `Stat` with.
+pub(crate) fn status(path: &Path) -> std::io::Result<Option<Status>> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(Some(status_of(&metadata))),
+        Err(why) if is_missing(&why) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+/// Returns the names in DIRECTORY, sorted, each with what it is: a symbolic
+/// link as a link, not followed. A name gone before it could be asked about
+/// is left out.
+pub(crate) fn list(directory: &Path) -> std::io::Result<Vec<(OsString, Status)>> {
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(directory)? {
+        let entry = entry?;
+        match entry.metadata() {
+            Ok(metadata) => entries.push((entry.file_name(), status_of(&metadata))),
+            Err(why) if is_missing(&why) => {}
+            Err(why) => return Err(why),
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(entries)
+}
+
+/// Returns what METADATA says of a path: its kind, its stamp, its permissions.
+fn status_of(metadata: &std::fs::Metadata) -> Status {
+    let file_type = metadata.file_type();
+    let kind = if file_type.is_symlink() {
+        FileKind::Link
+    } else if file_type.is_dir() {
+        FileKind::Directory
+    } else if file_type.is_file() {
+        FileKind::File
+    } else {
+        FileKind::Other
+    };
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o7777
+    };
+    #[cfg(not(unix))]
+    let mode = if metadata.permissions().readonly() {
+        0o444
+    } else {
+        0o666
+    };
+    Status {
+        kind,
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+        mode,
+    }
+}
+
+/// Returns the name of this machine, as its system knows it: empty when it
+/// will not say.
+pub(crate) fn machine_name() -> String {
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn gethostname(name: *mut std::ffi::c_char, len: usize) -> i32;
+        }
+        let mut name = [0u8; 256];
+        // SAFETY: `gethostname` writes at most LEN bytes into NAME, which has
+        // them, and touches nothing else.
+        if unsafe { gethostname(name.as_mut_ptr().cast(), name.len()) } != 0 {
+            return String::new();
+        }
+        let end = name.iter().position(|b| *b == 0).unwrap_or(name.len());
+        String::from_utf8_lossy(&name[..end]).into_owned()
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::var("COMPUTERNAME").unwrap_or_default()
+    }
 }
 
 /// Returns the file names that could complete PREFIX, read in BASE when it is
