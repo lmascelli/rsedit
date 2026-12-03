@@ -486,6 +486,7 @@ impl Windows {
         let new_id = self.next_id();
         let new_window = Window {
             id: new_id,
+            show_mode_line: true,
             ..existing
         };
         self.root

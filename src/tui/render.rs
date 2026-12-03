@@ -121,7 +121,7 @@ impl Screen {
     /// before it named.
     fn read(drawn: &[u8], size: (usize, usize), page: String) -> Self {
         let mut rows = vec![Vec::new(); size.1];
-        let mut pen = String::new();
+        let mut pen = page.clone();
         let mut at: Option<(usize, u16)> = None;
         let drawn = String::from_utf8_lossy(drawn);
         let mut rest = drawn.as_ref();
