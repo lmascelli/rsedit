@@ -15,9 +15,9 @@ use std::time::Duration;
 /// Long enough for a build to tidy up after `TERM` -- `git` removes its lock
 /// files, `make` its half-written targets -- and short enough that a process
 /// that ignores it is gone before anybody wonders why it has not stopped.
-/// Unix only: elsewhere there is no `TERM` to give it after.
-#[cfg(unix)]
-const GRACE: Duration = Duration::from_secs(2);
+/// Elsewhere than on Unix there is no `TERM` to give it after, and a process
+/// asked to stop is killed at once.
+pub(crate) const GRACE: Duration = Duration::from_secs(2);
 
 /// The most output taken in one read. What is already waiting in the pipe is
 /// taken together, up to this, so that a process that prints fast is read in

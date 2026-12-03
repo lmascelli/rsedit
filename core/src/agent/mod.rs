@@ -1,50 +1,73 @@
 //! The agent: what answers the editor's requests on the other machine, with
-//! the same `host::local` the editor uses on its own. The thread that calls
-//! `serve_agent` reads the frames and hands them out; a writer keeps three
-//! queues; four threads do what touches the disk.
+//! the same `host::local` the editor uses on its own. A thread reads the
+//! frames, and the one that calls `serve_agent` hands them out; a writer
+//! keeps three queues; four threads do what touches the disk; each process
+//! started has threads of its own.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-agente>`.
 mod hello;
 mod ops;
+mod processes;
 mod writer;
 
 use crate::buffer::FileStamp;
-use crate::host::local::{self, Rules};
+use crate::host::local::{self, Leads, Rules, Spec, Variables};
 use crate::wire::{Failure, Frame, Kind, MAX_FRAME, Op, Reader, WireError, read_frame};
 use ops::Pool;
+use processes::Processes;
 use std::collections::HashMap;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 use writer::Queues;
+
+/// How long the agent waits for a frame before it takes the editor for gone,
+/// as if its input had ended: four of its heartbeats missed.
+const SILENCE: Duration = Duration::from_secs(60);
 
 /// The flags of the requests a `Cancel` stops, by number: one a thread no
 /// longer holds belongs to a request that has ended.
 type Stops = HashMap<u32, Arc<AtomicBool>>;
 
+/// What the thread that reads the input hands over: a frame, the end of the
+/// input, or why it could not be read.
+type Incoming = Result<Option<Frame<Kind>>, WireError>;
+
 /// Serves the agent's protocol on INPUT and OUTPUT, its stdin and stdout:
 /// writes the hello, then answers each request read from INPUT, until INPUT
-/// ends. An error is the input's -- a frame cut short, too long or of a type
-/// the protocol does not have -- or the output's.
-pub fn serve_agent(mut input: impl Read, output: impl Write + Send + 'static) -> io::Result<()> {
+/// ends or nothing comes from it for `SILENCE`; then ends the processes it
+/// started, `TERM` and then `KILL`. An error is the input's -- a frame cut
+/// short, too long or of a type the protocol does not have -- or the
+/// output's.
+pub fn serve_agent(
+    input: impl Read + Send + 'static,
+    output: impl Write + Send + 'static,
+) -> io::Result<()> {
     let pool = Pool::start()?;
     let (queues, writer) = writer::start(output)?;
+    let frames = reading(input)?;
     queues.send(Frame {
         kind: Kind::Hello,
         number: 0,
         body: hello::hello(),
     });
+    let processes = Arc::new(Processes::default());
     let mut uploads = HashMap::new();
     let mut stops = Stops::new();
     let read = loop {
-        match read_frame::<Kind>(&mut input) {
-            Ok(Some(frame)) => dispatch(frame, &queues, &pool, &mut uploads, &mut stops),
-            Ok(None) => break Ok(()),
-            Err(why) => break Err(why),
+        match frames.recv_timeout(SILENCE) {
+            Ok(Ok(Some(frame))) => {
+                dispatch(frame, &queues, &pool, &processes, &mut uploads, &mut stops)
+            }
+            Ok(Ok(None)) | Err(_) => break Ok(()),
+            Ok(Err(why)) => break Err(why),
         }
     };
     queues.close();
+    processes.end();
     let written = writer
         .join()
         .unwrap_or_else(|_| Err(io::Error::other("the agent's writer panicked")));
@@ -53,6 +76,25 @@ pub fn serve_agent(mut input: impl Read, output: impl Write + Send + 'static) ->
         other => io::Error::new(ErrorKind::InvalidData, other),
     })?;
     written
+}
+
+/// Starts the thread that reads the frames of INPUT, and returns what it
+/// reads, up to the end of INPUT or the first error. A thread of its own, so
+/// that whoever hands the frames out can stop waiting for them.
+fn reading(mut input: impl Read + Send + 'static) -> io::Result<Receiver<Incoming>> {
+    let (sender, frames) = mpsc::sync_channel(64);
+    std::thread::Builder::new()
+        .name("agent-input".into())
+        .spawn(move || {
+            loop {
+                let frame = read_frame::<Kind>(&mut input);
+                let more = matches!(frame, Ok(Some(_)));
+                if sender.send(frame).is_err() || !more {
+                    return;
+                }
+            }
+        })?;
+    Ok(frames)
 }
 
 /// A `Write` waiting for its bytes: where, the stamp expected there, how
@@ -79,16 +121,21 @@ enum Asked {
     Walk(ops::Walk),
     Index(PathBuf, Rules),
     Grep(ops::Grep),
+    Spawn(Spec),
+    Signal(u32, u8),
+    Stop(u32),
 }
 
 /// Does what FRAME asks: a `Ping` answered at once, a `Pong` given to the
 /// writer, a request started, a piece of a `Write` added to it, the flag of
-/// a walk or a search raised by its `Cancel`. The frames the agent does not
-/// serve are dropped.
+/// a walk or a search raised by its `Cancel`, the bytes, the end or the
+/// window of a channel of a process. The frames the agent does not serve are
+/// dropped.
 fn dispatch(
     frame: Frame<Kind>,
     queues: &Arc<Queues>,
     pool: &Pool,
+    processes: &Arc<Processes>,
     uploads: &mut HashMap<u32, Upload>,
     stops: &mut Stops,
 ) {
@@ -104,9 +151,12 @@ fn dispatch(
             Ok(Asked::Write(upload)) if upload.length > 0 => {
                 uploads.insert(number, upload);
             }
-            Ok(asked) => start(asked, number, queues, pool, stops),
+            Ok(asked) => start(asked, number, queues, pool, processes, stops),
             Err(why) => queues.send(ops::failed(number, &why)),
         },
+        Kind::Data => processes.data(number, frame.body),
+        Kind::Eof => processes.eof(number),
+        Kind::Window => processes.window(number, &frame.body),
         Kind::Cancel => {
             if let Some(stop) = stops.remove(&number) {
                 stop.store(true, Ordering::Relaxed);
@@ -129,7 +179,7 @@ fn dispatch(
             } else if come == length
                 && let Some(upload) = uploads.remove(&number)
             {
-                start(Asked::Write(upload), number, queues, pool, stops);
+                start(Asked::Write(upload), number, queues, pool, processes, stops);
             }
         }
         _ => {}
@@ -137,8 +187,16 @@ fn dispatch(
 }
 
 /// Hands ASKED, the request NUMBER, to a thread of POOL; a walk or a search
-/// with a flag in STOPS, which its `Cancel` raises.
-fn start(asked: Asked, number: u32, queues: &Arc<Queues>, pool: &Pool, stops: &mut Stops) {
+/// with a flag in STOPS, which its `Cancel` raises. A `Signal` or a `Stop`
+/// is done here, a `kill` of the shell that touches no disk of the user's.
+fn start(
+    asked: Asked,
+    number: u32,
+    queues: &Arc<Queues>,
+    pool: &Pool,
+    processes: &Arc<Processes>,
+    stops: &mut Stops,
+) {
     let queues = Arc::clone(queues);
     let mut stop = || {
         stops.retain(|_, stop| Arc::strong_count(stop) > 1);
@@ -187,6 +245,17 @@ fn start(asked: Asked, number: u32, queues: &Arc<Queues>, pool: &Pool, stops: &m
             let stop = stop();
             pool.run(move || ops::grep(&queues, number, &grep, &stop))
         }
+        Asked::Spawn(spec) => {
+            let processes = Arc::clone(processes);
+            pool.run(move || processes.spawn(number, spec, &queues))
+        }
+        Asked::Signal(process, signal) => {
+            queues.send(ops::answer(number, processes.signal(process, signal)))
+        }
+        Asked::Stop(process) => {
+            processes.stop(process);
+            queues.send(ops::reply(number, Vec::new()))
+        }
     }
 }
 
@@ -234,6 +303,13 @@ fn request(body: &[u8]) -> Result<Asked, Failure> {
 /// - `Grep`: a path; the pattern, a text; a regexp, folding case, `bool`s;
 ///   the directory names never entered; the most files and the most matches,
 ///   `u64`s.
+/// - `Spawn`: the program, a text; its arguments, how many and the texts; the
+///   directory, a text; the variables, how many and each a name, a text, and
+///   a `bool` and the value, a text, if it is given rather than taken away;
+///   the errors merged with the output, a `bool`; a session of its own, a
+///   `bool`, else a group.
+/// - `Signal`: the process, a `u32`, and the signal, a `u8`. `Stop`: the
+///   process.
 fn arguments(op: Op, r: &mut Reader) -> Result<Option<Asked>, WireError> {
     Ok(Some(match op {
         Op::Stat => Asked::Stat(r.path()?),
@@ -287,8 +363,35 @@ fn arguments(op: Op, r: &mut Reader) -> Result<Option<Asked>, WireError> {
             files: size(r)?,
             matches: size(r)?,
         }),
+        Op::Spawn => Asked::Spawn(Spec {
+            program: r.text()?,
+            arguments: texts(r)?,
+            directory: r.text()?,
+            variables: variables(r)?,
+            input: true,
+            merged: r.bool()?,
+            leads: if r.bool()? {
+                Leads::Session
+            } else {
+                Leads::Group
+            },
+        }),
+        Op::Signal => Asked::Signal(r.u32()?, r.u8()?),
+        Op::Stop => Asked::Stop(r.u32()?),
         _ => return Ok(None),
     }))
+}
+
+/// Reads from R the variables of a process: how many, and each a name and,
+/// after a `bool`, its value, or nothing when it is taken away.
+fn variables(r: &mut Reader) -> Result<Variables, WireError> {
+    let count = r.count()?;
+    (0..count)
+        .map(|_| {
+            let name = r.text()?;
+            Ok((name, if r.bool()? { Some(r.text()?) } else { None }))
+        })
+        .collect()
 }
 
 /// Reads from R how many texts follow, and the texts.

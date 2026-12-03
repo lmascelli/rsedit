@@ -2,8 +2,10 @@
 //! with `wire/`: its hello, a file written and read back, a write refused for
 //! a file changed since, `Stat`, a listing, a `Ping` that overtakes a long
 //! read; deleting, renaming, copying, making a directory, a climb, an index
-//! under a .gitignore, a search that finds what the local one finds, and a
-//! walk stopped by its `Cancel`.
+//! under a .gitignore, a search that finds what the local one finds, a walk
+//! stopped by its `Cancel`; on Unix, a process that prints and reads, one
+//! held by its window, `Signal`, `Stop`, and the end of the input that ends
+//! a process started before.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-agente>`.
 #[cfg(test)]
@@ -820,5 +822,239 @@ mod tests {
             assert_eq!(answers[&read].last().unwrap().kind, Kind::Reply);
         }
         client.close().unwrap();
+    }
+
+    /// The window of a channel of a process, at the start.
+    #[cfg(unix)]
+    const WINDOW: usize = 256 * 1024;
+
+    /// Starts PROGRAM with ARGUMENTS in DIRECTORY through the agent, given
+    /// `RSEDIT_AGENT_TEST`, its errors apart, in a group or a SESSION of its
+    /// own; returns its number.
+    #[cfg(unix)]
+    fn spawn(
+        client: &mut Client,
+        directory: &Path,
+        program: &str,
+        arguments: &[&str],
+        session: bool,
+    ) -> u32 {
+        let number = client.request(Op::Spawn, |w| {
+            w.text(program).count(arguments.len());
+            for argument in arguments {
+                w.text(argument);
+            }
+            w.text(text(directory))
+                .count(2)
+                .text("RSEDIT_AGENT_TEST")
+                .bool(true)
+                .text("given")
+                .text("HOME")
+                .bool(false);
+            w.bool(false).bool(session);
+        });
+        let reply = client.reply(number);
+        let mut r = Reader::new(&reply);
+        let process = r.u32().expect("the process's number");
+        r.finish().expect("nothing after it");
+        process
+    }
+
+    /// What the process of a number says: the bytes of its output and of its
+    /// errors, the channels it ended, what it granted on its input, and its
+    /// `Exit`, as a `u8` and an `i32`.
+    #[cfg(unix)]
+    #[derive(Default)]
+    struct Said {
+        process: u32,
+        output: Vec<u8>,
+        errors: Vec<u8>,
+        ended: Vec<u32>,
+        granted: u64,
+        exit: Option<(u8, i32)>,
+    }
+
+    #[cfg(unix)]
+    impl Said {
+        fn of(process: u32) -> Said {
+            Said {
+                process,
+                ..Said::default()
+            }
+        }
+
+        /// Takes FRAME, one of the process's.
+        fn take(&mut self, frame: Frame<Kind>) {
+            let mut r = Reader::new(&frame.body);
+            match (frame.kind, frame.number.wrapping_sub(self.process)) {
+                (Kind::Data, 1) => self.output.extend(&frame.body),
+                (Kind::Data, 2) => self.errors.extend(&frame.body),
+                (Kind::Eof, channel @ 1..=2) => self.ended.push(channel),
+                (Kind::Window, 0) => self.granted += r.u64().unwrap(),
+                (Kind::Exit, 0) => {
+                    assert_eq!(self.ended.len(), 2, "both outputs end before the exit");
+                    self.exit = Some((r.u8().unwrap(), r.i32().unwrap()));
+                }
+                _ => panic!("not a frame of process {}: {frame:?}", self.process),
+            }
+        }
+
+        /// Takes the frames of the process until UNTIL holds.
+        fn until(&mut self, client: &mut Client, until: impl Fn(&Said) -> bool) {
+            while !until(self) {
+                self.take(client.frame());
+            }
+        }
+
+        /// Returns the content of the `Reply` to the request NUMBER, taking
+        /// what the process says meanwhile.
+        fn reply(&mut self, client: &mut Client, number: u32) -> Vec<u8> {
+            loop {
+                let frame = client.frame();
+                if frame.number == number && frame.kind == Kind::Reply {
+                    return frame.body;
+                }
+                self.take(frame);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_through_the_agent_prints_reads_and_exits_with_its_code() {
+        let sandbox = Sandbox::new("process");
+        let mut client = Client::start();
+        let script = r#"pwd -P; echo "$RSEDIT_AGENT_TEST${HOME-none}"; read line; echo "got $line"; echo oops >&2; exit 3"#;
+        let process = spawn(&mut client, &sandbox.0, "sh", &["-c", script], false);
+        for frame in [(Kind::Data, b"world\n".to_vec()), (Kind::Eof, Vec::new())] {
+            client.send(Frame {
+                kind: frame.0,
+                number: process,
+                body: frame.1,
+            });
+        }
+
+        let mut said = Said::of(process);
+        said.until(&mut client, |said| said.exit.is_some() && said.granted == 6);
+        let here = sandbox.0.canonicalize().unwrap();
+        assert_eq!(
+            String::from_utf8(said.output).unwrap(),
+            format!("{}\ngivennone\ngot world\n", here.display()),
+            "its directory, its variables, its input"
+        );
+        assert_eq!(said.errors, b"oops\n");
+        assert_eq!(said.exit, Some((0, 3)));
+        client.close().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_prints_more_than_its_window_waits_for_the_client_to_grant() {
+        const SIZE: usize = 7 * 64 * 1024;
+        let mut client = Client::start();
+        let arguments = ["if=/dev/zero", "bs=65536", "count=7"];
+        let process = spawn(&mut client, &std::env::temp_dir(), "dd", &arguments, false);
+
+        let mut said = Said::of(process);
+        said.until(&mut client, |said| said.output.len() >= WINDOW);
+        assert_eq!(said.output.len(), WINDOW, "not a byte past the window");
+        // What is left is more than a pipe holds: the program waits on its
+        // pipe, and a `KILL` now ends it before it has written it all.
+        let number = client.request(Op::Signal, |w| {
+            w.u32(process).u8(4);
+        });
+        assert_eq!(said.reply(&mut client, number), [1], "sent");
+        client.send(Frame {
+            kind: Kind::Window,
+            number: process + 1,
+            body: {
+                let mut w = Writer::new();
+                w.u64(SIZE as u64);
+                w.into_bytes()
+            },
+        });
+        said.until(&mut client, |said| said.exit.is_some());
+        assert!(said.output.len() < SIZE, "{} bytes", said.output.len());
+        assert_eq!(said.exit, Some((1, 9)), "killed while it waited");
+        client.close().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signal_reaches_the_process_which_handles_it() {
+        let mut client = Client::start();
+        let script =
+            r#"trap 'echo interrupted; exit 7' INT; echo ready; while :; do sleep 1; done"#;
+        let process = spawn(
+            &mut client,
+            &std::env::temp_dir(),
+            "sh",
+            &["-c", script],
+            false,
+        );
+        let mut said = Said::of(process);
+        said.until(&mut client, |said| said.output.ends_with(b"\n"));
+
+        let number = client.request(Op::Signal, |w| {
+            w.u32(process).u8(0);
+        });
+        assert_eq!(said.reply(&mut client, number), [1], "sent");
+        said.until(&mut client, |said| said.exit.is_some());
+        assert_eq!(said.output, b"ready\ninterrupted\n");
+        assert_eq!(said.exit, Some((0, 7)));
+        let number = client.request(Op::Signal, |w| {
+            w.u32(process).u8(0);
+        });
+        assert_eq!(client.reply(number), [0], "nothing to send it to");
+        client.close().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_kills_after_the_grace_a_process_that_ignores_term() {
+        let mut client = Client::start();
+        let script = r#"trap '' TERM; echo ready; while :; do sleep 1; done"#;
+        let process = spawn(
+            &mut client,
+            &std::env::temp_dir(),
+            "sh",
+            &["-c", script],
+            false,
+        );
+        let mut said = Said::of(process);
+        said.until(&mut client, |said| said.output.ends_with(b"\n"));
+
+        let number = client.request(Op::Stop, |w| {
+            w.u32(process);
+        });
+        assert_eq!(said.reply(&mut client, number), b"");
+        said.until(&mut client, |said| said.exit.is_some());
+        assert_eq!(said.exit, Some((1, 9)), "the KILL after the TERM");
+        client.close().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_end_of_the_input_kills_a_process_started_before() {
+        let mut client = Client::start();
+        let script = "echo $$; exec sleep 1000";
+        let process = spawn(
+            &mut client,
+            &std::env::temp_dir(),
+            "sh",
+            &["-c", script],
+            true,
+        );
+        let mut said = Said::of(process);
+        said.until(&mut client, |said| said.output.ends_with(b"\n"));
+        let pid = String::from_utf8(said.output).unwrap();
+
+        client.close().unwrap();
+        let there = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("kill -0 {} 2>/dev/null", pid.trim()))
+            .status()
+            .unwrap();
+        assert!(!there.success(), "the sleep {} is gone", pid.trim());
     }
 }

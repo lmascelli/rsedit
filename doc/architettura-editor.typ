@@ -179,7 +179,7 @@ lì e nella mappa di `lib.rs`.
   [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, undo, mark, overlay, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
   [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
   [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento).],
-  [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
+  [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), i processi, i loro thread e le finestre dei loro canali (`processes.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
   [`managers/`], [I compartimenti dello stato: `Buffers`, `Windows`, `Modes`, `Commands`, `KillYank`, `Macros`, `History`, `Visits`, `KeptValues`, `Findings`, `Log`, `Runtime`, `Loader`.],
@@ -8500,8 +8500,10 @@ sistema e l'architettura di `std::env::consts`; il nome della macchina,
 `local::machine_name` (`gethostname` su Unix, `COMPUTERNAME` altrove);
 l'utente, la home e la shell dell'ambiente (`USER`, `HOME`, `SHELL`, o
 `/bin/sh`; `USERNAME`, `USERPROFILE`, `COMSPEC` su Windows); il `PATH`, per
-ora quello del suo processo. Poi risponde finché l'input non finisce, ed
-esce: ciò che è ancora in volo non ha più nessuno che lo legga, e si perde.
+ora quello del suo processo. Poi risponde finché l'input non finisce, o
+finché per `SILENCE`, 60 s, non ne arriva niente; ferma i processi che ha
+avviato, ed esce: ciò che è ancora in volo non ha più nessuno che lo legga, e
+si perde.
 
 #figure(
   canvas(height: 3.2cm)[
@@ -8517,12 +8519,16 @@ esce: ciò che è ancora in volo non ha più nessuno che lo legga, e si perde.
   caption: [I thread dell'agente. Chi legge non tocca il disco, e chi tocca il disco non scrive l'output.],
 )
 
-- *Chi legge.* Il thread che chiama `serve_agent` legge le cornici e le
-  smista: risponde a un `Ping` con un `Pong` dello stesso numero e contenuto,
-  dà allo scrittore i `Pong` dei suoi `Ping`, raccoglie i pezzi di una
-  `Write`, passa ogni richiesta completa al pool e alza il flag della visita
-  o della ricerca che un `Cancel` ferma. Non tocca mai il disco, così un
-  `Ping` ha sempre risposta.
+- *Chi legge.* Un thread, `agent-input`, legge le cornici; quello che chiama
+  `serve_agent` le aspetta, al più `SILENCE`, e le smista: risponde a un
+  `Ping` con un `Pong` dello stesso numero e contenuto, dà allo scrittore i
+  `Pong` dei suoi `Ping`, raccoglie i pezzi di una `Write`, passa ogni
+  richiesta completa al pool, alza il flag della visita o della ricerca che
+  un `Cancel` ferma, e dà ai processi i loro `Data`, `Eof` e `Window`. Non
+  tocca mai il disco, così un `Ping` ha sempre risposta. `Signal` e `Stop` li
+  fa lui: sono un `kill` della shell, come per l'editor sul thread dei
+  comandi. La lettura ha un thread suo perché chi smista possa smettere di
+  aspettare: una lettura bloccata non si interrompe.
 - *Il pool.* Quattro thread (`agent/ops.rs`) eseguono le operazioni: una
   `stat` appesa su un disco di rete ferma un thread, non l'agente.
 - *Lo scrittore* (`agent/writer.rs`) tiene tre code e le svuota nell'output,
@@ -8534,6 +8540,10 @@ esce: ciò che è ancora in volo non ha più nessuno che lo legga, e si perde.
   coda, perché la fine non sorpassi i pezzi. Chi aggiunge al grosso aspetta
   quando in coda c'è già 1 MiB: un file grande non finisce tutto in memoria,
   e chi si ferma è un thread del pool.
+- *I processi* (`agent/processes.rs`). `Spawn` va al pool, perché avviare un
+  programma entra nella sua directory, che può stare su un disco che non
+  risponde. Ogni processo ha poi i suoi thread: uno per ciascuna uscita, uno
+  che ne scrive l'ingresso, uno che lo aspetta.
 
 *La finestra del grosso.* Del grosso, lo scrittore scrive al più una finestra
 di byte che l'altra parte non ha ancora letto. Lo sa dai suoi `Ping`: ne manda
@@ -8565,6 +8575,9 @@ numero di ogni cornice è quello della richiesta:
   [`Walk`], [una radice; i nomi delle directory in cui non entra e i suffissi che lascia fuori, quanti e i testi; il massimo dei file, `u64`], [Nel grosso, finita `local::walk_files`: `Part` di al più 512 percorsi relativi, testi; una `Reply` con un `bool`, se si è fermata prima, al limite o per un `Cancel`.],
   [`Index`], [una radice; le `Rules`: le righe, i nomi dei file di ignore, quanti e i testi, il limite, `u64`], [Nel grosso, mentre visita: ogni blocco che `local::walk` mostra, 512 nomi o 20 ms, in `Part` di percorsi relativi scritti con `/`; una `Reply` con un `u8`: 0 completa, 1 al limite, 2 fermata, 3 la radice non è una directory.],
   [`Grep`], [una radice; il pattern, testo; `regexp` e maiuscole ignorate, `bool`; i nomi delle directory in cui non entra; il massimo dei file e quello delle righe, `u64`], [Nel grosso: `Part` di circa 16 KiB, o di ciò che 20 ms hanno trovato, ognuno righe trovate fino alla fine: il percorso relativo, testo; inizio e fine nel testo intero, riga da 1 e colonna da 0, in caratteri, `u64`; la riga, testo; i gruppi, quanti e ognuno `bool` e testo. Una `Reply` con un `bool`, se si è fermata prima. Un pattern che non si compila è un `Fail` `InvalidInput`.],
+  [`Spawn`], [il programma, testo; gli argomenti, quanti e i testi; la directory, testo; le variabili, quante e ognuna il nome, testo, e un `bool` con il valore, testo, se si dà invece di togliere; gli errori uniti all'uscita, `bool`; una sessione propria, `bool`, altrimenti un gruppo], [Dal pool: `Reply` con il numero del processo, `u32`, o un `Fail` con il messaggio di `cannot_run`. Poi `Data`, `Eof` ed `Exit` (più sotto).],
+  [`Signal`], [il processo, `u32`; il segnale, `u8`: 0 `INT`, 1 `QUIT`, 2 `HUP`, 3 `TERM`, 4 `KILL`], [`Reply` con un `bool`: se c'era a chi mandarlo, al gruppo. Un segnale che non c'è è un `Fail` `InvalidInput`.],
+  [`Stop`], [il processo, `u32`], [`Reply` vuota: è `stop_process`, `TERM` e `CONT`, e `KILL` dopo `GRACE` contati dall'agente.],
 )
 
 Lo stato, `Status` di `wire/agent.rs`, è il genere in un `u8` (`FileKind`:
@@ -8603,7 +8616,36 @@ e a ogni richiesta nuova toglie quelli che nessun thread tiene più, di
 richieste finite; un `Cancel` di una richiesta finita, o di un'altra, non fa
 nulla. Uno scrittore chiuso ferma la `Index` allo stesso modo.
 
-Tre decisioni:
+*I processi.* `Spawn` avvia con `local::spawn`, l'ingresso sempre in una
+pipe, e risponde con il numero del processo, `P`: i numeri vanno a passi di
+quattro, e `P` ha tre canali, `P` il suo ingresso, `P + 1` l'uscita e `P + 2`
+gli errori, se non sono uniti all'uscita. La risposta parte prima dei thread
+del processo, così nessun suo byte arriva prima del suo numero. `Data` porta
+i byte di un canale, `Eof` ne dice la fine, `Window`, con un `u64`, quanti
+byte in più l'altra parte può mandarvi; ogni canale comincia con `WINDOW`,
+256 KiB.
+
+- *Le uscite.* Un thread per uscita legge al più ciò che la sua finestra
+  concede, a pezzi di 16 KiB, e lo manda nell'interattivo, poi il suo `Eof`.
+  A finestra chiusa non legge: la pipe si riempie, e il programma aspetta
+  finché l'editor non concede.
+- *L'ingresso.* Un thread scrive nella pipe ciò che arriva, e dopo ogni
+  scrittura concede all'editor altrettanti byte. L'`Eof` dell'editor chiude
+  l'ingresso dopo ciò che c'era; una scrittura che fallisce lo chiude e
+  scarta il resto.
+- *La fine di un processo.* Il terzo thread aspetta la fine delle uscite e
+  poi il processo, con `reap`, e manda `Exit`: un `u8`, 0 e il codice
+  d'uscita, 1 e il segnale che l'ha finito, un `i32`; 2 e un testo, perché
+  non lo si è potuto seguire. `Exit` viene così dopo tutto ciò che il
+  processo ha scritto.
+- *La fine dell'agente.* Alla fine dell'input, o dopo `SILENCE` senza
+  cornici, l'agente manda `TERM` al gruppo di ogni processo, aspetta al più
+  `GRACE` che finiscano, manda `KILL` a ciò che resta ed esce: sulla macchina
+  remota non restano processi orfani.
+  `the_end_of_the_input_kills_a_process_started_before` lo prova con uno
+  `sleep`.
+
+Quattro decisioni:
 
 + *Lo stesso codice dall'altra parte.* Un file remoto deve scriversi,
   elencarsi e confrontarsi come uno locale: la scrittura che non lascia mai
@@ -8646,6 +8688,23 @@ Tre decisioni:
   `read_dir` lenta, dove una visita si appende davvero; togliere dalla coda
   del grosso i pezzi di una richiesta fermata, una ricerca nelle code per
   pochi KiB.
++ *Una finestra per canale.* La connessione è un canale solo di ssh, con un
+  controllo di flusso solo: un programma remoto che stampa più di quanto un
+  modo legge riempirebbe la memoria dell'editor, o, se l'editor smettesse di
+  leggere, fermerebbe insieme a lui ogni altro canale e ogni risposta. Ogni
+  canale ha quindi una finestra sua, 256 KiB all'inizio: l'agente non legge
+  la pipe di un'uscita oltre ciò che l'editor ha concesso, e concede
+  sull'ingresso quando ha scritto. Chi aspetta è il programma, come in
+  locale davanti a una pipe piena, non l'editor né gli altri canali. Il costo
+  è una cornice `Window` ogni tanto nei due versi, un thread fermo per ogni
+  uscita che aspetta, e un editor che deve concedere ciò che consuma.
+  `a_program_that_prints_more_than_its_window_waits_for_the_client_to_grant`
+  lo prova con `dd`: a finestra chiusa l'agente ha mandato 256 KiB e non un
+  byte di più, e un `KILL` trova il programma ancora fermo sulla pipe.
+  Scartato: affidarsi alla finestra di ssh, che mette megabyte davanti a una
+  risposta piccola; la finestra del grosso, che misura la linea e non chi
+  legge un canale; leggere tutto e tenerlo nell'agente, che sposta la
+  memoria piena dall'altra parte.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

@@ -78,6 +78,7 @@ mod tests {
         ("agent/mod.rs", include_str!("../agent/mod.rs")),
         ("agent/hello.rs", include_str!("../agent/hello.rs")),
         ("agent/ops.rs", include_str!("../agent/ops.rs")),
+        ("agent/processes.rs", include_str!("../agent/processes.rs")),
         ("agent/writer.rs", include_str!("../agent/writer.rs")),
     ];
 
