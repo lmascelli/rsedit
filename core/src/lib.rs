@@ -149,7 +149,7 @@ pub mod tests;
 pub type ELispExp<B> = risp::LispExp<editor::EditorState<B>>;
 
 pub use crate::{
-    agent::serve_agent,
+    agent::{print_env, serve_agent},
     buffer::{BufferTrait, gap_buffer::GapBuffer},
     editor::{
         EditorState, MENU_BAR_MODE, MOUSE_MODE, create_global_env, isolate_config_for_tests,

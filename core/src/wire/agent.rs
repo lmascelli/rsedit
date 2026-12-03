@@ -199,7 +199,6 @@ impl Hello {
 /// will carry. The new agent answers with its hello. Its form never changes,
 /// as the hello's does not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub struct Install {
     pub length: u64,
     pub hash: String,

@@ -179,7 +179,7 @@ lì e nella mappa di `lib.rs`.
   [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, undo, mark, overlay, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
   [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
   [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento).],
-  [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), i processi, i loro thread e le finestre dei loro canali (`processes.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
+  [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), i processi, i loro thread e le finestre dei loro canali (`processes.rs`), l'ambiente di login e `print_env` (`environment.rs`), la sorveglianza dei file (`watch.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
   [`managers/`], [I compartimenti dello stato: `Buffers`, `Windows`, `Modes`, `Commands`, `KillYank`, `Macros`, `History`, `Visits`, `KeptValues`, `Findings`, `Log`, `Runtime`, `Loader`.],
@@ -8499,11 +8499,12 @@ eseguibile, in sedici cifre esadecimali, letto una volta per processo; il
 sistema e l'architettura di `std::env::consts`; il nome della macchina,
 `local::machine_name` (`gethostname` su Unix, `COMPUTERNAME` altrove);
 l'utente, la home e la shell dell'ambiente (`USER`, `HOME`, `SHELL`, o
-`/bin/sh`; `USERNAME`, `USERPROFILE`, `COMSPEC` su Windows); il `PATH`, per
-ora quello del suo processo. Poi risponde finché l'input non finisce, o
-finché per `SILENCE`, 60 s, non ne arriva niente; ferma i processi che ha
-avviato, ed esce: ciò che è ancora in volo non ha più nessuno che lo legga, e
-si perde.
+`/bin/sh`; `USERNAME`, `USERPROFILE`, `COMSPEC` su Windows); il `PATH` della
+sessione, quello del suo processo: quello di login lo dà `Env`. Poi risponde
+finché l'input non finisce, o finché per `SILENCE`, 60 s, non ne arriva
+niente; ferma i processi che ha avviato, ed esce: ciò che è ancora in volo
+non ha più nessuno che lo legga, e si perde. Dopo un `Install` finisce allo
+stesso modo, e al posto di uscire esegue l'agente nuovo.
 
 #figure(
   canvas(height: 3.2cm)[
@@ -8544,6 +8545,9 @@ si perde.
   programma entra nella sua directory, che può stare su un disco che non
   risponde. Ogni processo ha poi i suoi thread: uno per ciascuna uscita, uno
   che ne scrive l'ingresso, uno che lo aspetta.
+- *La sorveglianza* (`agent/watch.rs`). Un thread, `agent-watch`, guarda i
+  file di ogni `Watch`, ognuno al suo intervallo, e manda un `Event` solo
+  quando ciò che trova non è ciò che aveva trovato l'ultima volta.
 
 *La finestra del grosso.* Del grosso, lo scrittore scrive al più una finestra
 di byte che l'altra parte non ha ancora letto. Lo sa dai suoi `Ping`: ne manda
@@ -8578,6 +8582,11 @@ numero di ogni cornice è quello della richiesta:
   [`Spawn`], [il programma, testo; gli argomenti, quanti e i testi; la directory, testo; le variabili, quante e ognuna il nome, testo, e un `bool` con il valore, testo, se si dà invece di togliere; gli errori uniti all'uscita, `bool`; una sessione propria, `bool`, altrimenti un gruppo], [Dal pool: `Reply` con il numero del processo, `u32`, o un `Fail` con il messaggio di `cannot_run`. Poi `Data`, `Eof` ed `Exit` (più sotto).],
   [`Signal`], [il processo, `u32`; il segnale, `u8`: 0 `INT`, 1 `QUIT`, 2 `HUP`, 3 `TERM`, 4 `KILL`], [`Reply` con un `bool`: se c'era a chi mandarlo, al gruppo. Un segnale che non c'è è un `Fail` `InvalidInput`.],
   [`Stop`], [il processo, `u32`], [`Reply` vuota: è `stop_process`, `TERM` e `CONT`, e `KILL` dopo `GRACE` contati dall'agente.],
+  [`Env`], [niente], [Dal pool: `Reply` con l'ambiente di login, quante variabili e ognuna il nome e il valore, byte.],
+  [`Executables`], [niente], [Dal pool: `Reply` con i nomi dei programmi nelle directory del `PATH` di login, quanti e i testi, ordinati e ognuno una volta: `local::executables`.],
+  [`Watch`], [un percorso; il timbro che ha, `bool` e timbro se c'è un file; ogni quanto guardarlo, in millisecondi, `u32`, almeno 10], [`Reply` vuota. Poi, con il numero del `Watch`, un `Event` ogni volta che il file non è più come l'ultima volta: un `u8`, 0 nessun file, 1 e il timbro, 2 e il `Failure` che lo nasconde.],
+  [`Unwatch`], [il numero del `Watch`, `u32`], [`Reply` vuota; da lì nessun `Event` di quel `Watch`.],
+  [`Install`], [solo su Unix: quanti byte, `u64`, e il loro hash, testo; poi i byte, in `Part` dello stesso numero], [Nessuna risposta: il saluto dell'agente nuovo. Un `Fail` se i byte non hanno l'hash detto o non si scrivono, e l'agente vecchio continua.],
 )
 
 Lo stato, `Status` di `wire/agent.rs`, è il genere in un `u8` (`FileKind`:
@@ -8590,9 +8599,10 @@ malformata ha un `Fail` `InvalidData`, una che l'agente non serve un `Fail`
 `Unsupported`, una risposta più lunga di `MAX_FRAME` un `Fail`
 `InvalidInput`; le cornici che l'agente non serve si scartano. Per l'agente
 `host::local` ha `status` e `list`, che rispondono con lo `Status` di `wire/`
---- `host/` lo vede, perché gli sta sopra nella mappa --- e `machine_name`;
-`host::disk` ha `open` e `stamp_of`, il timbro di un file aperto; e
-`write_checked` prende un percorso qualunque, non solo un testo.
+--- `host/` lo vede, perché gli sta sopra nella mappa --- `machine_name`,
+`executables` ed `exec`; `host::disk` ha `open` e `stamp_of`, il timbro di un
+file aperto; e `write_checked` prende un percorso qualunque, non solo un
+testo.
 
 Le operazioni sui nomi, `Delete`, `Rename`, `Copy` e `MakeDir`, prendono
 testi, come le funzioni di `host::local` che chiamano; `make_dir` è nuova,
@@ -8645,7 +8655,49 @@ byte in più l'altra parte può mandarvi; ogni canale comincia con `WINDOW`,
   `the_end_of_the_input_kills_a_process_started_before` lo prova con uno
   `sleep`.
 
-Quattro decisioni:
+*L'ambiente di login* (`agent/environment.rs`). La prima volta che serve ---
+il primo `Spawn`, `Env` o `Executables` --- un thread del pool lo chiede a
+`$SHELL -l -i -c 'exec AGENTE --print-env'` (o `/bin/sh`), avviata con
+`local::spawn` in una sessione propria, con l'ingresso vuoto e le due uscite
+in una pipe sola; gli altri aspettano lui. L'agente avviato così chiama
+`print_env`, pubblica in `lib.rs`: scrive `RSEDIT-ENV` e un byte nullo, poi
+ogni variabile, `NOME=VALORE`, seguita da un byte nullo. Chi legge salta ciò
+che viene prima del segno, quello che i profili della shell stampano, e una
+variabile può contenere un a capo; `print_env_reads_back_as_the_environment_it_wrote`
+lo prova. La shell ha 5 s: se non risponde, o non scrive l'ambiente, l'agente
+uccide il suo gruppo, usa quello della sessione e lo dice in una riga sullo
+stderr, che l'editor mette nel log. L'ambiente resta per tutta la vita
+dell'agente. Ogni `Spawn` riceve, prima delle sue variabili, ciò che porta
+l'ambiente della sessione a quello di login: le variabili diverse e quelle
+che il login non ha, tolte; delle due, vincono le sue. Una variabile che non
+è UTF-8 resta com'è nella sessione. Su Windows non si chiede niente: vale
+quello della sessione.
+
+*La sorveglianza.* `agent-watch` dorme fino al primo `Watch` che deve
+guardare, o finché un `Watch` o un `Unwatch` non lo sveglia. Guarda con
+`disk::try_stamp`, come il watcher dell'editor, a lock lasciato: un disco che
+non risponde ferma lui, mai chi aggiunge o toglie. Dopo aver guardato,
+riprende il lock, e un `Watch` tolto nel frattempo non manda niente. Ciò che
+trova si confronta con ciò che aveva trovato --- all'inizio, il timbro dato
+dal `Watch` --- e un errore conta per il suo genere: un errore che dura non
+manda un `Event` a ogni giro.
+`a_watch_sends_an_event_after_a_write_and_none_without_changes` lo prova con
+due file guardati allo stesso intervallo: quello guardato per primo è
+guardato ogni volta che lo è l'altro, e così l'`Event` dell'altro arriva solo
+dopo un suo giro senza cambiamenti.
+
+*`Install`.* Raccoglie i byte come una `Write`. Arrivati tutti, chi smista ne
+controlla l'hash e li scrive con `disk::write_atomically` sull'eseguibile
+dell'agente, accanto a lui e poi rinominati: non il pool, perché dopo un
+`Install` l'editor non manda nulla fino al saluto, e nessuno aspetta. Il
+percorso si prende prima di scrivere, perché su Linux, dopo, l'eseguibile che
+gira non ha più un nome. Poi l'agente finisce come alla fine dell'input ---
+scrittore svuotato, processi fermati --- ed esegue il nuovo con
+`local::exec`, gli stessi argomenti, lo stesso stdin e lo stesso stdout:
+`serve_agent` deve averli avuti come input e output. Su Windows `Install` non
+è servito, per ora.
+
+Sette decisioni:
 
 + *Lo stesso codice dall'altra parte.* Un file remoto deve scriversi,
   elencarsi e confrontarsi come uno locale: la scrittura che non lascia mai
@@ -8705,6 +8757,47 @@ Quattro decisioni:
   risposta piccola; la finestra del grosso, che misura la linea e non chi
   legge un canale; leggere tutto e tenerlo nell'agente, che sposta la
   memoria piena dall'altra parte.
++ *L'ambiente di una shell di login, scritto dall'agente.* `sshd` avvia
+  l'agente con una shell non interattiva, che non legge `.profile` né
+  `.bash_profile`: il `PATH` di un programma remoto non sarebbe quello di un
+  terminale, e `cargo` o `npm` non si troverebbero. L'agente chiede quindi
+  una volta l'ambiente a una shell di login e interattiva, che riesegue
+  l'agente stesso con `--print-env`: ciò che arriva è l'ambiente come un
+  processo lo riceve, con byte nulli tra le variabili e un segno davanti. Il
+  costo è una shell che parte una volta per agente, fino a 5 s al primo
+  processo se i profili sono lenti, e i loro effetti, che sono quelli di un
+  terminale; un ambiente fermo a quel momento; un agente che sa stampare il
+  suo. Scartato: leggere l'output di `env`, che si rompe su un valore con un
+  a capo; leggere i profili a mano, che sono programmi; una shell di login non
+  interattiva, che non legge `.bashrc`, dove molti mettono il `PATH`; chiedere
+  all'avvio, che ritarda il saluto di ogni connessione.
++ *Un thread che guarda, e manda solo ciò che cambia.* L'editor guarda i suoi
+  file ogni `watch-file-interval`; per un file remoto una `Stat` a giro
+  costerebbe un giro della rete per file, anche quando niente cambia. L'agente
+  tiene quindi i file guardati e il loro ultimo stato, li guarda lui allo
+  stesso intervallo, e manda un `Event` solo quando lo stato cambia: mentre
+  niente cambia sulla rete non passa niente. Un thread solo, a lock lasciato
+  mentre guarda, così un disco che non risponde ferma la sorveglianza e non
+  chi smista. Il costo è un thread fermo per un disco appeso, che ferma con sé
+  gli altri file guardati; un cambiamento visto un intervallo dopo, come in
+  locale; uno che torna come prima tra due sguardi, che non si vede. Scartato:
+  un `Watch` nel pool, che terrebbe un thread per file; `inotify`, che non
+  vede i dischi di rete e chiede codice per ogni sistema, e resta un
+  miglioramento successivo; mandare lo stato a ogni giro, che è la `Stat` di
+  prima.
++ *Sostituirsi con `exec`.* Un agente di un'altra compilazione si sostituisce
+  nella stessa connessione, senza una seconda autenticazione: il nuovo va
+  sopra il vecchio con un temporaneo e una rinomina, e il vecchio lo esegue al
+  proprio posto, con lo stesso stdin e lo stesso stdout, dopo aver svuotato
+  lo scrittore e fermato i suoi processi. L'editor non manda nulla tra
+  `Install` e il saluto nuovo, così niente di ciò che il vecchio ha letto va
+  perso. Il costo è che `serve_agent` deve servire lo stdin e lo stdout del
+  suo processo, che i thread ancora in volo spariscono a metà, e che
+  `Install` è solo di Unix, per ora; un hash sbagliato, o un file che non si
+  scrive, è un `Fail`, e l'agente vecchio resta. Scartato: uscire e farsi
+  riavviare dall'editor, che chiede un'altra connessione ssh e un'altra
+  password dove non c'è un master; scrivere sopra il file che gira, che
+  Linux rifiuta (`ETXTBSY`).
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

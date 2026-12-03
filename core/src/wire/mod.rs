@@ -7,16 +7,16 @@ mod agent;
 mod fields;
 mod frame;
 
-pub use agent::{FileKind, Found, Hello, Kind, Op, PROTOCOL, Status};
+pub use agent::{FileKind, Found, Hello, Install, Kind, Op, PROTOCOL, Status};
 pub use fields::{Failure, Reader, Writer};
 pub use frame::{Frame, FrameKind, HEADER, MAX_FRAME, read_frame, write_frame};
 
 // What only the tests name yet, here and where an item expects to be dead
 // code but in the tests: the editor's half of the wire -- what it reads of
-// the agent, and `Install`, which it writes. The expectation fails, and is
+// the agent, and the `Install` it writes. The expectation fails, and is
 // taken away, when the editor names them.
 #[cfg_attr(not(test), expect(unused_imports))]
-pub use {agent::Install, fields::ERROR_KINDS};
+pub use fields::ERROR_KINDS;
 
 /// What goes wrong reading or writing the wire.
 #[derive(Debug)]

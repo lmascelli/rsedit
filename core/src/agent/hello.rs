@@ -48,7 +48,7 @@ fn variable(name: &str) -> Option<OsString> {
 }
 
 /// Returns VALUE as bytes: as it is on Unix, as its text elsewhere.
-fn bytes_of(value: OsString) -> Vec<u8> {
+pub(super) fn bytes_of(value: OsString) -> Vec<u8> {
     #[cfg(unix)]
     {
         std::os::unix::ffi::OsStringExt::into_vec(value)
@@ -70,6 +70,12 @@ fn executable_hash() -> String {
             .unwrap_or_default()
     })
     .clone()
+}
+
+/// Returns the FNV-1a hash of BYTES in sixteen hex digits, as the hello
+/// writes that of the executable.
+pub(super) fn hash_of(bytes: &[u8]) -> String {
+    format!("{:016x}", fnv1a(FNV_OFFSET, bytes))
 }
 
 /// Returns the FNV-1a hash of the file at PATH, read in pieces.

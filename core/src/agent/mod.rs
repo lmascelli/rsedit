@@ -1,18 +1,24 @@
 //! The agent: what answers the editor's requests on the other machine, with
 //! the same `host::local` the editor uses on its own. A thread reads the
 //! frames, and the one that calls `serve_agent` hands them out; a writer
-//! keeps three queues; four threads do what touches the disk; each process
-//! started has threads of its own.
+//! keeps three queues; four threads do what touches the disk; one watches
+//! files; each process started has threads of its own, and the login
+//! environment.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-agente>`.
+pub mod environment;
 mod hello;
 mod ops;
 mod processes;
+mod watch;
 mod writer;
 
+pub use environment::print_env;
+
 use crate::buffer::FileStamp;
+use crate::host::disk;
 use crate::host::local::{self, Leads, Rules, Spec, Variables};
-use crate::wire::{Failure, Frame, Kind, MAX_FRAME, Op, Reader, WireError, read_frame};
+use crate::wire::{Failure, Frame, Install, Kind, MAX_FRAME, Op, Reader, WireError, read_frame};
 use ops::Pool;
 use processes::Processes;
 use std::collections::HashMap;
@@ -22,6 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
+use watch::Watches;
 use writer::Queues;
 
 /// How long the agent waits for a frame before it takes the editor for gone,
@@ -39,15 +46,18 @@ type Incoming = Result<Option<Frame<Kind>>, WireError>;
 /// Serves the agent's protocol on INPUT and OUTPUT, its stdin and stdout:
 /// writes the hello, then answers each request read from INPUT, until INPUT
 /// ends or nothing comes from it for `SILENCE`; then ends the processes it
-/// started, `TERM` and then `KILL`. An error is the input's -- a frame cut
-/// short, too long or of a type the protocol does not have -- or the
-/// output's.
+/// started, `TERM` and then `KILL`. After an `Install` it ends the same way,
+/// and then runs the new agent in its place, on Unix with `exec`: INPUT and
+/// OUTPUT must be the process's stdin and stdout. An error is the input's --
+/// a frame cut short, too long or of a type the protocol does not have -- or
+/// the output's, or why the new agent did not run.
 pub fn serve_agent(
     input: impl Read + Send + 'static,
     output: impl Write + Send + 'static,
 ) -> io::Result<()> {
     let pool = Pool::start()?;
     let (queues, writer) = writer::start(output)?;
+    let watches = Watches::start(Arc::clone(&queues))?;
     let frames = reading(input)?;
     queues.send(Frame {
         kind: Kind::Hello,
@@ -60,22 +70,51 @@ pub fn serve_agent(
     let read = loop {
         match frames.recv_timeout(SILENCE) {
             Ok(Ok(Some(frame))) => {
-                dispatch(frame, &queues, &pool, &processes, &mut uploads, &mut stops)
+                let installed = dispatch(
+                    frame,
+                    &queues,
+                    &pool,
+                    &processes,
+                    &watches,
+                    &mut uploads,
+                    &mut stops,
+                );
+                if installed.is_some() {
+                    break Ok(installed);
+                }
             }
-            Ok(Ok(None)) | Err(_) => break Ok(()),
+            Ok(Ok(None)) | Err(_) => break Ok(None),
             Ok(Err(why)) => break Err(why),
         }
     };
     queues.close();
+    watches.close();
     processes.end();
     let written = writer
         .join()
         .unwrap_or_else(|_| Err(io::Error::other("the agent's writer panicked")));
-    read.map_err(|why| match why {
+    let installed = read.map_err(|why| match why {
         WireError::Io(why) => why,
         other => io::Error::new(ErrorKind::InvalidData, other),
     })?;
-    written
+    written?;
+    match installed {
+        Some(agent) => run_again(&agent),
+        None => Ok(()),
+    }
+}
+
+/// Runs AGENT, the executable an `Install` has just written over this one's,
+/// with the same arguments, stdin and stdout: in place of this process, with
+/// `exec`, which returns only if it fails. Unix only, as `Install` is.
+#[cfg(unix)]
+fn run_again(agent: &std::path::Path) -> io::Result<()> {
+    Err(local::exec(agent, std::env::args_os().skip(1)))
+}
+
+#[cfg(not(unix))]
+fn run_again(_agent: &std::path::Path) -> io::Result<()> {
+    Err(ErrorKind::Unsupported.into())
 }
 
 /// Starts the thread that reads the frames of INPUT, and returns what it
@@ -98,10 +137,12 @@ fn reading(mut input: impl Read + Send + 'static) -> io::Result<Receiver<Incomin
 }
 
 /// A `Write` waiting for its bytes: where, the stamp expected there, how
-/// many bytes are announced and those come so far.
+/// many bytes are announced and those come so far. Or an `Install`, whose
+/// bytes go over the agent's own executable, with the hash they must have.
 struct Upload {
     path: PathBuf,
     expected: Option<FileStamp>,
+    hash: Option<String>,
     length: u64,
     bytes: Vec<u8>,
 }
@@ -124,21 +165,28 @@ enum Asked {
     Spawn(Spec),
     Signal(u32, u8),
     Stop(u32),
+    Env,
+    Executables,
+    Watch(PathBuf, Option<FileStamp>, Duration),
+    Unwatch(u32),
+    Install(Upload),
 }
 
 /// Does what FRAME asks: a `Ping` answered at once, a `Pong` given to the
-/// writer, a request started, a piece of a `Write` added to it, the flag of
-/// a walk or a search raised by its `Cancel`, the bytes, the end or the
-/// window of a channel of a process. The frames the agent does not serve are
-/// dropped.
+/// writer, a request started, a piece of a `Write` or an `Install` added to
+/// it, the flag of a walk or a search raised by its `Cancel`, the bytes, the
+/// end or the window of a channel of a process. The frames the agent does
+/// not serve are dropped. Returns the agent an `Install` has written, to be
+/// run in place of this one.
 fn dispatch(
     frame: Frame<Kind>,
     queues: &Arc<Queues>,
     pool: &Pool,
     processes: &Arc<Processes>,
+    watches: &Watches,
     uploads: &mut HashMap<u32, Upload>,
     stops: &mut Stops,
-) {
+) -> Option<PathBuf> {
     let number = frame.number;
     match frame.kind {
         Kind::Ping => queues.send(Frame {
@@ -148,10 +196,10 @@ fn dispatch(
         }),
         Kind::Pong => queues.answered(number),
         Kind::Request => match request(&frame.body) {
-            Ok(Asked::Write(upload)) if upload.length > 0 => {
+            Ok(Asked::Write(upload) | Asked::Install(upload)) if upload.length > 0 => {
                 uploads.insert(number, upload);
             }
-            Ok(asked) => start(asked, number, queues, pool, processes, stops),
+            Ok(asked) => return start(asked, number, queues, pool, processes, watches, stops),
             Err(why) => queues.send(ops::failed(number, &why)),
         },
         Kind::Data => processes.data(number, frame.body),
@@ -163,9 +211,7 @@ fn dispatch(
             }
         }
         Kind::Part => {
-            let Some(upload) = uploads.get_mut(&number) else {
-                return;
-            };
+            let upload = uploads.get_mut(&number)?;
             upload.bytes.extend_from_slice(&frame.body);
             let (come, length) = (upload.bytes.len() as u64, upload.length);
             if come > length {
@@ -179,24 +225,32 @@ fn dispatch(
             } else if come == length
                 && let Some(upload) = uploads.remove(&number)
             {
-                start(Asked::Write(upload), number, queues, pool, processes, stops);
+                let asked = match upload.hash {
+                    Some(_) => Asked::Install(upload),
+                    None => Asked::Write(upload),
+                };
+                return start(asked, number, queues, pool, processes, watches, stops);
             }
         }
         _ => {}
     }
+    None
 }
 
 /// Hands ASKED, the request NUMBER, to a thread of POOL; a walk or a search
 /// with a flag in STOPS, which its `Cancel` raises. A `Signal` or a `Stop`
-/// is done here, a `kill` of the shell that touches no disk of the user's.
+/// is done here, a `kill` of the shell that touches no disk of the user's;
+/// so are a `Watch` and an `Unwatch`, given to WATCHES, and an `Install`,
+/// whose agent is returned once written.
 fn start(
     asked: Asked,
     number: u32,
     queues: &Arc<Queues>,
     pool: &Pool,
     processes: &Arc<Processes>,
+    watches: &Watches,
     stops: &mut Stops,
-) {
+) -> Option<PathBuf> {
     let queues = Arc::clone(queues);
     let mut stop = || {
         stops.retain(|_, stop| Arc::strong_count(stop) > 1);
@@ -245,9 +299,12 @@ fn start(
             let stop = stop();
             pool.run(move || ops::grep(&queues, number, &grep, &stop))
         }
-        Asked::Spawn(spec) => {
+        Asked::Spawn(mut spec) => {
             let processes = Arc::clone(processes);
-            pool.run(move || processes.spawn(number, spec, &queues))
+            pool.run(move || {
+                spec.variables = environment::with_login(spec.variables);
+                processes.spawn(number, spec, &queues)
+            })
         }
         Asked::Signal(process, signal) => {
             queues.send(ops::answer(number, processes.signal(process, signal)))
@@ -256,7 +313,53 @@ fn start(
             processes.stop(process);
             queues.send(ops::reply(number, Vec::new()))
         }
+        Asked::Env => pool.run(move || queues.send(ops::reply(number, environment::env()))),
+        Asked::Executables => {
+            pool.run(move || queues.send(ops::reply(number, environment::executables())))
+        }
+        Asked::Watch(path, stamp, every) => {
+            watches.add(number, path, stamp, every);
+            queues.send(ops::reply(number, Vec::new()))
+        }
+        Asked::Unwatch(watch) => {
+            watches.remove(watch);
+            queues.send(ops::reply(number, Vec::new()))
+        }
+        Asked::Install(upload) => return install(number, &upload, &queues),
     }
+    None
+}
+
+/// Writes the agent of UPLOAD, the `Install` NUMBER, over this one's
+/// executable, if its bytes have the hash announced, and returns where; or
+/// answers why it did not. Here and not in the pool: after an `Install` the
+/// editor sends nothing until the new hello, so nothing waits behind it.
+fn install(number: u32, upload: &Upload, queues: &Queues) -> Option<PathBuf> {
+    let hash = hello::hash_of(&upload.bytes);
+    let refused = |kind, message| Failure {
+        kind,
+        code: None,
+        message,
+    };
+    let written = if upload.bytes.is_empty() {
+        Err(refused(
+            ErrorKind::InvalidInput,
+            "an agent of no bytes".into(),
+        ))
+    } else if upload.hash.as_ref() != Some(&hash) {
+        let announced = upload.hash.as_deref().unwrap_or_default();
+        let message = format!("an agent whose hash is {hash}, not the {announced} announced");
+        Err(refused(ErrorKind::InvalidData, message))
+    } else {
+        // The path before the write: on Linux, after it, the running
+        // executable is a file that has no name.
+        std::env::current_exe()
+            .and_then(|agent| disk::write_atomically(&agent, &upload.bytes).map(|()| agent))
+            .map_err(|why| Failure::from(&why))
+    };
+    written
+        .inspect_err(|why| queues.send(ops::failed(number, why)))
+        .ok()
 }
 
 /// Reads the request in BODY: the operation, a `u8`, and its arguments. One
@@ -310,6 +413,12 @@ fn request(body: &[u8]) -> Result<Asked, Failure> {
 ///   `bool`, else a group.
 /// - `Signal`: the process, a `u32`, and the signal, a `u8`. `Stop`: the
 ///   process.
+/// - `Env`, `Executables`: nothing.
+/// - `Watch`: a path; the stamp there, a `bool` and the stamp if there is a
+///   file; how often to look, in milliseconds, a `u32`. `Unwatch`: the
+///   number of the `Watch`, a `u32`.
+/// - `Install`, on Unix only: how many bytes follow, a `u64`, in `Part`s of
+///   the request's number, and the hash they have, a text.
 fn arguments(op: Op, r: &mut Reader) -> Result<Option<Asked>, WireError> {
     Ok(Some(match op {
         Op::Stat => Asked::Stat(r.path()?),
@@ -320,16 +429,12 @@ fn arguments(op: Op, r: &mut Reader) -> Result<Option<Asked>, WireError> {
         Op::Read => Asked::Read(r.path()?, r.u64()?),
         Op::Write => {
             let path = r.path()?;
-            let expected = if r.bool()? {
-                let (len, modified) = r.stamp()?;
-                Some(FileStamp { modified, len })
-            } else {
-                None
-            };
+            let expected = stamp(r)?;
             let length = r.u64()?;
             Asked::Write(Upload {
                 path,
                 expected,
+                hash: None,
                 length,
                 bytes: Vec::with_capacity(length.min(MAX_FRAME as u64) as usize),
             })
@@ -378,8 +483,37 @@ fn arguments(op: Op, r: &mut Reader) -> Result<Option<Asked>, WireError> {
         }),
         Op::Signal => Asked::Signal(r.u32()?, r.u8()?),
         Op::Stop => Asked::Stop(r.u32()?),
+        Op::Env => Asked::Env,
+        Op::Executables => Asked::Executables,
+        Op::Watch => Asked::Watch(
+            r.path()?,
+            stamp(r)?,
+            Duration::from_millis(u64::from(r.u32()?)),
+        ),
+        Op::Unwatch => Asked::Unwatch(r.u32()?),
+        Op::Install if cfg!(unix) => {
+            let install = Install::read(r)?;
+            Asked::Install(Upload {
+                path: PathBuf::new(),
+                expected: None,
+                hash: Some(install.hash),
+                length: install.length,
+                bytes: Vec::with_capacity(install.length.min(MAX_FRAME as u64) as usize),
+            })
+        }
         _ => return Ok(None),
     }))
+}
+
+/// Reads from R the stamp of a file that may not be there: a `bool`, and
+/// the stamp if it is.
+fn stamp(r: &mut Reader) -> Result<Option<FileStamp>, WireError> {
+    Ok(if r.bool()? {
+        let (len, modified) = r.stamp()?;
+        Some(FileStamp { modified, len })
+    } else {
+        None
+    })
 }
 
 /// Reads from R the variables of a process: how many, and each a name and,

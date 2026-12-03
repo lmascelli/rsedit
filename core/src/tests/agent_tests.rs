@@ -5,17 +5,20 @@
 //! under a .gitignore, a search that finds what the local one finds, a walk
 //! stopped by its `Cancel`; on Unix, a process that prints and reads, one
 //! held by its window, `Signal`, `Stop`, and the end of the input that ends
-//! a process started before.
+//! a process started before; the environment written for the login shell
+//! and read back, the programs of a `PATH`, and files watched.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-agente>`.
 #[cfg(test)]
 mod tests {
+    use crate::agent::environment::read_env;
+    use crate::host::disk;
     use crate::host::local::{self, Rules};
-    use crate::serve_agent;
     use crate::text::search::{Found, Pattern};
     use crate::wire::{
         FileKind, Frame, Hello, Kind, Op, PROTOCOL, Reader, Status, Writer, read_frame, write_frame,
     };
+    use crate::{print_env, serve_agent};
     use std::collections::{HashMap, HashSet};
     use std::io::PipeWriter;
     use std::path::{Path, PathBuf};
@@ -1056,5 +1059,123 @@ mod tests {
             .status()
             .unwrap();
         assert!(!there.success(), "the sleep {} is gone", pid.trim());
+    }
+
+    #[test]
+    fn print_env_reads_back_as_the_environment_it_wrote() {
+        // Another test may change the environment meanwhile: the comparison
+        // counts only when it stayed the same around the printing.
+        loop {
+            let before: Vec<_> = std::env::vars_os().collect();
+            let mut printed = b"what a profile prints first\n".to_vec();
+            print_env(&mut printed).unwrap();
+            if std::env::vars_os().collect::<Vec<_>>() == before {
+                assert_eq!(read_env(&printed), Some(before));
+                break;
+            }
+        }
+        let odd = read_env(b"RSEDIT-ENV\0A=1=2\0B=a\nline\0=C:=C:\\\0").unwrap();
+        let odd: Vec<_> = odd
+            .iter()
+            .map(|(name, value)| (name.to_str().unwrap(), value.to_str().unwrap()))
+            .collect();
+        assert_eq!(odd, [("A", "1=2"), ("B", "a\nline"), ("=C:", "C:\\")]);
+        assert_eq!(read_env(b"A=1\0"), None, "nothing without the mark");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn executables_finds_a_program_in_a_directory_of_the_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let sandbox = Sandbox::new("executables");
+        let program = sandbox.path("rsedit-tool");
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(sandbox.path("notes.txt"), "not a program").unwrap();
+        std::fs::create_dir(sandbox.path("directory")).unwrap();
+        let path = std::env::join_paths([sandbox.path("missing"), sandbox.0.clone()]).unwrap();
+        assert_eq!(local::executables(&path), ["rsedit-tool"]);
+
+        let mut client = Client::start();
+        let number = client.request(Op::Executables, |_| {});
+        let reply = client.reply(number);
+        let mut r = Reader::new(&reply);
+        let names: Vec<String> = (0..r.count().unwrap()).map(|_| r.text().unwrap()).collect();
+        r.finish().unwrap();
+        assert!(
+            names.windows(2).all(|two| two[0] < two[1]),
+            "sorted, each once"
+        );
+        assert!(names.iter().any(|name| name == "sh"), "{names:?}");
+
+        let number = client.request(Op::Env, |_| {});
+        let reply = client.reply(number);
+        let mut r = Reader::new(&reply);
+        let variables: Vec<(Vec<u8>, Vec<u8>)> = (0..r.count().unwrap())
+            .map(|_| (r.bytes().unwrap().to_vec(), r.bytes().unwrap().to_vec()))
+            .collect();
+        r.finish().unwrap();
+        assert!(
+            variables
+                .iter()
+                .any(|(name, value)| name == b"PATH" && !value.is_empty()),
+            "the environment has a PATH"
+        );
+        client.close().unwrap();
+    }
+
+    /// Watches PATH through the agent, with the stamp it has now, looking
+    /// every 10 ms; returns the number of the `Watch`.
+    fn watch(client: &mut Client, path: &Path) -> u32 {
+        let stamp = disk::try_stamp(path).unwrap();
+        let number = client.request(Op::Watch, |w| {
+            w.path(path).bool(stamp.is_some());
+            if let Some(stamp) = stamp {
+                w.stamp(stamp.len, stamp.modified);
+            }
+            w.u32(10);
+        });
+        assert!(client.reply(number).is_empty());
+        number
+    }
+
+    #[test]
+    fn a_watch_sends_an_event_after_a_write_and_none_without_changes() {
+        let sandbox = Sandbox::new("watch");
+        let (still, written) = (sandbox.path("still.txt"), sandbox.path("written.txt"));
+        std::fs::write(&still, "still").unwrap();
+        std::fs::write(&written, "before").unwrap();
+        let mut client = Client::start();
+        // The file watched first is looked at whenever the other is.
+        let still_watch = watch(&mut client, &still);
+        let written_watch = watch(&mut client, &written);
+
+        disk::write_atomically(&written, b"after, and longer").unwrap();
+        let event = client.frame();
+        assert_eq!(
+            (event.kind, event.number),
+            (Kind::Event, written_watch),
+            "only the file written has changed"
+        );
+        let stamp = disk::try_stamp(&written).unwrap().unwrap();
+        let mut r = Reader::new(&event.body);
+        assert_eq!(r.u8().unwrap(), 1, "a file is there");
+        assert_eq!(r.stamp().unwrap(), (stamp.len, stamp.modified));
+        r.finish().unwrap();
+
+        let number = client.request(Op::Unwatch, |w| {
+            w.u32(written_watch);
+        });
+        assert!(client.reply(number).is_empty());
+        disk::write_atomically(&written, b"again").unwrap();
+        std::fs::remove_file(&still).unwrap();
+        let event = client.frame();
+        assert_eq!(
+            (event.kind, event.number),
+            (Kind::Event, still_watch),
+            "nothing for the file no longer watched"
+        );
+        assert_eq!(event.body, [0], "the file is gone");
+        client.close().unwrap();
     }
 }

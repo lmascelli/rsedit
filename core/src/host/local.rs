@@ -1,8 +1,9 @@
 //! The disk of this machine, for the user's files: whether a path is there
 //! and what it is, deleting, renaming and copying, making a directory,
 //! listing a directory and walking a tree, the walk of an index under its
-//! rules, reading a file whole or to search it; starting a process; the
-//! machine's name. The one place they are done, with `disk.rs` for the files
+//! rules, reading a file whole or to search it; starting a process, or
+//! another program in place of this one; the machine's name, the programs
+//! of a `PATH`. The one place they are done, with `disk.rs` for the files
 //! the user visits and `process.rs` for the processes started; what the
 //! editor keeps for itself is in `paths.rs` and its neighbours.
 //!
@@ -12,8 +13,8 @@ use super::process::{in_own_group, in_own_session};
 use crate::buffer::io_status::is_missing;
 use crate::paths::{expand_path_in, split_for_completion};
 use crate::wire::{FileKind, Status};
-use std::collections::VecDeque;
-use std::ffi::OsString;
+use std::collections::{BTreeSet, VecDeque};
+use std::ffi::{OsStr, OsString};
 use std::io::PipeReader;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -578,6 +579,56 @@ pub(crate) fn machine_name() -> String {
     }
 }
 
+/// Returns the names of the programs in the directories of PATH, a list as
+/// `PATH` writes it: the files that may be run, links followed, sorted and
+/// each once. A directory that cannot be read, or a name that is not UTF-8,
+/// is left out. What the agent's `Executables` answers.
+pub(crate) fn executables(path: &OsStr) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    for directory in std::env::split_paths(path) {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if let Ok(name) = entry.file_name().into_string()
+                && !names.contains(&name)
+                && runnable(&entry.path())
+            {
+                names.insert(name);
+            }
+        }
+    }
+    names.into_iter().collect()
+}
+
+/// Whether PATH is a file that may be run: one with a bit to run it on Unix,
+/// one with an extension of `PATHEXT` elsewhere.
+fn runnable(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        let known = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+        metadata.is_file()
+            && path
+                .extension()
+                .and_then(OsStr::to_str)
+                .is_some_and(|extension| {
+                    known.split(';').any(|known| {
+                        known
+                            .trim_start_matches('.')
+                            .eq_ignore_ascii_case(extension)
+                    })
+                })
+    }
+}
+
 /// Returns the file names that could complete PREFIX, read in BASE when it is
 /// relative, as whole paths ready to be confirmed.
 ///
@@ -691,4 +742,16 @@ pub(crate) fn spawn(spec: Spec) -> std::io::Result<(Child, Option<PipeReader>)> 
     // did.
     drop(command);
     Ok((child, merged))
+}
+
+/// Runs PROGRAM with ARGUMENTS in place of this process, which keeps its
+/// number, its standard input and its standard output: `exec`, which returns
+/// only if it fails. For the agent an `Install` replaces. Unix only.
+#[cfg(unix)]
+pub(crate) fn exec(
+    program: &Path,
+    arguments: impl IntoIterator<Item = OsString>,
+) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    Command::new(program).args(arguments).exec()
 }
