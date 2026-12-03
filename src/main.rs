@@ -1,12 +1,17 @@
 //! The editor's entry point: the command line, the editor built, its log
 //! opened and its session read, the files asked for opened, and then a front
-//! end, the terminal, a window, or a session's socket.
+//! end, the terminal, a window, or a session's socket; or, with no editor,
+//! a client attached to a session.
 //!
 //! Design: `doc/architettura-editor.typ, <ciclo-vita>`.
+mod backend;
+#[cfg(unix)]
+mod client;
 mod gui;
 #[cfg(unix)]
 mod server;
 mod tui;
+use backend::Local;
 use rsedit_core::{
     AppDir, DirOptions, ELispExp, EditorState, Env, GapBuffer, app_dir, create_global_env, eval,
     restore_data,
@@ -85,6 +90,8 @@ struct Options {
     server: Option<String>,
     /// `--sessions`: the sessions alive listed, and no editor started.
     sessions: bool,
+    /// `--attach NAME`: no editor, but the session NAME drawn.
+    attach: Option<String>,
 }
 
 impl Options {
@@ -104,6 +111,10 @@ impl Options {
                 Some("--server") if !positional => {
                     let name = args.next().ok_or("--server requires a session's name")?;
                     options.server = Some(session_name(name)?);
+                }
+                Some("--attach") if !positional => {
+                    let name = args.next().ok_or("--attach requires a session's name")?;
+                    options.attach = Some(session_name(name)?);
                 }
                 Some("--font") if !positional => {
                     options.font = Some(args.next().ok_or("--font requires a font file")?.into());
@@ -148,11 +159,13 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             rsedit --restore-data\n\
             rsedit --server NAME [--] [FILES...]\n\
             rsedit --sessions\n\
+            rsedit --attach NAME [--gui] [--font MONOSPACE.ttf]\n\
             In the terminal; in a window with --gui, or when stdin is not a terminal.\n\
             --restore-data writes the editor's own modules, themes and pages out again\n\
             into its data directory, replacing what is there, and exits.\n\
             --server runs the editor with no screen, as the session NAME, for clients to\n\
-            attach to; --sessions lists the sessions running. Unix only.\n\
+            attach to; --sessions lists the sessions running; --attach draws the session\n\
+            NAME, and closing the terminal or the window leaves it running. Unix only.\n\
             M-x: commands; C-x C-f: open; C-x C-s: save; C-x C-c: quit.\n\
             In the window, on Linux and Windows: Ctrl+Shift+V pastes; Ctrl+V keeps its binding.\n\
             On macOS: Cmd+O/S/Q, Cmd+C/X/V and Cmd+Z are native shortcuts.\n\
@@ -169,6 +182,13 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     #[cfg(not(unix))]
+    if let Some(name) = &options.attach {
+        return Err(format!(
+            "there is no session {name}: rsedit has no sessions on this system, they are Unix only"
+        )
+        .into());
+    }
+    #[cfg(not(unix))]
     if options.server.is_some() || options.sessions {
         return Err(
             "rsedit has no sessions on this system: --server and --sessions are Unix only".into(),
@@ -178,6 +198,12 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(unix)]
     if options.sessions {
         return server::sessions_main();
+    }
+    // No editor here: the session's is drawn.
+    #[cfg(unix)]
+    if let Some(name) = &options.attach {
+        let gui = !io::stdin().is_terminal() || options.gui;
+        return client::attach_main(name, gui, options.font);
     }
     // Before any editor: a name in use costs none.
     #[cfg(unix)]
@@ -244,8 +270,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let is_gui = !io::stdin().is_terminal() || options.gui;
 
     if !is_gui {
-        tui_main(&state, env.clone())
+        tui_main(&Local::new(&state, env.clone()))
     } else {
-        gui_main(&state, env.clone(), options.font)
+        gui_main(Local::new(&state, env.clone()), options.font)
     }
 }

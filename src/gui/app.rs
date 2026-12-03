@@ -4,19 +4,20 @@
 //!
 //! Design: `doc/architettura-editor.typ, <gui>`.
 use super::Core;
+use crate::backend::Backend;
 use super::keys::{character, character_shortcut, mods, special_key};
 use super::menus::{PopupMenu, beside_in_bar, entries};
 use super::paint::{Grid, colors, paint_view, row};
 use eframe::egui::{self, FontId, Rect, Stroke, Vec2};
 use rsedit_core::{
-    BufferTrait, Face, FrameSnapshot, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest,
+    Face, FrameSnapshot, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest,
     MouseButton, MouseKind, is_menu_separator,
 };
 use std::path::PathBuf;
 
 /// The editor in a window: what the window remembers between two updates.
-pub(super) struct EditorApp<'editor, B: BufferTrait> {
-    pub(super) core: Core<'editor, B>,
+pub(super) struct EditorApp<K: Backend> {
+    pub(super) core: K,
     /// The size of the monospace font, which the − and + buttons of the menu
     /// bar change, and Ctrl with the wheel.
     pub(super) font_size: f32,
@@ -56,12 +57,12 @@ pub(super) struct EditorApp<'editor, B: BufferTrait> {
     pub(super) right_press: Option<egui::Pos2>,
 }
 
-impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
+impl<K: Backend> EditorApp<K> {
     /// Returns the application for CORE, its window dark and drawn with FONT
     /// when one is given.
     pub fn new(
         cc: &eframe::CreationContext<'_>,
-        core: Core<'editor, B>,
+        core: K,
         font: Option<PathBuf>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
@@ -69,8 +70,7 @@ impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
         // the update that follows asks the editor what is due. Without it the
         // window polled four times a second, still or not.
         let window = cc.egui_ctx.clone();
-        core.state
-            .on_background_change(move || window.request_repaint());
+        core.on_background_change(move || window.request_repaint());
         if let Some(path) = font {
             let mut fonts = egui::FontDefinitions::default();
             fonts.font_data.insert(
@@ -180,7 +180,7 @@ impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
             popup.beside = *label;
         }
         if let Some(id) = chosen {
-            self.core.state.run_menu_item(id, &self.core.env);
+            self.core.run_menu_item(id);
         }
     }
 
@@ -220,7 +220,7 @@ impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
                     }
                     let response = ui.menu_button(label.as_str(), |ui| {
                         any_open = true;
-                        let bar = cache.get_or_insert_with(|| core.state.menu_bar(&core.env));
+                        let bar = cache.get_or_insert_with(|| core.menu_bar());
                         let moved = match bar.items.get(index) {
                             Some(MenuItem::Submenu { menu, .. }) => entries(ui, menu, &mut chosen),
                             Some(action @ MenuItem::Action { .. }) => entries(
@@ -283,7 +283,7 @@ impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
             }
         }
         for (at, event) in events.iter().enumerate() {
-            if !self.core.state.is_running() {
+            if !self.core.is_running() {
                 break;
             }
             // An open menu has the keyboard and the buttons: egui closes it on
@@ -338,7 +338,7 @@ impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
                         if let Some(event) =
                             character_shortcut(character(*key), mods(*modifiers), text)
                         {
-                            self.core.state.handle_key_event(event, &self.core.env);
+                            self.core.handle_key_event(event);
                             suppress_text = text.and_then(|text| text.chars().next());
                         }
                     }
@@ -378,7 +378,7 @@ impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
                     if modifiers.ctrl && !modifiers.mac_cmd && !modifiers.shift {
                         self.core.control('v');
                     } else {
-                        self.core.state.handle_paste(text.clone(), &self.core.env);
+                        self.core.handle_paste(text.clone());
                     }
                 }
                 egui::Event::Key {
@@ -405,7 +405,7 @@ impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
                     if !state.is_empty() && state != "insert" {
                         self.core.text(text);
                     } else {
-                        self.core.state.handle_paste(text.clone(), &self.core.env);
+                        self.core.handle_paste(text.clone());
                     }
                 }
                 egui::Event::Ime(egui::ImeEvent::Disabled) => self.preedit.clear(),
@@ -417,15 +417,13 @@ impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
                 } => {
                     if *pressed && area.contains(*pos) {
                         self.dragging = true;
-                        self.core.state.handle_mouse_event(
+                        self.core.handle_mouse_event(
                             grid.mouse(*pos, MouseKind::Down(MouseButton::Left), *modifiers),
-                            &self.core.env,
                         );
                     } else if !pressed && self.dragging {
                         self.dragging = false;
-                        self.core.state.handle_mouse_event(
+                        self.core.handle_mouse_event(
                             grid.mouse(*pos, MouseKind::Up(MouseButton::Left), *modifiers),
-                            &self.core.env,
                         );
                     }
                 }
@@ -445,16 +443,14 @@ impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
                     ..
                 } => {
                     if let Some(at) = self.right_press.take() {
-                        self.core.state.handle_mouse_event(
+                        self.core.handle_mouse_event(
                             grid.mouse(at, MouseKind::Down(MouseButton::Right), *modifiers),
-                            &self.core.env,
                         );
                     }
                 }
                 egui::Event::PointerMoved(pos) if self.dragging => {
-                    self.core.state.handle_mouse_event(
+                    self.core.handle_mouse_event(
                         grid.mouse(*pos, MouseKind::Drag(MouseButton::Left), modifiers),
-                        &self.core.env,
                     );
                 }
                 egui::Event::MouseWheel {
@@ -482,9 +478,8 @@ impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
                         MouseKind::ScrollDown
                     };
                     for _ in 0..steps.unsigned_abs() {
-                        self.core.state.handle_mouse_event(
+                        self.core.handle_mouse_event(
                             grid.mouse(pointer.unwrap_or(area.min), kind, *modifiers),
-                            &self.core.env,
                         );
                     }
                 }
@@ -493,9 +488,8 @@ impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
                     self.clipboard_v_seen = false;
                     if self.dragging {
                         self.dragging = false;
-                        self.core.state.handle_mouse_event(
+                        self.core.handle_mouse_event(
                             grid.mouse(area.min, MouseKind::Up(MouseButton::Left), modifiers),
-                            &self.core.env,
                         );
                     }
                 }
@@ -506,31 +500,32 @@ impl<'editor, B: BufferTrait> EditorApp<'editor, B> {
         for file in files {
             if let Some(path) = file.path {
                 if let Err(error) = self.core.open(&path) {
-                    self.core.state.set_echo_message(&error);
+                    self.core.set_echo_message(&error);
                 }
             }
         }
     }
 }
 
-impl<'editor, B: BufferTrait> eframe::App for EditorApp<'editor, B> {
+impl<K: Backend> eframe::App for EditorApp<K> {
     /// Reads the events, once per frame, draws the menu bar and the frame the
     /// editor composes, and asks for the next update when the editor says.
-    /// Closing the window asks the editor to quit, as `C-x C-c` does.
+    /// Closing the window asks the editor to quit, as `C-x C-c` does, or
+    /// leaves a session.
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_number = ctx.cumulative_frame_nr();
         let accept_input = self.last_input_frame != Some(frame_number);
         if accept_input
             && ctx.input(|i| i.viewport().close_requested())
-            && self.core.state.is_running()
+            && self.core.is_running()
+            && !self.core.close()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.core.request_quit();
         }
         if accept_input {
-            self.core.state.tick(&self.core.env);
+            self.core.tick();
         }
-        if !self.core.state.is_running() {
+        if !self.core.is_running() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -569,23 +564,18 @@ impl<'editor, B: BufferTrait> eframe::App for EditorApp<'editor, B> {
                 let grid = Grid::new(area, cell);
                 if self.size != (grid.columns, grid.rows) {
                     self.size = (grid.columns, grid.rows);
-                    self.core
-                        .state
-                        .resize(self.core.env.clone(), grid.columns, grid.rows);
+                    self.core.resize(grid.columns, grid.rows);
                 }
                 if let Some(id) = chosen
                     && accept_input
                 {
-                    self.core.state.run_menu_item(id, &self.core.env);
+                    self.core.run_menu_item(id);
                 }
                 if accept_input {
                     self.input(ctx, area, grid);
                     self.last_input_frame = Some(frame_number);
                 }
-                let snapshot = self
-                    .core
-                    .state
-                    .snapshot(&self.core.env, grid.columns, grid.rows);
+                let snapshot = self.core.snapshot(grid.columns, grid.rows);
                 if let Some(text) = &snapshot.clipboard {
                     ctx.copy_text(text.clone());
                 }
@@ -652,8 +642,8 @@ impl<'editor, B: BufferTrait> eframe::App for EditorApp<'editor, B> {
                 // and none otherwise: a key, the mouse or a job's change
                 // wakes the window on its own.
                 if let Some(wake) = [
-                    self.core.state.next_redraw_in(&self.core.env, &snapshot),
-                    self.core.state.drag_scroll_in(),
+                    self.core.next_redraw_in(&snapshot),
+                    self.core.drag_scroll_in(),
                 ]
                 .into_iter()
                 .flatten()

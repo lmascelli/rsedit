@@ -104,7 +104,8 @@ IN A WINDOW
 WITHOUT A SCREEN
     rsedit --server NAME runs the editor with neither a terminal nor a
     window, as a session that clients attach to and that outlives them;
-    rsedit --sessions lists the sessions running. See `server'.
+    rsedit --sessions lists the sessions running, and rsedit --attach NAME
+    draws one, in the terminal or with --gui in a window. See `server'.
 
 SEE ALSO
     guide, first-steps, editing, killing, files, searching, getting-help,

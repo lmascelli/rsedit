@@ -4,6 +4,7 @@
 //! sessions alive. Unix only.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
+use crate::backend::{Backend, Local};
 use rsedit_core::{
     AppDir, BufferTrait, DirError, DirOptions, ELispExp, EditorState, Env, FrameSnapshot,
     FromClient, FromServer, FrontEndState, Input, LispContext, MenuRequest, Request,
@@ -347,6 +348,12 @@ impl Listening {
                             None
                         }
                         Request::Status => Some(FromServer::Status(shared.status())),
+                        Request::Open(path) => {
+                            if let Err(why) = Local::new(state, env.clone()).open(Path::new(&path)) {
+                                state.set_echo_message(&why);
+                            }
+                            None
+                        }
                     };
                     if let (Some(answer), Some(client)) = (answer, clients.get(&id)) {
                         client.send(&answer);

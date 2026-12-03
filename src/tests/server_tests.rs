@@ -19,10 +19,10 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 /// How long a test waits for the session at most.
-const DEADLINE: Duration = Duration::from_secs(20);
+pub(super) const DEADLINE: Duration = Duration::from_secs(20);
 
 /// Returns a directory of the test's own for its sockets, empty.
-fn socket_dir(tag: &str) -> PathBuf {
+pub(super) fn socket_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("rsedit-srv-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -33,15 +33,23 @@ fn socket_dir(tag: &str) -> PathBuf {
 /// bound as `common-keymaps' binds it; returns its socket, and what says
 /// that it ended.
 fn start(dir: &Path, name: &str) -> (PathBuf, Receiver<()>) {
+    start_with(dir, name, r#"(define-key nil "C-x C-c" 'quit)"#)
+}
+
+/// Starts the session NAME in DIR as [`start`] does, with the form SETUP
+/// evaluated first.
+pub(super) fn start_with(
+    dir: &Path,
+    name: &str,
+    setup: &'static str,
+) -> (PathBuf, Receiver<()>) {
     let listening = Listening::bind(dir, name).expect("the session's socket binds");
     let (done, ended) = mpsc::channel();
     std::thread::spawn(move || {
         isolate_config_for_tests();
         let (state, env) = create_global_env::<GapBuffer>().expect("global env");
-        let binding = Parser::new(r#"(define-key nil "C-x C-c" 'quit)"#)
-            .next()
-            .expect("parses");
-        eval(&binding, env.clone(), &state).expect("binds");
+        let form = Parser::new(setup).next().expect("parses");
+        eval(&form, env.clone(), &state).expect("the setup runs");
         listening.run(&state, env).expect("the session runs");
         let _ = done.send(());
     });
@@ -151,7 +159,7 @@ impl TestClient {
 }
 
 /// Returns whether a window of FRAME shows TEXT.
-fn shows(frame: &FrameSnapshot, text: &str) -> bool {
+pub(super) fn shows(frame: &FrameSnapshot, text: &str) -> bool {
     frame
         .views
         .iter()

@@ -4,6 +4,7 @@ NAME
 SYNOPSIS
     rsedit --server NAME
     rsedit --sessions
+    rsedit --attach NAME [--gui] [--font MONOSPACE.ttf]
 
 DESCRIPTION
     rsedit --server NAME runs the editor with no terminal and no window:
@@ -30,12 +31,29 @@ DESCRIPTION
     killed leaves its socket behind, until --sessions or a new session of
     the same name finds nobody listening on it and takes it away.
 
-    The client that attaches to a session, rsedit --attach, is not there
-    yet: for now a session is reached only by a program that speaks its
-    protocol.
+    Sessions are a Unix thing: on Windows, --server, --sessions and
+    --attach NAME say that there are none.
 
-    Sessions are a Unix thing: on Windows, --server and --sessions say
-    that there are none.
+ATTACHING
+    rsedit --attach NAME draws the session NAME in the terminal, or in a
+    window with --gui or when the standard input is not a terminal, as
+    rsedit draws its own editor: no editor starts here. The keys, the
+    mouse and the pastes go to the session; the menus are the session's;
+    what the session copies goes to the clipboard here, as in the
+    terminal or the window; a file dropped on the window opens in the
+    session. The configuration, the history and the recent files are the
+    session's.
+
+    Closing the terminal or the window leaves the session running, with
+    every buffer as it was: rsedit --attach NAME again finds it there. C-x
+    C-c, or Quit in the File menu, ends the session itself, with its
+    questions about the buffers to save; the client then closes, and says
+    that the session has ended.
+
+    A client and its session may be different versions of rsedit, as
+    long as they speak the same screen protocol, which changes seldom. A
+    client that does not speak the session's says which version of rsedit
+    the session is, and does not attach: attach with that one.
 
 SESSIONS
     rsedit --sessions lists the sessions running, one a line: its name, how
@@ -68,6 +86,11 @@ EXAMPLES
     The sessions running:
 
         rsedit --sessions
+
+    The session work, in this terminal, and then in a window:
+
+        rsedit --attach work
+        rsedit --attach work --gui
 
     The sockets in a directory of your own:
 

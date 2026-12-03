@@ -17,15 +17,12 @@ use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
     KeyEventKind, MouseButton as CrossMouseButton, MouseEventKind as CrossMouseKind, read,
 };
+use crate::backend::Backend;
 use crossterm::{cursor, execute, terminal};
-use rsedit_core::{
-    BufferTrait, ELispExp, EditorState, Env, FrameSnapshot, LispContext, MenuKind, MenuRequest,
-    menu_bar_mode, mouse_mode,
-};
+use rsedit_core::{FrameSnapshot, MenuKind, MenuRequest};
 use std::{
     io::stdout,
     sync::{
-        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError, Sender},
     },
@@ -140,8 +137,8 @@ fn give_back_terminal_on_panic() {
 
 /// Returns the rows the menu bar takes above the windows: one while
 /// `menu-bar-mode` is on.
-fn bar_rows<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> u16 {
-    u16::from(menu_bar_mode(env))
+fn bar_rows(editor: &impl Backend) -> u16 {
+    u16::from(editor.menu_bar_mode())
 }
 
 /// Returns the menus REQUEST asks for, opened on a screen SCREEN cells large
@@ -173,13 +170,10 @@ pub(crate) fn open_requested(
     }
 }
 
-/// Runs the editor in the terminal until it quits: raw mode, the alternate
-/// screen, bracketed paste, the mouse while `mouse-mode` asks for it, and the
-/// loop.
-pub fn tui_main<B: BufferTrait>(
-    state: &EditorState<B>,
-    env: Arc<Env<EditorState<B>>>,
-) -> Result<(), Box<dyn std::error::Error>> {
+/// Runs EDITOR in the terminal until it quits, or until the session it is
+/// ends: raw mode, the alternate screen, bracketed paste, the mouse while
+/// `mouse-mode` asks for it, and the loop.
+pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>> {
     give_back_terminal_on_panic();
     let _terminal = TakenTerminal::take()?;
 
@@ -187,15 +181,11 @@ pub fn tui_main<B: BufferTrait>(
     let depth = ColorDepth::detect();
     // The rows above the frame that are the menu bar's, which `menu-bar-mode`
     // decides at every turn of the loop.
-    let mut top = bar_rows(&env);
+    let mut top = bar_rows(editor);
     // The frame's first size.
     {
         let (cols, rows) = terminal::size()?;
-        env.set_variable("frame-width".into(), ELispExp::number(cols as f64));
-        env.set_variable(
-            "frame-height".into(),
-            ELispExp::number(rows.saturating_sub(top) as f64),
-        );
+        editor.first_size(cols as usize, rows.saturating_sub(top) as usize);
     }
     // The menus open over the frame, which take the keys and the mouse while
     // they are.
@@ -209,7 +199,7 @@ pub fn tui_main<B: BufferTrait>(
     // that a job changed something.
     let (wakeups, inbox) = mpsc::channel();
     read_terminal(wakeups.clone())?;
-    state.on_background_change(move || {
+    editor.on_background_change(move || {
         // Only a message: the loop composes the frame.
         let _ = wakeups.send(Wakeup::Background);
     });
@@ -227,19 +217,15 @@ pub fn tui_main<B: BufferTrait>(
     // next frame is drawn whole.
     let mut on_screen: Option<Screen> = None;
     let (cols, rows) = terminal::size()?;
-    let mut frame = state.snapshot(&env, cols as usize, rows.saturating_sub(top) as usize);
+    let mut frame = editor.snapshot(cols as usize, rows.saturating_sub(top) as usize);
 
-    while state.is_running() {
+    while editor.is_running() {
         // The bar given its row, or the row given back, as the frame's size.
-        let wanted_top = bar_rows(&env);
+        let wanted_top = bar_rows(editor);
         if wanted_top != top {
             top = wanted_top;
             let (cols, rows) = terminal::size()?;
-            state.resize(
-                env.clone(),
-                cols as usize,
-                rows.saturating_sub(top) as usize,
-            );
+            editor.resize(cols as usize, rows.saturating_sub(top) as usize);
             on_screen = None;
             dirty = true;
             forced = true;
@@ -250,7 +236,7 @@ pub fn tui_main<B: BufferTrait>(
             forced = true;
         }
         // Before the frame, so that the capture is on for the next click.
-        let wanted = mouse_mode(&env);
+        let wanted = editor.mouse_mode();
         if wanted != capturing {
             if wanted {
                 execute!(stdout(), EnableMouseCapture)?;
@@ -263,7 +249,7 @@ pub fn tui_main<B: BufferTrait>(
             let (cols, rows) = terminal::size()?;
             // The capture holds locks and does no I/O; the drawing, the other
             // way round.
-            let next = state.snapshot(&env, cols as usize, rows.saturating_sub(top) as usize);
+            let next = editor.snapshot(cols as usize, rows.saturating_sub(top) as usize);
             if let Some(request) = next.menu.clone() {
                 menus = Some(open_requested(
                     request,
@@ -292,7 +278,7 @@ pub fn tui_main<B: BufferTrait>(
         // The editor says how long to wait at most -- a message expiring,
         // colour arriving, a selection dragged past a window's edge -- and
         // `None` for as long as anything takes.
-        let wake = [state.next_redraw_in(&env, &frame), state.drag_scroll_in()]
+        let wake = [editor.next_redraw_in(&frame), editor.drag_scroll_in()]
             .into_iter()
             .flatten()
             .min();
@@ -301,7 +287,7 @@ pub fn tui_main<B: BufferTrait>(
                 Ok(wakeup) => wakeup,
                 // The time is up: what the editor waited for is due.
                 Err(RecvTimeoutError::Timeout) => {
-                    state.tick(&env);
+                    editor.tick();
                     dirty = true;
                     continue;
                 }
@@ -333,16 +319,16 @@ pub fn tui_main<B: BufferTrait>(
                                     menus = None;
                                 }
                                 if let Outcome::Run(id) = outcome {
-                                    state.run_menu_item(id, &env);
+                                    editor.run_menu_item(id);
                                 }
                             }
-                            None => state.handle_key_event(event, &env),
+                            None => editor.handle_key_event(event),
                         }
                         dirty = true;
                         forced = true;
                     }
                 }
-                None => state.log_diagnostic(&format!(
+                None => editor.log_diagnostic(&format!(
                     "[INFO] no translation for the key {:?}",
                     key_event.code
                 )),
@@ -351,18 +337,14 @@ pub fn tui_main<B: BufferTrait>(
             Event::Resize(width, height) => {
                 // The boxes were placed for the old size.
                 menus = None;
-                state.resize(
-                    env.clone(),
-                    width as usize,
-                    height.saturating_sub(top) as usize,
-                );
+                editor.resize(width as usize, height.saturating_sub(top) as usize);
                 on_screen = None;
                 dirty = true;
                 forced = true;
             }
 
             Event::Paste(text) => {
-                state.handle_paste(text, &env);
+                editor.handle_paste(text);
                 dirty = true;
                 forced = true;
             }
@@ -385,7 +367,7 @@ pub fn tui_main<B: BufferTrait>(
                         menus = None;
                     }
                     if let Outcome::Run(id) = outcome {
-                        state.run_menu_item(id, &env);
+                        editor.run_menu_item(id);
                     }
                     dirty = true;
                     forced = true;
@@ -394,11 +376,11 @@ pub fn tui_main<B: BufferTrait>(
                     if mouse_event.kind == CrossMouseKind::Down(CrossMouseButton::Left)
                         && let Some(index) = bar_label_at(&frame.menu_bar, x)
                     {
-                        let open = OpenMenus::bar(state.menu_bar(&env), index, screen, false);
+                        let open = OpenMenus::bar(editor.menu_bar(), index, screen, false);
                         match open.bar_action() {
                             // A label that is an action of its own runs it.
                             Some(id) => {
-                                state.run_menu_item(id, &env);
+                                editor.run_menu_item(id);
                             }
                             None => menus = Some(open),
                         }
@@ -411,7 +393,7 @@ pub fn tui_main<B: BufferTrait>(
                     moved.row = moved.row.saturating_sub(top);
                     // A frame only for a mouse event the editor acted on.
                     if let Some(event) = translate_mouse(moved)
-                        && state.handle_mouse_event(event, &env)
+                        && editor.handle_mouse_event(event)
                     {
                         dirty = true;
                         forced = true;

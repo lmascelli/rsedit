@@ -1,3 +1,5 @@
+#[cfg(unix)]
+mod client_tests;
 mod options_tests;
 #[cfg(unix)]
 mod server_tests;

@@ -11,8 +11,8 @@ use crate::wire::{Frame, Reader, WireError, Writer, read_frame, write_frame};
 use std::io::{Read, Write};
 
 /// What a client asks of its session besides its input: the menus, which
-/// only the server can resolve, the commands they and the window run, the
-/// quit, and how the session is.
+/// only the server can resolve, the commands they and the window run, a file
+/// dropped on the window, the quit, and how the session is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     /// The menu bar, resolved now: answered with a menu.
@@ -28,6 +28,9 @@ pub enum Request {
     /// How the session is: answered with a [`SessionStatus`], and asked by
     /// a connection that does not attach.
     Status,
+    /// Visits the file of the path, as a file dropped on the window does;
+    /// refused while a prompt is open.
+    Open(String),
 }
 
 /// What a front end reads besides the snapshot: settings and the state of
@@ -229,6 +232,9 @@ fn write_request(w: &mut Writer, request: &Request) {
         Request::Status => {
             w.u8(5);
         }
+        Request::Open(path) => {
+            w.u8(6).text(path);
+        }
     }
 }
 
@@ -243,6 +249,7 @@ fn read_request(r: &mut Reader) -> Result<Request, WireError> {
         3 => Request::RunNamedCommand(r.text()?),
         4 => Request::Quit,
         5 => Request::Status,
+        6 => Request::Open(r.text()?),
         _ => return Err(WireError::Invalid("a request of no known kind")),
     })
 }

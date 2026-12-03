@@ -5,6 +5,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <gui>`.
 use super::Core;
+use crate::backend::{Backend, Local};
 use super::app::EditorApp;
 use super::keys::{character_shortcut, special_key};
 use super::menus::beside_in_bar;
@@ -17,11 +18,11 @@ use rsedit_core::{
 /// Returns an editor with the shipped modules the window relies on loaded,
 /// vim among them, kept for the rest of the test run as `EditorApp`
 /// borrows it.
-fn editor() -> Core<'static, GapBuffer> {
+fn editor() -> Local<'static, GapBuffer> {
     rsedit_core::isolate_config_for_tests();
     let (state, env) = create_global_env::<GapBuffer>().expect("core");
     let state: &'static _ = Box::leak(Box::new(state));
-    let core = Core { state, env };
+    let core = Local { state, env };
     core.state.resize(core.env.clone(), 100, 32);
     // Unit tests use the checked-in modules, independently of where Cargo
     // places the test executable or whether build output has been copied.
@@ -37,7 +38,7 @@ fn editor() -> Core<'static, GapBuffer> {
     );
     for module in ["common-keymaps", "minibuffer", "clipboard", "vim"] {
         let loaded = core
-            .value("require", vec![Core::<GapBuffer>::quote(module)])
+            .value("require", vec![Local::<GapBuffer>::quote(module)])
             .unwrap_or_else(|why| panic!("load {module}: {why}"));
         assert!(
             !loaded.is_nil(),
@@ -51,12 +52,12 @@ fn editor() -> Core<'static, GapBuffer> {
 }
 
 /// Returns the value of SOURCE, evaluated in the editor.
-fn expression(core: &Core<'static, GapBuffer>, source: &str) -> ELispExp<GapBuffer> {
+fn expression(core: &Local<'static, GapBuffer>, source: &str) -> ELispExp<GapBuffer> {
     let ast = Parser::new(source).next().expect("parse");
     eval(&ast, core.env.clone(), core.state).expect("eval")
 }
 
-fn wait_for(core: &Core<'static, GapBuffer>, ready: impl Fn() -> bool) {
+fn wait_for(core: &Local<'static, GapBuffer>, ready: impl Fn() -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while !ready() {
         core.state.tick(&core.env);
@@ -69,7 +70,7 @@ fn wait_for(core: &Core<'static, GapBuffer>, ready: impl Fn() -> bool) {
 }
 
 /// Returns the editor's frame, at the size `editor` gives it.
-fn frame(core: &Core<'static, GapBuffer>) -> FrameSnapshot {
+fn frame(core: &Local<'static, GapBuffer>) -> FrameSnapshot {
     core.state.snapshot(&core.env, 100, 32)
 }
 
@@ -345,7 +346,7 @@ fn closing_the_window_at_a_question_of_the_quit_asks_it_again_and_types_nothing(
 }
 
 /// Returns a window on a fresh editor, without a native window.
-fn app() -> EditorApp<'static, GapBuffer> {
+fn app() -> EditorApp<Local<'static, GapBuffer>> {
     EditorApp {
         core: editor(),
         font_size: 16.,
@@ -367,7 +368,7 @@ fn app() -> EditorApp<'static, GapBuffer> {
 
 /// Passes EVENTS, with MODIFIERS held, to the window as one frame of egui.
 fn input(
-    app: &mut EditorApp<'static, GapBuffer>,
+    app: &mut EditorApp<Local<'static, GapBuffer>>,
     events: Vec<egui::Event>,
     modifiers: egui::Modifiers,
 ) {
@@ -421,7 +422,7 @@ fn paired_meta_symbol_prefers_actual_text_and_dispatches_only_once() {
             vec![
                 ELispExp::nil(),
                 ELispExp::string("M->".into()),
-                Core::<GapBuffer>::quote("forward-char"),
+                Local::<GapBuffer>::quote("forward-char"),
             ],
         )
         .unwrap();
@@ -695,7 +696,7 @@ fn a_popup_shows_its_entries_and_chooses_nothing_unclicked() {
 
 /// Runs one frame of egui with EVENTS, the menu bar of APP drawn at the top.
 fn bar_frame(
-    app: &mut EditorApp<'static, GapBuffer>,
+    app: &mut EditorApp<Local<'static, GapBuffer>>,
     ctx: &egui::Context,
     events: Vec<egui::Event>,
 ) -> Option<rsedit_core::MenuItemId> {
@@ -896,7 +897,7 @@ fn the_side_arrows_close_the_menu_of_the_bar_open_and_open_the_one_beside() {
     app.bar_labels = vec!["File".into(), "--".into(), "Help".into()];
     let ctx = egui::Context::default();
     bar_frame(&mut app, &ctx, Vec::new());
-    let first_of = |app: &EditorApp<'static, GapBuffer>, at: usize| match &app
+    let first_of = |app: &EditorApp<Local<'static, GapBuffer>>, at: usize| match &app
         .bar_menu
         .as_ref()
         .expect("open")
@@ -988,7 +989,7 @@ fn the_side_arrows_turn_a_menu_of_the_bar_the_keys_open_into_the_one_beside() {
 /// Runs one frame of APP in CTX with EVENTS, as `update` does for the menus:
 /// the input, the frame's menus taken, the popup shown.
 fn menu_frame(
-    app: &mut EditorApp<'static, GapBuffer>,
+    app: &mut EditorApp<Local<'static, GapBuffer>>,
     ctx: &egui::Context,
     events: Vec<egui::Event>,
 ) {

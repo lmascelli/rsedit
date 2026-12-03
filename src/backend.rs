@@ -1,0 +1,202 @@
+//! What the terminal's loop and the window's ask of the editor they draw:
+//! [`Backend`], done by [`Local`], the editor in this process, and by the
+//! client of `src/client/`, a session's across its socket.
+//!
+//! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
+use rsedit_core::{
+    BufferTrait, ELispExp, EditorState, Env, FrameSnapshot, KeyEvent, LispContext, Menu,
+    MenuItemId, MouseEvent, eval, menu_bar_mode, mouse_mode,
+};
+use std::{path::Path, sync::Arc, time::Duration};
+
+/// The editor, as a front end's loop reaches it: the events handed on, the
+/// snapshot to draw, how long to wait, the menus, and what the front end
+/// reads besides the snapshot.
+pub trait Backend {
+    /// Gives the frame its first size, before its first snapshot.
+    fn first_size(&self, width: usize, height: usize);
+    /// Returns whether the editor still runs.
+    fn is_running(&self) -> bool;
+    /// Returns the snapshot to draw, WIDTH by HEIGHT cells.
+    fn snapshot(&self, width: usize, height: usize) -> FrameSnapshot;
+    /// Gives the frame WIDTH by HEIGHT cells.
+    fn resize(&self, width: usize, height: usize);
+    /// Does what is due once the wait is over.
+    fn tick(&self);
+    /// Returns how long to wait at most after FRAME, or `None` for as long as
+    /// anything takes.
+    fn next_redraw_in(&self, frame: &FrameSnapshot) -> Option<Duration>;
+    /// Returns how soon a selection dragged past a window's edge scrolls.
+    fn drag_scroll_in(&self) -> Option<Duration>;
+    /// Calls WAKE when something changed that the loop is not waiting for.
+    fn on_background_change(&self, wake: impl Fn() + Send + Sync + 'static);
+    fn handle_key_event(&self, event: KeyEvent);
+    fn handle_paste(&self, text: String);
+    /// Returns whether a frame is owed now for EVENT.
+    fn handle_mouse_event(&self, event: MouseEvent) -> bool;
+    /// Returns the menu bar, resolved now.
+    fn menu_bar(&self) -> Menu;
+    fn run_menu_item(&self, id: MenuItemId);
+    /// Runs command NAME as a key bound to it does.
+    fn run_named_command(&self, name: &str);
+    /// Quits as `C-x C-c` does, closing a question and a prompt first.
+    fn request_quit(&self);
+    /// Visits PATH with `find-file`; refused while a prompt is open.
+    fn open(&self, path: &Path) -> Result<(), String>;
+    fn set_echo_message(&self, message: &str);
+    fn log_diagnostic(&self, message: &str);
+    /// `menu-bar-mode`: a row for the bar above the frame.
+    fn menu_bar_mode(&self) -> bool;
+    /// `mouse-mode`: the mouse is the editor's.
+    fn mouse_mode(&self) -> bool;
+    /// Returns whether a prompt is open.
+    fn prompt_open(&self) -> bool;
+    /// Returns the current buffer's Vim state, or empty when it has none.
+    fn vim_state(&self) -> String;
+    /// The window is being closed: returns whether it may close now.
+    fn close(&self) -> bool;
+}
+
+/// The editor STATE in this process, with ENV: what the loops reached
+/// before there were sessions, and as they did.
+pub struct Local<'editor, B: BufferTrait> {
+    pub(crate) state: &'editor EditorState<B>,
+    pub(crate) env: Arc<Env<EditorState<B>>>,
+}
+
+impl<'editor, B: BufferTrait> Local<'editor, B> {
+    pub fn new(state: &'editor EditorState<B>, env: Arc<Env<EditorState<B>>>) -> Self {
+        Self { state, env }
+    }
+
+    /// Returns the form `'NAME`.
+    pub(crate) fn quote(name: &str) -> ELispExp<B> {
+        ELispExp::form(vec![
+            ELispExp::symbol("quote".into()),
+            ELispExp::symbol(name.into()),
+        ])
+    }
+
+    /// Returns the value of `(NAME ARGS...)`, or the error with its backtrace.
+    pub(crate) fn value(&self, name: &str, args: Vec<ELispExp<B>>) -> Result<ELispExp<B>, String> {
+        let mut form = vec![ELispExp::symbol(name.into())];
+        form.extend(args);
+        eval(&ELispExp::form(form), self.env.clone(), self.state)
+            .map_err(|e| format!("{e:?}{}", self.state.take_backtrace_suffix()))
+    }
+}
+
+impl<B: BufferTrait> Backend for Local<'_, B> {
+    /// Tells the editor in `frame-width` and `frame-height`.
+    fn first_size(&self, width: usize, height: usize) {
+        self.env
+            .set_variable("frame-width".into(), ELispExp::number(width as f64));
+        self.env
+            .set_variable("frame-height".into(), ELispExp::number(height as f64));
+    }
+
+    fn is_running(&self) -> bool {
+        self.state.is_running()
+    }
+
+    fn snapshot(&self, width: usize, height: usize) -> FrameSnapshot {
+        self.state.snapshot(&self.env, width, height)
+    }
+
+    fn resize(&self, width: usize, height: usize) {
+        self.state.resize(self.env.clone(), width, height);
+    }
+
+    fn tick(&self) {
+        self.state.tick(&self.env);
+    }
+
+    fn next_redraw_in(&self, frame: &FrameSnapshot) -> Option<Duration> {
+        self.state.next_redraw_in(&self.env, frame)
+    }
+
+    fn drag_scroll_in(&self) -> Option<Duration> {
+        self.state.drag_scroll_in()
+    }
+
+    fn on_background_change(&self, wake: impl Fn() + Send + Sync + 'static) {
+        self.state.on_background_change(wake);
+    }
+
+    fn handle_key_event(&self, event: KeyEvent) {
+        self.state.handle_key_event(event, &self.env);
+    }
+
+    fn handle_paste(&self, text: String) {
+        self.state.handle_paste(text, &self.env);
+    }
+
+    fn handle_mouse_event(&self, event: MouseEvent) -> bool {
+        self.state.handle_mouse_event(event, &self.env)
+    }
+
+    fn menu_bar(&self) -> Menu {
+        self.state.menu_bar(&self.env)
+    }
+
+    fn run_menu_item(&self, id: MenuItemId) {
+        self.state.run_menu_item(id, &self.env);
+    }
+
+    fn run_named_command(&self, name: &str) {
+        self.state.run_named_command(name, &self.env);
+    }
+
+    fn request_quit(&self) {
+        self.state.request_quit(&self.env);
+    }
+
+    fn open(&self, path: &Path) -> Result<(), String> {
+        if self.prompt_open() {
+            return Err("Finish the current prompt before opening another file".into());
+        }
+        let path = path.to_str().ok_or("rsedit requires a UTF-8 file path")?;
+        if self
+            .value("find-file-async", vec![ELispExp::string(path.into())])?
+            .is_nil()
+        {
+            return Err(format!("Could not open {path}"));
+        }
+        Ok(())
+    }
+
+    fn set_echo_message(&self, message: &str) {
+        self.state.set_echo_message(message);
+    }
+
+    fn log_diagnostic(&self, message: &str) {
+        self.state.log_diagnostic(message);
+    }
+
+    fn menu_bar_mode(&self) -> bool {
+        menu_bar_mode(&self.env)
+    }
+
+    fn mouse_mode(&self) -> bool {
+        mouse_mode(&self.env)
+    }
+
+    fn prompt_open(&self) -> bool {
+        self.value("major-mode", vec![ELispExp::string("*Minibuffer*".into())])
+            .is_ok_and(|mode| !mode.is_nil())
+    }
+
+    fn vim_state(&self) -> String {
+        match self.value("buffer-get", vec![Self::quote("vim-state")]) {
+            Ok(ELispExp::Symbol(name)) if name.as_str() != "nil" => name.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    /// Asks the editor to quit, as `C-x C-c` does: the window stays for the
+    /// questions about the modified buffers.
+    fn close(&self) -> bool {
+        self.request_quit();
+        false
+    }
+}

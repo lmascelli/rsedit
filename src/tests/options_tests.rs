@@ -44,6 +44,15 @@ fn server_takes_a_session_name_and_sessions_is_a_flag() {
 }
 
 #[test]
+fn attach_takes_a_session_name_and_goes_with_gui() {
+    let options = Options::parse(["--attach", "work", "--gui"].map(OsString::from)).unwrap();
+    assert_eq!(options.attach.as_deref(), Some("work"));
+    assert!(options.gui);
+    assert!(Options::parse([OsString::from("--attach")]).is_err());
+    assert!(Options::parse(["--attach", "host/work"].map(OsString::from)).is_err());
+}
+
+#[test]
 fn a_session_name_is_letters_digits_and_three_signs_at_most_32() {
     let parse = |name: &str| Options::parse([OsString::from("--server"), OsString::from(name)]);
     assert!(parse(&"a".repeat(32)).is_ok());

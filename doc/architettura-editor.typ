@@ -820,17 +820,19 @@ chiudono nulla; le altre varianti, più rare, con il loro nome.
 
 == Il ciclo degli eventi della TUI <ciclo-tui>
 
-`tui_main` (`src/tui/mod.rs`) attiva la modalità raw e l'incolla «bracketed»,
-rileva la profondità di colore (`COLORTERM`, `TERM`), comunica le dimensioni
-iniziali in `frame-width` e `frame-height`, e poi gira finché `is_running()` è
-vero. Il ciclo aspetta su un canale solo, che porta due generi di risveglio
+`tui_main` (`src/tui/mod.rs`) disegna un `Backend` (@remoto-schermo):
+`Local`, l'editor del processo, o `Remote`, una sessione a cui il client è
+attaccato; ciò che segue è uguale per entrambi. Attiva la modalità raw e
+l'incolla «bracketed», rileva la profondità di colore (`COLORTERM`, `TERM`),
+dà all'editor le dimensioni iniziali con `first_size` --- per `Local`,
+`frame-width` e `frame-height` --- e poi gira finché `is_running()` è vero. Il ciclo aspetta su un canale solo, che porta due generi di risveglio
 (`Wakeup`): gli eventi del terminale, che un thread lettore («terminal input»,
 avviato da `read_terminal`) legge con `read()` e manda nel canale, e la notizia
 che un lavoro di sfondo ha cambiato qualcosa, che l'editor dà alla callback
 registrata con `on_background_change`.
 
 #canvas(height: 9.6cm)[
-  #node(4.2cm, 0.45cm, 7.6cm, 0.7cm, [cattura del mouse = `mouse_mode(&env)`?])
+  #node(4.2cm, 0.45cm, 7.6cm, 0.7cm, [cattura del mouse = `mouse_mode()`?])
   #carrow((4.2cm, 0.8cm), (4.2cm, 1.25cm))
   #node(4.2cm, 1.65cm, 7.6cm, 0.8cm, [se `dirty`: `snapshot` (lock, niente I/O)\ poi `render_frame` se `forced` o diversa])
   #carrow((4.2cm, 2.05cm), (4.2cm, 2.5cm))
@@ -838,7 +840,7 @@ registrata con `on_background_change`.
   #carrow((4.2cm, 3.4cm), (4.2cm, 3.95cm))
   #node(4.2cm, 4.35cm, 7.6cm, 0.8cm, [`recv_timeout(attesa)`: arriva qualcosa prima?])
   #carrow((8.0cm, 4.35cm), (10.1cm, 4.35cm), label: [no], dy: -7pt)
-  #node(12.9cm, 4.35cm, 5.4cm, 0.8cm, [`tick(&env)`; `dirty = true`])
+  #node(12.9cm, 4.35cm, 5.4cm, 0.8cm, [`tick()`; `dirty = true`])
   #carrow((4.2cm, 4.75cm), (4.2cm, 5.3cm), label: [sì], dx: 10pt)
   #node(4.2cm, 5.7cm, 7.6cm, 0.8cm, [`Wakeup::Terminal(evento)`], fill: accent.lighten(85%))
   #note(8.3cm, 5.55cm)[`Wakeup::Background`: in cima, senza `dirty`]
@@ -861,11 +863,11 @@ Il cuore del ciclo, senza la gestione della cattura del mouse:
 
 #estratto("../../src/tui/mod.rs")[
 ```rust
-while state.is_running() {
+while editor.is_running() {
     if dirty {
         let (cols, rows) = terminal::size()?;
         // la riga della barra dei menu non è del frame
-        let next = state.snapshot(&env, cols as usize, (rows - top) as usize); // lock
+        let next = editor.snapshot(cols as usize, (rows - top) as usize); // lock
         if let Some(request) = next.menu.clone() {
             menus = Some(open_requested(request, &next, top, (cols as usize, rows as usize)));
             forced = true;
@@ -875,13 +877,13 @@ while state.is_running() {
         }
         frame = next; dirty = false; forced = false;
     }
-    let wake = [state.next_redraw_in(&env, &frame), state.drag_scroll_in()]
+    let wake = [editor.next_redraw_in(&frame), editor.drag_scroll_in()]
         .into_iter().flatten().min();
     let wakeup = match wake {
         Some(remaining) => match inbox.recv_timeout(remaining) {
             Ok(wakeup) => wakeup,
             Err(RecvTimeoutError::Timeout) => {
-                state.tick(&env);    // l'attesa è scaduta: callback dovute, scorrimento
+                editor.tick();       // l'attesa è scaduta: callback dovute, scorrimento
                 dirty = true;
                 continue;
             }
@@ -898,17 +900,17 @@ while state.is_running() {
             Some(ev) => if k.kind == KeyEventKind::Press {
                 match menus.as_mut().map(|open| open.key(&ev, screen)) {
                     Some(outcome) => { /* chiude i menu; Run(id) → run_menu_item */ }
-                    None => state.handle_key_event(ev, &env),
+                    None => editor.handle_key_event(ev),
                 }
                 dirty = true; forced = true;
             },
-            None => state.log_diagnostic(/* "no translation for the key" */),
+            None => editor.log_diagnostic(/* "no translation for the key" */),
         },
         Event::Resize(w, h) => {
-            state.resize(env.clone(), w as usize, h as usize); dirty = true; forced = true;
+            editor.resize(w as usize, h as usize); dirty = true; forced = true;
         }
         Event::Paste(text) => {
-            state.handle_paste(text, &env); dirty = true; forced = true;
+            editor.handle_paste(text); dirty = true; forced = true;
         }
         Event::Mouse(m) => { /* ai menu aperti, alla barra sulla riga 0,
                                 altrimenti translate_mouse con la riga meno top
@@ -6397,10 +6399,12 @@ l'incolla «bracketed», che diventa `insert-pasted-text`.
 `gui_main` (`src/gui/mod.rs`) apre una finestra con eframe, la libreria di
 applicazioni di egui, quando lo standard input non è un terminale o quando la
 riga di comando chiede `--gui`; `--font` le dà un file di caratteri a larghezza
-fissa. La finestra raggiunge l'editor attraverso `Core`, che passa da dove passa
-il terminale: i tasti per `handle_key_event`, il resto per il Lisp. Così vim, le
-macro e gli hook vedono ciò che si fa nella finestra come ciò che si fa nel
-terminale.
+fissa. Come `tui_main`, disegna un `Backend` (@remoto-schermo): `Local`,
+l'editor del processo, o `Remote`, una sessione. Ciò che la finestra vi
+aggiunge è `Core`, un trait realizzato per ogni `Backend`: i tasti, il testo
+scritto e i comandi delle scorciatoie della piattaforma, che passano da dove
+passa il terminale, i tasti per `handle_key_event`. Così vim, le macro e gli
+hook vedono ciò che si fa nella finestra come ciò che si fa nel terminale.
 
 A ogni aggiornamento (`EditorApp::update`, in `src/gui/app.rs`) la finestra
 legge gli eventi una volta per frame, chiama `tick`, disegna la barra dei
@@ -6411,8 +6415,9 @@ chiede il prossimo aggiornamento solo quando `next_redraw_in` o
 sveglia il ciclo della TUI: la callback registrata con `on_background_change`
 chiama `request_repaint` sul contesto di egui. Ferma, la finestra non si
 aggiorna: prima lo faceva ogni 250 ms anche quando nulla cambiava.
-Chiudere la finestra chiede all'editor di uscire come `C-x C-c`, con le domande
-sui buffer modificati.
+Chiudere la finestra chiama `close`: `Local` chiede all'editor di uscire come
+`C-x C-c`, con le domande sui buffer modificati, e la finestra resta per
+loro; `Remote` lascia la sessione, che continua, e la finestra si chiude.
 
 Sopra la griglia, mentre `menu-bar-mode` è acceso, c'è la barra dei menu di
 egui (`egui::MenuBar`), con le etichette dell'ultima fotografia, un separatore
@@ -9106,7 +9111,8 @@ del client, che la toglie dalla dimensione che manda. Gli eventi vanno a
 `MenuBar` e `ContextMenu` a `menu_bar` e `context_menu`, con una cornice
 `Menu` di risposta che porta il numero della richiesta, e `RunMenuItem`,
 `RunNamedCommand` e `Quit` a `run_menu_item`, `run_named_command` e
-`request_quit`, senza risposta. I tipi sono in `screen/messages.rs`:
+`request_quit`, senza risposta, e `Open`, un file lasciato sulla finestra del
+client, a `Local::open`, che lo rifiuta mentre un prompt è aperto. I tipi sono in `screen/messages.rs`:
 `FromClient` e `FromServer` sono le cornici di un verso e dell'altro, e
 `write_snapshot_to` scrive una fotografia come differenza.
 
@@ -9133,15 +9139,54 @@ nome, si connette a ognuno, saluta, chiede `Status` senza attaccarsi e aspetta
 al più due secondi. Un socket su cui nessuno ascolta si toglie; uno che tace è
 elencato come tale e resta; uno di un altro protocollo dice la sua versione.
 
+`rsedit --attach NOME` è il client, `src/client/`, anch'esso solo su Unix.
+Non costruisce un editor: `main` lo sceglie prima di `create_global_env`, e
+`attach_main` si connette al socket della sessione con `Remote::connect`, che
+saluta e legge il saluto del server; se la sessione parla un altro protocollo
+dello schermo, dice quale versione di rsedit è e non si attacca. `Remote` va
+poi a `tui_main`, o a `gui_main` con `--gui`, gli stessi cicli che disegnano
+l'editor del processo: entrambi sono generici sul trait `Backend`
+(`src/backend.rs`), che raccoglie ciò che chiedevano a `EditorState` e
+all'ambiente --- la fotografia, la dimensione, l'attesa e `tick`, la callback
+di `on_background_change`, gli eventi, i menu, `request_quit`, `open`,
+`menu_bar_mode`, `mouse_mode`, `prompt_open`, `vim_state` e `close`.
+`Local` lo realizza con `EditorState` ed `Env`, come prima; `Remote` con il
+socket:
+
+#ref-table(
+  columns: (4.6cm, 1fr),
+  header: ([`Remote`], [Che cosa fa]),
+  [`session reader`], [Il thread che legge le cornici della sessione. Applica ogni differenza alla fotografia precedente e tiene l'ultima finché il ciclo non la prende; tiene il `FrontEndState` dell'ultima `State`; manda un `Menu` per un canale a chi l'ha chiesto. Sveglia il ciclo con la callback di `on_background_change` a ogni fotografia e quando la connessione finisce.],
+  [`snapshot`], [Conferma con `Ack` la fotografia la prima volta che la restituisce: una conferma per fotografia, e il server ne manda un'altra solo dopo. Ne tiene una copia senza il testo per gli appunti e senza il menu da aprire, che ridisegnata non li ridice: gli appunti vanno negli appunti locali per la strada di sempre, la sequenza OSC 52 della TUI o `copy_text` della finestra.],
+  [l'attesa], [`next_redraw_in` risponde zero mentre una fotografia aspetta o la connessione è finita, e `None` altrimenti; `tick` e `drag_scroll_in` sono della sessione.],
+  [gli eventi], [Diventano `Input`; la dimensione `Resize`, e la prima, da `first_size`, attacca il client. Un evento del mouse non chiede un frame subito: la fotografia che ne segue arriva da sé.],
+  [le richieste], [`menu_bar` manda `MenuBar` e aspetta il `Menu` con il suo numero, al più cinque secondi; i comandi, le voci dei menu e l'uscita diventano richieste senza risposta, un file lasciato sulla finestra `Open`.],
+  [lo stato], [`menu_bar_mode`, `mouse_mode`, `prompt_open` e `vim_state` rispondono dall'ultimo `FrontEndState`; un messaggio per l'area dell'eco resta sull'ultima riga fino alla fotografia dopo.],
+)
+
+Chiudere la finestra chiama `close`, che per `Remote` chiude la connessione;
+chiudere il terminale termina il processo, e la connessione con lui. In
+entrambi i casi la sessione continua, e un nuovo `--attach` la ritrova.
+Quando invece la sessione finisce, il lettore trova la connessione chiusa,
+`is_running` diventa falso, il ciclo esce, e `attach_main` dice che la
+sessione è finita; una cornice che non si legge chiude il client con un
+errore.
+
 `server_tests` prova il server con un client scritto con `screen/` soltanto:
 un tasto dà una fotografia; due client vedono la stessa, e la dimensione segue
 chi scrive; un client che non conferma salta gli stati e riceve l'ultimo, e i
 suoi tasti non si perdono; un client che si stacca e un altro che si attacca
 ritrovano il buffer modificato; `C-x C-c` toglie il socket; `--sessions`
 elenca la sessione viva e toglie il socket morto; `AppDir::Runtime` rifiuta
-una directory aperta ad altri o un collegamento.
+una directory aperta ad altri o un collegamento. `client_tests` prova `Remote`
+contro una sessione nel processo: un tasto torna nella fotografia; un menu
+della barra è della sessione e vi si esegue; il testo per gli appunti arriva
+una volta; un file lasciato si apre nella sessione; chiudere lascia la
+sessione al client dopo; la fine della sessione ferma il client; una sessione
+di un altro protocollo è nominata, e non ci si attacca. `tui_tests`,
+`tui_menu_tests` e i test della finestra passano con `Local`.
 
-Cinque decisioni:
+Sei decisioni:
 
 + *Il server è un front-end.* Una sessione remota deve tenere l'editor intero
   sull'altra macchina, ma il nucleo non deve sapere di essere remoto.
@@ -9177,6 +9222,14 @@ Cinque decisioni:
   codificati: la coda resta corta, perché una sola fotografia è in volo. Il
   costo sono due thread per client. Scartato: scrivere dal ciclo con una
   scadenza, che taglierebbe una cornice a metà.
++ *Un trait per i due cicli.* Il client deve disegnare come il terminale e la
+  finestra, con i loro menu, i tasti tradotti, la cattura del mouse e gli
+  appunti. `tui_main` e `gui_main` sono quindi generici su `Backend`, e con
+  `Local` fanno ciò che facevano. Il costo è un'interfaccia di ventitré
+  metodi realizzata due volte, e risposte di `Remote` che non dicono nulla
+  (`tick`, `drag_scroll_in`, `log_diagnostic`) o vengono da una fotografia
+  prima (`prompt_open`). Scartato: due front-end nuovi, copie dei cicli di
+  oggi, da correggere ogni volta in due posti.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>
@@ -11304,6 +11357,10 @@ arrivano da un socket e le fotografie che vi partono (@remoto-schermo). Un
 front-end in un altro processo non ha l'editor: si attacca a una sessione con
 i tipi di `screen/` --- `FromClient`, `FromServer` ---, chiede i menu con
 `Request` e trova in `FrontEndState` ciò che gli altri leggono dall'editor.
+`src/tui/` e `src/gui/` chiedono tutto ciò a un `Backend` (`src/backend.rs`),
+non a `EditorState`: lo stesso ciclo disegna l'editor del processo (`Local`) o
+una sessione (`Remote`, `src/client/`). Un front-end nuovo che fa lo stesso
+sa disegnare anche le sessioni.
 
 // ===========================================================================
 = Appendice
