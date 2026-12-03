@@ -59,7 +59,7 @@ pub(crate) fn in_own_group(command: &mut Command) {
 /// for its jobs, a password asked for -- is told there is none, rather than
 /// stopped for touching the terminal the editor draws on, or let take it.
 /// Unix only: elsewhere a process is stopped alone, and has no session.
-pub(crate) fn in_own_session(command: &mut Command) {
+pub fn in_own_session(command: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

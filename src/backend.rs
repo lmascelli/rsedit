@@ -9,6 +9,9 @@ use rsedit_core::{
 };
 use std::{path::Path, sync::Arc, time::Duration};
 
+/// The version of rsedit a session and its clients say in their hello.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// The editor, as a front end's loop reaches it: the events handed on, the
 /// snapshot to draw, how long to wait, the menus, and what the front end
 /// reads besides the snapshot.

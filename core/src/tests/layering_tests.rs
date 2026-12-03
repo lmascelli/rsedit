@@ -84,6 +84,7 @@ mod tests {
         ("wire/agent.rs", include_str!("../wire/agent.rs")),
         ("wire/fields.rs", include_str!("../wire/fields.rs")),
         ("wire/frame.rs", include_str!("../wire/frame.rs")),
+        ("wire/ssh.rs", include_str!("../wire/ssh.rs")),
     ];
 
     /// Every file under `agent/`.

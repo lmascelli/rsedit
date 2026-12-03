@@ -9022,6 +9022,31 @@ un `ChannelWriter`, l'ingresso di un processo come un `Write`: manda al più
 un pezzo e al più ciò che l'agente ha concesso --- 256 KiB all'inizio, poi i
 suoi `Window` --- e altrimenti aspetta; `close`, o lasciarlo, manda l'`Eof`.
 
+Ciò che si dice a ssh è in `wire/ssh.rs`, che non conosce l'editor e serve
+alla connessione verso un agente come al ponte dello schermo
+(@remoto-schermo). `ssh_arguments` compone la riga: `-T`, `-e none`,
+`ControlMaster=no`, `ClearAllForwardings=yes` e il battito di
+`ServerAliveInterval`, poi `BatchMode=yes` dove nessuno può rispondere,
+l'utente e la porta di `SshHost` --- `[UTENTE@]HOST[#PORTA]`, che rifiuta un
+nome che comincia con `-`, perché ssh lo leggerebbe come un'opzione --- le
+opzioni dell'utente, l'host e il comando. `script` scrive lo script POSIX, su
+una riga, che `sh_c` mette tra apici per una shell di login che può non essere
+`sh`: esegue il primo dei programmi che gli si nominano che sia un eseguibile,
+o la copia nella directory della versione; se non c'è scrive
+`RSEDIT-NEED SISTEMA MACCHINA`, legge una riga con la lunghezza e poi quei
+byte con `dd bs=1`, li tiene con un temporaneo e `mv` e li esegue, o scrive
+`RSEDIT-FAILED`. `send_program` manda la lunghezza e i byte. `read_greeting`
+legge un byte per volta fino a una di quelle righe o all'intestazione del
+saluto, ovunque cominci: il testo non ha byte nulli, e l'intestazione del
+saluto, in entrambi i protocolli, finisce con l'ultimo byte della lunghezza,
+nullo, il tipo 1 e il numero 0. Ciò che viene prima, fino a 64 KiB, è ciò che
+la shell di login ha stampato, e si scarta; `Need` porta il sistema e
+l'architettura come li nomina `std::env::consts`, `Darwin` `macos` e `arm64`
+`aarch64`. `ssh_tests` prova gli argomenti; lo script con `sh -c` e un rsedit
+finto nel `PATH`, che riceve `--attach-stdio NOME`; senza, `RSEDIT-NEED`, la
+copia con `dd` e l'`exec`, con ciò che segue intatto; il saluto dopo il
+testo; e, con `RSEDIT_SSH_TEST_HOST`, un ssh vero che restituisce ogni byte.
+
 `connection_tests` serve l'agente in un thread del test, su due pipe, e lo
 uccide chiudendone l'output. Cento `Stat` sono in volo insieme, e ognuna ha
 la sua risposta, aspettate dall'ultima. Un file di 16 MiB si scrive in `Part`
@@ -9139,8 +9164,8 @@ nome, si connette a ognuno, saluta, chiede `Status` senza attaccarsi e aspetta
 al più due secondi. Un socket su cui nessuno ascolta si toglie; uno che tace è
 elencato come tale e resta; uno di un altro protocollo dice la sua versione.
 
-`rsedit --attach NOME` è il client, `src/client/`, anch'esso solo su Unix.
-Non costruisce un editor: `main` lo sceglie prima di `create_global_env`, e
+`rsedit --attach [HOST:]NOME` è il client, `src/client/`: con il socket solo
+su Unix, con ssh ovunque. Non costruisce un editor: `main` lo sceglie prima di `create_global_env`, e
 `attach_main` si connette al socket della sessione con `Remote::connect`, che
 saluta e legge il saluto del server; se la sessione parla un altro protocollo
 dello schermo, dice quale versione di rsedit è e non si attacca. `Remote` va
@@ -9151,7 +9176,7 @@ all'ambiente --- la fotografia, la dimensione, l'attesa e `tick`, la callback
 di `on_background_change`, gli eventi, i menu, `request_quit`, `open`,
 `menu_bar_mode`, `mouse_mode`, `prompt_open`, `vim_state` e `close`.
 `Local` lo realizza con `EditorState` ed `Env`, come prima; `Remote` con il
-socket:
+socket, o con ssh:
 
 #ref-table(
   columns: (4.6cm, 1fr),
@@ -9172,6 +9197,39 @@ Quando invece la sessione finisce, il lettore trova la connessione chiusa,
 sessione è finita; una cornice che non si legge chiude il client con un
 errore.
 
+Con un HOST il client passa per ssh, ed è la sola parte delle sessioni che c'è
+anche su Windows. `Options::parse` divide `HOST:NOME` all'ultimo `:` e legge
+HOST con `SshHost::parse`; `Ssh::attach` avvia `ssh` con `ssh_arguments`
+(@remoto-connessione) --- `BatchMode=yes` con `--gui`, dove nessuno può
+scrivere una password --- e come comando `attach_script`, lo script che cerca
+`rsedit` nel `PATH`, in `~/.local/bin` e in `~/.cargo/bin`, poi la copia in
+`${XDG_CACHE_HOME:-$HOME/.cache}/rsedit/server/VERSIONE`, ed esegue
+`rsedit --attach-stdio NOME`. Lo stdin, lo stdout e lo stderr di ssh sono
+pipe, e un thread tiene gli ultimi 64 KiB dello stderr per il messaggio che
+dice perché la connessione è finita. `Remote::through` legge con
+`read_greeting` fino al saluto e scarta il testo prima; a `RSEDIT-NEED` manda
+l'eseguibile stesso, `current_exe`, se il sistema e l'architettura sono quelli
+del client, e altrimenti dice che cosa installare; poi i saluti, come
+`connect`, ma senza scadenza, perché ssh può stare chiedendo una password. Lo
+schermo si prende solo dopo, così ssh la chiede sul terminale. `Remote`
+scrive su un `Write` qualunque, il socket o lo stdin di ssh, e il suo lettore
+legge un `Read` qualunque: lasciare la sessione chiude lo stdin, il ponte vede
+la fine e chiude il socket, e ssh esce. `attach_main` gli dà due secondi, poi
+lo uccide; un ssh che esce con 255, il suo codice d'errore, è una connessione
+caduta e non una sessione finita.
+
+Il ponte, `rsedit --attach-stdio NOME`, è `server/bridge.rs`, solo su Unix.
+`attach_stdio` si connette al socket della sessione, passa lo stdin al socket
+con un thread e il socket allo stdout con un `flush` a ogni lettura; quando lo
+stdin finisce chiude la metà del socket che scrive, che per la sessione è il
+client che se ne va. Se nessuno ascolta chiama la funzione che avvia la
+sessione --- un parametro, così i test avviano la loro nel processo --- e
+prova il socket ogni 20 ms per dieci secondi. Quella vera, `start_server`,
+esegue `$SHELL -l -i -c 'exec RSEDIT --server NOME'` in una sessione di
+sistema propria (`in_own_session`, pubblica in `lib.rs`), con l'ambiente di
+login come lo chiede l'agente (@remoto-agente), e senza i flussi del ponte:
+ssh non si chiude finché qualcuno tiene aperto il suo stdout o il suo stderr.
+
 `server_tests` prova il server con un client scritto con `screen/` soltanto:
 un tasto dà una fotografia; due client vedono la stessa, e la dimensione segue
 chi scrive; un client che non conferma salta gli stati e riceve l'ultimo, e i
@@ -9183,10 +9241,14 @@ contro una sessione nel processo: un tasto torna nella fotografia; un menu
 della barra è della sessione e vi si esegue; il testo per gli appunti arriva
 una volta; un file lasciato si apre nella sessione; chiudere lascia la
 sessione al client dopo; la fine della sessione ferma il client; una sessione
-di un altro protocollo è nominata, e non ci si attacca. `tui_tests`,
+di un altro protocollo è nominata, e non ci si attacca.
+`attach_tests` prova il client e il ponte nel processo, su due pipe: un
+client si attacca attraverso il ponte; il ponte avvia la sessione che non c'è;
+una sessione di un altro protocollo è nominata; il testo prima del saluto si
+scarta; ciò che l'altra parte dice al posto del saluto si dice. `tui_tests`,
 `tui_menu_tests` e i test della finestra passano con `Local`.
 
-Sei decisioni:
+Otto decisioni:
 
 + *Il server è un front-end.* Una sessione remota deve tenere l'editor intero
   sull'altra macchina, ma il nucleo non deve sapere di essere remoto.
@@ -9230,6 +9292,22 @@ Sei decisioni:
   (`tick`, `drag_scroll_in`, `log_diagnostic`) o vengono da una fotografia
   prima (`prompt_open`). Scartato: due front-end nuovi, copie dei cicli di
   oggi, da correggere ogni volta in due posti.
++ *Il ponte avvia il server.* Attaccarsi da un'altra macchina non deve
+  chiedere di aprire prima una shell là. Il ponte che ssh esegue avvia quindi
+  `rsedit --server NOME` quando la sessione non c'è, da una shell di login e
+  in una sessione di sistema sua, e aspetta il socket. Il costo è una shell di
+  login a ogni avvio, con i suoi tempi, e una scadenza di dieci secondi che
+  una shell molto lenta supera. Scartato: un errore che chiede di avviarla a
+  mano; avviarla con l'ambiente di ssh, senza il `PATH` di un terminale.
++ *La copia di sé solo per lo stesso sistema.* rsedit va installato
+  sull'altra macchina, e con 5,7--11,4 MB non si porta dentro come gli
+  agenti. Se manca, e il sistema e l'architettura sono quelli del client, il
+  client manda il proprio eseguibile con lo script degli agenti, che lo tiene
+  in una directory per versione. Il costo è un eseguibile intero sulla rete la
+  prima volta, e una copia che su Linux chiede una glibc non più vecchia di
+  quella del client. Scartato: portare server per tutti i sistemi; farli
+  scaricare dalla release, che chiede all'altra macchina la rete verso
+  l'esterno.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

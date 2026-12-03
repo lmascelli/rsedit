@@ -1,22 +1,32 @@
 //! The wire between two processes: frames, and the fields of their content,
 //! written by hand and the same in both directions. Knows nothing of editors:
-//! the agent links it as it is, and `screen/` writes snapshots with it.
+//! the agent links it as it is, and `screen/` writes snapshots with it; and
+//! `ssh.rs`, what ssh is told to reach the other end, and what comes before
+//! the first frame.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-protocollo>`.
 mod agent;
 mod fields;
 mod frame;
+mod ssh;
 
 pub use agent::{FileKind, Found, Hello, Install, Kind, Op, PROTOCOL, Status};
 pub use fields::{Failure, Reader, Writer};
 pub use frame::{Frame, FrameKind, HEADER, MAX_FRAME, read_frame, write_frame};
+pub use ssh::{
+    Greeting, MAX_PREAMBLE, SshHost, Unheard, attach_script, read_greeting, send_program, sh_c,
+    ssh_arguments,
+};
 
 // What only the tests name yet, here and where an item expects to be dead
 // code but in the tests: the editor's half of the wire -- what it reads of
-// the agent, and the `Install` it writes. The expectation fails, and is
-// taken away, when the editor names them.
+// the agent, and the `Install` it writes; and the script of `ssh.rs`, which
+// only the screen's names yet. The expectation fails, and is taken away,
+// when the editor names them.
 #[cfg_attr(not(test), expect(unused_imports))]
 pub use fields::ERROR_KINDS;
+#[cfg_attr(not(test), expect(unused_imports))]
+pub use ssh::script;
 
 /// What goes wrong reading or writing the wire.
 #[derive(Debug)]

@@ -1,10 +1,11 @@
 //! The session server, a third front end: the editor with no screen of its
 //! own, its snapshots sent to the clients attached to a Unix socket and their
 //! events taken in as the terminal's are; and `--sessions`, which lists the
-//! sessions alive. Unix only.
+//! sessions alive; and `--attach-stdio`, the bridge to a session that ssh
+//! runs for a client on another machine. Unix only.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
-use crate::backend::{Backend, Local};
+use crate::backend::{Backend, Local, VERSION};
 use rsedit_core::{
     AppDir, BufferTrait, DirError, DirOptions, ELispExp, EditorState, Env, FrameSnapshot,
     FromClient, FromServer, FrontEndState, Input, LispContext, MenuRequest, Request,
@@ -22,8 +23,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
-/// The version of rsedit a session and its clients say in their hello.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+mod bridge;
+pub use bridge::attach_stdio_main;
+// What only the tests name: the bridge on any two streams.
+#[cfg(test)]
+pub use bridge::attach_stdio;
 
 /// The size a session has until a client gives it one.
 const FIRST_SIZE: (usize, usize) = (80, 24);

@@ -155,6 +155,7 @@ pub use crate::{
         EditorState, MENU_BAR_MODE, MOUSE_MODE, create_global_env, isolate_config_for_tests,
         menu_bar_mode, mouse_mode,
     },
+    host::process::in_own_session,
     input::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseKind},
     managers::{Buffers, Windows},
     paths::{
@@ -171,6 +172,9 @@ pub use crate::{
         MenuItemId, MenuKind, MenuRequest, NAMED_COLORS, Rect, RenderableWindowView, Separator,
         Style, Theme, is_menu_separator, width,
     },
-    wire::WireError,
+    wire::{
+        Greeting, MAX_PREAMBLE, SshHost, Unheard, WireError, attach_script, read_greeting,
+        send_program, sh_c, ssh_arguments,
+    },
 };
 pub use risp::{Env, LispContext, Parser, eval};

@@ -60,3 +60,18 @@ fn a_session_name_is_letters_digits_and_three_signs_at_most_32() {
         assert!(parse(refused).is_err(), "{refused:?} names no session");
     }
 }
+
+#[test]
+fn attach_takes_a_host_before_the_last_colon_and_attach_stdio_a_name() {
+    let options = Options::parse(["--attach", "leo@[::1]#2222:work"].map(OsString::from)).unwrap();
+    assert_eq!(options.attach.as_deref(), Some("work"));
+    let host = options.host.map(|host| host.to_string());
+    assert_eq!(host.as_deref(), Some("leo@[::1]#2222"));
+    let options = Options::parse(["--attach", "work"].map(OsString::from)).unwrap();
+    assert_eq!(options.host, None);
+    assert!(Options::parse(["--attach", "-oProxyCommand=x:work"].map(OsString::from)).is_err());
+    assert!(Options::parse(["--attach", "dev:"].map(OsString::from)).is_err());
+    let options = Options::parse(["--attach-stdio", "work"].map(OsString::from)).unwrap();
+    assert_eq!(options.attach_stdio.as_deref(), Some("work"));
+    assert!(Options::parse([OsString::from("--attach-stdio")]).is_err());
+}

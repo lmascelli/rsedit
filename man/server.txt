@@ -5,6 +5,7 @@ SYNOPSIS
     rsedit --server NAME
     rsedit --sessions
     rsedit --attach NAME [--gui] [--font MONOSPACE.ttf]
+    rsedit --attach HOST:NAME [--gui] [--font MONOSPACE.ttf]
 
 DESCRIPTION
     rsedit --server NAME runs the editor with no terminal and no window:
@@ -32,7 +33,8 @@ DESCRIPTION
     the same name finds nobody listening on it and takes it away.
 
     Sessions are a Unix thing: on Windows, --server, --sessions and
-    --attach NAME say that there are none.
+    --attach NAME say that there are none. --attach HOST:NAME reaches one
+    on a Unix machine from Windows too: see OVER SSH.
 
 ATTACHING
     rsedit --attach NAME draws the session NAME in the terminal, or in a
@@ -54,6 +56,31 @@ ATTACHING
     long as they speak the same screen protocol, which changes seldom. A
     client that does not speak the session's says which version of rsedit
     the session is, and does not attach: attach with that one.
+
+OVER SSH
+    rsedit --attach HOST:NAME attaches to the session NAME of another
+    machine, through ssh. HOST is [USER@]HOST[#PORT], as in a remote file
+    name, an IPv6 address between brackets; ssh reads the rest -- keys,
+    the agent, ProxyJump -- from ~/.ssh/config. Over there it runs a short
+    sh script that finds rsedit, in the PATH, in ~/.local/bin or in
+    ~/.cargo/bin, and runs rsedit --attach-stdio NAME: a bridge that
+    passes the bytes between ssh and the session's socket. When the
+    session is not running, the bridge starts it, rsedit --server NAME,
+    from a login shell, for the environment of a terminal; it goes on
+    running when ssh closes, as any session does.
+
+    In the terminal ssh asks for a password or a passphrase there, before
+    the client takes the screen. A window has nowhere to ask: ssh runs
+    with BatchMode=yes, and needs a key with no passphrase or ssh-agent;
+    when it fails, the message says what ssh said.
+
+    When HOST has no rsedit and is the same system as this machine, on
+    the same architecture, the client sends itself, and the script keeps
+    the copy in ~/.cache/rsedit/server/VERSION over there, under
+    XDG_CACHE_HOME when that is set, and runs it: the next time it is
+    there. On another system the client says what to install. What the
+    login shell prints before rsedit answers is skipped, up to 64 KiB;
+    when the connection ends before rsedit answers, the client shows it.
 
 SESSIONS
     rsedit --sessions lists the sessions running, one a line: its name, how
@@ -91,6 +118,12 @@ EXAMPLES
 
         rsedit --attach work
         rsedit --attach work --gui
+
+    The session work on the machine dev, and on another one as leo, on
+    the port 2222, in a window:
+
+        rsedit --attach dev:work
+        rsedit --attach leo@10.0.0.7#2222:work --gui
 
     The sockets in a directory of your own:
 

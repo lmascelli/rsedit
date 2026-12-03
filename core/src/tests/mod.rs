@@ -126,6 +126,7 @@ mod shell_tests;
 mod shipped;
 mod shipped_data_tests;
 mod shipped_lisp_tests;
+mod ssh_tests;
 mod syntax_tests;
 mod tables_tests;
 mod theme_system_tests;

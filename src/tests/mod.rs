@@ -1,4 +1,6 @@
 #[cfg(unix)]
+mod attach_tests;
+#[cfg(unix)]
 mod client_tests;
 mod options_tests;
 #[cfg(unix)]
