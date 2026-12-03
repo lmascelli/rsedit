@@ -5,6 +5,8 @@
 
 --------------------------------------------------
 * Fixes todo
+- [ ] Sometimes the modeline disappear when opening a window from a buffer that
+      does not have minibuffer like grep results.
 
 --------------------------------------------------
 * Macro todo
@@ -12,21 +14,6 @@
 - [ ] Macros are not listed in describe-function and not documented. (risp)
 - [ ] multiple cursors
 - [ ] gestione dei file molto grandi.
-- [ ] lavoro remoto via SSH: progetto in doc/progetto-remoto.typ; un prompt
-      «modalità PATCH-DOC» per passo, in ordine (prompt-remoto.md)
-      - [ ] R0 un punto solo per il disco: 0.1 nomi (fatto), 0.2 disco, 0.3 file,
-            0.4 ricerca, 0.5 processi, 0.6 confine
-      - [ ] R1 protocollo e agente: 1.1 cornici e fotografia, 1.2-1.5 agente,
-            1.6 rsedit-agent, 1.7 connessione, 1.8 Host::Remote
-      - [ ] RS taglio allo schermo, dopo 1.1 o alla fine: 1 server e sessioni,
-            2 client, 3 attraverso ssh
-      - [ ] R2 ssh: 2.1 avvio, 2.2 vita, 2.3 askpass, 2.4 agenti nell'eseguibile
-      - [ ] R3 file remoti: 3.1 lettura, 3.2 scrittura, 3.3 elenchi, 3.4 sorveglianza
-      - [ ] R4 processi: 4.1 processi, 4.2 primitive dell'host, 4.3 eshell
-      - [ ] R5 progetti e LSP: 5.1 risalita, indice, ricerca; 5.2 lsp
-      - [ ] R6 macOS come macchina remota
-      - [ ] R7 Windows come macchina remota: 7.1 nomi, 7.2 avvio, 7.3 agente
-      - [ ] R8 chiusura: il progetto passa nel manuale
 - [ ] Comandi di testo
       - sort-lines, spostare una riga su o giù, align-regexp.
       - Registri e segnalibri: C-x r è libero per questo.

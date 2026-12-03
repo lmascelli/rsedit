@@ -178,7 +178,7 @@ lì e nella mappa di `lib.rs`.
   [`shipped_data.rs`], [I moduli, i temi e le pagine che l'eseguibile porta con sé, e la loro scrittura nella directory dei dati: `ensure_in`, `restore_data` (@dati-distribuiti).],
   [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, undo, mark, overlay, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
   [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
-  [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento).],
+  [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento); un'altra macchina attraverso il suo agente, in `remote/`: la connessione, i suoi thread e le richieste in volo (`connection.rs`), i canali dei processi (`channel.rs`) (@remoto-connessione).],
   [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), i processi, i loro thread e le finestre dei loro canali (`processes.rs`), l'ambiente di login e `print_env` (`environment.rs`), la sorveglianza dei file (`watch.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
@@ -8826,6 +8826,172 @@ Otto decisioni:
   compilerebbe egui e crossterm anche per l'agente, su ogni sistema; un
   `rsedit --agent`, che manderebbe su ogni macchina l'editor intero, molte
   volte più grande.
+
+== La connessione <remoto-connessione>
+
+La connessione è la metà dell'editor: `Connection`, in `host/remote/`, parla
+con un agente. `Connection::start` avvia un programma qualunque con
+`local::spawn` --- `ssh` e la riga dell'agente, quando ci sarà --- con
+l'ingresso in una pipe e gli errori a parte, e gli parla sul suo stdin e sul
+suo stdout; `Connection::over` parla su due pipe già aperte, ed è ciò che i
+test usano con l'agente nel loro processo. `host/` non conosce l'editor: chi
+apre una connessione le passa come si avvia un thread dedicato --- per
+l'editor, una chiusura su `spawn_work` che dà al corpo il suo `Stop` --- e
+dove va ogni riga degli errori del programma, il log; `over` prende anche
+`hangup`, che finisce l'altra parte, e per `start` è `process::abandon`, il
+`KILL` al gruppo del programma e l'attesa. Finché `Host::Remote` non la usa,
+`remote` porta in `host/mod.rs` `#[cfg_attr(not(test), expect(dead_code))]`.
+
+#figure(
+  canvas(height: 4.1cm)[
+    #node(1.8cm, 1.1cm, 2.8cm, 0.75cm, [`connecting`], fill: paper)
+    #node(7.0cm, 1.1cm, 2.4cm, 0.75cm, [`ready`], fill: accent.lighten(85%))
+    #node(12.9cm, 1.1cm, 3.0cm, 0.75cm, [`unresponsive`], fill: paper)
+    #node(7.0cm, 3.4cm, 4.6cm, 0.75cm, [`lost` o `closed`: finita], fill: paper)
+
+    #carrow((3.2cm, 1.1cm), (5.8cm, 1.1cm), label: [saluto], dy: -0.25cm)
+    #carrow((8.2cm, 0.98cm), (11.4cm, 0.98cm), label: [10 s senza nulla, e un'attesa], dy: -0.25cm)
+    #carrow((11.4cm, 1.25cm), (8.2cm, 1.25cm), label: [una cornice], dy: 0.25cm)
+    #carrow((1.8cm, 1.48cm), (4.7cm, 3.2cm), label: [fine prima del saluto], dx: -0.9cm, dy: 0.2cm)
+    #carrow((7.0cm, 1.48cm), (7.0cm, 3.02cm), label: [fine, `close`], dx: 0.95cm)
+    #carrow((12.9cm, 1.48cm), (9.3cm, 3.2cm), label: [fine, `close`], dx: 1.0cm, dy: 0.2cm)
+  ],
+  caption: [
+    Gli stati di una connessione. `closed` è una chiusura chiesta: `close`, lo
+    `Stop` di uno dei suoi thread, la `Connection` lasciata; `lost` tutte le
+    altre fini --- il programma che finisce, una pipe che non si legge o non
+    si scrive, una cornice malformata.
+  ],
+)
+
+I thread sono tre, del WorkManager, con il nome che l'editor dà alla
+connessione, `NOME`:
+
+- *Chi legge*, `NOME`, legge le cornici e le smista senza aspettare nessuno.
+  Il saluto, `Hello`, rende la connessione `ready`; `Part`, `Reply` e `Fail`
+  vanno a chi aspetta la richiesta del loro numero, e quelle di una richiesta
+  che nessuno aspetta più si scartano; `Data` ed `Eof` vanno al loro canale,
+  `Window` alla finestra di un canale verso l'agente; `Exit` ed `Event` a chi
+  ascolta il loro numero (`listen`), e restano lì finché qualcuno ascolta.
+  Un `Ping` dell'agente ha subito il suo `Pong`, lo stesso numero e lo stesso
+  contenuto: l'agente misura così la sua finestra del grosso, e senza `Pong`
+  la chiuderebbe. Il `Pong` di un `Ping` dell'editor misura il ritardo,
+  `delay`.
+- *Chi scrive*, `NOME out`, tiene tre code: il controllo --- le richieste,
+  `Window`, `Ping`, `Pong`, `Cancel` --- l'interattivo, i `Data` e gli `Eof`
+  dei processi, e il grosso, i `Part` di una richiesta lunga. Prende il
+  controllo prima, poi le altre due a turno, una cornice per volta, e una
+  cornice è al più un pezzo di 16 KiB (`PIECE`). Non scrive niente prima del
+  saluto: ciò che si chiede mentre la connessione si apre aspetta in coda. Le
+  cornici passano da un `BufWriter`, svuotato quando non c'è altro da
+  scrivere. Del grosso non tiene, per ora, una finestra misurata come quella
+  dell'agente: ciò che l'editor manda di grosso sono i file che salva.
+- *Gli errori*, `NOME errors`, legge lo stderr del programma a righe: ognuna
+  va al log, e le ultime dieci restano, `errors`, per dire perché una
+  connessione non si è aperta.
+
+Ognuno registra con `Stop::on_cancel` la fine della connessione, `closed`,
+che uccide il programma: le pipe si chiudono, e le letture bloccate tornano.
+`stop-worker` con il nome di uno dei tre, e `shutdown` all'uscita, li fermano
+così come ogni altro thread.
+
+*Le richieste.* `request` scrive l'operazione e i suoi argomenti, dà un numero
+che nessuna richiesta in volo ha --- da 1, mai lo 0 del saluto --- e mette la
+richiesta nel controllo; risponde con una `Pending`, che riceve le cornici del
+suo numero su un canale `mpsc` suo. Più richieste sono in volo insieme, e
+l'agente risponde nell'ordine in cui finisce. `Pending::next` dà il `Part` o
+la `Reply` che viene, fino a una scadenza; un `Fail` è
+`RemoteError::Failed`, con il `Failure` dell'agente. `wait` raccoglie
+l'intera risposta, `Answer`: i `Part` in ordine e la `Reply`. `call` è
+`request` e `wait` con una scadenza; `part` taglia i byte di una `Write` o di
+un `Install` in `Part` di un pezzo, nel grosso, dove seguono la richiesta che
+è uscita prima di loro. Una `Pending` lasciata prima della fine manda un
+`Cancel`, e ciò che arriva dopo della sua risposta si scarta.
+
+*Il battito e il silenzio.* Lo scrittore, quando non ha niente da scrivere,
+manda un `Ping` dopo 5 s (`HEARTBEAT`) in cui non è uscito niente, se non ce
+n'è già uno in volo; `ping` ne manda uno subito e ne aspetta il `Pong`. Se
+per 10 s (`QUIET`) non arriva nessuna cornice mentre qualcosa aspetta --- una
+richiesta, o il `Pong` di un `Ping` --- la connessione diventa
+`unresponsive`, e ogni richiesta in volo riceve `RemoteError::Unresponsive`:
+`call` fallisce subito, e ogni `call` dopo fallisce prima di mandare; chi usa
+`next` può continuare ad aspettare. La prima cornice che arriva la rimette
+`ready`. Lo scrittore dorme fino al prossimo `Ping` o al prossimo controllo
+del silenzio, non oltre: nessun thread in più fa da orologio.
+
+*La fine.* Quando l'input finisce o non si legge, una scrittura fallisce o
+una cornice è malformata, la connessione è `lost`: ogni richiesta in volo
+riceve `RemoteError::Lost`, e così ogni richiesta dopo; le code si svuotano;
+chi legge un canale ne ha i byte arrivati e poi un errore
+`ConnectionAborted`; chi ascolta un numero vede il canale chiuso; e `hangup`
+è chiamato, una volta. `close`, lo `Stop` di un thread e una `Connection`
+lasciata fanno lo stesso con `closed` e `RemoteError::Closed`. Per due pipe,
+è chi scrive che, uscendo, chiude l'input dell'altra parte.
+
+*I canali* (`channel.rs`). `reader(canale)` dà un `ChannelReader`, l'uscita o
+gli errori di un processo come un `Read`: una lettura aspetta dei byte, e
+risponde 0 dopo l'`Eof`. I byte letti si concedono di nuovo all'agente con un
+`Window`, un quarto della finestra (64 KiB) per volta: chi legge a pezzi
+piccoli non manda una cornice per lettura, e l'agente ha sempre almeno tre
+quarti della sua finestra. Chi non legge non concede, e l'agente, a finestra
+chiusa, smette di leggere la pipe del programma, che aspetta: come in locale
+davanti a una pipe piena. I byte di un canale che arrivano prima del suo
+lettore si tengono --- arrivano subito dopo la risposta a `Spawn` --- e un
+lettore lasciato prima della fine scarta ciò che ha e ciò che arriva, e lo
+concede di nuovo, perché il programma non resti fermo per nessuno.
+`wait_for` aspetta che ci siano dei byte senza leggerli. `writer(canale)` dà
+un `ChannelWriter`, l'ingresso di un processo come un `Write`: manda al più
+un pezzo e al più ciò che l'agente ha concesso --- 256 KiB all'inizio, poi i
+suoi `Window` --- e altrimenti aspetta; `close`, o lasciarlo, manda l'`Eof`.
+
+`connection_tests` serve l'agente in un thread del test, su due pipe, e lo
+uccide chiudendone l'output. Cento `Stat` sono in volo insieme, e ognuna ha
+la sua risposta, aspettate dall'ultima. Un file di 16 MiB si scrive in `Part`
+e si rilegge intero, quattro volte la finestra più larga dell'agente: la
+connessione ha risposto ai suoi `Ping`; a metà lettura, un `ping` ha il suo
+`Pong`. Un `dd` che scrive 448 KiB su un canale che nessuno legge si ferma a
+256 KiB, non un byte di più, e non finisce finché il canale non è letto; un
+`cat` restituisce 1 MiB scritto e letto da due thread, oltre le due finestre.
+Un agente ucciso dà `Lost` a una `Write` che aspetta i suoi byte, a un
+lettore di canale e a chi chiede dopo. Un programma che non è un agente finisce
+`lost`, con il suo stderr nel log e in `errors`.
+
+Quattro decisioni:
+
++ *Le funzioni dell'editor, passate.* I thread di una connessione devono
+  essere del WorkManager: `work-list` li mostra, `stop-worker` e `shutdown` li
+  fermano. Ma `host/` non nomina l'editor, e `layering_tests` lo controlla.
+  Chi apre una connessione le passa quindi come avviare un thread, una
+  funzione che prende un nome e un corpo con il suo `Stop`, e dove va il log.
+  Il costo è una chiusura da scrivere a ogni apertura, e un test che avvia i
+  thread da sé. Scartato: chiamare `spawn_work` da `host/`, che nominerebbe
+  `EditorState`; dei thread nudi, che `work-list` non vede e `shutdown` non
+  ferma.
++ *Un canale per richiesta.* Le richieste in volo sono molte, e chi legge non
+  deve aspettare nessuno: un `Ping` dell'agente ha il suo `Pong` anche mentre
+  una risposta lunga arriva e nessuno la legge. Ogni richiesta ha quindi un
+  canale `mpsc` suo, e chi legge consegna e passa oltre. Il costo è una
+  risposta tenuta in memoria finché non la si legge, e una `Pending` che,
+  lasciata, deve togliersi e mandare un `Cancel`. Scartato: una richiesta per
+  volta, che somma i giri della rete; una coda comune guardata da tutti, che
+  sveglia tutti a ogni cornice.
++ *Il silenzio avvisa, non annulla.* Una rete che tace non chiude le pipe, e
+  ciò che aspetta aspetterebbe fino alla sua scadenza, il thread dei comandi
+  compreso. L'agente risponde ai `Ping` anche mentre lavora, così il silenzio
+  è della linea, non di un'operazione lunga. Lo scrittore, che si sveglia
+  comunque per il battito, segna la connessione `unresponsive` dopo 10 s
+  senza cornici con qualcosa in attesa, e lo dice a ogni richiesta in volo:
+  una chiamata sincrona fallisce subito, una che può aspettare aspetta. Il
+  costo è fino a 10 s prima di accorgersene, e una chiamata abbandonata la cui
+  risposta sarebbe arrivata. Scartato: far fallire ogni richiesta, che perde
+  le lunghe quando la linea torna; un thread di più per l'orologio.
++ *Concedere a quarti.* Un modo che legge la shell a righe leggerebbe poche
+  decine di byte per volta, e una concessione per lettura sarebbe una cornice
+  per riga. `ChannelReader` concede dopo 64 KiB letti: ciò che non ha concesso
+  è meno di un quarto della finestra, e l'agente non si ferma mai per lui. Il
+  costo è che fino a 64 KiB letti restano non concessi a lungo, senza danno.
+  Scartato: concedere a ogni lettura; concedere quando non resta niente da
+  leggere, che con un programma veloce concede raramente e a scatti.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

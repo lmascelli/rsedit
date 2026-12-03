@@ -45,6 +45,19 @@ mod tests {
         ("host/process.rs", include_str!("../host/process.rs")),
     ];
 
+    /// Every file under `host/remote/`.
+    const REMOTE: &[(&str, &str)] = &[
+        ("host/remote/mod.rs", include_str!("../host/remote/mod.rs")),
+        (
+            "host/remote/channel.rs",
+            include_str!("../host/remote/channel.rs"),
+        ),
+        (
+            "host/remote/connection.rs",
+            include_str!("../host/remote/connection.rs"),
+        ),
+    ];
+
     /// The crate's root, whose documentation is the map.
     const LIB: &str = include_str!("../lib.rs");
 
@@ -195,6 +208,7 @@ mod tests {
         ),
         ("text/", TEXT, &[]),
         ("host/", HOST, &[]),
+        ("host/", REMOTE, &[]),
         ("agent/", AGENT, &[]),
         ("input.rs", INPUT, &["crate::ELispExp"]),
         ("commands.rs", COMMANDS, &[]),
@@ -383,9 +397,11 @@ mod tests {
 
     #[test]
     fn the_host_knows_nothing_of_the_editor() {
-        for forbidden in ["EditorState", "crate::editor", "crate::primitives"] {
+        for (files, forbidden) in [HOST, REMOTE].into_iter().flat_map(|files| {
+            ["EditorState", "crate::editor", "crate::primitives"].map(|f| (files, f))
+        }) {
             assert_never_names(
-                HOST,
+                files,
                 forbidden,
                 "`host/` does what is asked of a machine, and is handed by its caller \
                  whatever it needs of the editor: the same code runs where there is \
@@ -423,7 +439,8 @@ mod tests {
             (WORK, "work", &[] as &[&str]),
             (BUFFER, "buffer", &[] as &[&str]),
             (TEXT, "text", &[] as &[&str]),
-            (HOST, "host", &[] as &[&str]),
+            (HOST, "host", &["remote"] as &[&str]),
+            (REMOTE, "host/remote", &[] as &[&str]),
             (MANAGERS, "managers", &[] as &[&str]),
             (UI, "ui", &[] as &[&str]),
             (WIRE, "wire", &[] as &[&str]),
@@ -443,7 +460,7 @@ mod tests {
                         && line != "mod tests;"
                         && !sub_directories
                             .iter()
-                            .any(|sub| line == format!("mod {sub};"))
+                            .any(|sub| line.ends_with(&format!("mod {sub};")))
                 })
                 .count();
             assert_eq!(

@@ -21,6 +21,7 @@ mod completion_at_point_tests;
 mod completion_cost_tests;
 mod completion_tests;
 mod completion_ui_tests;
+mod connection_tests;
 mod dangling_window_tests;
 mod deadlock_tests;
 mod debug_lisp_tests;

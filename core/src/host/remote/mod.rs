@@ -1,0 +1,9 @@
+//! Another machine, reached through the agent that runs there: the
+//! connection to it, on the pipes of the program that reaches it, in
+//! `connection.rs`; the channels of its processes in `channel.rs`. Nothing
+//! here knows the editor: whoever opens a connection hands it how to start a
+//! dedicated thread, and where the program's errors go.
+//!
+//! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
+pub mod channel;
+pub mod connection;

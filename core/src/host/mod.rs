@@ -1,7 +1,8 @@
 //! The machine a file is on, and what can be done to it there: `Host`, for
 //! now only this one, whose operations are in `local.rs` and, for the files
 //! the user visits, `disk.rs`; the patterns of ignore files are read in
-//! `ignore.rs`, and what is done to a process started in `process.rs`. A
+//! `ignore.rs`, and what is done to a process started in `process.rs`;
+//! another machine is reached through its agent, in `remote/`. A
 //! primitive that touches the user's files asks `EditorState::host_of` which
 //! host a name is on, and acts through what it answers; nothing here knows
 //! the editor.
@@ -11,6 +12,10 @@ pub mod disk;
 pub mod ignore;
 pub mod local;
 pub mod process;
+// Only the tests open a connection yet. The expectation fails, and is taken
+// away, when the editor does.
+#[cfg_attr(not(test), expect(dead_code))]
+pub mod remote;
 
 use crate::buffer::{Eol, FileStamp, coding::Coding};
 pub(crate) use disk::{Stat, WriteFailure};
