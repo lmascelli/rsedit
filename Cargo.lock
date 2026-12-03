@@ -1933,6 +1933,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsedit-agent"
+version = "0.1.0"
+dependencies = [
+ "rsedit_core",
+]
+
+[[package]]
 name = "rsedit_core"
 version = "0.1.0"
 dependencies = [

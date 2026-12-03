@@ -196,6 +196,7 @@ lì e nella mappa di `lib.rs`.
   [`../lisp/`], [I venticinque moduli Lisp distribuiti con l'editor, in tre cartelle: `base/`, `features/`, `languages/` (@moduli-lisp).],
   [`../build.rs`], [Scrive in `OUT_DIR/shipped_data.rs` la tabella dei moduli, dei temi e delle pagine del manuale, presi con `include_bytes!`, e il timbro che dice quali dati sono (@dati-distribuiti).],
   [`../../src/`], [I front-end: `main.rs` (la riga di comando e l'avvio); `tui/`, il terminale, con il ciclo in `mod.rs`, i tasti e il mouse in `input.rs`, i colori in `colour.rs` e il disegno in `render.rs` (@ciclo-tui, @tui); `gui/`, una finestra grafica con egui, con `Core` in `mod.rs`, il ciclo in `app.rs`, i tasti in `keys.rs` e il disegno in `paint.rs` (@gui).],
+  [`../../agent/`], [Il crate `rsedit-agent`, con `rsedit_core` come sola dipendenza: `main.rs`, che con `--print-env` chiama `print_env` e altrimenti `serve_agent` sul suo stdin e sul suo stdout; `tests/`, che avvia l'eseguibile (@remoto-agente).],
 )
 
 == La superficie pubblica
@@ -8697,7 +8698,23 @@ scrittore svuotato, processi fermati --- ed esegue il nuovo con
 `serve_agent` deve averli avuti come input e output. Su Windows `Install` non
 è servito, per ora.
 
-Sette decisioni:
+*L'eseguibile.* `rsedit-agent` è il crate `agent/` del workspace, con
+`rsedit_core` come sola dipendenza: un `main` che, con `--print-env`, chiama
+`print_env` sul suo stdout, e altrimenti `serve_agent` sul suo stdin e sul suo
+stdout. Un errore va sullo stderr, dopo `rsedit-agent: `, e l'uscita è 1.
+`the_agent_greets_with_the_hash_of_its_own_executable` lo avvia come lo
+avvierà l'editor, con un input che finisce subito, e ne legge il saluto: un
+`Hello` numero 0, con l'hash del file che il test calcola da sé, il sistema e
+l'architettura.
+
+*La misura.* Con il profilo `release` del workspace --- `opt-level = "s"`, LTO
+thin, un'unità di codice, simboli tolti --- l'agente per Linux x86_64, con la
+glibc, pesa 2,07 MB (2 071 280 byte), di cui 1,89 MB di codice; con
+`panic = "abort"`, 1,96 MB. L'interprete e i moduli Lisp non ci finiscono: il
+linker tiene di `rsedit_core` ciò che `serve_agent` e `print_env` chiamano,
+con la libreria standard e `regex`.
+
+Otto decisioni:
 
 + *Lo stesso codice dall'altra parte.* Un file remoto deve scriversi,
   elencarsi e confrontarsi come uno locale: la scrittura che non lascia mai
@@ -8798,6 +8815,17 @@ Sette decisioni:
   riavviare dall'editor, che chiede un'altra connessione ssh e un'altra
   password dove non c'è un master; scrivere sopra il file che gira, che
   Linux rifiuta (`ETXTBSY`).
++ *Un crate suo, che dipende solo dal nucleo.* L'agente si copia su ogni
+  macchina remota, e si compila per sistemi su cui l'editor non gira: deve
+  essere piccolo, e non chiedere ciò che chiede un front-end. È quindi un
+  crate del workspace, `agent/`, con `rsedit_core` come sola dipendenza e un
+  `main` di poche righe; il resto lo tiene il linker, solo ciò che chiama. Il
+  costo è un membro del workspace in più, con il suo `Cargo.toml`, e un
+  eseguibile che si costruisce a parte, `-p rsedit-agent`. Scartato: un
+  secondo `[[bin]]` del crate `rsedit`, che ne condivide le dipendenze e
+  compilerebbe egui e crossterm anche per l'agente, su ogni sistema; un
+  `rsedit --agent`, che manderebbe su ogni macchina l'editor intero, molte
+  volte più grande.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

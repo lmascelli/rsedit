@@ -91,6 +91,7 @@ core/          rsedit_core: the editor as a library, with no terminal code
     features/  one for each thing the editor does
     languages/ one for each language it colours
 src/           the editor's two front ends: the terminal and a window
+agent/         rsedit-agent, which the editor runs on another machine
 man/           the manual pages
 themes/        the colour themes
 doc/           the documents for developers

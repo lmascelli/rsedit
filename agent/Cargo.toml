@@ -1,0 +1,7 @@
+[package]
+name = "rsedit-agent"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rsedit_core = { path = "../core" }
