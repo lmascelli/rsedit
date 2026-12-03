@@ -1,15 +1,20 @@
 //! The agent, served in a thread on two pipes and driven by a client written
 //! with `wire/`: its hello, a file written and read back, a write refused for
-//! a file changed since, `Stat`, a listing, and a `Ping` that overtakes a long
-//! read.
+//! a file changed since, `Stat`, a listing, a `Ping` that overtakes a long
+//! read; deleting, renaming, copying, making a directory, a climb, an index
+//! under a .gitignore, a search that finds what the local one finds, and a
+//! walk stopped by its `Cancel`.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-agente>`.
 #[cfg(test)]
 mod tests {
+    use crate::host::local::{self, Rules};
     use crate::serve_agent;
+    use crate::text::search::{Found, Pattern};
     use crate::wire::{
         FileKind, Frame, Hello, Kind, Op, PROTOCOL, Reader, Status, Writer, read_frame, write_frame,
     };
+    use std::collections::{HashMap, HashSet};
     use std::io::PipeWriter;
     use std::path::{Path, PathBuf};
     use std::sync::mpsc::{self, Receiver};
@@ -434,6 +439,386 @@ mod tests {
         assert_eq!(end.kind, Kind::Reply);
         before.extend(parts.concat_bodies());
         assert!(before == contents, "every byte, in order");
+        client.close().unwrap();
+    }
+
+    /// Returns PATH as the text the operations on names take.
+    fn text(path: &Path) -> &str {
+        path.to_str().expect("a sandbox named in UTF-8")
+    }
+
+    /// Returns the kind of the failure in the single frame of ANSWER.
+    fn failure(answer: &[Frame<Kind>]) -> std::io::ErrorKind {
+        assert_eq!(answer.len(), 1, "{answer:?}");
+        assert_eq!(answer[0].kind, Kind::Fail, "{answer:?}");
+        Reader::new(&answer[0].body).failure().unwrap().kind
+    }
+
+    /// Returns the texts in the `Part`s of ANSWER, and the content of its
+    /// `Reply`; NAMES, the most names a `Part` may hold.
+    fn names(answer: &[Frame<Kind>], names: usize) -> (Vec<String>, Vec<u8>) {
+        let (end, parts) = answer.split_last().unwrap();
+        assert_eq!(end.kind, Kind::Reply, "{end:?}");
+        let mut found = Vec::new();
+        for part in parts {
+            assert_eq!(part.kind, Kind::Part);
+            assert!(part.body.len() < PIECE + 4096, "a piece at most");
+            let mut r = Reader::new(&part.body);
+            let mut here = 0;
+            while r.remaining() > 0 {
+                found.push(r.text().unwrap());
+                here += 1;
+            }
+            assert!(here <= names, "{here} names in a part");
+        }
+        (found, end.body.clone())
+    }
+
+    /// Returns what writes the arguments of a `Rename` of FROM to TO, or of
+    /// a `Copy` when RECURSIVE is given.
+    fn moving<'a>(
+        from: &'a Path,
+        to: &'a Path,
+        recursive: Option<bool>,
+    ) -> impl Fn(&mut Writer) + 'a {
+        move |w| {
+            w.text(text(from)).text(text(to));
+            if let Some(recursive) = recursive {
+                w.bool(recursive);
+            }
+        }
+    }
+
+    #[test]
+    fn delete_rename_copy_and_make_dir_answer_as_their_primitives_do() {
+        let sandbox = Sandbox::new("primitives");
+        let (a, c, d) = (sandbox.path("a"), sandbox.path("c"), sandbox.path("d"));
+        let deep = a.join("b");
+        let mut client = Client::start();
+        let mut ask = |op: Op, arguments: &dyn Fn(&mut Writer)| {
+            let number = client.request(op, arguments);
+            client.answer(number)
+        };
+
+        let answer = ask(Op::MakeDir, &|w| {
+            w.text(text(&deep)).bool(false);
+        });
+        assert_eq!(failure(&answer), std::io::ErrorKind::NotFound);
+        let answer = ask(Op::MakeDir, &|w| {
+            w.text(text(&deep)).bool(true);
+        });
+        assert_eq!((answer[0].kind, answer[0].body.len()), (Kind::Reply, 0));
+        assert!(deep.is_dir(), "made with its parent");
+        std::fs::write(deep.join("f.txt"), b"x").unwrap();
+
+        let into = deep.join("in");
+        assert_eq!(ask(Op::Copy, &moving(&a, &c, Some(false)))[0].body, [2]);
+        assert_eq!(ask(Op::Copy, &moving(&a, &into, Some(true)))[0].body, [3]);
+        assert_eq!(ask(Op::Copy, &moving(&a, &c, Some(true)))[0].body, [0]);
+        assert_eq!(std::fs::read(c.join("b/f.txt")).unwrap(), b"x");
+
+        assert_eq!(
+            ask(Op::Rename, &moving(&a, &c, None))[0].body,
+            [1],
+            "c is there"
+        );
+        assert_eq!(
+            ask(Op::Rename, &moving(&a, &d, None))[0].body,
+            [0],
+            "renamed"
+        );
+        assert!(!a.exists() && d.join("b/f.txt").exists());
+
+        let answer = ask(Op::Delete, &|w| {
+            w.text(text(&d)).bool(false);
+        });
+        assert_eq!(answer[0].kind, Kind::Fail, "not empty: {answer:?}");
+        let answer = ask(Op::Delete, &|w| {
+            w.text(text(&d)).bool(true);
+        });
+        assert_eq!((answer[0].kind, answer[0].body.len()), (Kind::Reply, 0));
+        assert!(!d.exists(), "deleted with what it held");
+        client.close().unwrap();
+    }
+
+    #[test]
+    fn locate_answers_the_whole_climb_in_one_reply() {
+        const MARK: &str = "rsedit-locate-mark";
+        let sandbox = Sandbox::new("locate");
+        let start = sandbox.path("a/b/c");
+        std::fs::create_dir_all(&start).unwrap();
+        std::fs::write(sandbox.path(MARK), b"").unwrap();
+        std::fs::write(sandbox.path("a").join(MARK), b"").unwrap();
+        let mut client = Client::start();
+        let mut climb = |names: &[&str], topmost: bool| {
+            let number = client.request(Op::Locate, |w| {
+                w.path(&start).count(names.len());
+                for name in names {
+                    w.text(name);
+                }
+                w.bool(topmost);
+            });
+            let reply = client.reply(number);
+            let mut r = Reader::new(&reply);
+            let found = r.bool().unwrap().then(|| r.path().unwrap());
+            r.finish().unwrap();
+            found
+        };
+
+        let nearest = climb(&["rsedit-locate-none", MARK], false);
+        assert_eq!(nearest, Some(sandbox.path("a")));
+        assert_eq!(climb(&[MARK], true), Some(sandbox.0.clone()), "the highest");
+        assert_eq!(climb(&["rsedit-locate-none"], false), None);
+        client.close().unwrap();
+    }
+
+    #[test]
+    fn an_index_keeps_what_a_gitignore_keeps_as_the_local_walk_does() {
+        let sandbox = Sandbox::new("index");
+        for (name, contents) in [
+            (".gitignore", "*.log\nbuild/\n"),
+            ("a.txt", "a"),
+            ("b.log", "b"),
+            ("build/x.txt", "x"),
+            ("sub/.gitignore", "secret.txt\n"),
+            ("sub/c.txt", "c"),
+            ("sub/d.log", "d"),
+            ("sub/secret.txt", "s"),
+        ] {
+            let path = sandbox.path(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, contents).unwrap();
+        }
+        let mut client = Client::start();
+        let mut index = |root: &Path, rules: &Rules| {
+            let number = client.request(Op::Index, |w| {
+                w.path(root).count(rules.exclude.len());
+                for line in &rules.exclude {
+                    w.text(line);
+                }
+                w.count(rules.ignore_files.len());
+                for name in &rules.ignore_files {
+                    w.text(name);
+                }
+                w.u64(rules.limit as u64);
+            });
+            let (mut found, ending) = names(&client.answer(number), 512);
+            found.sort();
+            (found, ending)
+        };
+        let local = |rules: &Rules| -> Vec<String> {
+            let (found, _) = local::walk(&sandbox.0, rules, &|| true, &mut |_| {});
+            found.iter().map(|name| name.to_string()).collect()
+        };
+
+        let mut rules = Rules {
+            exclude: vec![],
+            ignore_files: vec![".gitignore".into()],
+            limit: 1000,
+        };
+        let (found, ending) = index(&sandbox.0, &rules);
+        assert_eq!(ending, [0], "complete");
+        assert_eq!(found, local(&rules));
+        assert!(found.contains(&"a.txt".to_string()) && found.contains(&"sub/c.txt".to_string()));
+        for left_out in ["b.log", "build/x.txt", "sub/d.log", "sub/secret.txt"] {
+            assert!(
+                !found.contains(&left_out.to_string()),
+                "{left_out}: {found:?}"
+            );
+        }
+
+        rules.limit = 2;
+        let (found, ending) = index(&sandbox.0, &rules);
+        assert_eq!(ending, [1], "at its limit");
+        assert_eq!(found, local(&rules));
+        let (found, ending) = index(&sandbox.path("a.txt"), &rules);
+        assert_eq!((found.len(), ending), (0, vec![3]), "not a directory");
+        client.close().unwrap();
+    }
+
+    /// What the editor's search of a tree finds under ROOT, as
+    /// `TreeSearch::run` finds it: every file the walk gives, read as it
+    /// reads them, scanned until MATCHES are found.
+    fn local_grep(
+        root: &Path,
+        pattern: &Pattern,
+        prune: &HashSet<String>,
+        matches: usize,
+    ) -> (Vec<(String, Found)>, bool) {
+        let (paths, mut stopped) = local::walk_files(root, prune, &[], 1000, &|| true);
+        let mut found = Vec::new();
+        for relative in paths {
+            if found.len() >= matches {
+                stopped = true;
+                break;
+            }
+            let Some(text) = local::file_text(&root.join(&relative)) else {
+                continue;
+            };
+            let scan = pattern.scan(&text, matches - found.len());
+            stopped |= scan.truncated;
+            found.extend(scan.found.into_iter().map(|one| (relative.clone(), one)));
+        }
+        (found, stopped)
+    }
+
+    #[test]
+    fn a_grep_through_the_agent_finds_what_the_local_search_finds() {
+        let sandbox = Sandbox::new("grep");
+        for (name, contents) in [
+            ("src/main.rs", &b"fn main() {\n    let total = add(1, 2);\n    println!(\"{total} {TOTAL}\");\n}\n"[..]),
+            ("src/deep/lib.rs", b"pub fn Add(a: i32) -> i32 { a }\n// adds to the total\n"),
+            ("notes.txt", b"caf\xe9 total\n"),
+            ("data.bin", b"total\0\0\0add"),
+            ("target/out.rs", b"total add"),
+        ] {
+            let path = sandbox.path(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, contents).unwrap();
+        }
+        let prune: HashSet<String> = ["target".to_string()].into();
+        let source = "(t)otal|(a)dd";
+        let pattern = Pattern::new(source, true, true).unwrap();
+        let mut client = Client::start();
+        let mut grep = |pattern: &str, matches: u64| {
+            let number = client.request(Op::Grep, |w| {
+                w.path(&sandbox.0).text(pattern).bool(true).bool(true);
+                w.count(1).text("target").u64(1000).u64(matches);
+            });
+            client.answer(number)
+        };
+        let read = |answer: &[Frame<Kind>]| {
+            let (end, parts) = answer.split_last().unwrap();
+            assert_eq!(end.kind, Kind::Reply, "{end:?}");
+            let mut found = Vec::new();
+            for part in parts {
+                assert_eq!(part.kind, Kind::Part);
+                let mut r = Reader::new(&part.body);
+                while r.remaining() > 0 {
+                    let relative = r.text().unwrap();
+                    let mut number = || r.u64().unwrap() as usize;
+                    let (start, end, line, column) = (number(), number(), number(), number());
+                    let line_text = r.text().unwrap();
+                    let groups = (0..r.count().unwrap())
+                        .map(|_| r.bool().unwrap().then(|| r.text().unwrap()))
+                        .collect();
+                    let one = Found {
+                        start,
+                        end,
+                        line,
+                        column,
+                        line_text,
+                        groups,
+                    };
+                    found.push((relative, one));
+                }
+            }
+            let mut r = Reader::new(&end.body);
+            let stopped = r.bool().unwrap();
+            r.finish().unwrap();
+            (found, stopped)
+        };
+
+        let everything = read(&grep(source, 10_000));
+        assert_eq!(everything, local_grep(&sandbox.0, &pattern, &prune, 10_000));
+        assert!(!everything.1, "nothing stopped it");
+        let files: HashSet<&str> = everything.0.iter().map(|(file, _)| file.as_str()).collect();
+        assert_eq!(
+            files.len(),
+            3,
+            "the binary and the pruned skipped: {files:?}"
+        );
+        let cafe = everything
+            .0
+            .iter()
+            .find(|(_, one)| one.line_text.starts_with("caf"));
+        assert_eq!(
+            cafe.unwrap().1.line_text,
+            "café total",
+            "read as find-file reads it"
+        );
+        assert!(
+            everything
+                .0
+                .iter()
+                .any(|(_, one)| one.groups.contains(&None))
+        );
+
+        let three = read(&grep(source, 3));
+        assert_eq!(three, local_grep(&sandbox.0, &pattern, &prune, 3));
+        assert_eq!((three.0.len(), three.1), (3, true), "stopped at its limit");
+
+        assert_eq!(failure(&grep("", 10)), std::io::ErrorKind::InvalidInput);
+        client.close().unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_walk_ends_at_the_next_directory() {
+        /// The threads of the agent's pool.
+        const THREADS: usize = 4;
+        let sandbox = Sandbox::new("cancel");
+        for directory in 0..40 {
+            let here = sandbox.path(&format!("d{directory:02}"));
+            std::fs::create_dir_all(&here).unwrap();
+            for file in 0..20 {
+                std::fs::write(here.join(format!("f{file:02}.txt")), b"").unwrap();
+            }
+            std::fs::write(here.join("skip.log"), b"").unwrap();
+        }
+        std::fs::create_dir(sandbox.path("pruned")).unwrap();
+        std::fs::write(sandbox.path("pruned/f.txt"), b"").unwrap();
+        let large = sandbox.path("large.bin");
+        std::fs::write(&large, vec![7u8; 2 << 20]).unwrap();
+        let prune: HashSet<String> = ["pruned".to_string()].into();
+        let suffixes = vec![".log".to_string()];
+        let mut client = Client::start();
+        let walk = |w: &mut Writer| {
+            w.path(&sandbox.0)
+                .count(1)
+                .text("pruned")
+                .count(1)
+                .text(".log");
+            w.u64(100_000);
+        };
+
+        let number = client.request(Op::Walk, walk);
+        let (found, ending) = names(&client.answer(number), 512);
+        let (local, _) = local::walk_files(&sandbox.0, &prune, &suffixes, 100_000, &|| true);
+        assert_eq!(found, local, "the same walk");
+        assert_eq!((found.len(), ending), (801, vec![0]), "every file");
+
+        // A long read for each thread of the pool, held by the window that
+        // the pongs not yet sent keep shut: the walk waits behind them until
+        // its `Cancel` is read.
+        let reads: Vec<u32> = (0..THREADS)
+            .map(|_| {
+                client.request(Op::Read, |w| {
+                    w.path(&large).u64(u64::MAX);
+                })
+            })
+            .collect();
+        let number = client.request(Op::Walk, walk);
+        client.send(Frame {
+            kind: Kind::Cancel,
+            number,
+            body: Vec::new(),
+        });
+        let mut answers: HashMap<u32, Vec<Frame<Kind>>> = HashMap::new();
+        let mut ended = 0;
+        while ended < THREADS + 1 {
+            let frame = client.frame();
+            assert!(reads.contains(&frame.number) || frame.number == number);
+            ended += usize::from(matches!(frame.kind, Kind::Reply | Kind::Fail));
+            answers.entry(frame.number).or_default().push(frame);
+        }
+        assert_eq!(
+            names(&answers[&number], 512),
+            (vec![], vec![1]),
+            "stopped first"
+        );
+        for read in reads {
+            assert_eq!(answers[&read].last().unwrap().kind, Kind::Reply);
+        }
         client.close().unwrap();
     }
 }

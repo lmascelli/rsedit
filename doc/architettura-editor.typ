@@ -8490,7 +8490,8 @@ L'agente risponde all'editor sull'altra macchina. È `serve_agent` (`agent/`),
 pubblica in `lib.rs`: parla il protocollo su un input e un output --- lo stdin
 e lo stdout del suo eseguibile --- ed esegue le operazioni con `host::local` e
 `host::disk`, le funzioni dell'editor. Nella mappa viene dopo `host/`, e usa
-solo ciò che gli sta sopra: `wire/`, `host/` e il timbro di `buffer/`.
+solo ciò che gli sta sopra: `wire/`, `host/`, il `Pattern` di `text/` e il
+timbro di `buffer/`.
 
 Prima di tutto scrive il saluto, `Hello`, con il numero 0: la versione del
 protocollo e quella di `rsedit_core`; l'hash FNV-1a a 64 bit del suo
@@ -8519,8 +8520,9 @@ esce: ciò che è ancora in volo non ha più nessuno che lo legga, e si perde.
 - *Chi legge.* Il thread che chiama `serve_agent` legge le cornici e le
   smista: risponde a un `Ping` con un `Pong` dello stesso numero e contenuto,
   dà allo scrittore i `Pong` dei suoi `Ping`, raccoglie i pezzi di una
-  `Write` e passa ogni richiesta completa al pool. Non tocca mai il disco,
-  così un `Ping` ha sempre risposta.
+  `Write`, passa ogni richiesta completa al pool e alza il flag della visita
+  o della ricerca che un `Cancel` ferma. Non tocca mai il disco, così un
+  `Ping` ha sempre risposta.
 - *Il pool.* Quattro thread (`agent/ops.rs`) eseguono le operazioni: una
   `stat` appesa su un disco di rete ferma un thread, non l'agente.
 - *Lo scrittore* (`agent/writer.rs`) tiene tre code e le svuota nell'output,
@@ -8556,6 +8558,13 @@ numero di ogni cornice è quello della richiesta:
   [`Read`], [un percorso, il limite, `u64`], [Nel grosso: un `Part` con il timbro del file aperto, i suoi byte in `Part` di al più 16 KiB, una `Reply` vuota. `Fail` se il file non si apre, è più lungo del limite (`FileTooLarge`, prima di un byte) o è cambiato mentre lo si leggeva (`WouldBlock`): il timbro, ripreso dal file aperto alla fine, è diverso.],
   [`Write`], [un percorso; il timbro atteso, `bool` e timbro se ci deve essere un file; la lunghezza, `u64`; poi i byte, in `Part` dello stesso numero], [`Reply` con un `u8`: 0 e il timbro nuovo; 1, un conflitto, e il timbro trovato, `bool` e timbro; 2 e il testo di un esito incerto. Un errore è un `Fail`. È `write_checked` (@file-su-disco).],
   [`List`], [una directory], [Nel grosso: `Part` di circa 16 KiB, ognuno nomi e stati fino alla fine del contenuto, ordinati per nome; una `Reply` vuota; o un `Fail`.],
+  [`Delete`], [un nome, testo; ricorsiva, `bool`], [`Reply` vuota, o `Fail`: `local::delete`.],
+  [`MakeDir`], [un nome; con le directory sopra, `bool`], [`Reply` vuota, o `Fail`: `local::make_dir`, per cui con le directory sopra una che c'è già non è un errore.],
+  [`Rename`, `Copy`], [due nomi; per `Copy` ricorsiva, `bool`], [`Reply` con un `u8`, il `Refusal` di `local::rename` e `local::copy`: 0 fatto; 1 la destinazione c'è già; 2 l'origine è una directory e la copia non è ricorsiva; 3 la destinazione è dentro l'origine. Un errore del disco è un `Fail`.],
+  [`Locate`], [la partenza, un percorso; i nomi, quanti e i testi; la più alta, `bool`], [`Reply`: `bool`, e la directory se c'è: la più vicina, la partenza compresa, che ha uno dei nomi, o la più alta. La risalita intera in un giro.],
+  [`Walk`], [una radice; i nomi delle directory in cui non entra e i suffissi che lascia fuori, quanti e i testi; il massimo dei file, `u64`], [Nel grosso, finita `local::walk_files`: `Part` di al più 512 percorsi relativi, testi; una `Reply` con un `bool`, se si è fermata prima, al limite o per un `Cancel`.],
+  [`Index`], [una radice; le `Rules`: le righe, i nomi dei file di ignore, quanti e i testi, il limite, `u64`], [Nel grosso, mentre visita: ogni blocco che `local::walk` mostra, 512 nomi o 20 ms, in `Part` di percorsi relativi scritti con `/`; una `Reply` con un `u8`: 0 completa, 1 al limite, 2 fermata, 3 la radice non è una directory.],
+  [`Grep`], [una radice; il pattern, testo; `regexp` e maiuscole ignorate, `bool`; i nomi delle directory in cui non entra; il massimo dei file e quello delle righe, `u64`], [Nel grosso: `Part` di circa 16 KiB, o di ciò che 20 ms hanno trovato, ognuno righe trovate fino alla fine: il percorso relativo, testo; inizio e fine nel testo intero, riga da 1 e colonna da 0, in caratteri, `u64`; la riga, testo; i gruppi, quanti e ognuno `bool` e testo. Una `Reply` con un `bool`, se si è fermata prima. Un pattern che non si compila è un `Fail` `InvalidInput`.],
 )
 
 Lo stato, `Status` di `wire/agent.rs`, è il genere in un `u8` (`FileKind`:
@@ -8572,7 +8581,29 @@ malformata ha un `Fail` `InvalidData`, una che l'agente non serve un `Fail`
 `host::disk` ha `open` e `stamp_of`, il timbro di un file aperto; e
 `write_checked` prende un percorso qualunque, non solo un testo.
 
-Due decisioni:
+Le operazioni sui nomi, `Delete`, `Rename`, `Copy` e `MakeDir`, prendono
+testi, come le funzioni di `host::local` che chiamano; `make_dir` è nuova,
+perché l'editor crea con `create_dir_all` le directory di un file che salva.
+`Locate` ripete in cinque righe la risalita di `dominating_directory`
+(`editor/locate.rs`), che l'agente non può chiamare: per nome, con
+`local::holds`. `Grep` è la ricerca di `grep--scan` (`TreeSearch::run`) senza i
+buffer aperti: la stessa visita, `walk_files` con le directory escluse e il
+limite dei file; ogni file letto con `local::file_text`, saltato se non si
+legge o sembra binario; lo stesso `Pattern::scan`, fino al limite delle
+righe. Sulla rete passano solo le righe trovate, e la stessa ricerca dà le
+stesse righe: `a_grep_through_the_agent_finds_what_the_local_search_finds`.
+`Walk` risponde a visita finita, perché `walk_files` non mostra niente
+prima; `Index` mentre visita, con lo `show` di `walk`.
+
+`Cancel`, con il numero di una `Walk`, una `Index` o una `Grep`, alza il flag
+della richiesta, che la visita guarda prima di ogni directory e la ricerca
+anche prima di ogni file: la risposta finisce come al limite, con ciò che
+aveva, e la `Reply` dice che si è fermata. Chi legge tiene i flag per numero,
+e a ogni richiesta nuova toglie quelli che nessun thread tiene più, di
+richieste finite; un `Cancel` di una richiesta finita, o di un'altra, non fa
+nulla. Uno scrittore chiuso ferma la `Index` allo stesso modo.
+
+Tre decisioni:
 
 + *Lo stesso codice dall'altra parte.* Un file remoto deve scriversi,
   elencarsi e confrontarsi come uno locale: la scrittura che non lascia mai
@@ -8600,6 +8631,21 @@ Due decisioni:
   finestra di ssh prima della pipe; una finestra fissa, troppo piccola su una
   linea lunga e troppo grande su una lenta; una conferma per ogni pezzo, una
   cornice in più per 16 KiB.
++ *Fermarsi alla directory seguente.* La visita di un albero grande, o una
+  ricerca, tiene un thread del pool finché non finisce, e l'editor che non
+  ne vuole più la deve poter fermare. `Cancel` alza un flag che il
+  `keep_going` di `walk_files` e di `walk` legge prima di ogni directory ---
+  lo stesso punto in cui l'editor ferma le sue con `Stop` --- e la ricerca
+  anche tra un file e l'altro. Il costo è che una directory enorme o un file
+  grande si finiscono prima di fermarsi, che una `Walk` già visitata manda
+  tutti i suoi pezzi, e che i pezzi già in coda arrivano, e l'editor li
+  scarta. `a_cancelled_walk_ends_at_the_next_directory` lo prova con il pool
+  occupato da quattro letture, perché il `Cancel` arrivi prima della visita.
+  Scartato: fermare il thread, che Rust non sa fare senza lasciare a metà ciò
+  che tocca; un flag guardato a ogni nome, che non ferma prima di una
+  `read_dir` lenta, dove una visita si appende davvero; togliere dalla coda
+  del grosso i pezzi di una richiesta fermata, una ricerca nelle code per
+  pochi KiB.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

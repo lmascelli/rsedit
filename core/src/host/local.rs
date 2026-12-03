@@ -1,10 +1,10 @@
 //! The disk of this machine, for the user's files: whether a path is there
-//! and what it is, deleting, renaming and copying, listing a directory and
-//! walking a tree, the walk of an index under its rules, reading a file whole
-//! or to search it; starting a process; the machine's name. The one place
-//! they are done, with `disk.rs` for the files the user visits and
-//! `process.rs` for the processes started; what the editor keeps for itself
-//! is in `paths.rs` and its neighbours.
+//! and what it is, deleting, renaming and copying, making a directory,
+//! listing a directory and walking a tree, the walk of an index under its
+//! rules, reading a file whole or to search it; starting a process; the
+//! machine's name. The one place they are done, with `disk.rs` for the files
+//! the user visits and `process.rs` for the processes started; what the
+//! editor keeps for itself is in `paths.rs` and its neighbours.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
 use super::ignore::{self, Pattern, Verdict};
@@ -92,6 +92,16 @@ pub(crate) fn delete(path: &str, recursive: bool) -> std::io::Result<()> {
         }
     } else {
         std::fs::remove_file(as_given)
+    }
+}
+
+/// Makes the directory PATH; with PARENTS, the ones above it that are not
+/// there too, and a directory already there is no error.
+pub(crate) fn make_dir(path: &str, parents: bool) -> std::io::Result<()> {
+    if parents {
+        std::fs::create_dir_all(path)
+    } else {
+        std::fs::create_dir(path)
     }
 }
 

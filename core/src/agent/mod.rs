@@ -9,13 +9,19 @@ mod ops;
 mod writer;
 
 use crate::buffer::FileStamp;
+use crate::host::local::{self, Rules};
 use crate::wire::{Failure, Frame, Kind, MAX_FRAME, Op, Reader, WireError, read_frame};
 use ops::Pool;
 use std::collections::HashMap;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use writer::Queues;
+
+/// The flags of the requests a `Cancel` stops, by number: one a thread no
+/// longer holds belongs to a request that has ended.
+type Stops = HashMap<u32, Arc<AtomicBool>>;
 
 /// Serves the agent's protocol on INPUT and OUTPUT, its stdin and stdout:
 /// writes the hello, then answers each request read from INPUT, until INPUT
@@ -30,9 +36,10 @@ pub fn serve_agent(mut input: impl Read, output: impl Write + Send + 'static) ->
         body: hello::hello(),
     });
     let mut uploads = HashMap::new();
+    let mut stops = Stops::new();
     let read = loop {
         match read_frame::<Kind>(&mut input) {
-            Ok(Some(frame)) => dispatch(frame, &queues, &pool, &mut uploads),
+            Ok(Some(frame)) => dispatch(frame, &queues, &pool, &mut uploads, &mut stops),
             Ok(None) => break Ok(()),
             Err(why) => break Err(why),
         }
@@ -64,16 +71,26 @@ enum Asked {
     Read(PathBuf, u64),
     Write(Upload),
     List(PathBuf),
+    Delete(String, bool),
+    Rename(String, String),
+    Copy(String, String, bool),
+    MakeDir(String, bool),
+    Locate(PathBuf, Vec<String>, bool),
+    Walk(ops::Walk),
+    Index(PathBuf, Rules),
+    Grep(ops::Grep),
 }
 
 /// Does what FRAME asks: a `Ping` answered at once, a `Pong` given to the
-/// writer, a request started, a piece of a `Write` added to it. The frames
-/// the agent does not serve are dropped.
+/// writer, a request started, a piece of a `Write` added to it, the flag of
+/// a walk or a search raised by its `Cancel`. The frames the agent does not
+/// serve are dropped.
 fn dispatch(
     frame: Frame<Kind>,
     queues: &Arc<Queues>,
     pool: &Pool,
     uploads: &mut HashMap<u32, Upload>,
+    stops: &mut Stops,
 ) {
     let number = frame.number;
     match frame.kind {
@@ -87,9 +104,14 @@ fn dispatch(
             Ok(Asked::Write(upload)) if upload.length > 0 => {
                 uploads.insert(number, upload);
             }
-            Ok(asked) => start(asked, number, queues, pool),
+            Ok(asked) => start(asked, number, queues, pool, stops),
             Err(why) => queues.send(ops::failed(number, &why)),
         },
+        Kind::Cancel => {
+            if let Some(stop) = stops.remove(&number) {
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
         Kind::Part => {
             let Some(upload) = uploads.get_mut(&number) else {
                 return;
@@ -107,16 +129,23 @@ fn dispatch(
             } else if come == length
                 && let Some(upload) = uploads.remove(&number)
             {
-                start(Asked::Write(upload), number, queues, pool);
+                start(Asked::Write(upload), number, queues, pool, stops);
             }
         }
         _ => {}
     }
 }
 
-/// Hands ASKED, the request NUMBER, to a thread of POOL.
-fn start(asked: Asked, number: u32, queues: &Arc<Queues>, pool: &Pool) {
+/// Hands ASKED, the request NUMBER, to a thread of POOL; a walk or a search
+/// with a flag in STOPS, which its `Cancel` raises.
+fn start(asked: Asked, number: u32, queues: &Arc<Queues>, pool: &Pool, stops: &mut Stops) {
     let queues = Arc::clone(queues);
+    let mut stop = || {
+        stops.retain(|_, stop| Arc::strong_count(stop) > 1);
+        let stop = Arc::new(AtomicBool::new(false));
+        stops.insert(number, Arc::clone(&stop));
+        stop
+    };
     match asked {
         Asked::Stat(path) => pool.run(move || queues.send(ops::reply(number, ops::stat(&path)))),
         Asked::StatMany(paths) => {
@@ -131,6 +160,33 @@ fn start(asked: Asked, number: u32, queues: &Arc<Queues>, pool: &Pool) {
                 Err(why) => ops::failed(number, &why),
             })
         }),
+        Asked::Delete(path, recursive) => {
+            pool.run(move || queues.send(ops::answer(number, ops::delete(&path, recursive))))
+        }
+        Asked::Rename(from, to) => pool
+            .run(move || queues.send(ops::answer(number, ops::moved(local::rename(&from, &to))))),
+        Asked::Copy(from, to, recursive) => pool.run(move || {
+            let copied = local::copy(&from, &to, recursive);
+            queues.send(ops::answer(number, ops::moved(copied)))
+        }),
+        Asked::MakeDir(path, parents) => {
+            pool.run(move || queues.send(ops::answer(number, ops::make_dir(&path, parents))))
+        }
+        Asked::Locate(start, names, topmost) => {
+            pool.run(move || queues.send(ops::reply(number, ops::locate(&start, &names, topmost))))
+        }
+        Asked::Walk(walk) => {
+            let stop = stop();
+            pool.run(move || ops::walk(&queues, number, &walk, &stop))
+        }
+        Asked::Index(root, rules) => {
+            let stop = stop();
+            pool.run(move || ops::index(&queues, number, &root, &rules, &stop))
+        }
+        Asked::Grep(grep) => {
+            let stop = stop();
+            pool.run(move || ops::grep(&queues, number, &grep, &stop))
+        }
     }
 }
 
@@ -166,6 +222,18 @@ fn request(body: &[u8]) -> Result<Asked, Failure> {
 /// - `Write`: a path; the stamp expected there, a `bool` and the stamp if
 ///   there should be a file; how many bytes follow, a `u64`, in `Part`s of
 ///   the request's number.
+/// - `Delete`, `MakeDir`: a name, a text, and a `bool`: recursive, with the
+///   parents.
+/// - `Rename`: two names. `Copy`: two names and a `bool`, recursive.
+/// - `Locate`: a path, the names, how many and each a text, and a `bool`,
+///   the highest directory.
+/// - `Walk`: a path; the directory names never entered and the suffixes left
+///   out, each how many and the texts; the most files, a `u64`.
+/// - `Index`: a path; the `Rules`, their lines and their ignore files, each
+///   how many and the texts, and the most files, a `u64`.
+/// - `Grep`: a path; the pattern, a text; a regexp, folding case, `bool`s;
+///   the directory names never entered; the most files and the most matches,
+///   `u64`s.
 fn arguments(op: Op, r: &mut Reader) -> Result<Option<Asked>, WireError> {
     Ok(Some(match op {
         Op::Stat => Asked::Stat(r.path()?),
@@ -191,6 +259,45 @@ fn arguments(op: Op, r: &mut Reader) -> Result<Option<Asked>, WireError> {
             })
         }
         Op::List => Asked::List(r.path()?),
+        Op::Delete => Asked::Delete(r.text()?, r.bool()?),
+        Op::Rename => Asked::Rename(r.text()?, r.text()?),
+        Op::Copy => Asked::Copy(r.text()?, r.text()?, r.bool()?),
+        Op::MakeDir => Asked::MakeDir(r.text()?, r.bool()?),
+        Op::Locate => Asked::Locate(r.path()?, texts(r)?, r.bool()?),
+        Op::Walk => Asked::Walk(ops::Walk {
+            root: r.path()?,
+            prune: texts(r)?.into_iter().collect(),
+            suffixes: texts(r)?,
+            limit: size(r)?,
+        }),
+        Op::Index => Asked::Index(
+            r.path()?,
+            Rules {
+                exclude: texts(r)?,
+                ignore_files: texts(r)?,
+                limit: size(r)?,
+            },
+        ),
+        Op::Grep => Asked::Grep(ops::Grep {
+            root: r.path()?,
+            pattern: r.text()?,
+            regexp: r.bool()?,
+            fold: r.bool()?,
+            prune: texts(r)?.into_iter().collect(),
+            files: size(r)?,
+            matches: size(r)?,
+        }),
         _ => return Ok(None),
     }))
+}
+
+/// Reads from R how many texts follow, and the texts.
+fn texts(r: &mut Reader) -> Result<Vec<String>, WireError> {
+    let count = r.count()?;
+    (0..count).map(|_| r.text()).collect()
+}
+
+/// Reads from R a `u64` that counts things, as large as a `usize` holds.
+fn size(r: &mut Reader) -> Result<usize, WireError> {
+    Ok(usize::try_from(r.u64()?).unwrap_or(usize::MAX))
 }
