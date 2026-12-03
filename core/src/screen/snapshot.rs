@@ -537,7 +537,7 @@ fn read_menu_request(r: &mut Reader) -> Result<MenuRequest, WireError> {
     })
 }
 
-fn write_menu(w: &mut Writer, menu: &Menu) {
+pub(super) fn write_menu(w: &mut Writer, menu: &Menu) {
     w.count(menu.items.len());
     for item in &menu.items {
         match item {
@@ -565,7 +565,7 @@ fn write_menu(w: &mut Writer, menu: &Menu) {
     }
 }
 
-fn read_menu(r: &mut Reader, depth: usize) -> Result<Menu, WireError> {
+pub(super) fn read_menu(r: &mut Reader, depth: usize) -> Result<Menu, WireError> {
     if depth > MAX_MENU_DEPTH {
         return Err(WireError::Invalid("menus nested too deep"));
     }

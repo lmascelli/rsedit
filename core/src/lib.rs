@@ -128,9 +128,7 @@ pub(crate) mod primitives;
 // -- where work runs, and what the screen is asked to show -------------------
 pub(crate) mod ui;
 // The screen and the wire, for a front end or an agent in another process.
-// Design: `doc/architettura-editor.typ, <remoto-protocollo>`. Without the
-// allow, the compiler would call dead code what only the tests use yet.
-#[allow(dead_code, unused_imports)]
+// Design: `doc/architettura-editor.typ, <remoto-protocollo>`.
 pub(crate) mod screen;
 pub(crate) mod wire;
 // Where all asynchronous work runs. Design:
@@ -160,8 +158,12 @@ pub use crate::{
     input::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseKind},
     managers::{Buffers, Windows},
     paths::{
-        AppDir, CACHE_DIR, CONFIG_DIR, DATA_DIR, DirError, DirOptions, STATE_DIR, XDG_CACHE_HOME,
-        XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME, app_dir,
+        AppDir, CACHE_DIR, CONFIG_DIR, DATA_DIR, DirError, DirOptions, RUNTIME_DIR, STATE_DIR,
+        XDG_CACHE_HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_RUNTIME_DIR, XDG_STATE_HOME, app_dir,
+    },
+    screen::{
+        FromClient, FromServer, FrontEndState, Input, Request, SCREEN_PROTOCOL, ScreenHello,
+        SessionStatus, write_snapshot_to,
     },
     shipped_data::restore_data,
     ui::{
@@ -169,5 +171,6 @@ pub use crate::{
         MenuItemId, MenuKind, MenuRequest, NAMED_COLORS, Rect, RenderableWindowView, Separator,
         Style, Theme, is_menu_separator, width,
     },
+    wire::WireError,
 };
 pub use risp::{Env, LispContext, Parser, eval};

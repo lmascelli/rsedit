@@ -104,6 +104,7 @@ mod tests {
     const SCREEN: &[(&str, &str)] = &[
         ("screen/mod.rs", include_str!("../screen/mod.rs")),
         ("screen/events.rs", include_str!("../screen/events.rs")),
+        ("screen/messages.rs", include_str!("../screen/messages.rs")),
         ("screen/snapshot.rs", include_str!("../screen/snapshot.rs")),
     ];
 

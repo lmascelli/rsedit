@@ -27,3 +27,27 @@ fn restore_data_is_an_option_and_after_the_terminator_a_file() {
     assert!(!options.restore_data);
     assert_eq!(options.files, vec![PathBuf::from("--restore-data")]);
 }
+
+#[test]
+fn server_takes_a_session_name_and_sessions_is_a_flag() {
+    let options = Options::parse(["--server", "work-1_a.b", "notes.txt"].map(OsString::from))
+        .unwrap();
+    assert_eq!(options.server.as_deref(), Some("work-1_a.b"));
+    assert_eq!(options.files, vec![PathBuf::from("notes.txt")]);
+    assert!(!options.sessions);
+    assert!(Options::parse([OsString::from("--sessions")]).unwrap().sessions);
+    assert!(Options::parse([OsString::from("--server")]).is_err());
+    let options = Options::parse(["--", "--server", "--sessions"].map(OsString::from)).unwrap();
+    assert_eq!(options.server, None);
+    assert!(!options.sessions);
+    assert_eq!(options.files.len(), 2);
+}
+
+#[test]
+fn a_session_name_is_letters_digits_and_three_signs_at_most_32() {
+    let parse = |name: &str| Options::parse([OsString::from("--server"), OsString::from(name)]);
+    assert!(parse(&"a".repeat(32)).is_ok());
+    for refused in ["", ".", "..", "a/b", "../up", "with space", "è", &"a".repeat(33)] {
+        assert!(parse(refused).is_err(), "{refused:?} names no session");
+    }
+}

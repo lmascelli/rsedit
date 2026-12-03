@@ -1,5 +1,6 @@
 //! Where the editor keeps what it keeps on disk: its configuration, its data,
-//! its cache and its state, its own data among the data. [`app_dir`] is asked
+//! its cache and its state, its own data among the data, and the sockets of
+//! its sessions. [`app_dir`] is asked
 //! for a directory by what it is for, and answers with where that is on this
 //! system, making it when asked to.
 //!
@@ -27,6 +28,9 @@ pub const DATA_DIR: &str = "RSEDIT_DATA_DIR";
 /// The variable that names the state directory outright.
 pub const STATE_DIR: &str = "RSEDIT_STATE_DIR";
 
+/// The variable that names the runtime directory outright.
+pub const RUNTIME_DIR: &str = "RSEDIT_RUNTIME_DIR";
+
 /// The freedesktop parent of every application's configuration, honoured on
 /// Unix only: on Windows, `%APPDATA%` is where Windows programs look.
 pub const XDG_CONFIG_HOME: &str = "XDG_CONFIG_HOME";
@@ -39,6 +43,9 @@ pub const XDG_DATA_HOME: &str = "XDG_DATA_HOME";
 
 /// The freedesktop parent of every application's state, honoured on Unix.
 pub const XDG_STATE_HOME: &str = "XDG_STATE_HOME";
+
+/// The freedesktop directory of a user's sockets, honoured on Unix.
+pub const XDG_RUNTIME_DIR: &str = "XDG_RUNTIME_DIR";
 
 /// Which of the editor's directories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +64,9 @@ pub enum AppDir {
     /// answers given at its prompts. Deleting it loses that memory and
     /// nothing else.
     State,
+    /// Where the sockets of the sessions are: this user's alone, `0700`, and
+    /// refused when it is a link, another's, or open to others. Unix only.
+    Runtime,
 }
 
 impl AppDir {
@@ -67,6 +77,7 @@ impl AppDir {
             AppDir::Cache => "the cache directory",
             AppDir::Data => "the data directory",
             AppDir::State => "the state directory",
+            AppDir::Runtime => "the runtime directory",
         }
     }
 
@@ -77,6 +88,7 @@ impl AppDir {
             AppDir::Cache => (CACHE_DIR, XDG_CACHE_HOME),
             AppDir::Data => (DATA_DIR, XDG_DATA_HOME),
             AppDir::State => (STATE_DIR, XDG_STATE_HOME),
+            AppDir::Runtime => (RUNTIME_DIR, XDG_RUNTIME_DIR),
         }
     }
 }
@@ -105,6 +117,9 @@ pub enum DirError {
         path: PathBuf,
         source: std::io::Error,
     },
+    /// It is there, but not this user's alone, as the runtime directory must
+    /// be: why not.
+    NotPrivate { path: PathBuf, why: &'static str },
 }
 
 impl fmt::Display for DirError {
@@ -121,6 +136,9 @@ impl fmt::Display for DirError {
             }
             DirError::CannotCreate { path, source } => {
                 write!(f, "{} could not be created: {source}", path.display())
+            }
+            DirError::NotPrivate { path, why } => {
+                write!(f, "{} is not private to this user: {why}", path.display())
             }
         }
     }
@@ -144,7 +162,8 @@ impl std::error::Error for DirError {
 ///
 /// [`DirError::Undetermined`] when nothing in the environment says where the
 /// directory is; [`DirError::NotFound`] when it is missing and `create` is
-/// false; [`DirError::NotADirectory`] or [`DirError::CannotCreate`] otherwise.
+/// false; [`DirError::NotADirectory`] or [`DirError::CannotCreate`] otherwise,
+/// and for the runtime directory [`DirError::NotPrivate`].
 ///
 /// # Examples
 ///
@@ -156,6 +175,10 @@ impl std::error::Error for DirError {
 /// ```
 pub fn app_dir(options: DirOptions) -> Result<PathBuf, DirError> {
     let path = app_dir_path(options.dir)?;
+    #[cfg(unix)]
+    if options.dir == AppDir::Runtime {
+        return ensure_private_dir(path, options.create);
+    }
     ensure_dir(path, options.create)
 }
 
@@ -199,19 +222,38 @@ pub(crate) fn platform_dir(dir: AppDir) -> Option<PathBuf> {
         AppDir::Cache => env_path("LOCALAPPDATA").map(|local| local.join("rsedit").join("cache")),
         AppDir::Data => env_path("LOCALAPPDATA").map(|local| local.join("rsedit").join("data")),
         AppDir::State => env_path("LOCALAPPDATA").map(|local| local.join("rsedit").join("state")),
+        AppDir::Runtime => None,
     }
 }
 
 /// Returns the platform's own place for DIR, already complete.
 #[cfg(not(windows))]
 pub(crate) fn platform_dir(dir: AppDir) -> Option<PathBuf> {
+    // In the directory every user can write in, by the user's number, as
+    // tmux has it: the checks of `ensure_private_dir` make it safe there.
+    #[cfg(unix)]
+    if dir == AppDir::Runtime {
+        return Some(PathBuf::from("/tmp").join(format!("rsedit-{}", user_id())));
+    }
     let home = env_path("HOME")?;
     Some(match dir {
         AppDir::Config => home.join(".config").join("rsedit"),
         AppDir::Cache => home.join(".cache").join("rsedit"),
         AppDir::Data => home.join(".local").join("share").join("rsedit"),
         AppDir::State => home.join(".local").join("state").join("rsedit"),
+        AppDir::Runtime => return None,
     })
+}
+
+/// Returns the user this process runs as, by number: the owner of what it
+/// makes.
+#[cfg(unix)]
+fn user_id() -> u32 {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: it takes nothing, touches no memory of ours, and cannot fail.
+    unsafe { geteuid() }
 }
 
 /// Returns the variable NAME as a path, or `None` when it is not set or is
@@ -276,6 +318,45 @@ pub(crate) fn ensure_dir(path: PathBuf, create: bool) -> Result<PathBuf, DirErro
         Ok(()) => Ok(path),
         Err(source) => Err(DirError::CannotCreate { path, source }),
     }
+}
+
+/// Returns PATH, the runtime directory, made `0700` first when it is missing
+/// and CREATE is set, if it is this user's alone: a directory and not a link
+/// to one, owned by the user, that the group and the others cannot open. A
+/// socket in it is then the user's alone too.
+#[cfg(unix)]
+pub(crate) fn ensure_private_dir(path: PathBuf, create: bool) -> Result<PathBuf, DirError> {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let mut found = std::fs::symlink_metadata(&path);
+    if create && matches!(&found, Err(e) if e.kind() == ErrorKind::NotFound) {
+        // Fine if somebody else makes it meanwhile: it is checked below.
+        if let Err(source) = std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&path)
+        {
+            return Err(DirError::CannotCreate { path, source });
+        }
+        found = std::fs::symlink_metadata(&path);
+    }
+    let metadata = match found {
+        Ok(metadata) => metadata,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err(DirError::NotFound(path)),
+        Err(source) => return Err(DirError::CannotCreate { path, source }),
+    };
+    let why = if metadata.file_type().is_symlink() {
+        "it is a symbolic link"
+    } else if !metadata.is_dir() {
+        return Err(DirError::NotADirectory(path));
+    } else if metadata.uid() != user_id() {
+        "it belongs to another user"
+    } else if metadata.permissions().mode() & 0o077 != 0 {
+        "the group or the others can open it"
+    } else {
+        return Ok(path);
+    };
+    Err(DirError::NotPrivate { path, why })
 }
 
 /// Returns PATH as an absolute, normalised path, read in the directory the

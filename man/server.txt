@@ -1,0 +1,77 @@
+NAME
+    server - the editor with no screen, as a session that clients attach to
+
+SYNOPSIS
+    rsedit --server NAME
+    rsedit --sessions
+
+DESCRIPTION
+    rsedit --server NAME runs the editor with no terminal and no window:
+    the whole editor, your init.lisp read, with its buffers, its shells and
+    its language servers, waiting for clients to attach to it and draw it.
+    It listens on a socket called NAME, in the runtime directory, and goes
+    on running when its last client goes away: a client that attaches again
+    finds every buffer as it was left, saved or not.
+
+    A NAME is letters, digits, -, _ and ., at most 32 of them. Files named
+    after it are opened in the session, as in the terminal. A name another
+    session is running under is refused, before any editor starts.
+
+    Several clients can be attached at once, and they all see the same
+    screen. It has the size of the client that last sent something -- a
+    key, a click, a paste, its own size -- and the others draw it cut, or
+    with a margin. A client on a slow line is sent the screen as it is now,
+    not every screen in between: it skips states, but never falls behind.
+    What it types is never lost.
+
+    The session ends with the editor. C-x C-c asks about the buffers to
+    save on the screen of the clients attached, as in the terminal, then
+    closes their connections and takes the socket away. A session that is
+    killed leaves its socket behind, until --sessions or a new session of
+    the same name finds nobody listening on it and takes it away.
+
+    The client that attaches to a session, rsedit --attach, is not there
+    yet: for now a session is reached only by a program that speaks its
+    protocol.
+
+    Sessions are a Unix thing: on Windows, --server and --sessions say
+    that there are none.
+
+SESSIONS
+    rsedit --sessions lists the sessions running, one a line: its name, how
+    many clients are attached to it, and its size. It starts no editor.
+
+        work                 1 client   120x40
+        notes                0 clients  80x24
+
+    A session that does not answer within two seconds, busy or stopped, is
+    listed as not answering, and left alone; one of a version of rsedit
+    that speaks another protocol says which version it is. A socket nobody
+    listens on any more is taken away, and not listed.
+
+    The sockets are in the runtime directory: RSEDIT_RUNTIME_DIR when it is
+    set, else rsedit under XDG_RUNTIME_DIR, else /tmp/rsedit-UID, where UID
+    is your user's number. The editor makes it readable by you alone, and
+    refuses one that is a symbolic link, belongs to someone else, or is
+    open to the group or the others: only you can attach to your sessions.
+    The `configuration' page says where the other directories are.
+
+EXAMPLES
+    A session for the day's work, with two files open:
+
+        rsedit --server work main.rs notes.txt
+
+    The same, in the background, from a shell that may close:
+
+        nohup rsedit --server work >/dev/null 2>&1 &
+
+    The sessions running:
+
+        rsedit --sessions
+
+    The sockets in a directory of your own:
+
+        RSEDIT_RUNTIME_DIR=~/.rsedit-sessions rsedit --server work
+
+SEE ALSO
+    rsedit, configuration

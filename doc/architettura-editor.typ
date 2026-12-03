@@ -286,16 +286,23 @@ WorkManager ne conosce uno: gli altri due vivono dentro il suo
 == Dal `main` al ciclo degli eventi
 
 `src/main.rs` legge la riga di comando --- i file da aprire, `--gui`,
-`--font FILE`, `--help` e `--restore-data`, che riscrive i dati dell'editor
-ed esce senza costruirne uno (@dati-distribuiti) --- e chiama
+`--font FILE`, `--help`, `--restore-data`, che riscrive i dati dell'editor
+ed esce senza costruirne uno (@dati-distribuiti), `--sessions`, che elenca le
+sessioni vive ed esce anche lei senza editor, e `--server NOME`, per cui lega
+il socket della sessione prima di costruirlo (@remoto-schermo) --- e chiama
 `create_global_env::<GapBuffer>()`; poi
 attiva il file di log `rsedit.log` nella directory della cache (@directory)
 con `start_log_file`, legge la sessione lasciata dall'avvio precedente con
 `load_session` (@memoria), apre ogni file della riga di comando valutando
 `(find-file PERCORSO)` ed entra
-nel ciclo di un front-end: `tui_main`, il terminale, se lo standard input è un
-terminale e `--gui` non è chiesto, altrimenti `gui_main`, una finestra
-grafica. Un errore di avvio dell'interprete viene stampato e il programma
+nel ciclo di un front-end: con `--server`, scelto prima di guardare lo
+standard input, `Listening::run`, il server delle sessioni, senza terminale né
+finestra; altrimenti `tui_main`, il terminale, se lo standard input è un
+terminale e `--gui` non è chiesto, e `gui_main`, una finestra grafica, se no.
+`--server` e `--sessions` ci sono solo su Unix: su Windows `main` risponde
+che le sessioni non ci sono. Il nome di una sessione lo controlla
+`session_name` mentre legge la riga: lettere, cifre, `-`, `_` e `.`, al più
+32, né `.` né `..`. Un errore di avvio dell'interprete viene stampato e il programma
 esce; un errore di `find-file` finisce nell'area dei messaggi. All'uscita
 `ShutDownOnExit` scrive la sessione con `save_session`, se non si sta
 srotolando un panic, e chiama `shutdown`, anche per un panic, che ferma il
@@ -384,39 +391,49 @@ c'è.
 
 === Le directory dell'editor <directory>
 
-L'editor tiene quattro directory sue: quella della configurazione, con
+L'editor tiene cinque directory sue: quella della configurazione, con
 `init.lisp`; quella dei dati, con ciò che si installa per l'editor invece di
 scriverlo: i plugin, e i moduli, i temi e le pagine che l'editor stesso vi
 scrive dall'eseguibile (@dati-distribuiti); quella della cache, con ciò che può rifare, come
 il file di log: cancellarla non perde nulla che conti; e quella dello stato,
 con ciò che ricorda da un avvio all'altro, oggi la sessione (@memoria):
-cancellarla perde quel ricordo e nient'altro. Le trova `app_dir`, in
+cancellarla perde quel ricordo e nient'altro; e, solo su Unix, quella di
+esecuzione, con i socket delle sessioni (@remoto-schermo), che vale finché i
+loro server sono vivi. Le trova `app_dir`, in
 `paths.rs`: le si chiede una directory per ciò a cui serve (`AppDir::Config`,
-`AppDir::Data`, `AppDir::Cache`, `AppDir::State`), e risponde con il suo
+`AppDir::Data`, `AppDir::Cache`, `AppDir::State`, `AppDir::Runtime`), e risponde con il suo
 posto su questo sistema, creandola se manca e se `DirOptions::create` lo
 chiede. La usano `create_global_env`, per `init.lisp` e i plugin, e
-`main.rs`, per il log e la sessione. Le quattro directory si trovano con la
-stessa regola:
+`main.rs`, per il log e la sessione, e il server delle sessioni per il suo
+socket. Le cinque directory si trovano con la stessa regola:
 
 #ref-table(
   columns: (1.15fr, 1.4fr),
   header: ([Fonte, in ordine di precedenza], [Directory]),
-  [`RSEDIT_CONFIG_DIR`, `RSEDIT_DATA_DIR`, `RSEDIT_CACHE_DIR`, `RSEDIT_STATE_DIR`], [usata così com'è, su ogni sistema],
-  [`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME` (solo Unix, e solo se assoluta)], [la variabile, con `rsedit` aggiunto in fondo],
-  [il sistema], [su Windows `%APPDATA%\rsedit`, `%LOCALAPPDATA%\rsedit\data`, `%LOCALAPPDATA%\rsedit\cache` e `%LOCALAPPDATA%\rsedit\state`; altrove, macOS compreso, `$HOME/.config/rsedit`, `$HOME/.local/share/rsedit`, `$HOME/.cache/rsedit` e `$HOME/.local/state/rsedit`],
+  [`RSEDIT_CONFIG_DIR`, `RSEDIT_DATA_DIR`, `RSEDIT_CACHE_DIR`, `RSEDIT_STATE_DIR`, `RSEDIT_RUNTIME_DIR`], [usata così com'è, su ogni sistema],
+  [`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` (solo Unix, e solo se assoluta)], [la variabile, con `rsedit` aggiunto in fondo],
+  [il sistema], [su Windows `%APPDATA%\rsedit`, `%LOCALAPPDATA%\rsedit\data`, `%LOCALAPPDATA%\rsedit\cache` e `%LOCALAPPDATA%\rsedit\state`, e nessuna di esecuzione; altrove, macOS compreso, `$HOME/.config/rsedit`, `$HOME/.local/share/rsedit`, `$HOME/.cache/rsedit` e `$HOME/.local/state/rsedit`, e `/tmp/rsedit-UID`, con il numero dell'utente (`geteuid`), senza `HOME`],
 )
 
 Una variabile impostata ma vuota conta come non impostata. Quando nessuna
 fonte risponde, `app_dir` dà `DirError::Undetermined`; gli altri errori sono
 una directory che manca senza che si chieda di crearla (`NotFound`), un file
 al suo posto (`NotADirectory`) e una creazione fallita (`CannotCreate`). Che
-la directory si possa scrivere non viene controllato. La scelta tra le fonti,
+la directory si possa scrivere non viene controllato. Quella di esecuzione la
+controlla invece `ensure_private_dir`: la crea `0700`, se manca e lo si
+chiede, e la accetta solo se è dell'utente soltanto --- una directory e non
+un collegamento simbolico a una (`symlink_metadata`), dell'utente che il
+processo è, che il gruppo e gli altri non possono aprire ---; altrimenti
+risponde `NotPrivate`, con il perché. La scelta tra le fonti,
 `choose_dir`, riceve i valori invece di leggerli dall'ambiente: così i test
 ne provano la precedenza senza scrivere nell'ambiente del processo, che tutti
 i test vedono. `isolate_config_for_tests` dà invece a ogni processo di test
-quattro directory sue, attraverso le quattro variabili `RSEDIT_*`.
+quattro directory sue, attraverso le quattro variabili `RSEDIT_*`. Quella di
+esecuzione non è tra queste: i test del server passano a `Listening::bind` e
+a `list_sessions` una directory loro, e solo il test di `AppDir::Runtime`
+imposta `RSEDIT_RUNTIME_DIR`.
 
-Cinque decisioni:
+Sei decisioni:
 
 + *Su macOS, `~/.config` e `~/.cache`.* È lì che guarda chi usa un editor da
   terminale su un Mac: gli editor da cui arriva, Emacs con XDG, Neovim e
@@ -438,6 +455,17 @@ Cinque decisioni:
 + *Su Windows le variabili `XDG_*` non contano.* Le imposta solo chi si porta
   dietro un'abitudine di Unix; preferirle alla risposta del sistema metterebbe
   la configurazione dove nessun programma Windows la cerca.
++ *La directory di esecuzione è dell'utente soltanto.* Chi apre il socket di
+  una sessione scrive nell'editor di un altro, e quindi esegue comandi come
+  lui; e `/tmp`, dove la directory sta quando `XDG_RUNTIME_DIR` manca, la
+  possono scrivere tutti: un altro utente potrebbe crearla prima, o metterci
+  un collegamento a una sua. `ensure_private_dir` la crea `0700` e la
+  controlla ogni volta --- non un collegamento, dell'utente, chiusa al gruppo
+  e agli altri ---, e il server non parte se non lo è. Il costo è `geteuid`
+  dichiarata a mano, senza il crate `libc`, e una directory aperta dalla
+  persona stessa rifiutata invece che corretta. Scartato: correggere i
+  permessi, che su una directory d'altri non si può e su un collegamento
+  cambierebbe la directory a cui porta; fidarsi della `umask`.
 + *Ogni processo di test ha le sue directory.* Costruire un editor crea la
   directory della configurazione e valuta ciò che contiene: sotto la `HOME` di
   chi lancia i test scriverebbe lì la sua configurazione, e alcuni test
@@ -8436,9 +8464,11 @@ conosce l'editor: l'agente lo usa così com'è (@remoto-agente). Ciò che solo
 l'editor ne userà e ancora non usa --- `Hello::read`, `Install` --- per ora
 lo leggono soltanto i test, e fuori dai test
 porta `#[cfg_attr(not(test), expect(dead_code))]`: l'aspettativa fallisce, e
-si toglie, quando l'editor lo usa. `screen/` lo usano solo `screen_tests`, e
-in `lib.rs` porta `#[allow(dead_code, unused_imports)]`, come `work/`; viene
-dopo `ui/`, e usa solo ciò che gli sta sopra: `ui/`, `input.rs`, `wire/`.
+si toglie, quando l'editor lo usa. `screen/` lo usa il server delle sessioni
+(@remoto-schermo), attraverso ciò che `lib.rs` ne esporta; `read_snapshot` e
+`write_snapshot`, una fotografia fuori da una cornice, li nominano solo
+`screen_tests`, e portano `#[cfg_attr(not(test), expect(unused_imports))]`.
+Viene dopo `ui/`, e usa solo ciò che gli sta sopra: `ui/`, `input.rs`, `wire/`.
 
 Una cornice (`wire/frame.rs`) ha nove byte di testata, little-endian --- la
 lunghezza del contenuto in un `u32`, il tipo in un `u8`, il numero in un
@@ -8482,7 +8512,9 @@ fotografia, che viene dallo stesso processo (`Face::from_id`,
 del front-end sono `Input` --- un tasto, un incolla, il mouse, la dimensione
 --- e la conferma di una fotografia è una cornice `Ack` con il suo numero. Il
 saluto dello schermo, `ScreenHello`, dice `SCREEN_PROTOCOL` e la versione di
-rsedit.
+rsedit. Le richieste del client, i menu, lo stato del front-end e quello della
+sessione sono le cornici `Request`, `Menu`, `State` e `Status`
+(@remoto-schermo).
 
 Tre decisioni:
 
@@ -9033,6 +9065,118 @@ Quattro decisioni:
   costo è che fino a 64 KiB letti restano non concessi a lungo, senza danno.
   Scartato: concedere a ogni lettura; concedere quando non resta niente da
   leggere, che con un programma veloce concede raramente e a scatti.
+
+== Il taglio allo schermo <remoto-schermo>
+
+`rsedit --server NOME` è un terzo front-end, `src/server/`, accanto a `tui/` e
+`gui/`, e c'è solo su Unix (`#[cfg(unix)]`). `main` lega il socket della
+sessione con `server::listen` prima di costruire l'editor, così un nome già in
+uso non costa un editor; poi lo costruisce come per il terminale ---
+`create_global_env`, il log, la sessione, i file della riga di comando --- e,
+prima di guardare se lo standard input è un terminale, chiama
+`Listening::run`, che non apre né un terminale né una finestra (@ciclo-vita).
+Il socket ha il nome della sessione nella directory di esecuzione,
+`AppDir::Runtime` (@directory). Se c'è già e qualcuno vi risponde, è una
+sessione viva e il nome si rifiuta; se nessuno vi ascolta, l'ha lasciato una
+sessione uccisa, e si toglie. Il socket se ne va quando `Listening` si
+distrugge, anche mentre un panic si srotola.
+
+Il ciclo è quello di `tui_main` (@ciclo-tui), con gli eventi che vengono dai
+client invece che dal terminale: compone una fotografia quando qualcosa è
+cambiato, aspetta al più `next_redraw_in` e `drag_scroll_in`, chiama `tick`
+quando l'attesa scade, e si fa svegliare da `on_background_change`. Tocca
+l'editor solo lui, sul thread di `main`; gli altri thread parlano con i
+client:
+
+#ref-table(
+  columns: (4.6cm, 1fr),
+  header: ([Thread], [Che cosa fa]),
+  [`session clients`], [Accetta le connessioni. Per ognuna avvia uno scrittore e un lettore, e la consegna al ciclo prima che il lettore cominci, così il ciclo la conosce prima di ciò che manda.],
+  [`session client N reader`], [Legge il saluto del client, chiude chi parla un altro protocollo, e passa al ciclo le cornici nell'ordine in cui arrivano. Risponde da sé a `Request::Status`, con i contatori atomici che il ciclo aggiorna: `--sessions` ha una risposta anche mentre l'editor esegue un comando. Quando il flusso finisce dice `Gone`.],
+  [`session client N writer`], [Scrive il saluto del server, poi ciò che il ciclo gli manda già codificato. Una scrittura che si blocca ferma lui, non l'editor; una che fallisce chiude la connessione.],
+)
+
+Una connessione si attacca con il suo primo `Input::Resize`, la dimensione
+della sua fotografia: prima non riceve fotografie, ed è ciò che fa
+`--sessions`. Ogni evento e ogni richiesta di un client attaccato danno alla
+sessione la sua dimensione, con `resize`, se è diversa da quella che ha: la
+sessione ha la dimensione dell'ultimo che ha scritto, e la barra dei menu è
+del client, che la toglie dalla dimensione che manda. Gli eventi vanno a
+`handle_key_event`, `handle_paste` e `handle_mouse_event`; le richieste
+`MenuBar` e `ContextMenu` a `menu_bar` e `context_menu`, con una cornice
+`Menu` di risposta che porta il numero della richiesta, e `RunMenuItem`,
+`RunNamedCommand` e `Quit` a `run_menu_item`, `run_named_command` e
+`request_quit`, senza risposta. I tipi sono in `screen/messages.rs`:
+`FromClient` e `FromServer` sono le cornici di un verso e dell'altro, e
+`write_snapshot_to` scrive una fotografia come differenza.
+
+Ogni fotografia composta che cambia qualcosa prende un numero. Ciò che una
+fotografia dice una volta sola --- il testo per gli appunti, un menu da aprire
+--- se ne toglie, e diventa un debito verso ogni client attaccato, saldato con
+la prima fotografia che gli si manda. Per ogni client il ciclo tiene la
+fotografia in volo, una al più, e quella confermata, base della differenza
+successiva: quando non ne ha in volo e non ha l'ultima, gli manda l'ultima,
+preceduta da `State` se `FrontEndState` è cambiato da quello che gli ha
+detto. `FrontEndState` porta ciò che un front-end legge oggi dall'ambiente o
+valutando Lisp --- `menu-bar-mode`, `mouse-mode`, se un prompt è aperto, lo
+stato di vim --- calcolato a ogni composizione come lo calcola la finestra
+(`Core::prompt_open`, `Core::vim_state`). Più client vedono la stessa
+fotografia, con lo stesso numero.
+
+Quando `is_running` diventa falso --- `quit`, con le domande sui buffer da
+salvare nella fotografia come nel terminale --- il ciclo chiude la connessione
+di ogni client, sveglia il thread che accetta con una connessione al proprio
+socket, così che non trovi più a chi consegnarla e finisca, e il socket se ne
+va con `Listening`. `rsedit --sessions` non costruisce un editor:
+`list_sessions` prende i socket della directory di esecuzione in ordine di
+nome, si connette a ognuno, saluta, chiede `Status` senza attaccarsi e aspetta
+al più due secondi. Un socket su cui nessuno ascolta si toglie; uno che tace è
+elencato come tale e resta; uno di un altro protocollo dice la sua versione.
+
+`server_tests` prova il server con un client scritto con `screen/` soltanto:
+un tasto dà una fotografia; due client vedono la stessa, e la dimensione segue
+chi scrive; un client che non conferma salta gli stati e riceve l'ultimo, e i
+suoi tasti non si perdono; un client che si stacca e un altro che si attacca
+ritrovano il buffer modificato; `C-x C-c` toglie il socket; `--sessions`
+elenca la sessione viva e toglie il socket morto; `AppDir::Runtime` rifiuta
+una directory aperta ad altri o un collegamento.
+
+Cinque decisioni:
+
++ *Il server è un front-end.* Una sessione remota deve tenere l'editor intero
+  sull'altra macchina, ma il nucleo non deve sapere di essere remoto.
+  `src/server/` usa quindi solo la superficie pubblica di `rsedit_core`, come
+  la TUI e la finestra; del nucleo sono cresciuti solo `screen/`, i tipi sul
+  filo, e `paths.rs`, la directory dei socket. Il costo è che ciò che la
+  finestra chiede all'editor --- i menu, lo stato che legge in Lisp ---
+  viaggia come richieste e come `FrontEndState`. Scartato: un server dentro il
+  nucleo, che gli darebbe un protocollo e un socket che nessun altro usa.
++ *Sempre l'ultima fotografia.* Su una rete lenta una coda di fotografie
+  mostra un passato sempre più lontano. Ogni client ha al più una fotografia in
+  volo; quando la conferma arriva riceve lo stato di adesso, e gli stati in
+  mezzo li salta. Gli eventi invece non si perdono mai: il lettore li passa
+  tutti, nell'ordine, e ciò che una fotografia dice una volta sola resta in
+  debito finché non parte. Il costo è una fotografia tenuta per client, in
+  volo e confermata (un `Arc` quando è quella della sessione), e lo schermo
+  che salta degli stati. Scartato: una coda di fotografie; perdere gli appunti
+  e i menu di una fotografia saltata.
++ *Un socket Unix, non una porta.* Solo l'utente deve potersi attaccare. Il
+  socket sta in una directory `0700` controllata (@directory), e da un'altra
+  macchina ci si arriva con ssh, che ha già autenticato. Il costo è che su
+  Windows le sessioni non ci sono, e che il percorso di un socket ha un limite
+  di 108 byte: i nomi hanno al più 32 caratteri. Scartato: una porta TCP con un
+  gettone, come il server di VS Code, una superficie in più da difendere.
++ *Una dimensione per sessione.* L'editor ha un frame solo, e i client possono
+  avere schermi diversi. La fotografia ha la dimensione del client che ha
+  scritto per ultimo; gli altri la disegnano tagliata o con un margine. Il
+  costo è un `resize` ogni volta che scrive un client diverso. Scartato: la
+  dimensione del client più piccolo, che stringe tutti gli altri.
++ *Un lettore e uno scrittore per client.* Un client che non legge riempie il
+  suo socket, e una scrittura fatta dal ciclo fermerebbe l'editor per tutti.
+  Ogni client ha quindi uno scrittore suo, a cui il ciclo passa byte già
+  codificati: la coda resta corta, perché una sola fotografia è in volo. Il
+  costo sono due thread per client. Scartato: scrivere dal ciclo con una
+  scadenza, che taglierebbe una cornice a metà.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>
@@ -11155,6 +11299,11 @@ senza tenere nulla dell'editor; aspettare al massimo `next_redraw_in` (e
 `on_background_change` quando un lavoro di sfondo cambia qualcosa; mettere
 `frame.clipboard` negli appunti. Tutto ciò che c'è da sapere su colori, bordi e
 cursore è nella fotografia; `src/tui/` è l'esempio completo (@ciclo-tui).
+`src/server/` è il terzo, senza schermo: lo stesso ciclo, con gli eventi che
+arrivano da un socket e le fotografie che vi partono (@remoto-schermo). Un
+front-end in un altro processo non ha l'editor: si attacca a una sessione con
+i tipi di `screen/` --- `FromClient`, `FromServer` ---, chiede i menu con
+`Request` e trova in `FrontEndState` ciò che gli altri leggono dall'editor.
 
 // ===========================================================================
 = Appendice
@@ -11186,7 +11335,7 @@ cursore è nella fotografia; `src/tui/` è l'esempio completo (@ciclo-tui).
 / Modulo: un file Lisp di `core/lisp/` che fornisce una feature con `provide` e si carica con `require`.
 / Feature: il nome con cui un modulo si fornisce e si chiede; `features` elenca quelle caricate.
 / Plugin: una cartella di moduli scritti da altri, nella directory dei dati, con un descrittore letto come dati (@plugin).
-/ Front-end: il programma che legge gli eventi e disegna la fotografia: la TUI o la finestra grafica.
+/ Front-end: il programma che legge gli eventi e disegna la fotografia: la TUI o la finestra grafica; o il server delle sessioni, che passa gli uni e l'altra ai suoi client.
 
 == Mantenere aggiornato questo manuale
 

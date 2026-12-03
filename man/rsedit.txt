@@ -101,10 +101,15 @@ IN A WINDOW
     move as they do in other programs, and as vim has them in its normal
     state; they cannot be bound.
 
+WITHOUT A SCREEN
+    rsedit --server NAME runs the editor with neither a terminal nor a
+    window, as a session that clients attach to and that outlives them;
+    rsedit --sessions lists the sessions running. See `server'.
+
 SEE ALSO
     guide, first-steps, editing, killing, files, searching, getting-help,
     completion, minibuffer, keymaps, modes, writing-modes, configuration,
     diagnostics, writing-commands, buffers, windows, dired, mouse, menus,
     overlays,
     compile, shell, regexps, themes, background, indentation, rectangles,
-    virtual-text, wrapping, macros, vim, plugins
+    virtual-text, wrapping, macros, vim, plugins, server

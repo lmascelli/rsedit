@@ -1,9 +1,11 @@
 //! The editor's entry point: the command line, the editor built, its log
 //! opened and its session read, the files asked for opened, and then a front
-//! end, the terminal or a window.
+//! end, the terminal, a window, or a session's socket.
 //!
 //! Design: `doc/architettura-editor.typ, <ciclo-vita>`.
 mod gui;
+#[cfg(unix)]
+mod server;
 mod tui;
 use rsedit_core::{
     AppDir, DirOptions, ELispExp, EditorState, Env, GapBuffer, app_dir, create_global_env, eval,
@@ -24,6 +26,10 @@ type BufferType = GapBuffer;
 
 /// The log's file, in the cache directory.
 const LOG_FILE: &str = "rsedit.log";
+
+/// The longest name of a session: its socket's path stays well within the
+/// 108 bytes a Unix socket's may have.
+const MAX_SESSION_NAME: usize = 32;
 
 /// How long the background work gets to finish once the editor is quitting:
 /// enough for a job's `exit`, and for a shell command to die once killed, and
@@ -75,6 +81,10 @@ struct Options {
     /// `--restore-data`: the editor's own modules, themes and pages written
     /// out again into the data directory, and no editor started.
     restore_data: bool,
+    /// `--server NAME`: the editor with no screen, as the session NAME.
+    server: Option<String>,
+    /// `--sessions`: the sessions alive listed, and no editor started.
+    sessions: bool,
 }
 
 impl Options {
@@ -90,6 +100,11 @@ impl Options {
                 Some("--gui") if !positional => options.gui = true,
                 Some("--help" | "-h") if !positional => options.help = true,
                 Some("--restore-data") if !positional => options.restore_data = true,
+                Some("--sessions") if !positional => options.sessions = true,
+                Some("--server") if !positional => {
+                    let name = args.next().ok_or("--server requires a session's name")?;
+                    options.server = Some(session_name(name)?);
+                }
                 Some("--font") if !positional => {
                     options.font = Some(args.next().ok_or("--font requires a font file")?.into());
                 }
@@ -103,6 +118,27 @@ impl Options {
     }
 }
 
+/// Returns NAME if it can name a session: letters, digits, `-`, `_` and `.`,
+/// at most [`MAX_SESSION_NAME`] of them, and neither `.` nor `..`.
+fn session_name(name: OsString) -> Result<String, String> {
+    let refused = || {
+        format!(
+            "A session's name is letters, digits, - _ and ., at most {MAX_SESSION_NAME}: {}",
+            name.to_string_lossy()
+        )
+    };
+    let text = name.to_str().ok_or_else(refused)?;
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    if text.is_empty()
+        || text.len() > MAX_SESSION_NAME
+        || matches!(text, "." | "..")
+        || !text.chars().all(allowed)
+    {
+        return Err(refused());
+    }
+    Ok(text.to_string())
+}
+
 /// Runs the editor with what the command line asks for, until it quits.
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::parse(std::env::args_os().skip(1))?;
@@ -110,9 +146,13 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "rsedit [--gui] [--font MONOSPACE.ttf] [--] [FILES...]\n\
             rsedit --restore-data\n\
+            rsedit --server NAME [--] [FILES...]\n\
+            rsedit --sessions\n\
             In the terminal; in a window with --gui, or when stdin is not a terminal.\n\
             --restore-data writes the editor's own modules, themes and pages out again\n\
             into its data directory, replacing what is there, and exits.\n\
+            --server runs the editor with no screen, as the session NAME, for clients to\n\
+            attach to; --sessions lists the sessions running. Unix only.\n\
             M-x: commands; C-x C-f: open; C-x C-s: save; C-x C-c: quit.\n\
             In the window, on Linux and Windows: Ctrl+Shift+V pastes; Ctrl+V keeps its binding.\n\
             On macOS: Cmd+O/S/Q, Cmd+C/X/V and Cmd+Z are native shortcuts.\n\
@@ -128,6 +168,20 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("rsedit: data restored in {}", dir.display());
         return Ok(());
     }
+    #[cfg(not(unix))]
+    if options.server.is_some() || options.sessions {
+        return Err(
+            "rsedit has no sessions on this system: --server and --sessions are Unix only".into(),
+        );
+    }
+    // No editor either: the list asks the sessions.
+    #[cfg(unix)]
+    if options.sessions {
+        return server::sessions_main();
+    }
+    // Before any editor: a name in use costs none.
+    #[cfg(unix)]
+    let session = options.server.as_deref().map(server::listen).transpose()?;
 
     // An error in init.lisp lets the editor start, and says so in it: what
     // fails here leaves no editor, and the exit status says that it failed.
@@ -181,6 +235,12 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         ));
     }
 
+    // Before the standard input is looked at: a server has none of its own,
+    // and one that is not a terminal would choose the window.
+    #[cfg(unix)]
+    if let Some(session) = session {
+        return session.run(&state, env.clone());
+    }
     let is_gui = !io::stdin().is_terminal() || options.gui;
 
     if !is_gui {

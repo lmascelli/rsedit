@@ -318,7 +318,8 @@ C-h m."
 ;;
 ;; A page lists in its SYNOPSIS the names it documents, one per line:
 ;; `(name ARGS)' for a function or a command, `name' alone for a variable.
-;; That page is the name's home, and `C-h f' and `C-h v' point to it.
+;; That page is the name's home, and `C-h f' and `C-h v' point to it. A
+;; line that starts `rsedit ' is the command line, and names nothing.
 
 (defun manpage--synopsis-names (text)
   "The names the SYNOPSIS of the page TEXT lists, in order; nil without one."
@@ -330,7 +331,8 @@ C-h m."
                       (length text)))
              (names nil))
         (mapc (lambda (line)
-                (if (string-match "[^ ()]+" line)
+                (if (and (not (string-match "^ *rsedit " line))
+                         (string-match "[^ ()]+" line))
                     (setq names (cons (match-string 0 line) names))))
               (split-string (substring text start end) "\n"))
         (reverse names))))

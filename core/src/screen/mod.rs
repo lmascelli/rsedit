@@ -1,12 +1,19 @@
 //! The screen on the wire, for a front end in another process than its
 //! editor: a `FrameSnapshot` written with the fields of `wire/`, whole or as
-//! its difference by rows from one before, and what the front end sends back.
+//! its difference by rows from one before, what the front end sends back,
+//! and the frames of a session, typed.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-protocollo>`.
 mod events;
+mod messages;
 mod snapshot;
 
 pub use events::Input;
+pub use messages::{
+    FromClient, FromServer, FrontEndState, Request, SessionStatus, write_snapshot_to,
+};
+// What only the tests name: a snapshot written and read outside a frame.
+#[cfg_attr(not(test), expect(unused_imports))]
 pub use snapshot::{read_snapshot, write_snapshot};
 
 use crate::wire::{FrameKind, Reader, WireError, Writer};
@@ -29,15 +36,28 @@ pub enum Message {
     Ack = 3,
     /// Client to server: an [`Input`].
     Input = 4,
+    /// Client to server: a [`Request`], numbered for its answer.
+    Request = 5,
+    /// Server to client: the menu a request asked for, numbered as it.
+    Menu = 6,
+    /// Server to client: a [`FrontEndState`], before the snapshot it changed
+    /// with.
+    State = 7,
+    /// Server to client: a [`SessionStatus`].
+    Status = 8,
 }
 
 impl Message {
     /// Every type, in the order of the codes.
-    pub const ALL: [Message; 4] = [
+    pub const ALL: [Message; 8] = [
         Message::Hello,
         Message::Snapshot,
         Message::Ack,
         Message::Input,
+        Message::Request,
+        Message::Menu,
+        Message::State,
+        Message::Status,
     ];
 }
 

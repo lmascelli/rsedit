@@ -64,6 +64,7 @@ THE REFERENCE
         shell             running a command, and reading what it printed
         processes         talking with a program that keeps running
         eshell            a shell in a buffer, and Lisp at its prompt
+        server            the editor with no screen, as a session to attach to
         regexps           regular expressions, and matching them from Lisp
         background        work that goes on while you type
         vim               modal editing, as Vim does it

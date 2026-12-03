@@ -710,12 +710,16 @@ mod tests {
             "help-tests--text".into(),
             LispExp::string(
                 "NAME\n    x - y\n\nSYNOPSIS\n    (insert &rest STRINGS)\n    case-fold-search\n\n    \
-                 (point)\nDESCRIPTION\n    (not-this)\n"
+                 (point)\n    rsedit --sessions\nDESCRIPTION\n    (not-this)\n"
                     .to_string(),
             ),
         );
         let listed = run("(manpage--synopsis-names help-tests--text)", &env, &ctx);
-        assert_eq!(names(&listed), ["insert", "case-fold-search", "point"]);
+        assert_eq!(
+            names(&listed),
+            ["insert", "case-fold-search", "point"],
+            "the command line names nothing"
+        );
         env.set_variable(
             "help-tests--text".into(),
             LispExp::string("NAME\n    x - y\n\nDESCRIPTION\n    (insert)\n".to_string()),
