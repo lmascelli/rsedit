@@ -152,6 +152,7 @@ impl<B: BufferTrait> EditorState<B> {
             history: Arc::new(RwLock::new(History::default())),
             passwords: Arc::default(),
             visits: Arc::new(RwLock::new(Visits::default())),
+            connections: Arc::new(RwLock::new(Connections::default())),
             kept_values: Arc::new(RwLock::new(KeptValues::default())),
             menus: Arc::new(RwLock::new(Menus::default())),
             findings: Arc::new(RwLock::new(Findings::default())),

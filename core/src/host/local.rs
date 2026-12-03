@@ -640,8 +640,18 @@ fn runnable(path: &Path) -> bool {
 /// is the convention every shell uses and the reason a listing of a home
 /// directory is readable at all.
 pub(crate) fn file_completions(prefix: &str, base: &str) -> Vec<String> {
+    completions_in(prefix, base, directory_entries)
+}
+
+/// The same, with the directory listed by LIST, which is given its name made
+/// absolute and answers as `directory_entries` does: for another machine.
+pub(crate) fn completions_in(
+    prefix: &str,
+    base: &str,
+    list: impl FnOnce(&str) -> std::io::Result<Vec<String>>,
+) -> Vec<String> {
     let (directory, name) = split_for_completion(prefix);
-    let listed = directory_entries(&expand_path_in(
+    let listed = list(&expand_path_in(
         if directory.is_empty() {
             "."
         } else {

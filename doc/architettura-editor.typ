@@ -1044,6 +1044,7 @@ e tiene un'invariante che i suoi campi presi uno per uno non terrebbero.
   [`Macros`], [I tasti di una registrazione diventano l'ultima macro in un passo solo, e nessun tasto riprodotto viene registrato, a qualunque profondità.],
   [`History`], [Un cammino nella storia vale solo nell'anello e nel prompt in cui è cominciato.],
   [`Visits`], [Un percorso compare al più una volta in ogni lista, i file recenti e le posizioni, e ogni lista va dal più recente e resta entro il suo limite.],
+  [`Connections`], [Un prefisso, com'è scritto (`/ssh:dev:`), ha al più una connessione; quella che ne sostituisce un'altra esce dal compartimento e si chiude fuori dal lock, perché chiuderla ne uccide il programma (@smistamento).],
   [`KeptValues`], [Un nome ha al più un valore, tenuto come il testo che `prin1-to-string` ne scrive: ciò che vi entra si rilegge.],
   [`Findings`], [Una coppia di produttore e file ha al più un insieme di segnalazioni, che una sostituzione cambia in un passo; un insieme sostituito non riceve i marcatori fatti per lui (@segnalazioni).],
   [`Log`], [Ogni riga arriva al file una volta e nell'ordine in cui è stata registrata, salvo le scritture che falliscono e le righe uscite dalla lista prima di essere scritte.],
@@ -1111,7 +1112,9 @@ foglie anche la tabella dei processi dialoganti e i lock di ogni loro
 `Exchange` --- la coda, l'ingresso, lo stato ---: nessuno si tiene mentre se ne
 prende un altro o mentre gira il Lisp (@processi-dialoganti). E lo è `menus`:
 la risoluzione di un menu ne copia fuori le voci e lo rilascia prima di
-valutarne le condizioni (@menu).
+valutarne le condizioni (@menu). Anche `connections` è una foglia: `host_of`
+ne clona l'`Arc` della connessione e lo rilascia prima di ogni richiesta, e
+nessun lock di una connessione si prende mentre lo si tiene.
 
 #canvas(height: 3.4cm)[
   #node(1.4cm, 1.0cm, 2.4cm, 0.8cm, [ambiente Lisp\ (`Env`)], fill: paper)
@@ -8307,9 +8310,15 @@ va al disco locale.
 
 Un'operazione sui file dell'utente comincia chiedendo su quale macchina va
 fatta. `EditorState::host_of(nome)` (`editor/directory.rs`) risponde con un
-`Host` e il percorso che nomina il file su quella macchina. `Host` ha per ora
-una variante sola, `Local`, e `host_of` risponde sempre `Local` con il nome
-intero, anche quando il nome è remoto. Le operazioni sono metodi di `Host`
+`Host` e il percorso che nomina il file su quella macchina. `Host` ha due
+varianti: `Local`, questa macchina, e `Remote(Arc<Connection>)`, un'altra,
+raggiunta attraverso la connessione al suo agente (@remoto-connessione).
+`host_of` risponde `Remote`, con il percorso dopo il prefisso, quando il
+prefisso del nome (`split_remote`) ha una connessione nel compartimento
+`connections` (`managers/connections.rs`, con la sua metà della facciata in
+`editor/connections.rs`); altrimenti `Local` con il nome intero, anche quando
+il nome è remoto. Non apre mai una connessione: per ora la registrano solo i
+test, con `EditorState::connected`. Le operazioni sono metodi di `Host`
 (`host/mod.rs`), e `Local` le fa con le funzioni di `host/local.rs` e, per i
 file visitati, di `host/disk.rs` (@file-su-disco):
 
@@ -8332,6 +8341,26 @@ file visitati, di `host/disk.rs` (@file-su-disco):
   [`read_stable`, `read_stable_bytes`], [`find-file`, `revert-buffer`, `start_revert`, `find-file-async` e il watcher: i byte e il timbro, letti dall'host; `read_stable` li decodifica qui.],
   [`write_checked`], [`save-buffer`, `write-file` e `start_save`.],
 )
+
+`Remote` fa ogni metodo con una richiesta all'agente (@remoto-protocollo), e
+rilegge la risposta nel tipo che `Local` darebbe. `stat`, `try_stamp`,
+`is_dir` e `resolves` chiedono `Stat`, che segue i collegamenti; `exists` e
+`holds` chiedono `Locate` del nome a partire dalla sua directory, che risponde
+quella directory quando lo contiene, anche come collegamento rotto.
+`entry_count`, `list_dir` e `file_completions` chiedono `List`: l'ordine, la
+barra dopo le directory e il filtro del completamento (`completions_in`, la
+metà di `local::file_completions` che non elenca) si fanno qui, e il
+completamento toglie il prefisso alla directory che elenca. `read_to_string`,
+`file_text` e `read_stable_bytes` chiedono `Read`, il cui primo `Part` è il
+timbro del file aperto, e decodificano qui; `write_checked` manda `Write` e
+poi i byte in `Part`; `delete`, `rename`, `copy`, `walk_files` e `index`
+chiedono l'operazione del loro nome. Una domanda aspetta al più due secondi
+ogni cornice della risposta, e su una connessione che non risponde fallisce
+subito senza mandare nulla. `walk_files` e `index` aspettano invece finché
+`keep_going` lo permette, e glielo chiedono ogni 50 ms: quando dice di no, la
+richiesta si cancella. Un errore della connessione diventa ciò che `Local`
+risponde per un errore del disco: `false`, `None`, un `io::Error`, una visita
+fermata.
 
 `host/` sta nella mappa di `lib.rs` dopo `text/` e non conosce l'editor: ciò
 che gli serve glielo passa chi lo chiama, e `layering_tests` controlla che
@@ -8363,7 +8392,7 @@ recupero, sessione, log --- cioè `paths.rs`, `shipped_data.rs`,
 file. Un file nuovo è controllato senza essere elencato; uno dell'elenco che
 non tocca più il disco ne esce, perché il test lo segnala.
 
-Due decisioni:
+Tre decisioni:
 
 + *Un punto solo per il disco.* Perché un file possa stare su un'altra
   macchina, le primitive non devono sapere dove sta: se ognuna chiamasse
@@ -8386,6 +8415,16 @@ Due decisioni:
   le variabili copiate in un elenco a ogni avvio, e un `Child` che resta il
   tipo del processo finché `Process` non avrà un caso remoto. Scartato:
   passare a `host/` un `Command` già pronto.
++ *Ogni operazione una richiesta.* Chi chiama non deve sapere quale macchina
+  ha davanti, e un'altra macchina deve quindi rispondere come questa. `Remote`
+  fa ogni metodo con una richiesta del protocollo che c'è, e ne rilegge la
+  risposta nello stesso tipo di `Local`; ciò che `Local` calcola sui nomi ---
+  l'ordine, la barra delle directory, il filtro del completamento, la
+  decodifica --- `Remote` lo calcola qui, su ciò che l'agente ha elencato o
+  letto. Il costo è un giro sulla rete per ogni domanda, e un `exists` che
+  chiede `Locate` e non `Stat`, che segue i collegamenti e darebbe assente uno
+  rotto. Scartato: un'operazione dell'agente per ogni metodo, che allargherebbe
+  il protocollo per ciò che le sue operazioni già dicono.
 
 == Il protocollo <remoto-protocollo>
 
@@ -8394,8 +8433,8 @@ macchina, un server e lo schermo di un client --- si parlano con cornici.
 `wire/` le scrive e le legge, con i loro campi; `screen/` ci scrive le
 fotografie e gli eventi del front-end. `wire/` è il primo della mappa e non
 conosce l'editor: l'agente lo usa così com'è (@remoto-agente). Ciò che solo
-l'editor ne userà --- `Hello::read`, `Status::read`, `Install`,
-`Reader::failure` --- per ora lo leggono soltanto i test, e fuori dai test
+l'editor ne userà e ancora non usa --- `Hello::read`, `Install` --- per ora
+lo leggono soltanto i test, e fuori dai test
 porta `#[cfg_attr(not(test), expect(dead_code))]`: l'aspettativa fallisce, e
 si toglie, quando l'editor lo usa. `screen/` lo usano solo `screen_tests`, e
 in `lib.rs` porta `#[allow(dead_code, unused_imports)]`, come `work/`; viene
@@ -8839,8 +8878,10 @@ apre una connessione le passa come si avvia un thread dedicato --- per
 l'editor, una chiusura su `spawn_work` che dà al corpo il suo `Stop` --- e
 dove va ogni riga degli errori del programma, il log; `over` prende anche
 `hangup`, che finisce l'altra parte, e per `start` è `process::abandon`, il
-`KILL` al gruppo del programma e l'attesa. Finché `Host::Remote` non la usa,
-`remote` porta in `host/mod.rs` `#[cfg_attr(not(test), expect(dead_code))]`.
+`KILL` al gruppo del programma e l'attesa. `Host::Remote` ne usa le
+richieste, ma finché l'editor non apre una connessione --- per ora la aprono
+solo i test --- `remote` porta in `host/mod.rs`
+`#[cfg_attr(not(test), expect(dead_code))]`.
 
 #figure(
   canvas(height: 4.1cm)[

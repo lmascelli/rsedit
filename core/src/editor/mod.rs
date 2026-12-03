@@ -22,8 +22,8 @@ use crate::{
     jobs::watcher::FileWatcher,
     managers::{
         Binding, BindingSource, BufferRemoved, BufferRenamed, Buffers, ClickCount, Commands,
-        Findings, History, Hit, KeptValues, KillYank, Loader, Log, Macros, Menus, Modes, MouseDrag,
-        Runtime, Scrolled, Visits, WindowRemoved, Windows,
+        Connections, Findings, History, Hit, KeptValues, KillYank, Loader, Log, Macros, Menus,
+        Modes, MouseDrag, Runtime, Scrolled, Visits, WindowRemoved, Windows,
     },
     modes::{Grammar, MajorMode, SyntaxTable},
     primitives::{install_primitives, movement::goto_offset},
@@ -55,6 +55,7 @@ mod background;
 pub(crate) mod boot;
 mod buffers;
 mod commands;
+mod connections;
 mod directory;
 pub(crate) mod file_index;
 pub(crate) mod file_io;
@@ -282,6 +283,10 @@ pub struct EditorState<B: BufferTrait> {
 
     /// The files visited, and where point was left in each. See [`Visits`].
     visits: Arc<RwLock<Visits>>,
+
+    /// The connections to other machines, by the prefix of their names. See
+    /// [`Connections`].
+    connections: Arc<RwLock<Connections>>,
 
     /// The values Lisp code keeps by name from one run to the next. See
     /// [`KeptValues`].
@@ -542,6 +547,22 @@ impl<B: BufferTrait> EditorState<B> {
     pub(crate) fn visits_mut<R>(&self, f: impl FnOnce(&mut Visits) -> R) -> R {
         f(&mut self
             .visits
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// Runs F on the connections to other machines, under their read lock.
+    pub(crate) fn connections<R>(&self, f: impl FnOnce(&Connections) -> R) -> R {
+        f(&self
+            .connections
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// Runs F on the connections to other machines, under their write lock.
+    pub(crate) fn connections_mut<R>(&self, f: impl FnOnce(&mut Connections) -> R) -> R {
+        f(&mut self
+            .connections
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner))
     }

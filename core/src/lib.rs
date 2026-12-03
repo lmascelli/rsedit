@@ -33,8 +33,9 @@
 //!                them, and where its processes start; process.rs is what is
 //!                done to one started; ignore.rs reads the patterns of ignore
 //!                files; remote/ is the connection to an agent on another
-//!                machine. Knows nothing of editors: EditorState::host_of says
-//!                which host a name is on.
+//!                machine, which Host::Remote sends each operation to. Knows
+//!                nothing of editors: EditorState::host_of says which host a
+//!                name is on.
 //!   agent/       the agent: answers on its stdin and stdout what the editor
 //!                asks of another machine, with host/ and wire/ as they are.
 //!                Knows nothing of editors.

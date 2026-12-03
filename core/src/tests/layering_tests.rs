@@ -123,6 +123,10 @@ mod tests {
             include_str!("../managers/commands.rs"),
         ),
         (
+            "managers/connections.rs",
+            include_str!("../managers/connections.rs"),
+        ),
+        (
             "managers/findings.rs",
             include_str!("../managers/findings.rs"),
         ),

@@ -255,7 +255,6 @@ impl Status {
             .u32(self.mode);
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn read(r: &mut Reader) -> Result<Status, WireError> {
         let kind = match r.u8()? {
             0 => FileKind::Other,
@@ -294,7 +293,6 @@ impl Status {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn read_found(r: &mut Reader) -> Result<Found, WireError> {
         match r.u8()? {
             0 => Ok(Ok(None)),

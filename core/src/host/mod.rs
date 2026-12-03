@@ -1,11 +1,11 @@
-//! The machine a file is on, and what can be done to it there: `Host`, for
-//! now only this one, whose operations are in `local.rs` and, for the files
-//! the user visits, `disk.rs`; the patterns of ignore files are read in
-//! `ignore.rs`, and what is done to a process started in `process.rs`;
-//! another machine is reached through its agent, in `remote/`. A
-//! primitive that touches the user's files asks `EditorState::host_of` which
-//! host a name is on, and acts through what it answers; nothing here knows
-//! the editor.
+//! The machine a file is on, and what can be done to it there: `Host`. This
+//! one's operations are in `local.rs` and, for the files the user visits,
+//! `disk.rs`; the patterns of ignore files are read in `ignore.rs`, and what
+//! is done to a process started in `process.rs`. Another machine is reached
+//! through its agent, on the connection of `remote/`: each operation is a
+//! request, answered as this machine's is. A primitive that touches the
+//! user's files asks `EditorState::host_of` which host a name is on, and acts
+//! through what it answers; nothing here knows the editor.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
 pub mod disk;
@@ -18,15 +18,51 @@ pub mod process;
 pub mod remote;
 
 use crate::buffer::{Eol, FileStamp, coding::Coding};
+use crate::wire::{FileKind, Kind, Op, Reader, Status, WireError, Writer};
 pub(crate) use disk::{Stat, WriteFailure};
 pub(crate) use local::{Refusal, Rules, Walked};
+use remote::connection::{Connection, Pending, RemoteError, State};
+use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// How long a question to another machine waits for each frame of its
+/// answer. A walk waits for as long as it is let.
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How often a walk on another machine asks whether to go on waiting.
+const SLICE: Duration = Duration::from_millis(50);
 
 /// The machine a file is on.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub(crate) enum Host {
     /// The one the editor runs on.
     Local,
+    /// Another, through the connection to its agent: each operation is a
+    /// request, and its answer is what `Local` would answer there.
+    Remote(Arc<Connection>),
+}
+
+/// The same machine: two remote ones are the same through one connection.
+impl PartialEq for Host {
+    fn eq(&self, other: &Host) -> bool {
+        match (self, other) {
+            (Host::Local, Host::Local) => true,
+            (Host::Remote(one), Host::Remote(other)) => Arc::ptr_eq(one, other),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Host {}
+
+impl std::fmt::Debug for Host {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Host::Local => f.write_str("Local"),
+            Host::Remote(_) => f.write_str("Remote"),
+        }
+    }
 }
 
 impl Host {
@@ -34,6 +70,7 @@ impl Host {
     pub(crate) fn exists(&self, path: &str) -> bool {
         match self {
             Host::Local => local::exists(path),
+            Host::Remote(connection) => holds(connection, path),
         }
     }
 
@@ -42,6 +79,7 @@ impl Host {
     pub(crate) fn resolves(&self, path: &str) -> bool {
         match self {
             Host::Local => local::resolves(path),
+            Host::Remote(connection) => matches!(status(connection, path), Ok(Some(_))),
         }
     }
 
@@ -49,6 +87,13 @@ impl Host {
     pub(crate) fn is_dir(&self, path: &str) -> bool {
         match self {
             Host::Local => local::is_dir(path),
+            Host::Remote(connection) => matches!(
+                status(connection, path),
+                Ok(Some(Status {
+                    kind: FileKind::Directory,
+                    ..
+                }))
+            ),
         }
     }
 
@@ -56,6 +101,7 @@ impl Host {
     pub(crate) fn entry_count(&self, path: &str) -> std::io::Result<usize> {
         match self {
             Host::Local => local::entry_count(path),
+            Host::Remote(connection) => Ok(list(connection, path)?.len()),
         }
     }
 
@@ -63,6 +109,12 @@ impl Host {
     pub(crate) fn delete(&self, path: &str, recursive: bool) -> std::io::Result<()> {
         match self {
             Host::Local => local::delete(path, recursive),
+            Host::Remote(connection) => {
+                let reply = ask(connection, Op::Delete, |w| {
+                    w.text(path).bool(recursive);
+                })?;
+                Ok(whole(&reply, |_| Ok(()))?)
+            }
         }
     }
 
@@ -70,6 +122,9 @@ impl Host {
     pub(crate) fn rename(&self, from: &str, to: &str) -> Result<(), Refusal> {
         match self {
             Host::Local => local::rename(from, to),
+            Host::Remote(connection) => moved(ask(connection, Op::Rename, |w| {
+                w.text(from).text(to);
+            })),
         }
     }
 
@@ -78,6 +133,9 @@ impl Host {
     pub(crate) fn copy(&self, from: &str, to: &str, recursive: bool) -> Result<(), Refusal> {
         match self {
             Host::Local => local::copy(from, to, recursive),
+            Host::Remote(connection) => moved(ask(connection, Op::Copy, |w| {
+                w.text(from).text(to).bool(recursive);
+            })),
         }
     }
 
@@ -98,6 +156,25 @@ impl Host {
                 limit,
                 keep_going,
             ),
+            Host::Remote(connection) => {
+                let mut found = Vec::new();
+                let walked = send(connection, Op::Walk, |w| {
+                    w.path(Path::new(root));
+                    texts(w, prune);
+                    texts(w, suffixes);
+                    w.u64(limit as u64);
+                })
+                .and_then(|pending| {
+                    receive(pending, None, keep_going, &mut |body| {
+                        read_texts(body, |name| found.push(name))
+                    })
+                });
+                let stopped = match walked {
+                    Ok(Some(reply)) => whole(&reply, |r| r.bool()).unwrap_or(true),
+                    _ => true,
+                };
+                (found, stopped)
+            }
         }
     }
 
@@ -112,6 +189,38 @@ impl Host {
     ) -> (Vec<Arc<str>>, Walked) {
         match self {
             Host::Local => local::walk(std::path::Path::new(root), rules, keep_going, show),
+            Host::Remote(connection) => {
+                let mut found = Vec::new();
+                let walked = send(connection, Op::Index, |w| {
+                    w.path(Path::new(root));
+                    texts(w, &rules.exclude);
+                    texts(w, &rules.ignore_files);
+                    w.u64(rules.limit as u64);
+                })
+                .and_then(|pending| {
+                    receive(pending, None, keep_going, &mut |body| {
+                        let mut batch: Vec<Arc<str>> = Vec::new();
+                        read_texts(body, |name| batch.push(name.into()))?;
+                        show(&batch);
+                        found.extend(batch);
+                        Ok(())
+                    })
+                });
+                let ended = [
+                    Walked::Complete,
+                    Walked::Truncated,
+                    Walked::Stopped,
+                    Walked::NotADirectory,
+                ];
+                let walked = match walked {
+                    Ok(Some(reply)) => whole(&reply, |r| r.u8())
+                        .ok()
+                        .and_then(|code| ended.get(usize::from(code)).copied()),
+                    _ => None,
+                };
+                found.sort();
+                (found, walked.unwrap_or(Walked::Stopped))
+            }
         }
     }
 
@@ -120,6 +229,7 @@ impl Host {
     pub(crate) fn holds(&self, path: &std::path::Path) -> bool {
         match self {
             Host::Local => local::holds(path),
+            Host::Remote(connection) => holds(connection, &path.to_string_lossy()),
         }
     }
 
@@ -127,6 +237,10 @@ impl Host {
     pub(crate) fn read_to_string(&self, path: &str) -> std::io::Result<String> {
         match self {
             Host::Local => local::read_to_string(path),
+            Host::Remote(connection) => {
+                let (bytes, _) = read(connection, path)?;
+                Ok(crate::buffer::coding::decode(&bytes).0)
+            }
         }
     }
 
@@ -135,6 +249,13 @@ impl Host {
     pub(crate) fn file_text(&self, path: &str) -> Option<String> {
         match self {
             Host::Local => local::file_text(std::path::Path::new(path)),
+            Host::Remote(connection) => {
+                let (bytes, _) = read(connection, path).ok()?;
+                if crate::buffer::coding::looks_binary(&bytes) {
+                    return None;
+                }
+                Some(crate::buffer::coding::decode(&bytes).0)
+            }
         }
     }
 
@@ -142,6 +263,13 @@ impl Host {
     pub(crate) fn stat(&self, path: &str) -> std::io::Result<Option<Stat>> {
         match self {
             Host::Local => disk::stat(path),
+            Host::Remote(connection) => Ok(status(connection, path)?.map(|found| Stat {
+                stamp: FileStamp {
+                    modified: found.modified,
+                    len: found.len,
+                },
+                is_dir: found.kind == FileKind::Directory,
+            })),
         }
     }
 
@@ -149,6 +277,7 @@ impl Host {
     pub(crate) fn try_stamp(&self, path: &str) -> std::io::Result<Option<FileStamp>> {
         match self {
             Host::Local => disk::try_stamp(path),
+            Host::Remote(_) => Ok(self.stat(path)?.map(|found| found.stamp)),
         }
     }
 
@@ -157,6 +286,7 @@ impl Host {
     pub(crate) fn read_stable_bytes(&self, path: &str) -> std::io::Result<(Vec<u8>, FileStamp)> {
         match self {
             Host::Local => disk::read_stable_bytes(path),
+            Host::Remote(connection) => read(connection, path),
         }
     }
 
@@ -181,6 +311,7 @@ impl Host {
     ) -> Result<FileStamp, WriteFailure> {
         match self {
             Host::Local => disk::write_checked(path, contents, expected),
+            Host::Remote(connection) => write(connection, path, contents, expected),
         }
     }
 
@@ -193,6 +324,20 @@ impl Host {
     ) -> std::io::Result<Vec<String>> {
         match self {
             Host::Local => local::directory_entries_ordered(directory, dirs_first),
+            Host::Remote(connection) => {
+                let mut names: Vec<(bool, String)> = list(connection, directory)?
+                    .into_iter()
+                    .map(|(mut name, found)| {
+                        let is_dir = found.kind == FileKind::Directory;
+                        if is_dir {
+                            name.push('/');
+                        }
+                        (dirs_first && !is_dir, name)
+                    })
+                    .collect();
+                names.sort();
+                Ok(names.into_iter().map(|(_, name)| name).collect())
+            }
         }
     }
 
@@ -201,6 +346,231 @@ impl Host {
     pub(crate) fn file_completions(&self, prefix: &str, base: &str) -> Vec<String> {
         match self {
             Host::Local => local::file_completions(prefix, base),
+            Host::Remote(_) => local::completions_in(prefix, base, |directory| {
+                let there =
+                    crate::paths::split_remote(directory).map_or(directory, |(_, path)| path);
+                self.list_dir(there, false)
+            }),
         }
+    }
+}
+
+/// Sends OP on CONNECTION, its arguments written by ARGUMENTS; on a
+/// connection that does not respond, fails at once and sends nothing.
+fn send(
+    connection: &Connection,
+    op: Op,
+    arguments: impl FnOnce(&mut Writer),
+) -> Result<Pending, RemoteError> {
+    if connection.state() == State::Unresponsive {
+        return Err(RemoteError::Unresponsive);
+    }
+    connection.request(op, arguments)
+}
+
+/// Waits for the answer to PENDING, and returns its reply; its `Part`s are
+/// handed to PART as they come. With a TIMEOUT, a frame that takes longer is
+/// `TimedOut`; without one, the wait goes on until KEEP_GOING says no, asked
+/// every `SLICE`, and is then `None`, the request cancelled.
+fn receive(
+    mut pending: Pending,
+    timeout: Option<Duration>,
+    keep_going: &dyn Fn() -> bool,
+    part: &mut dyn FnMut(&[u8]) -> Result<(), WireError>,
+) -> Result<Option<Vec<u8>>, RemoteError> {
+    loop {
+        if !keep_going() {
+            return Ok(None);
+        }
+        let deadline = Instant::now() + timeout.unwrap_or(SLICE);
+        match pending.next(deadline) {
+            Ok(frame) if frame.kind == Kind::Reply => return Ok(Some(frame.body)),
+            Ok(frame) => part(&frame.body).map_err(invalid)?,
+            Err(RemoteError::TimedOut) if timeout.is_none() => {}
+            Err(why) => return Err(why),
+        }
+    }
+}
+
+/// Asks CONNECTION for OP, whose answer has no `Part`s, and returns its
+/// reply.
+fn ask(
+    connection: &Connection,
+    op: Op,
+    arguments: impl FnOnce(&mut Writer),
+) -> Result<Vec<u8>, RemoteError> {
+    let pending = send(connection, op, arguments)?;
+    let reply = receive(pending, Some(REMOTE_TIMEOUT), &|| true, &mut no_parts)?;
+    Ok(reply.unwrap_or_default())
+}
+
+/// What an answer that has no `Part`s does with one.
+fn no_parts(_: &[u8]) -> Result<(), WireError> {
+    Err(WireError::Invalid("a part of an answer that has none"))
+}
+
+/// Reads BODY with READ, which must read it whole.
+fn whole<T>(
+    body: &[u8],
+    read: impl FnOnce(&mut Reader) -> Result<T, WireError>,
+) -> Result<T, RemoteError> {
+    let mut r = Reader::new(body);
+    let value = read(&mut r).map_err(invalid)?;
+    r.finish().map_err(invalid)?;
+    Ok(value)
+}
+
+fn invalid(why: WireError) -> RemoteError {
+    RemoteError::Invalid(why.to_string())
+}
+
+/// Writes TEXTS: how many, and each.
+fn texts<'t>(
+    w: &mut Writer,
+    texts: impl IntoIterator<Item = &'t String, IntoIter: ExactSizeIterator>,
+) {
+    let texts = texts.into_iter();
+    w.count(texts.len());
+    for text in texts {
+        w.text(text);
+    }
+}
+
+/// Hands each text of BODY, a `Part` of names, to EACH.
+fn read_texts(body: &[u8], mut each: impl FnMut(String)) -> Result<(), WireError> {
+    let mut r = Reader::new(body);
+    while r.remaining() > 0 {
+        each(r.text()?);
+    }
+    Ok(())
+}
+
+/// What is at PATH on CONNECTION's machine, a symbolic link followed: a
+/// `Stat`.
+fn status(connection: &Connection, path: &str) -> std::io::Result<Option<Status>> {
+    let reply = ask(connection, Op::Stat, |w| {
+        w.path(Path::new(path));
+    })?;
+    Ok(whole(&reply, Status::read_found)??)
+}
+
+/// Whether something is at PATH on CONNECTION's machine, a link that points
+/// nowhere included, which a `Stat` would follow: a `Locate` of its name
+/// from its directory, which answers that directory when it holds it.
+fn holds(connection: &Connection, path: &str) -> bool {
+    let Some((directory, name)) = path.rsplit_once('/').filter(|(_, name)| !name.is_empty()) else {
+        return matches!(status(connection, path), Ok(Some(_)));
+    };
+    let directory = if directory.is_empty() { "/" } else { directory };
+    let reply = ask(connection, Op::Locate, |w| {
+        w.path(Path::new(directory)).count(1).text(name).bool(false);
+    });
+    let found = reply.and_then(|reply| {
+        whole(&reply, |r| {
+            Ok(if r.bool()? { Some(r.path()?) } else { None })
+        })
+    });
+    matches!(found, Ok(Some(found)) if found == Path::new(directory))
+}
+
+/// The names in DIRECTORY on CONNECTION's machine, each with what it is, a
+/// symbolic link not followed: a `List`.
+fn list(connection: &Connection, directory: &str) -> std::io::Result<Vec<(String, Status)>> {
+    let mut entries = Vec::new();
+    let pending = send(connection, Op::List, |w| {
+        w.path(Path::new(directory));
+    })?;
+    let reply = receive(pending, Some(REMOTE_TIMEOUT), &|| true, &mut |body| {
+        let mut r = Reader::new(body);
+        while r.remaining() > 0 {
+            let name = r.path()?.to_string_lossy().into_owned();
+            entries.push((name, Status::read(&mut r)?));
+        }
+        Ok(())
+    })?;
+    whole(&reply.unwrap_or_default(), |_| Ok(()))?;
+    Ok(entries)
+}
+
+/// The bytes of the file at PATH on CONNECTION's machine, and the stamp of
+/// the file read: a `Read`, whose first `Part` is the stamp.
+fn read(connection: &Connection, path: &str) -> std::io::Result<(Vec<u8>, FileStamp)> {
+    let (mut stamp, mut bytes) = (None, Vec::new());
+    let pending = send(connection, Op::Read, |w| {
+        w.path(Path::new(path)).u64(u64::MAX);
+    })?;
+    let reply = receive(pending, Some(REMOTE_TIMEOUT), &|| true, &mut |body| {
+        if stamp.is_some() {
+            bytes.extend_from_slice(body);
+            return Ok(());
+        }
+        let mut r = Reader::new(body);
+        let (len, modified) = r.stamp()?;
+        r.finish()?;
+        stamp = Some(FileStamp { modified, len });
+        Ok(())
+    })?;
+    whole(&reply.unwrap_or_default(), |_| Ok(()))?;
+    let stamp = stamp.ok_or_else(|| invalid(WireError::Invalid("a read without its stamp")))?;
+    Ok((bytes, stamp))
+}
+
+/// Writes CONTENTS over the file at PATH on CONNECTION's machine, if its
+/// stamp is still EXPECTED: a `Write`, its bytes in `Part`s.
+fn write(
+    connection: &Connection,
+    path: &str,
+    contents: &[u8],
+    expected: Option<FileStamp>,
+) -> Result<FileStamp, WriteFailure> {
+    let failed = |why: RemoteError| WriteFailure::Io(why.into());
+    let pending = send(connection, Op::Write, |w| {
+        w.path(Path::new(path)).bool(expected.is_some());
+        if let Some(expected) = expected {
+            w.stamp(expected.len, expected.modified);
+        }
+        w.u64(contents.len() as u64);
+    })
+    .map_err(failed)?;
+    connection
+        .part(pending.number(), contents)
+        .map_err(failed)?;
+    let reply = receive(pending, Some(REMOTE_TIMEOUT), &|| true, &mut no_parts)
+        .map_err(failed)?
+        .unwrap_or_default();
+    let stamp = |r: &mut Reader| -> Result<FileStamp, WireError> {
+        let (len, modified) = r.stamp()?;
+        Ok(FileStamp { modified, len })
+    };
+    whole(&reply, |r| {
+        Ok(match r.u8()? {
+            0 => Ok(stamp(r)?),
+            1 => Err(WriteFailure::Conflict(if r.bool()? {
+                Some(stamp(r)?)
+            } else {
+                None
+            })),
+            2 => Err(WriteFailure::Uncertain(r.text()?)),
+            _ => {
+                return Err(WireError::Invalid(
+                    "a write neither done, refused nor uncertain",
+                ));
+            }
+        })
+    })
+    .map_err(failed)?
+}
+
+/// What a `Rename` or a `Copy` answered: done, or why not.
+fn moved(reply: Result<Vec<u8>, RemoteError>) -> Result<(), Refusal> {
+    let code = reply.and_then(|reply| whole(&reply, |r| r.u8()));
+    match code.map_err(|why| Refusal::Failed(why.into()))? {
+        0 => Ok(()),
+        1 => Err(Refusal::Exists),
+        2 => Err(Refusal::Directory),
+        3 => Err(Refusal::IntoItself),
+        _ => Err(Refusal::Failed(
+            invalid(WireError::Invalid("a refusal the protocol does not have")).into(),
+        )),
     }
 }

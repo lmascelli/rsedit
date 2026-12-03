@@ -117,9 +117,15 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// Returns the machine the file NAME is on, and the path that names it
-    /// there: what every operation on the user's files asks first. For now
-    /// always this one, with NAME whole.
+    /// there: what every operation on the user's files asks first. A remote
+    /// name whose prefix has a connection is on its machine; any other on
+    /// this one, whole. No connection is opened here.
     pub(crate) fn host_of(&self, name: &str) -> (Host, String) {
+        if let Some((prefix, path)) = crate::paths::split_remote(name)
+            && let Some(connection) = self.connections(|connections| connections.get(prefix))
+        {
+            return (Host::Remote(connection), path.to_string());
+        }
         (Host::Local, name.to_string())
     }
 
