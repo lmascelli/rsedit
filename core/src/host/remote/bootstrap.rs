@@ -5,8 +5,9 @@
 //! connection's own thread, before it reads the first frame.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
+use super::askpass;
 use super::connection::{Body, Connection, PIECE};
-use crate::host::local::{self, Leads, Spec};
+use crate::host::local::{self, Leads, Spec, Variables};
 use crate::host::process::{self, Process};
 use crate::wire::{
     Frame, Greeting, Hello, Install, Kind, MAX_PREAMBLE, Op, Reader, SshHost, Unheard, WireError,
@@ -20,6 +21,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 /// The agent's executable, as the editor keeps one for each system and the
 /// other machine runs it.
@@ -33,8 +35,13 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// agent that reads it is gone once it has answered.
 const INSTALL: u32 = 1;
 
+/// How long a connection may go unused before it is closed, unless
+/// `remote-idle-timeout` says otherwise.
+pub(crate) const IDLE: Duration = Duration::from_secs(600);
+
 /// How a connection is opened, read anew for each: `remote-ssh-program`,
-/// `remote-ssh-options` and `remote-agent-directory`.
+/// `remote-ssh-options`, `remote-agent-directory`, `remote-idle-timeout` and
+/// `remote-batch`; and where ssh's questions go.
 #[derive(Clone, Debug)]
 pub(crate) struct Settings {
     /// The program, `ssh` unless the user says otherwise.
@@ -43,6 +50,13 @@ pub(crate) struct Settings {
     pub(crate) options: Vec<String>,
     /// Where the agents are, each under `SYSTEM-ARCH/`.
     pub(crate) agents: Option<PathBuf>,
+    /// How long it may go unused before it is closed: `None`, never.
+    pub(crate) idle: Option<Duration>,
+    /// Whether ssh may ask nothing: `BatchMode=yes`.
+    pub(crate) batch: bool,
+    /// The socket ssh's questions are asked on, through the editor's
+    /// executable: `None`, ssh asks nothing it could not ask before.
+    pub(crate) askpass: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -51,6 +65,9 @@ impl Default for Settings {
             program: "ssh".into(),
             options: Vec::new(),
             agents: None,
+            idle: Some(IDLE),
+            batch: false,
+            askpass: None,
         }
     }
 }
@@ -58,6 +75,7 @@ impl Default for Settings {
 /// Opens the connection NAME to HOST, as SETTINGS say, and returns it at
 /// once, connecting: its thread NAME asks `ssh -G`, starts ssh and brings
 /// the agent up before it reads the first frame, while what is asked waits.
+/// It is closed once unused for SETTINGS' idle timeout.
 /// When it cannot, the connection is lost and LOG says why; LOG also has
 /// ssh's errors, and the text the login shell printed first, skipped, with a
 /// warning. SPAWN and LOG are what [`Connection::over`] takes.
@@ -69,6 +87,7 @@ pub(crate) fn connect(
     log: impl Fn(&str) + Send + Sync + 'static,
 ) -> io::Result<Connection> {
     let log: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(log);
+    let idle = settings.idle;
     let program: Process = Arc::new(Mutex::new(None));
     let ended = Arc::new(AtomicBool::new(false));
     let machine = Arc::new(OnceLock::new());
@@ -98,6 +117,7 @@ pub(crate) fn connect(
         move |line: &str| log(line),
     )?;
     connection.machine = machine;
+    connection.close_when_unused(idle);
     Ok(connection)
 }
 
@@ -203,11 +223,12 @@ impl Opening {
         opened.ok()
     }
 
-    /// Starts the program of the settings with ARGUMENTS, in a session of
-    /// its own, where the hangup finds it, and returns its pipes.
+    /// Starts the program of the settings with ARGUMENTS and VARIABLES, in a
+    /// session of its own, where the hangup finds it, and returns its pipes.
     fn start(
         &self,
         arguments: Vec<String>,
+        variables: Variables,
     ) -> Result<(ChildStdin, ChildStdout, ChildStderr), String> {
         if self.ended.load(Ordering::SeqCst) {
             return Err("closed".into());
@@ -221,7 +242,7 @@ impl Opening {
             program: program.clone(),
             arguments,
             directory: directory.clone(),
-            variables: Vec::new(),
+            variables,
             input: true,
             merged: false,
             leads: Leads::Session,
@@ -245,11 +266,32 @@ impl Opening {
         }
     }
 
+    /// Returns the variables that bring ssh's questions to the editor, as the
+    /// machine's, `USER@HOST` as `ssh -G` said: none in batch mode, or with
+    /// no socket to ask on.
+    fn askpass(&self) -> Variables {
+        let Some(socket) = self.settings.askpass.as_ref().filter(|_| !self.settings.batch) else {
+            return Vec::new();
+        };
+        let machine = self.machine.get().unwrap_or(&self.host);
+        let machine = match &machine.user {
+            Some(user) => format!("{user}@{}", machine.host),
+            None => machine.host.clone(),
+        };
+        askpass::variables(socket, &machine).unwrap_or_else(|why| {
+            (self.log)(&format!("ssh cannot ask through the editor: {why}"));
+            Vec::new()
+        })
+    }
+
     /// Asks `ssh -G` which machine the host is, and keeps the answer; says
     /// in the log when it does not say.
     fn ask_machine(&self) {
         let asked = self
-            .start(config_arguments(&self.host, &self.settings.options))
+            .start(
+                config_arguments(&self.host, &self.settings.options),
+                Vec::new(),
+            )
             .and_then(|(input, mut output, mut errors)| {
                 drop(input);
                 let mut text = String::new();
@@ -281,8 +323,9 @@ impl Opening {
     /// frame, as it came, before what ssh writes next.
     fn bring_up(&self) -> Result<io::Chain<Cursor<Vec<u8>>, ChildStdout>, String> {
         let command = sh_c(&agent_script(VERSION));
-        let arguments = ssh_arguments(&self.host, false, &self.settings.options, &command);
-        let (mut input, mut output, errors) = self.start(arguments)?;
+        let batch = self.settings.batch;
+        let arguments = ssh_arguments(&self.host, batch, &self.settings.options, &command);
+        let (mut input, mut output, errors) = self.start(arguments, self.askpass())?;
         let _ = self.errors.send(errors);
         // The same agent answers the need and the hello: read once.
         let mut kept: Option<(String, Rc<Agent>)> = None;

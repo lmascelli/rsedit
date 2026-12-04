@@ -5,6 +5,10 @@
 //! skipped and said; `remote-connect` opens without waiting and calls back.
 //! The agent is the real one, in the tests' target directory, above `deps/`:
 //! `cargo build -q -p rsedit-agent` first, or these tests say they skipped.
+//! The life of a connection, with an agent served in the test's process: it
+//! closes once unused for its idle timeout, not while a process runs;
+//! `remote-disconnect`, and `stop-worker` with its thread's name, close it;
+//! `remote-list` shows its state.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
 #[cfg(all(test, unix))]
@@ -12,8 +16,9 @@ mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::host::Host;
     use crate::host::remote::bootstrap::{AGENT, Settings, connect, hash_of};
-    use crate::host::remote::connection::{Body, Connection};
-    use crate::wire::SshHost;
+    use crate::host::remote::connection::{Body, Connection, State};
+    use crate::serve_agent;
+    use crate::wire::{Kind, Op, Reader, SshHost};
     use crate::work::Stop;
     use crate::{ELispExp, EditorState, Env, Parser, create_global_env, eval};
     use std::os::unix::fs::PermissionsExt;
@@ -118,6 +123,9 @@ mod tests {
                 program: self.ssh(),
                 options: vec!["-o".into(), "BatchMode=yes".into()],
                 agents: Some(self.agents()),
+                idle: None,
+                batch: false,
+                askpass: None,
             }
         }
 
@@ -323,5 +331,151 @@ mod tests {
         assert!(local.is_nil());
         assert!(run("remote-test-local", &env, &ctx).is_truthy());
         connection.close();
+    }
+
+    /// Serves an agent in a thread of the test, on two pipes, and records the
+    /// connection to it as `/ssh:dev:`'s in CTX, closed once unused for IDLE:
+    /// what `connection` opens, without ssh, its threads the editor's and
+    /// called `ssh dev`. Returned once the agent has said hello.
+    fn served(ctx: &Ctx, idle: Option<Duration>) -> Arc<Connection> {
+        let (agent_in, output) = std::io::pipe().expect("a pipe");
+        let (input, agent_out) = std::io::pipe().expect("a pipe");
+        std::thread::spawn(move || serve_agent(agent_in, agent_out));
+        let spawn = |name: &str, body: Body| {
+            ctx.spawn_work(name, move |_, stop, _| body(stop))
+                .is_some()
+        };
+        let connection = Connection::over(
+            "ssh dev",
+            input,
+            output,
+            std::io::empty(),
+            || {},
+            &spawn,
+            |_| {},
+        )
+        .expect("a connection");
+        connection.close_when_unused(idle);
+        connection.ready(DEADLINE).expect("the agent says hello");
+        let connection = Arc::new(connection);
+        ctx.connected("/ssh:dev:", Arc::clone(&connection));
+        connection
+    }
+
+    /// Waits until CONNECTION has ended, at most `DEADLINE`, and returns how.
+    fn ended(connection: &Connection) -> State {
+        let deadline = Instant::now() + DEADLINE;
+        while !connection.state().is_over() {
+            assert!(Instant::now() < deadline, "the connection never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        connection.state()
+    }
+
+    #[test]
+    fn a_connection_unused_for_its_idle_timeout_is_closed_but_not_while_a_process_runs() {
+        let (ctx, _env) = create_global_env::<GapBuffer>().expect("global env");
+        let idle = Duration::from_millis(200);
+        let connection = served(&ctx, Some(idle));
+        // A process that outlives the idle timeout keeps the connection.
+        let started = connection
+            .call(
+                Op::Spawn,
+                |w| {
+                    w.text("sleep").count(1).text("0.6");
+                    w.text(&std::env::temp_dir().to_string_lossy())
+                        .count(0)
+                        .bool(false)
+                        .bool(false);
+                },
+                DEADLINE,
+            )
+            .expect("started");
+        let number = Reader::new(&started.reply).u32().unwrap();
+        let exit = connection.listen(Kind::Exit, number);
+        assert_eq!(connection.processes(), 1);
+        let started = Instant::now();
+        while exit.try_recv().is_err() {
+            assert!(
+                !connection.state().is_over(),
+                "closed with a process running"
+            );
+            assert!(started.elapsed() < DEADLINE, "the process never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(started.elapsed() > idle, "the process outlived the timeout");
+        // Unused from the `Exit`, a moment before the test sees it.
+        let unused = Instant::now();
+        assert_eq!(ended(&connection), State::Closed);
+        assert!(unused.elapsed() >= idle / 2, "closed only once unused for it");
+    }
+
+    #[test]
+    fn remote_disconnect_closes_the_connection_of_a_name() {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let connection = served(&ctx, None);
+        assert!(run("(remote-disconnect \"/ssh:dev:/tmp/x\")", &env, &ctx).is_truthy());
+        assert_eq!(connection.state(), State::Closed);
+        assert!(
+            run("(remote-disconnect \"/ssh:dev:\")", &env, &ctx).is_nil(),
+            "none open any more"
+        );
+        assert!(run("(remote-disconnect \"/tmp\")", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn stop_worker_with_the_name_of_a_connections_thread_closes_it() {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let connection = served(&ctx, None);
+        let names: Vec<String> = ctx
+            .work()
+            .threads()
+            .into_iter()
+            .map(|thread| thread.name)
+            .collect();
+        // `ssh dev errors` has ended already: the test gives it no errors.
+        for name in ["ssh dev", "ssh dev out"] {
+            assert!(names.iter().any(|job| job == name), "{name} in {names:?}");
+        }
+        assert!(run("(stop-worker \"ssh dev\")", &env, &ctx).is_truthy());
+        assert_eq!(ended(&connection), State::Closed);
+    }
+
+    #[test]
+    fn remote_list_shows_each_connection_with_its_state_and_d_closes_it() {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        env.set_variable("frame-width".into(), ELispExp::number(100.0));
+        env.set_variable("frame-height".into(), ELispExp::number(24.0));
+        for source in [
+            include_str!("../../lisp/base/commands.lisp"),
+            include_str!("../../lisp/base/debug.lisp"),
+            include_str!("../../lisp/features/remote.lisp"),
+        ] {
+            run(&format!("(progn {source})"), &env, &ctx);
+        }
+        let connection = served(&ctx, None);
+        let listed = run("(remote-connections)", &env, &ctx);
+        let first = listed.iter().next().expect("one connection");
+        let fields: Vec<_> = first.iter().collect();
+        assert_eq!(fields.len(), 6, "{first:?}");
+        assert!(matches!(&fields[0], ELispExp::String(prefix) if prefix.as_ref() == "/ssh:dev:"));
+        assert!(matches!(&fields[1], ELispExp::Symbol(state) if state.as_ref() == "ready"));
+        let listing = |env: &Arc<Env<Ctx>>, ctx: &Ctx| match run(
+            r#"(with-current-buffer "*Remote Connections*" (lambda () (buffer-string)))"#,
+            env,
+            ctx,
+        ) {
+            ELispExp::String(text) => text.to_string(),
+            other => panic!("expected the listing, got {other:?}"),
+        };
+        run("(remote-list)", &env, &ctx);
+        let text = listing(&env, &ctx);
+        let line = text.lines().nth(1).expect("a line for the connection");
+        assert!(line.starts_with("/ssh:dev: "), "{text}");
+        assert!(line.contains(" ready "), "{text}");
+        run("(remote-list-disconnect)", &env, &ctx);
+        assert_eq!(connection.state(), State::Closed);
+        let text = listing(&env, &ctx);
+        assert!(text.lines().nth(1).unwrap().contains(" closed "), "{text}");
     }
 }

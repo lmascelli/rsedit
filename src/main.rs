@@ -168,6 +168,11 @@ fn session_name(name: OsString) -> Result<String, String> {
 
 /// Runs the editor with what the command line asks for, until it quits.
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Before anything else: run by ssh as its askpass, the executable only
+    // carries a question to the editor that started ssh, and its answer back.
+    if let Some(status) = rsedit_core::askpass_helper() {
+        std::process::exit(status);
+    }
     let options = Options::parse(std::env::args_os().skip(1))?;
     if options.help {
         println!(

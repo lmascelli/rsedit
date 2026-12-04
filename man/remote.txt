@@ -3,9 +3,19 @@ NAME
 
 SYNOPSIS
     (remote-connect NAME &optional AFTER)
+    (remote-connections)
+    (remote-disconnect NAME)
     remote-ssh-program
     remote-ssh-options
     remote-agent-directory
+    remote-idle-timeout
+    remote-batch
+
+    (remote-list)
+    (remote-list-refresh)
+    (remote-list-disconnect)
+    remote-list-buffer-name
+    remote-list-prefix-width
 
 DESCRIPTION
     A name of the form /ssh:[USER@]HOST[#PORT]:PATH names PATH on the
@@ -20,13 +30,15 @@ DESCRIPTION
     first operation on a name of the machine opens the connection and does
     not wait for it; remote-connect opens it on purpose, and calls you back
     once it is open, or could not be. A connection that has ended is opened
-    again by the next operation that asks for it.
+    again by the next operation that asks for it. One that nothing has used
+    for ten minutes is closed: see LISTING CONNECTIONS.
 
 CONNECTING
     ssh runs in a session of its own, with no terminal:
 
         ssh -T -e none -o ControlMaster=no -o ClearAllForwardings=yes
-            -o ServerAliveInterval=15 -o ServerAliveCountMax=3
+            -o ForwardX11=no -o ServerAliveInterval=15
+            -o ServerAliveCountMax=3 [-o BatchMode=yes]
             [-l USER] [-p PORT] [remote-ssh-options ...] HOST "sh -c '...'"
 
     Everything else -- the keys, ssh-agent, ProxyJump, compression, the
@@ -38,10 +50,10 @@ CONNECTING
     ssh, and remote-ssh-options adds options, after the editor's and before
     the host.
 
-    ssh has no terminal to ask on: a key held by ssh-agent, or a master
-    connection opened beforehand, lets it in without a question. When ssh
-    fails -- a host it does not know, a key refused -- the connection ends,
-    and the log, M-x switch-to-messages, has what ssh said.
+    ssh has no terminal to ask on, and asks the editor instead: see
+    PASSWORDS. When ssh fails -- a key refused, a question refused -- the
+    connection ends, and the log, M-x switch-to-messages, has what ssh
+    said.
 
     Before connecting, the editor asks ssh -G which machine HOST is: its
     user, its real name and its port, which tell two names of one machine,
@@ -53,6 +65,28 @@ CONNECTING
     ~/.bashrc that writes even without a terminal, the classic trouble of
     scp and rsync -- is skipped, up to 64 KiB, and the log has it, after a
     warning. More than that, and the connection does not open.
+
+PASSWORDS
+    What ssh asks -- a password, the passphrase of a key, a one-time code,
+    whether to trust the key of a host it has never seen -- it asks the
+    editor: ssh runs the editor's own executable as its SSH_ASKPASS, with
+    SSH_ASKPASS_REQUIRE=force, and the question comes to the prompt: a
+    password where it is not shown, the key of a host as a yes or no. The
+    `passwords' page says how each is asked, and which are kept. A key
+    held by ssh-agent, or a master connection opened beforehand, lets ssh
+    in without a question.
+
+    The question goes from the executable ssh runs to the editor over a
+    socket, askpass-PID, in the editor's runtime directory, the user's
+    alone, where the sessions' sockets are too: the `server' page says
+    where it is.
+    An OpenSSH older than 8.4 asks through it only with a DISPLAY: the
+    editor sets one that names nothing when there is none, and
+    ForwardX11=no.
+
+    remote-batch, not nil, has ssh ask nothing: it runs with
+    BatchMode=yes, and a connection that would have asked fails, the log
+    saying why.
 
 AGENTS
     The agent is rsedit-agent, an executable the editor sends to a machine
@@ -84,6 +118,35 @@ AGENTS
     remote-agent-directory is agents in the editor's data directory, unless
     you change it: the `configuration' page says where that is.
 
+LISTING CONNECTIONS
+    M-x remote-list shows the connections in the *Remote Connections*
+    buffer, one per line under a heading: the prefix of the names each one
+    serves, its state, the delay of its last heartbeat, the bytes read from
+    the machine and written to it, and how many processes run there. d
+    closes the connection on the cursor's line, g lists them again.
+
+    A connection is connecting until the agent over there has said hello,
+    and then ready. It is unresponsive while nothing has come for 10 seconds
+    and something waits -- a request, a heartbeat -- and ready again at the
+    first word; lost once ssh has ended or its pipes have failed; closed
+    when you have closed it, with d or remote-disconnect, or when nothing has
+    used it -- no request, no process, no watch -- for remote-idle-timeout
+    seconds: 600 unless you change it, nil never. remote-idle-timeout is
+    read when a connection is opened. Lost or closed, the next operation on
+    a name of the machine opens it again.
+
+    remote-connections gives the same as a list. A connection's three
+    threads are in M-x work-list as ssh HOST, ssh HOST out and ssh HOST
+    errors, HOST as the name writes it: stop-worker with any of the three
+    closes the connection.
+
+KEYS IN REMOTE LIST MODE
+    d                       remote-list-disconnect
+    g                       remote-list-refresh
+    n                       next-line
+    p                       previous-line
+    q                       close-buffer
+
 EXAMPLES
     The connection to dev opened before working there, with a word when it
     is open:
@@ -102,5 +165,19 @@ EXAMPLES
         (setq remote-agent-directory "~/rsedit-agents")
         ;; ~/rsedit-agents/linux-aarch64/rsedit-agent
 
+    The connections listed, and the one to dev closed, done with it:
+
+        M-x remote-list
+        (remote-disconnect "/ssh:dev:")
+
+    Connections that stay open an hour unused, or until you close them:
+
+        (setq remote-idle-timeout 3600)
+        (setq remote-idle-timeout nil)
+
+    Connections that never ask, for a session nobody is there to answer:
+
+        (setq remote-batch t)
+
 SEE ALSO
-    files, server, configuration, diagnostics
+    files, server, configuration, diagnostics, background, passwords

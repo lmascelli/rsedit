@@ -398,8 +398,8 @@ scrive dall'eseguibile (@dati-distribuiti); quella della cache, con ciò che pu�
 il file di log: cancellarla non perde nulla che conti; e quella dello stato,
 con ciò che ricorda da un avvio all'altro, oggi la sessione (@memoria):
 cancellarla perde quel ricordo e nient'altro; e, solo su Unix, quella di
-esecuzione, con i socket delle sessioni (@remoto-schermo), che vale finché i
-loro server sono vivi. Le trova `app_dir`, in
+esecuzione, con i socket delle sessioni (@remoto-schermo) e quello delle
+domande di ssh (@remoto-askpass), che vale finché i loro server sono vivi. Le trova `app_dir`, in
 `paths.rs`: le si chiede una directory per ciò a cui serve (`AppDir::Config`,
 `AppDir::Data`, `AppDir::Cache`, `AppDir::State`, `AppDir::Runtime`), e risponde con il suo
 posto su questo sistema, creandola se manca e se `DirOptions::create` lo
@@ -2210,7 +2210,9 @@ stato del prompt aperto (`PasswordPrompt`), il modo e la cache;
   chiesto, passa da un prompt all'altro in un `Arc`. Poi fa ciò che la
   richiesta dice (`Answer`): chiama la funzione con una stringa, mettendo prima
   il segreto in cache se c'è una chiave, oppure scrive i byte nell'input del
-  processo, senza fare una stringa Lisp. `minibuffer-confirm`, in un prompt di
+  processo, o, per una domanda di ssh (`Answer::Reply`), all'eseguibile che
+  ssh ha avviato (@remoto-askpass), senza fare una stringa Lisp.
+  `minibuffer-confirm`, in un prompt di
   password, fa lo stesso: ciò che il buffer contiene non è la risposta.
 - *Il lettore.* Un lettore che apre il buffer in un altro modo mostrerebbe la
   password: `read-passwd` guarda il modo del buffer dopo che il lettore è
@@ -8936,14 +8938,15 @@ connessione --- i canali dei processi, tra l'altro --- tiene su `remote`, in
   ],
   caption: [
     Gli stati di una connessione. `closed` è una chiusura chiesta: `close`, lo
-    `Stop` di uno dei suoi thread, la `Connection` lasciata; `lost` tutte le
-    altre fini --- il programma che finisce, una pipe che non si legge o non
-    si scrive, una cornice malformata.
+    `Stop` di uno dei suoi thread, la `Connection` lasciata, l'inattività;
+    `lost` tutte le altre fini --- il programma che finisce, una pipe che non
+    si legge o non si scrive, una cornice malformata.
   ],
 )
 
 I thread sono tre, del WorkManager, con il nome che l'editor dà alla
-connessione, `NOME`:
+connessione, `NOME`: `ssh HOST`, con l'host come il prefisso lo scrive, così
+che `work-list` li mostri come `ssh dev`, `ssh dev out` e `ssh dev errors`:
 
 - *Chi legge*, `NOME`, legge le cornici e le smista senza aspettare nessuno.
   Il saluto, `Hello`, rende la connessione `ready`; `Part`, `Reply` e `Fail`
@@ -8971,7 +8974,8 @@ connessione, `NOME`:
 Ognuno registra con `Stop::on_cancel` la fine della connessione, `closed`,
 che uccide il programma: le pipe si chiudono, e le letture bloccate tornano.
 `stop-worker` con il nome di uno dei tre, e `shutdown` all'uscita, li fermano
-così come ogni altro thread.
+così come ogni altro thread. Chi legge e chi scrive passano da un `Counted`,
+che somma i byte letti e scritti, `bytes`, senza lock.
 
 *Le richieste.* `request` scrive l'operazione e i suoi argomenti, dà un numero
 che nessuna richiesta in volo ha --- da 1, mai lo 0 del saluto --- e mette la
@@ -8996,6 +9000,19 @@ richiesta, o il `Pong` di un `Ping` --- la connessione diventa
 `next` può continuare ad aspettare. La prima cornice che arriva la rimette
 `ready`. Lo scrittore dorme fino al prossimo `Ping` o al prossimo controllo
 del silenzio, non oltre: nessun thread in più fa da orologio.
+
+*L'inattività.* Una connessione è inusata quando non ha richieste in volo,
+nessuno ascolta l'`Exit` di un processo o gli `Event` di una sorveglianza,
+nessun canale ha ancora da dare e nessuno scrive su un canale. `used` è
+l'ultima volta in cui era usata: lo segnano `request`, il saluto, ogni
+cornice che arriva mentre è usata --- la risposta, l'`Exit` --- e il battito
+che la trova usata. `close_when_unused` le dà un tempo, `idle`; senza, come
+per ogni `over`, non si chiude mai. Lo scrittore, nel battito, la chiude
+`closed` quando è inusata da `idle`, e il log lo dice; dorme al più fino a
+quel momento. `bootstrap::connect` le dà `remote-idle-timeout`, letto con le
+altre impostazioni a ogni apertura: 600 s, nil mai. La connessione resta nel
+compartimento, finita, e la prossima operazione la riapre. `processes` conta
+chi ascolta un `Exit`.
 
 *La fine.* Quando l'input finisce o non si legge, una scrittura fallisce o
 una cornice è malformata, la connessione è `lost`: ogni richiesta in volo
@@ -9095,7 +9112,12 @@ funzione che `create_global_env` dà al compartimento con l'ambiente, perché
 `host_of` non lo ha. `remote-connect` chiede la connessione del nome e, se si
 sta aprendo e c'è una callback, avvia un thread `remote-connect-N` che
 aspetta il saluto a fette di 100 ms guardando il suo `Stop`, e deve la
-callback, con t o nil (@callback-dovute).
+callback, con t o nil (@callback-dovute). `remote-connections` elenca le
+connessioni del compartimento, finite comprese, in ordine di prefisso:
+prefisso, stato, ritardo, byte letti e scritti, processi; `remote-disconnect`
+chiude quella aperta di un nome. `remote.lisp` ne fa `remote-list`, un buffer
+a una riga per connessione sotto un'intestazione, come `buffer-list`: `d`
+chiude quella della riga, `g` ridisegna.
 
 `remote_tests` usa un falso ssh scritto dal test, che a `-G` stampa una
 terna e se no esegue l'ultimo argomento con `sh -c`, con `HOME` e
@@ -9106,7 +9128,12 @@ una ventina di secondi --- e la seconda lo trova; un agente con dei byte in
 più in coda, lo stesso codice con un altro hash, prende il posto di quello
 tenuto con `Install`; ciò che un `.bashrc` stampa prima finisce nel log,
 dopo l'avviso; un programma che non parte lo dice; `remote-connect`
-richiama, subito per una connessione aperta e per un nome locale.
+richiama, subito per una connessione aperta e per un nome locale. Con un
+agente servito nel processo del test, su due pipe, e i thread dell'editor:
+una connessione con un `idle` di 200 ms resta aperta mentre un `sleep` di
+0,6 s gira, e si chiude `closed` dopo la sua fine; `remote-disconnect` la
+chiude, e una seconda volta risponde nil; `stop-worker "ssh dev"` la chiude;
+`remote-list` la mostra `ready`, e `d` la fa `closed`.
 
 `connection_tests` serve l'agente in un thread del test, su due pipe, e lo
 uccide chiudendone l'output. Cento `Stat` sono in volo insieme, e ognuna ha
@@ -9120,7 +9147,7 @@ Un agente ucciso dà `Lost` a una `Write` che aspetta i suoi byte, a un
 lettore di canale e a chi chiede dopo. Un programma che non è un agente finisce
 `lost`, con il suo stderr nel log e in `errors`.
 
-Sei decisioni:
+Sette decisioni:
 
 + *Le funzioni dell'editor, passate.* I thread di una connessione devono
   essere del WorkManager: `work-list` li mostra, `stop-worker` e `shutdown` li
@@ -9131,6 +9158,15 @@ Sei decisioni:
   thread da sé. Scartato: chiamare `spawn_work` da `host/`, che nominerebbe
   `EditorState`; dei thread nudi, che `work-list` non vede e `shutdown` non
   ferma.
++ *L'inattività, nel battito.* Una connessione dimenticata tiene un ssh e un
+  agente vivi per giorni, e una connessione chiusa mentre un processo gira ne
+  perde l'uscita. Lo scrittore, che si sveglia già per il battito, guarda se
+  qualcosa la usa --- richieste, ascolti, canali --- e la chiude dopo
+  `remote-idle-timeout` senza uso; la riapre la prossima operazione. Il costo
+  è un giro su ascolti e canali a ogni battito e a ogni cornice che arriva
+  mentre la connessione è usata, e una riapertura, con la sua eventuale
+  password, dopo una pausa lunga. Scartato: un orologio per connessione in
+  un thread suo; contare solo le richieste, che chiuderebbe una shell ferma.
 + *Un canale per richiesta.* Le richieste in volo sono molte, e chi legge non
   deve aspettare nessuno: un `Ping` dell'agente ha il suo `Pong` anche mentre
   una risposta lunga arriva e nessuno la legge. Ogni richiesta ha quindi un
@@ -9164,9 +9200,9 @@ Sei decisioni:
   dell'utente usato e nessuno creato, nessun inoltro, il battito --- e
   `remote-ssh-program` e `remote-ssh-options` per il resto; `ssh -G` dice
   quale macchina un nome raggiunge, con le stesse regole. Il costo è un
-  processo per connessione, un programma che deve esserci, e nessuna domanda
-  di password senza un programma che la faccia: senza terminale, ssh entra
-  con una chiave in `ssh-agent` o con un master. Scartato: una libreria SSH
+  processo per connessione, un programma che deve esserci, e domande che
+  ssh, senza terminale, fa attraverso l'editor (@remoto-askpass). Scartato:
+  una libreria SSH
   nel processo, che rifarebbe a metà la configurazione dell'utente e
   porterebbe la crittografia nell'editor; `ControlMaster=auto`, che
   lascerebbe un master dell'editor tra le sessioni dell'utente.
@@ -9184,6 +9220,102 @@ Sei decisioni:
   che è la seconda connessione; aprire ssh sul thread dei comandi, che
   aspetterebbe la rete; insegnare a chi legge le cornici un'installazione
   che succede una volta per versione.
+
+== Le domande di ssh <remoto-askpass>
+
+ssh chiede la password, la passphrase di una chiave, un codice monouso, e la
+prima volta se fidarsi della chiave di un host. Senza terminale le chiede al
+programma di `SSH_ASKPASS`, con la domanda nel primo argomento, e legge la
+risposta dal suo stdout; quel programma è l'eseguibile dell'editor, e la
+domanda arriva al prompt (`host/remote/askpass.rs`).
+
+#canvas(height: 6.4cm)[
+  #lane(1.5cm, 0cm, 6.3cm, [`ssh`], w: 2.0cm)
+  #lane(5.4cm, 0cm, 6.3cm, [`rsedit` (askpass)], w: 3.0cm)
+  #lane(9.6cm, 0cm, 6.3cm, [thread `askpass`], fill: accent.lighten(85%), w: 2.8cm)
+  #lane(13.9cm, 0cm, 6.3cm, [thread dei comandi], fill: accent.lighten(85%), w: 3.2cm)
+
+  #msg(1.5cm, 5.4cm, 1.25cm, [la domanda in `argv[1]`])
+  #msg(5.4cm, 9.6cm, 1.85cm, [macchina, genere, domanda])
+  #msg(9.6cm, 13.9cm, 2.45cm, [callback dovuta])
+  #self-msg(13.9cm, 2.8cm, [`read-passwd` o `yes-or-no`], reach: 0.45cm)
+  #msg(13.9cm, 9.6cm, 3.75cm, [i byte del `Secret`], dash: "dashed")
+  #msg(9.6cm, 5.4cm, 4.35cm, [1 e i byte, o 0], dash: "dashed")
+  #msg(5.4cm, 1.5cm, 4.95cm, [stdout, uscita 0 o 1], dash: "dashed")
+  #seq-note(5.0cm, 5.45cm)[il segreto non diventa una stringa Lisp; l'helper non tocca lo stdin]
+]
+
+- *L'helper.* `main` chiama `askpass_helper` prima di ogni altra cosa: con
+  `RSEDIT_ASKPASS`, il percorso del socket, l'eseguibile si connette, scrive
+  la macchina (`RSEDIT_ASKPASS_FOR`, `UTENTE@HOST` come `ssh -G` la nomina),
+  `SSH_ASKPASS_PROMPT` e la domanda, separate da un byte nullo, chiude la
+  scrittura e legge fino alla fine: `1` e la risposta, che stampa con un a
+  capo, uscendo con 0; `0`, o niente, ed esce con 1, e ssh prova un altro
+  metodo o si arrende. Non legge lo stdin, che è la pipe del protocollo.
+- *Il socket* è un `UnixListener`, `askpass-PID`, nella directory di
+  esecuzione (@directory), dell'utente soltanto. `Bridge::start` lo apre al
+  posto di uno lasciato da un processo dello stesso numero, e avvia il
+  thread dedicato `askpass`, che accetta, legge la domanda con una scadenza
+  di 5 s e la passa a chi l'ha avviato; il suo `Stop` si connette al socket
+  per svegliare `accept`, e il thread, uscendo, lo toglie. `host/` non
+  conosce l'editor: come per la connessione, `EditorState::connection` gli
+  passa come avviare il thread e che cosa fare di una domanda, e lo avvia
+  alla prima connessione che non è in `remote-batch`; il percorso sta nel
+  compartimento delle connessioni, e va nelle `Settings`.
+- *Il genere.* OpenSSH 9.6 non imposta `SSH_ASKPASS_PROMPT` né per la chiave
+  di un host né per la password; la mette a `confirm` per una conferma e a
+  `none` per un avviso. `classify` guarda quindi il testo: una domanda che
+  finisce con `(yes/no/[fingerprint])?`, o che comincia con
+  `Please type 'yes', 'no' or the fingerprint`, o una `confirm`, è un sì o
+  no (`Kind::YesNo`); `none` è un messaggio; il resto è un segreto.
+- *La domanda.* `Question` tiene la macchina, il testo, il genere e la via
+  di ritorno; lasciata senza risposta, rifiuta. Il thread `askpass` deve
+  una callback, `ssh_question`, una funzione nativa che tiene la domanda.
+  Sul thread dei comandi un segreto apre `read-passwd` con una `Request`
+  la cui risposta è `Answer::Reply`: i byte del `Secret` vanno al socket, e
+  chiudere il prompt rifiuta. Un sì o no è `yes-or-no`, con la domanda
+  intera, impronta compresa: sì risponde `yes`, no rifiuta. Un messaggio va
+  nell'area dell'eco, con una risposta vuota.
+- *Un prompt già aperto.* Se c'è un prompt, o una domanda a un tasto, un
+  messaggio dice quale macchina chiede, e un thread `askpass-wait-N` guarda
+  ogni 100 ms finché si chiude, poi deve di nuovo la callback. `sshd` dà
+  120 s per entrare (`LoginGraceTime`).
+- *La cache.* La `PasswordCache`, con la chiave `ssh:UTENTE@HOST` e
+  `password-cache-expiry`: solo le domande che finiscono con `password: `,
+  mai passphrase o codici. Una domanda la cui risposta è in cache non apre
+  il prompt.
+- *ssh.* Le opzioni di ogni connessione hanno `ForwardX11=no`; l'apertura dà
+  a ssh `SSH_ASKPASS`, l'eseguibile, `SSH_ASKPASS_REQUIRE=force`,
+  `RSEDIT_ASKPASS`, `RSEDIT_ASKPASS_FOR`, e un `DISPLAY` che non nomina
+  niente se manca: un OpenSSH prima della 8.4 usa il programma solo con un
+  `DISPLAY`. `remote-batch` dà `BatchMode=yes` e nessuna di queste.
+
+`askpass_tests` apre il socket in una directory `0700` del test e fa le
+domande come l'helper: la risposta data dal test torna, un rifiuto e una
+domanda lasciata danno nessuna risposta, e il `Stop` toglie il socket.
+Classifica i testi di OpenSSH 9.6; la chiave della cache c'è per una
+password e non per passphrase e codici. Con un editor vero, e una via di
+ritorno in memoria: una password scritta al prompt torna e resta in cache, e
+la seconda domanda della stessa macchina non apre il prompt; passphrase e
+codici tornano e la cache resta vuota; chiudere il prompt rifiuta; la chiave
+di un host passa da `yes-or-no`, e un avviso dall'area dell'eco; con un
+altro prompt aperto la domanda aspetta che si chiuda.
+
+Una decisione:
+
++ *askpass, non un terminale.* ssh fa le sue domande a un terminale, o al
+  programma di `SSH_ASKPASS`; l'editor non dà a ssh un terminale, e le
+  domande devono arrivare al prompt dell'editor, dove una password non si
+  vede e non diventa una stringa Lisp. Il programma è l'editor stesso, che
+  parla con il processo che ha avviato ssh su un socket della directory di
+  esecuzione, e il genere della domanda si riconosce dal testo. Il costo è
+  un processo per domanda, un socket da tenere, e una classificazione che
+  dipende dai testi di OpenSSH. Scartato: uno pseudoterminale per ssh, che
+  chiederebbe `openpty` o ConPTY, e di leggere le domande in un flusso pieno
+  di sequenze del terminale, dove `SSH_ASKPASS` ne dà una per volta, come
+  argomento; `BatchMode` e basta, con cui chi usa una password non potrebbe
+  connettersi; il programma askpass del sistema, una finestra che non c'è in
+  un terminale né su una macchina senza grafica.
 
 == Il taglio allo schermo <remoto-schermo>
 

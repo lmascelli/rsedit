@@ -496,10 +496,8 @@ impl<B: BufferTrait> EditorState<B> {
         self.modes(|modes| modes.transient_message())
     }
 
-    /// Returns whether a transient keymap is up. For the tests: the editor
-    /// never asks, since a map that is up resolves keys and one that is not
-    /// does not.
-    #[cfg(test)]
+    /// Returns whether a transient keymap is up: a one-key question waits
+    /// for its answer, and a question of ssh's waits for it to go.
     pub(crate) fn transient_keymap_active(&self) -> bool {
         self.modes(|modes| modes.transient_active())
     }

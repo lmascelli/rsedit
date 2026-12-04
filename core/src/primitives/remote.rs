@@ -1,6 +1,7 @@
 //! The connections to other machines, as Lisp asks for them: `remote-connect`
 //! opens the one of a remote name, without waiting, and calls back once it
-//! is open or could not be.
+//! is open or could not be; `remote-connections` lists them, and
+//! `remote-disconnect` closes one.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
 use super::*;
@@ -79,9 +80,70 @@ primitive!(remote_connect, args, env, ctx, {
     Ok(ELispExp::t())
 });
 
+pub const REMOTE_CONNECTIONS_DOC: &str = "(remote-connections): Return the connections to other \
+         machines, open or ended, one list each, sorted by prefix: (PREFIX STATE DELAY RECEIVED \
+         SENT PROCESSES). STATE is connecting, ready, unresponsive, lost or closed; DELAY the \
+         seconds the last heartbeat took, or nil; RECEIVED and SENT the bytes read and written; \
+         PROCESSES how many run there. `remote-list' shows them. See the `remote' page.\n\n\
+         Example:\n\
+         (mapcar 'car (remote-connections)) => (\"/ssh:dev:\")";
+
+primitive!(remote_connections, _args, _env, ctx, {
+    let listed = ctx
+        .all_connections()
+        .into_iter()
+        .map(|(prefix, connection)| {
+            let (received, sent) = connection.bytes();
+            ELispExp::proper_list(vec![
+                ELispExp::string(prefix),
+                ELispExp::symbol(connection.state().name().into()),
+                connection
+                    .delay()
+                    .map_or_else(ELispExp::nil, |delay| ELispExp::number(delay.as_secs_f64())),
+                ELispExp::number(received as f64),
+                ELispExp::number(sent as f64),
+                ELispExp::number(connection.processes() as f64),
+            ])
+        })
+        .collect();
+    Ok(ELispExp::proper_list(listed))
+});
+
+pub const REMOTE_DISCONNECT_DOC: &str = "(remote-disconnect NAME): Close the connection of NAME, a \
+         remote name as /ssh:dev: or a file there: what waits on it fails, and its processes end. \
+         Return t, or nil when NAME has none open. The next operation there opens it again. See \
+         the `remote' page.\n\n\
+         Example:\n\
+         (remote-disconnect \"/ssh:dev:\")";
+
+primitive!(remote_disconnect, args, _env, ctx, {
+    let Some(ELispExp::String(name)) = args.first() else {
+        return Err(EvalError::WrongArgumentType {
+            expected: "String".into(),
+            got: args.first().cloned().unwrap_or_else(ELispExp::nil),
+        });
+    };
+    let name = ctx.expand_path(name);
+    let Some((prefix, _)) = crate::paths::split_remote(&name) else {
+        return Ok(ELispExp::nil());
+    };
+    let open = ctx
+        .connections(|connections| connections.get(prefix))
+        .filter(|connection| !connection.state().is_over());
+    Ok(match open {
+        Some(connection) => {
+            connection.close();
+            ELispExp::t()
+        }
+        None => ELispExp::nil(),
+    })
+});
+
 /// Registers the primitives of the connections to other machines.
 ///
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("remote-connect", remote_connect, REMOTE_CONNECT_DOC);
+    into.function("remote-connections", remote_connections, REMOTE_CONNECTIONS_DOC);
+    into.function("remote-disconnect", remote_disconnect, REMOTE_DISCONNECT_DOC);
 }

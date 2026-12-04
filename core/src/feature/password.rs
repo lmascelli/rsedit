@@ -16,12 +16,13 @@ use crate::{
     BufferTrait, ELispExp, EditorState,
     buffer::Buffer,
     feature::minibuffer::PROMPT_BUFFER,
+    host::remote::askpass::Question,
     input::{KeyCode, KeyEvent, KeyModifiers},
     modes::MajorMode,
 };
 use risp::Env;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The major mode of a prompt that reads a password.
@@ -272,6 +273,13 @@ pub(crate) enum Answer<B: BufferTrait> {
         process: String,
         newline: String,
         on_sent: ELispExp<B>,
+    },
+    /// It is the answer to QUESTION, one ssh asked, written to its helper as
+    /// it is in the secret; with a key, it goes into the cache under that
+    /// key first.
+    Reply {
+        question: Arc<Mutex<Option<Question>>>,
+        cache_key: Option<String>,
     },
 }
 

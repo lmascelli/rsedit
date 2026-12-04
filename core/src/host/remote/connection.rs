@@ -1,6 +1,7 @@
 //! A connection to an agent, over the program that reaches it or over two
 //! pipes already open: three dedicated threads that read, write and log; the
-//! requests in flight, each answered by its number; the state it is in.
+//! requests in flight, each answered by its number; the state it is in, and
+//! its close once nothing has used it for a while.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
 use super::channel::{Incoming, window};
@@ -13,6 +14,7 @@ use crate::work::Stop;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -53,13 +55,25 @@ pub(crate) enum State {
     /// The program ended, or its pipes failed: whoever waited was told
     /// [`RemoteError::Lost`].
     Lost,
-    /// Closed on purpose: [`Connection::close`], or a stop of its threads.
+    /// Closed on purpose: [`Connection::close`], a stop of its threads, or
+    /// nothing that used it for its idle timeout.
     Closed,
 }
 
 impl State {
     pub(crate) fn is_over(self) -> bool {
         matches!(self, State::Lost | State::Closed)
+    }
+
+    /// The state's name, as `remote-connections` says it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            State::Connecting => "connecting",
+            State::Ready => "ready",
+            State::Unresponsive => "unresponsive",
+            State::Lost => "lost",
+            State::Closed => "closed",
+        }
     }
 }
 
@@ -144,6 +158,10 @@ pub(super) struct Inner {
     /// When the last frame came, and when the last went.
     received: Instant,
     sent: Instant,
+    /// When something last used the connection, and how long it may go
+    /// unused before it is closed: `None`, never.
+    used: Instant,
+    idle: Option<Duration>,
     /// The `Ping` in flight, by number, and when it went; how many have had
     /// their `Pong`, and the delay the last one measured.
     ping: Option<(u32, Instant)>,
@@ -167,6 +185,26 @@ impl Inner {
             State::Closed => Some(RemoteError::Closed),
             _ => None,
         }
+    }
+
+    /// Whether nothing uses the connection: no request in flight, no process
+    /// or watch listened to, no channel of a process open.
+    fn unused(&self) -> bool {
+        self.requests.is_empty()
+            && self.incoming.values().all(|channel| channel.ended)
+            && self.outgoing.is_empty()
+            && !self
+                .notices
+                .values()
+                .any(|notice| matches!(notice, Notice::Sent(_)))
+    }
+
+    /// How many processes someone waits for the `Exit` of.
+    fn processes(&self) -> usize {
+        self.notices
+            .iter()
+            .filter(|((kind, _), notice)| *kind == Kind::Exit && matches!(notice, Notice::Sent(_)))
+            .count()
     }
 
     /// Returns a number no request in flight has. Never 0, the hello's.
@@ -246,6 +284,9 @@ pub(super) struct Shared {
     /// to.
     hangup: Box<dyn Fn() + Send + Sync>,
     log: Box<dyn Fn(&str) + Send + Sync>,
+    /// The bytes read from the agent, and written to it.
+    bytes_in: AtomicU64,
+    bytes_out: AtomicU64,
 }
 
 impl Shared {
@@ -312,6 +353,11 @@ impl Shared {
             return Ok(());
         }
         inner.received = now;
+        // The answer, the exit or the bytes of what used the connection: it
+        // is unused, if at all, from now.
+        if !inner.unused() {
+            inner.used = now;
+        }
         if inner.state == State::Unresponsive {
             inner.state = State::Ready;
             self.changed.notify_all();
@@ -322,6 +368,7 @@ impl Shared {
                 if inner.state == State::Connecting {
                     inner.state = State::Ready;
                     inner.sent = now;
+                    inner.used = now;
                 }
                 self.changed.notify_all();
                 self.wake.notify_one();
@@ -391,10 +438,18 @@ impl Shared {
     /// What the writer does with nothing to write: a `Ping` after
     /// `HEARTBEAT` of silence, and after `QUIET` with nothing come while
     /// something waits, the connection unresponsive. Returns how long the
-    /// writer may sleep: zero when it has queued a frame.
-    fn beat(&self, inner: &mut Inner, now: Instant) -> Duration {
+    /// writer may sleep: zero when it has queued a frame; `None` when the
+    /// connection has gone unused for its idle timeout, and is to be closed.
+    fn beat(&self, inner: &mut Inner, now: Instant) -> Option<Duration> {
         if inner.state == State::Connecting {
-            return HEARTBEAT;
+            return Some(HEARTBEAT);
+        }
+        if !inner.unused() {
+            inner.used = now;
+        }
+        let unused = now.saturating_duration_since(inner.used);
+        if inner.idle.is_some_and(|idle| unused >= idle) {
+            return None;
         }
         let waiting = !inner.requests.is_empty() || inner.ping.is_some();
         let quiet = now.saturating_duration_since(inner.received);
@@ -410,14 +465,17 @@ impl Shared {
             let silent = now.saturating_duration_since(inner.sent);
             if silent >= HEARTBEAT {
                 inner.queue_ping(now);
-                return Duration::ZERO;
+                return Some(Duration::ZERO);
             }
             sleep = HEARTBEAT - silent;
         }
         if inner.state == State::Ready && waiting {
             sleep = sleep.min(QUIET - quiet);
         }
-        sleep
+        if let Some(idle) = inner.idle {
+            sleep = sleep.min(idle - unused);
+        }
+        Some(sleep)
     }
 }
 
@@ -567,6 +625,8 @@ impl Connection {
                 queues: Default::default(),
                 received: now,
                 sent: now,
+                used: now,
+                idle: None,
                 ping: None,
                 pings: 0,
                 pongs: 0,
@@ -580,6 +640,8 @@ impl Connection {
             changed: Condvar::new(),
             hangup: Box::new(hangup),
             log: Box::new(log),
+            bytes_in: AtomicU64::new(0),
+            bytes_out: AtomicU64::new(0),
         });
         let (reader, writer, logger) = (shared.clone(), shared.clone(), shared.clone());
         let threads: [(String, Body); 3] = [
@@ -660,6 +722,7 @@ impl Connection {
         }
         let number = inner.number();
         inner.requests.insert(number, waiter);
+        inner.used = Instant::now();
         let request = Frame {
             kind: Kind::Request,
             number,
@@ -742,6 +805,29 @@ impl Connection {
         self.shared.lock().delay
     }
 
+    /// The bytes read from the agent so far, and those written to it.
+    pub(crate) fn bytes(&self) -> (u64, u64) {
+        (
+            self.shared.bytes_in.load(Ordering::Relaxed),
+            self.shared.bytes_out.load(Ordering::Relaxed),
+        )
+    }
+
+    /// How many processes run through the connection, and are waited for.
+    pub(crate) fn processes(&self) -> usize {
+        self.shared.lock().processes()
+    }
+
+    /// Has the connection closed once nothing has used it for IDLE -- no
+    /// request in flight, no process, no watch, no channel -- or never, for
+    /// `None`. A connection starts with `None`.
+    pub(crate) fn close_when_unused(&self, idle: Option<Duration>) {
+        let mut inner = self.shared.lock();
+        inner.idle = idle;
+        inner.used = Instant::now();
+        self.shared.wake.notify_one();
+    }
+
     /// The last lines the program wrote on its errors: what explains why it
     /// did not connect.
     pub(crate) fn errors(&self) -> Vec<String> {
@@ -781,6 +867,32 @@ impl Drop for Connection {
     }
 }
 
+/// A pipe whose bytes are added to COUNT as they pass.
+struct Counted<'a, T> {
+    pipe: T,
+    count: &'a AtomicU64,
+}
+
+impl<T: Read> Read for Counted<'_, T> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.pipe.read(buf)?;
+        self.count.fetch_add(read as u64, Ordering::Relaxed);
+        Ok(read)
+    }
+}
+
+impl<T: Write> Write for Counted<'_, T> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.pipe.write(buf)?;
+        self.count.fetch_add(written as u64, Ordering::Relaxed);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.pipe.flush()
+    }
+}
+
 /// Has STOP end the connection SHARED, closed: what unblocks each of its
 /// threads, since the end kills the program and so closes its pipes.
 fn on_stop(shared: &Arc<Shared>, stop: &Stop) {
@@ -792,6 +904,10 @@ fn on_stop(shared: &Arc<Shared>, stop: &Stop) {
 /// out, until INPUT ends or fails; then the connection is lost.
 fn reading(shared: &Arc<Shared>, input: impl Read, stop: &Stop) {
     on_stop(shared, stop);
+    let input = Counted {
+        pipe: input,
+        count: &shared.bytes_in,
+    };
     let mut input = BufReader::with_capacity(64 * 1024, input);
     let failed = loop {
         match read_frame::<Kind>(&mut input) {
@@ -814,10 +930,15 @@ fn reading(shared: &Arc<Shared>, input: impl Read, stop: &Stop) {
 
 /// The body of the thread `NAME out`: writes what is queued, control first
 /// and then the other two lanes in turn, a frame at a time; with nothing to
-/// write, keeps the heartbeat. Writes nothing before the hello, and ends
+/// write, keeps the heartbeat, and closes the connection once it has gone
+/// unused for its idle timeout. Writes nothing before the hello, and ends
 /// with the connection, closing OUTPUT.
 fn writing(shared: &Arc<Shared>, output: impl Write, stop: &Stop) {
     on_stop(shared, stop);
+    let output = Counted {
+        pipe: output,
+        count: &shared.bytes_out,
+    };
     let mut output = BufWriter::with_capacity(64 * 1024, output);
     let mut bulk_first = false;
     loop {
@@ -836,7 +957,13 @@ fn writing(shared: &Arc<Shared>, output: impl Write, stop: &Stop) {
                 if !output.buffer().is_empty() {
                     break None;
                 }
-                let sleep = shared.beat(&mut inner, Instant::now());
+                let Some(sleep) = shared.beat(&mut inner, Instant::now()) else {
+                    let idle = inner.idle.unwrap_or_default();
+                    drop(inner);
+                    (shared.log)(&format!("closed, unused for {}s", idle.as_secs_f64()));
+                    shared.end(State::Closed);
+                    return;
+                };
                 if !sleep.is_zero() {
                     inner = shared
                         .wake

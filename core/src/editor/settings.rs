@@ -512,6 +512,26 @@ pub const SETTINGS: &[Setting] = &[
               Example:\n\
               \x20 (setq remote-agent-directory \"~/rsedit-agents\")",
     },
+    Setting {
+        name: REMOTE_IDLE_TIMEOUT,
+        doc: "How many seconds a connection to another machine may go unused -- no request, \
+              no process, no watch -- before it is closed: 600 unless you change it; nil never \
+              closes one. Anything but a positive number or nil counts as 600. Read at each \
+              connection opened; the next operation there opens it again. See the `remote' \
+              page.\n\n\
+              Example:\n\
+              \x20 (setq remote-idle-timeout 3600)",
+    },
+    Setting {
+        name: REMOTE_BATCH,
+        doc: "Whether ssh must ask nothing when it opens a connection: no password, no \
+              passphrase, no host key to accept. Not nil, it runs with BatchMode=yes, and a \
+              connection that would have asked fails, and the log says why; nil, the default, \
+              its questions come to the editor's prompt. Read at each connection opened. See \
+              the `remote' page.\n\n\
+              Example:\n\
+              \x20 (setq remote-batch t)",
+    },
 ];
 
 /// Gives every setting in [`SETTINGS`] its documentation, where `defvar` puts
@@ -960,10 +980,20 @@ pub const REMOTE_SSH_OPTIONS: &str = "remote-ssh-options";
 /// are.
 pub const REMOTE_AGENT_DIRECTORY: &str = "remote-agent-directory";
 
+/// The name of the Lisp variable holding how many seconds a connection may go
+/// unused before it is closed.
+pub const REMOTE_IDLE_TIMEOUT: &str = "remote-idle-timeout";
+
+/// The name of the Lisp variable that has ssh ask nothing.
+pub const REMOTE_BATCH: &str = "remote-batch";
+
 /// Returns how a connection is opened, as `remote-ssh-program`,
-/// `remote-ssh-options` and `remote-agent-directory` say: `ssh` for anything
-/// but a string, no options for anything but a list of strings, and no
-/// directory for anything but a string, whose `~` is expanded.
+/// `remote-ssh-options`, `remote-agent-directory`, `remote-idle-timeout` and
+/// `remote-batch` say: `ssh` for anything but a string, no options for
+/// anything but a list of strings, no directory for anything but a string,
+/// whose `~` is expanded, an idle timeout of 600 s for anything but a
+/// positive number or nil, which never closes, and batch for anything but
+/// nil.
 pub(crate) fn remote_settings<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> Settings {
     let mut settings = Settings::default();
     if let Some(ELispExp::String(program)) = env.get_variable(REMOTE_SSH_PROGRAM)
@@ -987,5 +1017,15 @@ pub(crate) fn remote_settings<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) ->
     {
         settings.agents = Some(crate::paths::expand_path_from_start(&directory).into());
     }
+    match env.get_variable(REMOTE_IDLE_TIMEOUT) {
+        Some(ELispExp::Number(seconds)) if seconds.is_finite() && seconds > 0.0 => {
+            settings.idle = Some(std::time::Duration::from_secs_f64(seconds));
+        }
+        Some(value) if value.is_nil() => settings.idle = None,
+        _ => {}
+    }
+    settings.batch = env
+        .get_variable(REMOTE_BATCH)
+        .is_some_and(|value| value.is_truthy());
     settings
 }

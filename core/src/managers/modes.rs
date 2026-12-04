@@ -459,9 +459,7 @@ impl<B: BufferTrait> Modes<B> {
         self.transient = None;
     }
 
-    /// Returns whether a map is installed, for tests only: nothing in the
-    /// editor asks.
-    #[cfg(test)]
+    /// Returns whether a map is installed: a one-key question is up.
     pub fn transient_active(&self) -> bool {
         self.transient.is_some()
     }

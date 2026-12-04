@@ -49,6 +49,10 @@ mod tests {
     const REMOTE: &[(&str, &str)] = &[
         ("host/remote/mod.rs", include_str!("../host/remote/mod.rs")),
         (
+            "host/remote/askpass.rs",
+            include_str!("../host/remote/askpass.rs"),
+        ),
+        (
             "host/remote/bootstrap.rs",
             include_str!("../host/remote/bootstrap.rs"),
         ),

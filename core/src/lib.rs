@@ -157,6 +157,7 @@ pub use crate::{
         menu_bar_mode, mouse_mode,
     },
     host::process::in_own_session,
+    host::remote::askpass::{ASKPASS, askpass_helper},
     input::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseKind},
     managers::{Buffers, Windows},
     paths::{

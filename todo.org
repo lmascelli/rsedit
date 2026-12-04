@@ -5,12 +5,11 @@
 
 --------------------------------------------------
 * Fixes todo
-- [ ] Sometimes the modeline disappear when opening a window from a buffer that
-      does not have minibuffer like grep results.
-- [ ] The background color sometimes doesn't work in TUI.
 
 --------------------------------------------------
 * Macro todo
+- [ ] use-package
+- [ ] Tab bar mode
 - [ ] Integrated terminal emulation
 - [ ] Macros are not listed in describe-function and not documented. (risp)
 - [ ] multiple cursors

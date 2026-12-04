@@ -10,8 +10,9 @@ use std::io::{self, ErrorKind, Read, Write};
 
 /// The options every connection gives ssh, before the user's: no terminal,
 /// no escape character, the user's master used and none made, no
-/// forwarding, and a connection that says nothing closed after 45 s.
-pub const SSH_OPTIONS: [&str; 11] = [
+/// forwarding, X's included, and a connection that says nothing closed after
+/// 45 s.
+pub const SSH_OPTIONS: [&str; 13] = [
     "-T",
     "-e",
     "none",
@@ -19,6 +20,8 @@ pub const SSH_OPTIONS: [&str; 11] = [
     "ControlMaster=no",
     "-o",
     "ClearAllForwardings=yes",
+    "-o",
+    "ForwardX11=no",
     "-o",
     "ServerAliveInterval=15",
     "-o",

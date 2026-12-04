@@ -1,9 +1,10 @@
 //! Reading a password from Lisp: `read-passwd`, which opens a prompt whose
 //! answer is never in its buffer and hands it to a callback; the commands
 //! that type and edit it there; `process-send-password`, which writes the
-//! answer to a process without making a string of it; and the cache, Emacs'
-//! `password-read' and its company. What is kept, and how the buffer shows
-//! it, is [`crate::feature::password`].
+//! answer to a process without making a string of it; the cache, Emacs'
+//! `password-read' and its company; and the questions ssh asks, asked here
+//! and answered to its helper. What is kept, and how the buffer shows it, is
+//! [`crate::feature::password`].
 //!
 //! Design: `doc/architettura-editor.typ, <password>`.
 use super::*;
@@ -12,9 +13,11 @@ use crate::feature::minibuffer::PROMPT_BUFFER;
 use crate::feature::password::{
     self, Answer, CONFIRM_PROMPT, NOT_REPEATED, PROMPT_DATA, PasswordPrompt, Request, Secret,
 };
+use crate::host::remote::askpass::{Kind, Question, cache_key as ssh_cache_key};
 use risp::call_callable;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 type Failure<B> = EvalError<EditorState<B>>;
 
@@ -428,6 +431,152 @@ fn deliver<B: BufferTrait>(
             if on_sent.is_truthy() {
                 call_callable(on_sent, &[ELispExp::boolean(sent)], env.clone(), ctx)?;
             }
+        }
+        Answer::Reply {
+            question,
+            cache_key,
+        } => {
+            if let Some(key) = cache_key {
+                add_to_cache(ctx, env, key, typed.duplicate());
+            }
+            let mut answer = typed.bytes_with("");
+            let sent = take(question).is_some_and(|question| question.answer(&answer));
+            password::wipe_bytes(&mut answer);
+            if !sent {
+                ctx.set_echo_message("ssh is not asking any more: the password did not go");
+            }
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// The questions ssh asks
+// ---------------------------------------------------------------------------
+
+/// How often a question that waits for another prompt to close looks again.
+const WAIT_SLICE: Duration = Duration::from_millis(100);
+
+/// The number of the next wait for a prompt to close: each has a name of its
+/// own, so that two questions waiting are both asked.
+static WAITS: AtomicU64 = AtomicU64::new(1);
+
+/// A question ssh asked, kept for whichever of its answers comes first.
+type Asked = Arc<Mutex<Option<Question>>>;
+
+/// Takes the question ASKED keeps, if no answer has taken it yet.
+fn take(asked: &Asked) -> Option<Question> {
+    asked.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
+/// Whether a prompt is open: the minibuffer's, or a one-key question.
+fn prompt_open<B: BufferTrait>(ctx: &EditorState<B>) -> bool {
+    ctx.has_buffer(PROMPT_BUFFER) || ctx.transient_keymap_active()
+}
+
+/// Returns the function a callback owed for QUESTION calls: it asks it.
+pub(crate) fn ssh_question<B: BufferTrait>(question: Question) -> ELispExp<B> {
+    let asked: Asked = Arc::new(Mutex::new(Some(question)));
+    ELispExp::native(
+        move |_, env, ctx| {
+            if let Some(question) = take(&asked) {
+                ask_ssh(ctx, &env, question)?;
+            }
+            Ok(ELispExp::nil())
+        },
+        None,
+    )
+}
+
+/// Asks QUESTION, one ssh asked: a secret at `read-passwd`'s prompt, its
+/// bytes written to the helper, or the password the cache keeps for the
+/// machine; whether to go on with `yes-or-no`, the question whole; a message
+/// in the echo area. While another prompt is open, says so and asks once it
+/// has closed.
+fn ask_ssh<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    env: &Arc<Env<EditorState<B>>>,
+    question: Question,
+) -> Result<(), Failure<B>> {
+    if prompt_open(ctx) {
+        ctx.set_echo_message(&format!(
+            "ssh {} asks a question once this prompt is closed",
+            question.machine
+        ));
+        let name = format!("askpass-wait-{}", WAITS.fetch_add(1, Ordering::Relaxed));
+        let waiting = name.clone();
+        ctx.spawn_work(&name, move |state, stop, id| {
+            while prompt_open(state) && !stop.is_cancelled() {
+                std::thread::sleep(WAIT_SLICE);
+            }
+            state.owe_callback(&waiting, id, ssh_question(question), Vec::new());
+        });
+        return Ok(());
+    }
+    match question.kind {
+        Kind::Message => {
+            ctx.set_echo_message(&format!(
+                "ssh {}: {}",
+                question.machine,
+                question.text.trim_end()
+            ));
+            question.answer(b"");
+        }
+        Kind::YesNo => {
+            let prompt = question.text.trim_end().to_string();
+            let yes: Asked = Arc::new(Mutex::new(Some(question)));
+            let no = Arc::clone(&yes);
+            let on_yes = ELispExp::native(
+                move |_, _, _| {
+                    if let Some(question) = take(&yes) {
+                        question.answer(b"yes");
+                    }
+                    Ok(ELispExp::nil())
+                },
+                None,
+            );
+            let on_no = ELispExp::native(
+                move |_, _, _| {
+                    if let Some(question) = take(&no) {
+                        question.refuse();
+                    }
+                    Ok(ELispExp::nil())
+                },
+                None,
+            );
+            super::ask::yes_or_no(&[ELispExp::string(prompt), on_yes, on_no], env.clone(), ctx)?;
+        }
+        Kind::Secret => {
+            let key = ssh_cache_key(&question.text, &question.machine);
+            if let Some(key) = &key
+                && let Some(mut cached) = from_cache(ctx, env, key)
+            {
+                question.answer(cached.as_bytes());
+                password::wipe_string(&mut cached);
+                return Ok(());
+            }
+            let prompt = question.text.clone();
+            let asked: Asked = Arc::new(Mutex::new(Some(question)));
+            let refused = Arc::clone(&asked);
+            let request = Request {
+                prompt,
+                confirm: false,
+                default: None,
+                on_cancel: ELispExp::native(
+                    move |_, _, _| {
+                        if let Some(question) = take(&refused) {
+                            question.refuse();
+                        }
+                        Ok(ELispExp::nil())
+                    },
+                    None,
+                ),
+                answer: Answer::Reply {
+                    question: asked,
+                    cache_key: key,
+                },
+            };
+            open(ctx, env, Arc::new(request), None)?;
         }
     }
     Ok(())

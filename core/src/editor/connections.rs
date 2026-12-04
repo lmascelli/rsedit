@@ -1,19 +1,26 @@
 //! The connections' half of the facade: a connection recorded for the prefix
 //! of a machine's names, or opened for it, which `host_of` then answers them
-//! with.
+//! with; and the thread `askpass`, started with the first, that brings ssh's
+//! questions to the prompt.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
 
 use super::*;
-use crate::host::remote::bootstrap;
+#[cfg(unix)]
+use crate::host::remote::askpass::{self, Bridge, Question};
+use crate::host::remote::bootstrap::{self, Settings};
 use crate::host::remote::connection::{Body, Connection};
+#[cfg(unix)]
+use crate::managers::Connections;
 use crate::wire::SshHost;
 
 impl<B: BufferTrait> EditorState<B> {
     /// Returns the connection for the names PREFIX begins, `/ssh:dev:`: the
     /// one there is, or, when there is none or it has ended, one opened now
-    /// and not waited for. Its threads are the WorkManager's, called PREFIX,
-    /// and what it logs goes to the log, after PREFIX. An error says why
+    /// and not waited for. Its threads are the WorkManager's, called `ssh
+    /// HOST` after the host PREFIX names, so that `work-list` shows them and
+    /// `stop-worker` closes the connection; what it logs goes to the log,
+    /// after PREFIX. An error says why
     /// PREFIX names no machine, or why it could not be opened.
     pub(crate) fn connection(&self, prefix: &str) -> Result<Arc<Connection>, String> {
         let live = |connection: &Arc<Connection>| !connection.state().is_over();
@@ -27,6 +34,7 @@ impl<B: BufferTrait> EditorState<B> {
             .strip_prefix("/ssh:")
             .and_then(|rest| rest.strip_suffix(':'))
             .unwrap_or(prefix);
+        let name = format!("ssh {host}");
         let host = SshHost::parse(host)?;
         let settings = self
             .connections(|connections| connections.settings())
@@ -41,7 +49,16 @@ impl<B: BufferTrait> EditorState<B> {
             if let Some(connection) = connections.get(prefix).filter(live) {
                 return Ok((connection, None));
             }
-            let opened = bootstrap::connect(prefix, host, settings, &spawn, log)
+            #[cfg(unix)]
+            let settings = Settings {
+                askpass: if settings.batch {
+                    None
+                } else {
+                    self.askpass(connections)
+                },
+                ..settings
+            };
+            let opened = bootstrap::connect(&name, host, settings, &spawn, log)
                 .map_err(|why| format!("{prefix} cannot be opened: {why}"))?;
             let opened = Arc::new(opened);
             let replaced = connections.insert(prefix, Arc::clone(&opened));
@@ -49,6 +66,65 @@ impl<B: BufferTrait> EditorState<B> {
         })?;
         drop(replaced);
         Ok(connection)
+    }
+
+    /// Returns the socket ssh's questions are asked on, starting the thread
+    /// `askpass` the first time: each question becomes a callback owed, which
+    /// asks it at the prompt. `None`, said in the log, when the runtime
+    /// directory cannot be had or the socket made there.
+    #[cfg(unix)]
+    fn askpass(&self, connections: &mut Connections) -> Option<std::path::PathBuf> {
+        if let Some(socket) = connections.askpass() {
+            return Some(socket);
+        }
+        // The thread's number, which the callbacks it owes are owed under:
+        // known once it runs, before it takes a question.
+        let thread: Arc<std::sync::OnceLock<WorkId>> = Arc::default();
+        let (state, owing) = (self.clone(), Arc::clone(&thread));
+        let ask = move |question: Question| {
+            if let Some(&id) = owing.get() {
+                let ask = crate::primitives::password::ssh_question(question);
+                state.owe_callback(askpass::THREAD, id, ask, Vec::new());
+                state.changed_in_background();
+            }
+        };
+        let spawn = |name: &str, body: Body| {
+            let thread = Arc::clone(&thread);
+            self.spawn_work(name, move |_, stop, id| {
+                let _ = thread.set(id);
+                body(stop)
+            })
+            .is_some()
+        };
+        let directory = crate::paths::app_dir(crate::paths::DirOptions {
+            dir: crate::paths::AppDir::Runtime,
+            create: true,
+        });
+        let started = directory
+            .map_err(|why| why.to_string())
+            .and_then(|directory| {
+                Bridge::start(&directory, &spawn, ask).map_err(|why| why.to_string())
+            });
+        match started {
+            Ok(bridge) => {
+                let socket = bridge.path().to_path_buf();
+                connections.set_askpass(socket.clone());
+                Some(socket)
+            }
+            Err(why) => {
+                Log::append(
+                    &self.log,
+                    &format!("[REMOTE] ssh cannot ask through the editor: {why}"),
+                );
+                None
+            }
+        }
+    }
+
+    /// The connections there are, open or ended, each with its prefix, in
+    /// the prefixes' order.
+    pub(crate) fn all_connections(&self) -> Vec<(String, Arc<Connection>)> {
+        self.connections(|connections| connections.all())
     }
 
     /// Records CONNECTION as the one for the names PREFIX begins,

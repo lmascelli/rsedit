@@ -591,10 +591,16 @@ pub fn create_global_env<B: BufferTrait>()
     );
 
     // How the connections to other machines are opened: the system's ssh,
-    // with no options of the user's, and the agents in the data directory.
-    // Read anew for each connection, wherever it is opened.
+    // with no options of the user's, the agents in the data directory, and a
+    // close after ten minutes unused, and ssh's questions asked. Read anew
+    // for each connection, wherever it is opened.
     env.set_variable(REMOTE_SSH_PROGRAM.into(), ELispExp::string("ssh".into()));
     env.set_variable(REMOTE_SSH_OPTIONS.into(), ELispExp::nil());
+    env.set_variable(REMOTE_BATCH.into(), ELispExp::nil());
+    env.set_variable(
+        REMOTE_IDLE_TIMEOUT.into(),
+        ELispExp::number(crate::host::remote::bootstrap::IDLE.as_secs_f64()),
+    );
     env.set_variable(
         REMOTE_AGENT_DIRECTORY.into(),
         match crate::paths::app_dir_path(AppDir::Data) {
