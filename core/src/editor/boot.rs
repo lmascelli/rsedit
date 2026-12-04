@@ -590,6 +590,23 @@ pub fn create_global_env<B: BufferTrait>()
         ELispExp::symbol("relative".into()),
     );
 
+    // How the connections to other machines are opened: the system's ssh,
+    // with no options of the user's, and the agents in the data directory.
+    // Read anew for each connection, wherever it is opened.
+    env.set_variable(REMOTE_SSH_PROGRAM.into(), ELispExp::string("ssh".into()));
+    env.set_variable(REMOTE_SSH_OPTIONS.into(), ELispExp::nil());
+    env.set_variable(
+        REMOTE_AGENT_DIRECTORY.into(),
+        match crate::paths::app_dir_path(AppDir::Data) {
+            Ok(data) => ELispExp::string(data.join("agents").to_string_lossy().to_string()),
+            Err(_) => ELispExp::nil(),
+        },
+    );
+    let settings = env.clone();
+    editor_state.connections_mut(|connections| {
+        connections.read_settings_with(Arc::new(move || remote_settings(&settings)))
+    });
+
     document_settings(&env);
 
     // The mode of a buffer that no other mode claims.

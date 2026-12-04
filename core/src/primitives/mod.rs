@@ -67,6 +67,7 @@ pub(crate) mod processes;
 mod quit;
 mod rectangle;
 mod region;
+mod remote;
 mod replace;
 pub(crate) mod results;
 mod scan;
@@ -175,6 +176,7 @@ pub fn install_primitives<B: BufferTrait>(
     quit::install(&into);
     rectangle::install(&into);
     region::install(&into);
+    remote::install(&into);
     replace::install(&into);
     results::install(&into);
     scan::install(&into);

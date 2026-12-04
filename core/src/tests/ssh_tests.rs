@@ -1,15 +1,18 @@
 //! What ssh is told and what comes back before the first frame: the
 //! arguments; the script, through `sh -c`, runs the rsedit it finds with
 //! `--attach-stdio NAME`, and without one asks for it, keeps the copy `dd`
-//! reads and runs it; the text before a hello is skipped; a need is named as
-//! Rust names systems. With `RSEDIT_SSH_TEST_HOST`, a real ssh.
+//! reads and runs it; the agent's runs the copy of its version and no other;
+//! the text before a hello is skipped; a need is named as Rust names systems;
+//! `ssh -G` is asked as ssh is, and read. With `RSEDIT_SSH_TEST_HOST`, a real
+//! ssh.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
 #[cfg(test)]
 mod tests {
     use crate::wire::{
-        Frame, Greeting, HEADER, Kind, MAX_PREAMBLE, SshHost, Unheard, attach_script,
-        read_greeting, script, send_program, sh_c, ssh_arguments, write_frame,
+        Frame, Greeting, HEADER, Kind, MAX_PREAMBLE, SshHost, Unheard, agent_script, attach_script,
+        config_arguments, read_config, read_greeting, script, send_program, sh_c, ssh_arguments,
+        write_frame,
     };
     use crate::{FromServer, SCREEN_PROTOCOL, ScreenHello};
     use std::io::{Cursor, Read, Write};
@@ -262,6 +265,77 @@ mod tests {
             Err(Unheard::TooLong)
         ));
         assert!(skipped.len() > MAX_PREAMBLE);
+    }
+
+    #[test]
+    fn ssh_g_is_asked_with_the_user_the_port_and_the_options_and_its_answer_read() {
+        let host = SshHost::parse("leo@dev#2222").unwrap();
+        assert_eq!(
+            config_arguments(&host, &["-F".into(), "cfg".into()]),
+            ["-G", "-l", "leo", "-p", "2222", "-F", "cfg", "dev"]
+        );
+        assert_eq!(
+            config_arguments(&SshHost::parse("dev").unwrap(), &[]),
+            ["-G", "dev"]
+        );
+        let printed = "user leo\nhostname 10.0.0.7\nport 2222\naddressfamily any\n";
+        assert_eq!(
+            read_config(printed),
+            Some(SshHost {
+                user: Some("leo".into()),
+                host: "10.0.0.7".into(),
+                port: Some(2222),
+            })
+        );
+        assert_eq!(read_config("user leo\nport 22\n"), None);
+        assert_eq!(read_config("user leo\nhostname dev\nport x\n"), None);
+    }
+
+    /// Returns what the agent's script writes through `sh -c`, run with PATH
+    /// and HOME and nothing on its input.
+    #[cfg(unix)]
+    fn agent_output(path: &str, home: &std::path::Path) -> String {
+        let output = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(sh_c(&agent_script("9.9.9")))
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", home)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_agent_script_runs_the_copy_of_its_version_and_no_other() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, tools) = scratch("agent");
+        let home = dir.join("home");
+        // One in the PATH is not the editor's: not run.
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("rsedit-agent"), FAKE).unwrap();
+        std::fs::set_permissions(
+            bin.join("rsedit-agent"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        let path = format!("{}:{tools}", bin.display());
+        let asked = agent_output(&path, &home);
+        assert!(asked.starts_with("RSEDIT-NEED "), "{asked:?}");
+        assert!(asked.ends_with("RSEDIT-FAILED\n"), "{asked:?}");
+        let kept = home.join(".cache/rsedit/agent/9.9.9");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("rsedit-agent"), FAKE).unwrap();
+        std::fs::set_permissions(
+            kept.join("rsedit-agent"),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        assert_eq!(agent_output(&path, &home), "ran \n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// With `RSEDIT_SSH_TEST_HOST`, `[USER@]HOST[#PORT]` that ssh reaches

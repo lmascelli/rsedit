@@ -8907,18 +8907,18 @@ Otto decisioni:
 
 La connessione è la metà dell'editor: `Connection`, in `host/remote/`, parla
 con un agente. `Connection::start` avvia un programma qualunque con
-`local::spawn` --- `ssh` e la riga dell'agente, quando ci sarà --- con
-l'ingresso in una pipe e gli errori a parte, e gli parla sul suo stdin e sul
-suo stdout; `Connection::over` parla su due pipe già aperte, ed è ciò che i
-test usano con l'agente nel loro processo. `host/` non conosce l'editor: chi
-apre una connessione le passa come si avvia un thread dedicato --- per
-l'editor, una chiusura su `spawn_work` che dà al corpo il suo `Stop` --- e
-dove va ogni riga degli errori del programma, il log; `over` prende anche
-`hangup`, che finisce l'altra parte, e per `start` è `process::abandon`, il
-`KILL` al gruppo del programma e l'attesa. `Host::Remote` ne usa le
-richieste, ma finché l'editor non apre una connessione --- per ora la aprono
-solo i test --- `remote` porta in `host/mod.rs`
-`#[cfg_attr(not(test), expect(dead_code))]`.
+`local::spawn`, con l'ingresso in una pipe e gli errori a parte, e gli parla
+sul suo stdin e sul suo stdout; `Connection::over` parla su due pipe già
+aperte, ed è ciò che i test usano con l'agente nel loro processo, e ciò su
+cui `bootstrap.rs` apre una connessione con ssh (*L'avvio*, sotto). `host/`
+non conosce l'editor: chi apre una connessione le passa come si avvia un
+thread dedicato --- per l'editor, una chiusura su `spawn_work` che dà al
+corpo il suo `Stop` --- e dove va ogni riga degli errori del programma, il
+log; `over` prende anche `hangup`, che finisce l'altra parte, e per `start`
+è `process::abandon`, il `KILL` al gruppo del programma e l'attesa.
+`Host::Remote` ne usa le richieste; ciò che l'editor non usa ancora di una
+connessione --- i canali dei processi, tra l'altro --- tiene su `remote`, in
+`host/mod.rs`, `#[cfg_attr(not(test), expect(dead_code))]`.
 
 #figure(
   canvas(height: 4.1cm)[
@@ -9035,7 +9035,11 @@ una riga, che `sh_c` mette tra apici per una shell di login che può non essere
 o la copia nella directory della versione; se non c'è scrive
 `RSEDIT-NEED SISTEMA MACCHINA`, legge una riga con la lunghezza e poi quei
 byte con `dd bs=1`, li tiene con un temporaneo e `mv` e li esegue, o scrive
-`RSEDIT-FAILED`. `send_program` manda la lunghezza e i byte. `read_greeting`
+`RSEDIT-FAILED`; `agent_script(VERSIONE)` è quello dell'agente, che esegue
+solo la copia in `${XDG_CACHE_HOME:-$HOME/.cache}/rsedit/agent/VERSIONE/`.
+`config_arguments` compone `ssh -G`, con l'utente, la porta e le opzioni, e
+`read_config` legge `user`, `hostname` e `port` di ciò che stampa.
+`send_program` manda la lunghezza e i byte. `read_greeting`
 legge un byte per volta fino a una di quelle righe o all'intestazione del
 saluto, ovunque cominci: il testo non ha byte nulli, e l'intestazione del
 saluto, in entrambi i protocolli, finisce con l'ultimo byte della lunghezza,
@@ -9046,6 +9050,63 @@ l'architettura come li nomina `std::env::consts`, `Darwin` `macos` e `arm64`
 finto nel `PATH`, che riceve `--attach-stdio NOME`; senza, `RSEDIT-NEED`, la
 copia con `dd` e l'`exec`, con ciò che segue intatto; il saluto dopo il
 testo; e, con `RSEDIT_SSH_TEST_HOST`, un ssh vero che restituisce ogni byte.
+
+*L'avvio* (`bootstrap.rs`). Per un nome remoto `host_of` chiede la
+connessione del prefisso a `EditorState::connection`, che dà quella che c'è,
+se non è finita, e se no la apre e la registra, sotto il lock di scrittura
+del compartimento, senza aspettarla; un prefisso che non nomina una macchina,
+come `/ssh:-x:`, lascia il nome locale. `bootstrap::connect` crea la
+`Connection` con `over` su tre estremi che ancora non hanno un processo:
+l'ingresso del thread `NOME` apre la connessione alla sua prima lettura, sul
+thread della connessione e mai su quello dei comandi; l'uscita e gli errori
+aspettano su un canale `mpsc` lo stdin e lo stderr di ssh, che l'apertura
+consegna. Lo scrittore non scrive niente prima del saluto, e non aspetta
+quindi mai uno stdin che non c'è. L'apertura:
+
++ avvia `ssh -G` e tiene la terna che stampa come `Connection::machine`: è
+  ciò che il controllo «già visitato» confronterà. Se ssh non la dice, il
+  log lo dice, e si continua;
++ avvia ssh con `ssh_arguments` e `sh_c(agent_script(VERSIONE))`, dalla home,
+  in una sessione propria (`Leads::Session`), e passa subito lo stderr al
+  thread `NOME errors`;
++ legge con `read_greeting`. Il testo che viene prima va al log, dopo un
+  avviso che nomina `~/.bashrc`; a `RSEDIT-NEED` cerca l'agente del sistema
+  e lo manda con `send_program`, una volta; `RSEDIT-FAILED`, la fine di ssh
+  e 64 KiB di testo senza saluto chiudono;
++ legge la cornice del saluto. Se l'editor ha l'agente per il sistema e
+  l'architettura del saluto e l'hash è un altro, scrive `Install`, con il
+  numero 1, e i `Part` dell'agente, risponde ai `Ping` e legge fino al saluto
+  dell'agente nuovo, che deve avere l'hash mandato; un `Fail` chiude. Senza
+  un agente qui per quel sistema, quello di là resta;
++ consegna lo stdin allo scrittore, e dà a chi legge la cornice del saluto,
+  riscritta, seguita dallo stdout di ssh: la `Connection` vede un saluto
+  solo, quello buono, e diventa `ready`.
+
+L'agente di `SISTEMA-ARCH` si cerca in `remote-agent-directory`, sotto
+`SISTEMA-ARCH/rsedit-agent`, e poi, per il sistema dell'editor, accanto
+all'eseguibile; il suo hash è l'FNV-1a che l'agente dice di sé. Se non c'è,
+il log nomina sistema e architettura e il `cargo build` che lo costruisce, e
+la connessione è `lost`, come per ogni apertura fallita, che il log spiega
+tranne quando è una chiusura chiesta. `hangup` segna la fine e uccide il
+programma dell'apertura, `ssh -G` o ssh: un programma avviato dopo una fine
+la vede, e muore subito. `remote-ssh-program`, `remote-ssh-options` e
+`remote-agent-directory` li legge a ogni apertura, prima di ogni lock, una
+funzione che `create_global_env` dà al compartimento con l'ambiente, perché
+`host_of` non lo ha. `remote-connect` chiede la connessione del nome e, se si
+sta aprendo e c'è una callback, avvia un thread `remote-connect-N` che
+aspetta il saluto a fette di 100 ms guardando il suo `Stop`, e deve la
+callback, con t o nil (@callback-dovute).
+
+`remote_tests` usa un falso ssh scritto dal test, che a `-G` stampa una
+terna e se no esegue l'ultimo argomento con `sh -c`, con `HOME` e
+`XDG_CACHE_HOME` suoi, e l'agente vero della directory di target dei test,
+sopra `deps/` (senza, i test dicono di essersi saltati). La prima
+connessione manda l'agente con `dd` --- decine di MB di un agente di debug,
+una ventina di secondi --- e la seconda lo trova; un agente con dei byte in
+più in coda, lo stesso codice con un altro hash, prende il posto di quello
+tenuto con `Install`; ciò che un `.bashrc` stampa prima finisce nel log,
+dopo l'avviso; un programma che non parte lo dice; `remote-connect`
+richiama, subito per una connessione aperta e per un nome locale.
 
 `connection_tests` serve l'agente in un thread del test, su due pipe, e lo
 uccide chiudendone l'output. Cento `Stat` sono in volo insieme, e ognuna ha
@@ -9059,7 +9120,7 @@ Un agente ucciso dà `Lost` a una `Write` che aspetta i suoi byte, a un
 lettore di canale e a chi chiede dopo. Un programma che non è un agente finisce
 `lost`, con il suo stderr nel log e in `errors`.
 
-Quattro decisioni:
+Sei decisioni:
 
 + *Le funzioni dell'editor, passate.* I thread di una connessione devono
   essere del WorkManager: `work-list` li mostra, `stop-worker` e `shutdown` li
@@ -9095,6 +9156,34 @@ Quattro decisioni:
   costo è che fino a 64 KiB letti restano non concessi a lungo, senza danno.
   Scartato: concedere a ogni lettura; concedere quando non resta niente da
   leggere, che con un programma veloce concede raramente e a scatti.
++ *OpenSSH del sistema.* Chi lavora su un'altra macchina ha già chiavi,
+  `ssh-agent`, `ProxyJump`, master e regole in `~/.ssh/config`, e la
+  connessione deve passare da lì come passa il suo terminale. La connessione
+  è quindi il programma `ssh` del sistema, in un processo, con le sole
+  opzioni che le servono --- nessun terminale, nessun escape, il master
+  dell'utente usato e nessuno creato, nessun inoltro, il battito --- e
+  `remote-ssh-program` e `remote-ssh-options` per il resto; `ssh -G` dice
+  quale macchina un nome raggiunge, con le stesse regole. Il costo è un
+  processo per connessione, un programma che deve esserci, e nessuna domanda
+  di password senza un programma che la faccia: senza terminale, ssh entra
+  con una chiave in `ssh-agent` o con un master. Scartato: una libreria SSH
+  nel processo, che rifarebbe a metà la configurazione dell'utente e
+  porterebbe la crittografia nell'editor; `ControlMaster=auto`, che
+  lascerebbe un master dell'editor tra le sessioni dell'utente.
++ *L'installazione in una connessione.* La prima volta l'agente non c'è, e
+  chiederlo su una seconda connessione chiederebbe una seconda
+  autenticazione, e una seconda password dove non c'è un master. Lo script
+  dice `RSEDIT-NEED`, l'editor manda la lunghezza e i byte sulla stessa
+  connessione e `dd bs=1` legge esattamente quelli; un agente di un'altra
+  build si sostituisce con `Install`, ancora lì; e tutto succede sul thread
+  della connessione prima della prima cornice, così che la `Connection` veda
+  un saluto solo e non conosca l'installazione. Il costo è un byte per
+  chiamata, 1,5 MB in 0,7 s una volta per versione e per host (un agente di
+  debug, nei test, una ventina di secondi), e un'uscita e degli errori che
+  aspettano le pipe di ssh su un canale. Scartato: `scp` dell'agente prima,
+  che è la seconda connessione; aprire ssh sul thread dei comandi, che
+  aspetterebbe la rete; insegnare a chi legge le cornici un'installazione
+  che succede una volta per versione.
 
 == Il taglio allo schermo <remoto-schermo>
 

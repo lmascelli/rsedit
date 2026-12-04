@@ -12,6 +12,7 @@ use crate::editor::visits::{RECENT_FILES_LENGTH, SAVE_PLACE};
 use crate::feature::isearch::{CASE_FOLD, ISEARCH_LAZY_COUNT};
 use crate::feature::minibuffer::HISTORY_LENGTH;
 use crate::feature::password::{PASSWORD_CACHE, PASSWORD_CACHE_EXPIRY, READ_HIDE_CHAR};
+use crate::host::remote::bootstrap::Settings;
 use crate::jobs::autosave::{AUTO_SAVE, AUTO_SAVE_DIRECTORY, AUTO_SAVE_INTERVAL};
 use crate::jobs::watcher::WATCH_FILE_INTERVAL;
 use crate::primitives::fill::{
@@ -484,6 +485,33 @@ pub const SETTINGS: &[Setting] = &[
               \x20 (setq tab-width 8)\n\
               \x20 (put 'makefile-mode 'tab-width 8)",
     },
+    Setting {
+        name: REMOTE_SSH_PROGRAM,
+        doc: "The program that opens the connections of remote names, /ssh:HOST:PATH: \
+              OpenSSH's ssh, or one that takes its options. \"ssh\", from the PATH, unless you \
+              change it; anything but a string counts as \"ssh\". Read at each connection \
+              opened. See the `remote' page.\n\n\
+              Example:\n\
+              \x20 (setq remote-ssh-program \"/usr/local/bin/ssh\")",
+    },
+    Setting {
+        name: REMOTE_SSH_OPTIONS,
+        doc: "A list of strings, the options `remote-ssh-program' is given after the editor's \
+              own and before the host: what ~/.ssh/config would say, for the editor's \
+              connections alone. nil unless you change it; anything but a list of strings counts \
+              as nil. Read at each connection opened.\n\n\
+              Example:\n\
+              \x20 (setq remote-ssh-options '(\"-o\" \"ConnectTimeout=5\"))",
+    },
+    Setting {
+        name: REMOTE_AGENT_DIRECTORY,
+        doc: "Where the editor looks for the agents it sends to other machines: a directory \
+              with one for each system, as linux-x86_64/rsedit-agent. agents in the editor's data \
+              directory unless you change it; nil, or anything but a string, looks only next to \
+              the editor's executable, for its own system. See the `remote' page.\n\n\
+              Example:\n\
+              \x20 (setq remote-agent-directory \"~/rsedit-agents\")",
+    },
 ];
 
 /// Gives every setting in [`SETTINGS`] its documentation, where `defvar` puts
@@ -919,4 +947,45 @@ pub(super) fn results_display_same_window<B: BufferTrait>(env: &Arc<Env<EditorSt
         Some(ELispExp::Symbol(value) | ELispExp::String(value))
             if value.as_ref() == "same-window"
     )
+}
+
+/// The name of the Lisp variable naming the program that opens the
+/// connections to other machines.
+pub const REMOTE_SSH_PROGRAM: &str = "remote-ssh-program";
+
+/// The name of the Lisp variable holding the options that program is given.
+pub const REMOTE_SSH_OPTIONS: &str = "remote-ssh-options";
+
+/// The name of the Lisp variable naming where the agents for other machines
+/// are.
+pub const REMOTE_AGENT_DIRECTORY: &str = "remote-agent-directory";
+
+/// Returns how a connection is opened, as `remote-ssh-program`,
+/// `remote-ssh-options` and `remote-agent-directory` say: `ssh` for anything
+/// but a string, no options for anything but a list of strings, and no
+/// directory for anything but a string, whose `~` is expanded.
+pub(crate) fn remote_settings<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> Settings {
+    let mut settings = Settings::default();
+    if let Some(ELispExp::String(program)) = env.get_variable(REMOTE_SSH_PROGRAM)
+        && !program.is_empty()
+    {
+        settings.program = program.to_string();
+    }
+    if let Some(options) = env.get_variable(REMOTE_SSH_OPTIONS) {
+        let (options, tail) = options.split_list();
+        let options: Option<Vec<String>> = options
+            .iter()
+            .map(|option| match option {
+                ELispExp::String(option) => Some(option.to_string()),
+                _ => None,
+            })
+            .collect();
+        settings.options = options.filter(|_| tail.is_nil()).unwrap_or_default();
+    }
+    if let Some(ELispExp::String(directory)) = env.get_variable(REMOTE_AGENT_DIRECTORY)
+        && !directory.is_empty()
+    {
+        settings.agents = Some(crate::paths::expand_path_from_start(&directory).into());
+    }
+    settings
 }

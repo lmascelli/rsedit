@@ -177,7 +177,6 @@ impl Hello {
             .bytes(&self.path);
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn read(r: &mut Reader) -> Result<Hello, WireError> {
         Ok(Hello {
             protocol: r.u32()?,

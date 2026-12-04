@@ -1,8 +1,8 @@
 //! What ssh is told to reach the other end of a wire, and what comes back
 //! before its first frame: the command line, the script that finds the
 //! program to run on the other machine or asks for it, and the text a login
-//! shell prints first, skipped. The agent's connection and the screen's
-//! bridge share it.
+//! shell prints first, skipped; and the machine `ssh -G` says a name
+//! reaches. The agent's connection and the screen's bridge share it.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
 use super::HEADER;
@@ -168,6 +168,51 @@ pub fn attach_script(version: &str, session: &str) -> String {
         "rsedit",
         &["--attach-stdio", session],
     )
+}
+
+/// Returns the script that runs the agent on the other machine: the copy of
+/// VERSION in the cache directory,
+/// `${XDG_CACHE_HOME:-$HOME/.cache}/rsedit/agent/VERSION/rsedit-agent`, and
+/// none other. VERSION is letters, digits, `-`, `_` and `.`.
+pub fn agent_script(version: &str) -> String {
+    script(
+        &[],
+        &format!("${{XDG_CACHE_HOME:-$HOME/.cache}}/rsedit/agent/{version}"),
+        "rsedit-agent",
+        &[],
+    )
+}
+
+/// Returns the arguments of `ssh -G`, which prints the configuration ssh
+/// would use for HOST, and connects nowhere: the user and the port of HOST,
+/// and EXTRA, the user's own options, as [`ssh_arguments`] gives them.
+pub fn config_arguments(host: &SshHost, extra: &[String]) -> Vec<String> {
+    let mut arguments = vec!["-G".to_string()];
+    if let Some(user) = &host.user {
+        arguments.extend(["-l".into(), user.clone()]);
+    }
+    if let Some(port) = host.port {
+        arguments.extend(["-p".into(), port.to_string()]);
+    }
+    arguments.extend(extra.iter().cloned());
+    arguments.push(host.host.clone());
+    arguments
+}
+
+/// Returns the machine that TEXT, what `ssh -G` printed, says ssh reaches:
+/// its `user`, `hostname` and `port` lines. `None` when one is missing.
+pub fn read_config(text: &str) -> Option<SshHost> {
+    let value = |key: &str| {
+        text.lines().find_map(|line| {
+            let (name, value) = line.split_once(' ')?;
+            (name == key).then(|| value.trim().to_string())
+        })
+    };
+    Some(SshHost {
+        user: Some(value("user")?),
+        host: value("hostname")?,
+        port: Some(value("port")?.parse().ok()?),
+    })
 }
 
 /// What comes first on a connection, past the text before it.

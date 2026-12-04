@@ -1,0 +1,106 @@
+NAME
+    remote - files on other machines, through ssh
+
+SYNOPSIS
+    (remote-connect NAME &optional AFTER)
+    remote-ssh-program
+    remote-ssh-options
+    remote-agent-directory
+
+DESCRIPTION
+    A name of the form /ssh:[USER@]HOST[#PORT]:PATH names PATH on the
+    machine HOST, as in Emacs' TRAMP: /ssh:dev:/home/leo/x.rs is x.rs on
+    the machine ~/.ssh/config calls dev, /ssh:leo@10.0.0.7#2222:/etc/hosts
+    is on a machine with no entry there, with a user and a port. An IPv6
+    address goes between brackets: /ssh:[::1]:/tmp.
+
+    The editor reaches the machine through a connection: the system's own
+    ssh, OpenSSH, and over there a small program of the editor's, the
+    agent, which does what the editor asks on that machine's files. The
+    first operation on a name of the machine opens the connection and does
+    not wait for it; remote-connect opens it on purpose, and calls you back
+    once it is open, or could not be. A connection that has ended is opened
+    again by the next operation that asks for it.
+
+CONNECTING
+    ssh runs in a session of its own, with no terminal:
+
+        ssh -T -e none -o ControlMaster=no -o ClearAllForwardings=yes
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=3
+            [-l USER] [-p PORT] [remote-ssh-options ...] HOST "sh -c '...'"
+
+    Everything else -- the keys, ssh-agent, ProxyJump, compression, the
+    ciphers -- is what ~/.ssh/config says. A master connection you have
+    opened is used, and the editor never makes one: quitting it closes
+    none of your sessions. The port forwardings of ~/.ssh/config are left
+    to your own sessions. A connection over which nothing comes for 45
+    seconds is closed. remote-ssh-program runs another program in place of
+    ssh, and remote-ssh-options adds options, after the editor's and before
+    the host.
+
+    ssh has no terminal to ask on: a key held by ssh-agent, or a master
+    connection opened beforehand, lets it in without a question. When ssh
+    fails -- a host it does not know, a key refused -- the connection ends,
+    and the log, M-x switch-to-messages, has what ssh said.
+
+    Before connecting, the editor asks ssh -G which machine HOST is: its
+    user, its real name and its port, which tell two names of one machine,
+    an alias and its address, apart from two machines. ssh -G may ask DNS,
+    or run the commands of a Match exec in ~/.ssh/config: it is asked on the
+    connection's own thread, never on the one you type on.
+
+    What the login shell over there prints before the agent answers -- a
+    ~/.bashrc that writes even without a terminal, the classic trouble of
+    scp and rsync -- is skipped, up to 64 KiB, and the log has it, after a
+    warning. More than that, and the connection does not open.
+
+AGENTS
+    The agent is rsedit-agent, an executable the editor sends to a machine
+    the first time, and that stays there, in
+    ~/.cache/rsedit/agent/VERSION/ -- under XDG_CACHE_HOME when that is set
+    -- a directory for each version of the editor. The script ssh runs over
+    there finds it and runs it. When it is not there, the script says which
+    system and architecture the machine is, the editor sends the agent for
+    it over the same connection, and the script keeps it and runs it: a
+    byte at a time, so a few seconds, once for each version and each
+    machine. No second connection, and no second password, is asked for.
+
+    The agent's first words say the hash of its executable. When it is not
+    the hash of the agent the editor has for that system -- another build of
+    the same version -- the editor sends its own, and the agent puts it in
+    its place and runs it, still on the same connection. When the editor has
+    no agent for that system, the one over there stays.
+
+    The editor looks for the agent of a system in remote-agent-directory,
+    as SYSTEM-ARCH/rsedit-agent, with the names Rust gives them:
+    linux-x86_64/rsedit-agent, macos-aarch64/rsedit-agent. Then, for the
+    editor's own system, next to its executable. When there is none, the
+    connection ends, and the log names the system and the architecture of
+    the machine, and the command that builds the agent, as
+
+        cargo build --release -p rsedit-agent \
+            --target armv7-unknown-linux-musl
+
+    remote-agent-directory is agents in the editor's data directory, unless
+    you change it: the `configuration' page says where that is.
+
+EXAMPLES
+    The connection to dev opened before working there, with a word when it
+    is open:
+
+        (remote-connect "/ssh:dev:"
+          (lambda (open)
+            (message (if open "dev is open" "dev did not open"))))
+
+    Another ssh, and no more than five seconds to connect:
+
+        (setq remote-ssh-program "/usr/local/bin/ssh")
+        (setq remote-ssh-options '("-o" "ConnectTimeout=5"))
+
+    The agents in a directory of your own, with one for a Raspberry Pi:
+
+        (setq remote-agent-directory "~/rsedit-agents")
+        ;; ~/rsedit-agents/linux-aarch64/rsedit-agent
+
+SEE ALSO
+    files, server, configuration, diagnostics

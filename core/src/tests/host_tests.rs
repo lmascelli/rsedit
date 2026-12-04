@@ -1,6 +1,6 @@
 //! Which machine a name is on: `EditorState::host_of`, this one with the name
-//! whole, until the name's prefix has a connection, and then that machine
-//! with the path there. And that `Host::Remote`, on a connection to an agent
+//! whole when its prefix names no machine, and the machine of the prefix's
+//! connection with the path there. And that `Host::Remote`, on a connection to an agent
 //! served in the test's own process, answers each operation on a directory
 //! as `Host::Local` does on the same one.
 //!
@@ -118,11 +118,11 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_name_is_on_this_machine_whole_until_there_are_connections() {
+    fn a_remote_name_whose_prefix_names_no_machine_is_on_this_machine_whole() {
         let (ctx, _env) = create_global_env::<GapBuffer>().expect("global env");
         assert_eq!(
-            ctx.host_of("/ssh:dev:/etc/hosts"),
-            (Host::Local, "/ssh:dev:/etc/hosts".to_string())
+            ctx.host_of("/ssh:-oProxyCommand=x:/etc/hosts"),
+            (Host::Local, "/ssh:-oProxyCommand=x:/etc/hosts".to_string())
         );
     }
 
@@ -136,8 +136,8 @@ mod tests {
             (Host::Remote(connection), "/etc/hosts".to_string())
         );
         assert_eq!(
-            ctx.host_of("/ssh:other:/etc/hosts"),
-            (Host::Local, "/ssh:other:/etc/hosts".to_string())
+            ctx.host_of("/ssh:-other:/etc/hosts"),
+            (Host::Local, "/ssh:-other:/etc/hosts".to_string())
         );
         assert_eq!(
             ctx.host_of("/etc/hosts"),

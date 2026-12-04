@@ -7,14 +7,14 @@ use super::channel::{Incoming, window};
 use crate::host::local::{self, Spec};
 use crate::host::process;
 use crate::wire::{
-    Failure, Frame, Hello, Kind, Op, Reader, WireError, Writer, read_frame, write_frame,
+    Failure, Frame, Hello, Kind, Op, Reader, SshHost, WireError, Writer, read_frame, write_frame,
 };
 use crate::work::Stop;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The most bytes of one `Part` or `Data` frame: what the writer gives a
@@ -58,7 +58,7 @@ pub(crate) enum State {
 }
 
 impl State {
-    fn is_over(self) -> bool {
+    pub(crate) fn is_over(self) -> bool {
         matches!(self, State::Lost | State::Closed)
     }
 }
@@ -514,6 +514,9 @@ impl Drop for Pending {
 /// A connection to an agent. Dropped, it is closed.
 pub(crate) struct Connection {
     pub(super) shared: Arc<Shared>,
+    /// What [`Connection::machine`] answers, once the thread that opens the
+    /// connection has asked ssh.
+    pub(super) machine: Arc<OnceLock<SshHost>>,
 }
 
 impl Connection {
@@ -599,11 +602,22 @@ impl Connection {
                 return Err(io::Error::other(format!("no thread for {thread}")));
             }
         }
-        Ok(Connection { shared })
+        Ok(Connection {
+            shared,
+            machine: Arc::default(),
+        })
     }
 
     pub(crate) fn state(&self) -> State {
         self.shared.lock().state
+    }
+
+    /// The machine the connection reaches, as `ssh -G` names it -- the user,
+    /// the host's name and the port -- once the connection's thread has asked:
+    /// two prefixes of the same machine have the same. `None` before, when
+    /// ssh could not say, and for a connection ssh did not open.
+    pub(crate) fn machine(&self) -> Option<SshHost> {
+        self.machine.get().cloned()
     }
 
     /// The agent's hello, once it has come.

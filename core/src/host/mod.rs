@@ -12,8 +12,9 @@ pub mod disk;
 pub mod ignore;
 pub mod local;
 pub mod process;
-// Only the tests open a connection yet. The expectation fails, and is taken
-// away, when the editor does.
+// The editor opens connections, but does not use all of one yet: the
+// channels of processes, for one. The expectation fails, and is taken away,
+// when it does.
 #[cfg_attr(not(test), expect(dead_code))]
 pub mod remote;
 
