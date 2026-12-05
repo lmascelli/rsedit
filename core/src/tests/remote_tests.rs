@@ -2,7 +2,9 @@
 //! leaves the options and runs its last argument with `sh -c` here: the first
 //! connection sends the agent, the second finds it; an agent whose hash is
 //! another is replaced with `Install`; what a `.bashrc` prints first is
-//! skipped and said; `remote-connect` opens without waiting and calls back.
+//! skipped and said; a Mac, arm64 or x86_64 as a false `uname` says, is sent
+//! the agent of `macos-universal`; `remote-connect` opens without waiting and
+//! calls back.
 //! The agent is the real one, in the tests' target directory, above `deps/`:
 //! `cargo build -q -p rsedit-agent` first, or these tests say they skipped.
 //! The life of a connection, with an agent served in the test's process: it
@@ -11,7 +13,8 @@
 //! `remote-list` shows its state. `file-remote-p` and `file-local-name` take
 //! a remote name apart; the `host-` primitives answer for this machine in a
 //! local directory, for the agent's in a remote one, and nil at once while
-//! it is connecting.
+//! it is connecting. On a machine whose login shell is zsh, as a Mac's,
+//! eshell runs sh.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
 #[cfg(all(test, unix))]
@@ -19,7 +22,7 @@ mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::DirectoryScope;
     use crate::host::Host;
-    use crate::host::remote::bootstrap::{AGENT, Settings, connect, hash_of};
+    use crate::host::remote::bootstrap::{AGENT, Settings, agent_name, connect, hash_of};
     use crate::host::remote::connection::{Body, Connection, State};
     use crate::serve_agent;
     use crate::wire::{Kind, Op, Reader, SshHost};
@@ -98,7 +101,7 @@ mod tests {
         /// Gives the editor AGENT's bytes, followed by TAIL, as the agent for
         /// this system.
         fn give(&self, agent: &Path, tail: &[u8]) -> Vec<u8> {
-            let system = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+            let system = agent_name(std::env::consts::OS, std::env::consts::ARCH);
             let dir = self.agents().join(system);
             std::fs::create_dir_all(&dir).unwrap();
             let mut bytes = std::fs::read(agent).unwrap();
@@ -266,6 +269,29 @@ mod tests {
         assert!(connection.ready(DEADLINE).is_err());
         let said: Vec<String> = lines.try_iter().collect();
         assert!(said.iter().any(|line| line.contains("nowhere")), "{said:?}");
+    }
+
+    #[test]
+    fn darwin_arm64_and_x86_64_are_sent_the_macos_universal_agent() {
+        // Not run, only kept over there: the connection ends.
+        let universal = b"#!/bin/sh\nexit 1\n";
+        for said in ["arm64", "x86_64"] {
+            let machine = Machine::new(&format!("darwin-{said}"), "PATH=\"$HOME/bin:$PATH\"");
+            let uname = machine.0.join("home/bin/uname");
+            std::fs::create_dir_all(uname.parent().unwrap()).unwrap();
+            std::fs::write(
+                &uname,
+                format!("#!/bin/sh\nif [ \"$1\" = -s ]; then echo Darwin; else echo {said}; fi\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&uname, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let dir = machine.agents().join("macos-universal");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(AGENT), universal).unwrap();
+            let (connection, _) = machine.connect();
+            assert!(connection.ready(DEADLINE).is_err(), "{said}: no hello");
+            assert_eq!(std::fs::read(machine.kept()).unwrap(), universal, "{said}");
+        }
     }
 
     fn run(src: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> ELispExp<GapBuffer> {
@@ -662,6 +688,45 @@ mod tests {
             assert!(run(src, &env, &ctx).is_nil(), "{src}");
         }
         assert!(asked.elapsed() < connection.timeout(), "none waits");
+        connection.close();
+    }
+
+    #[test]
+    fn eshell_runs_sh_on_a_machine_whose_login_shell_is_zsh() {
+        let Some(agent) = built_agent() else {
+            return;
+        };
+        // A Mac's login shell, whether or not this machine has zsh.
+        let machine = Machine::new("zsh", "SHELL=/bin/zsh");
+        machine.keep(&agent);
+        machine.give(&agent, b"");
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        for source in [
+            include_str!("../../lisp/base/commands.lisp"),
+            include_str!("../../lisp/base/debug.lisp"),
+            include_str!("../../lisp/features/completion-at-point.lisp"),
+            include_str!("../../lisp/features/remote.lisp"),
+            include_str!("../../lisp/features/eshell.lisp"),
+        ] {
+            run(&format!("(progn {source})"), &env, &ctx);
+        }
+        let (connection, _) = machine.connect();
+        connection.ready(DEADLINE).expect("the agent says hello");
+        connection
+            .call(Op::Env, |_| {}, DEADLINE)
+            .expect("the login environment");
+        let connection = Arc::new(connection);
+        ctx.connected("/ssh:dev:", Arc::clone(&connection));
+        let _scope = DirectoryScope::enter(Some("/ssh:dev:/tmp".into()));
+        assert_eq!(
+            text(run(r#"(host-getenv "SHELL")"#, &env, &ctx)).as_deref(),
+            Some("/bin/zsh")
+        );
+        let shell = run("(eshell--default-shell)", &env, &ctx);
+        assert!(
+            matches!(&shell, ELispExp::Symbol(name) if name.as_ref() == "sh"),
+            "{shell:?}"
+        );
         connection.close();
     }
 }

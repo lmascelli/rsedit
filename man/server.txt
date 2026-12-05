@@ -96,7 +96,9 @@ SESSIONS
 
     The sockets are in the runtime directory: RSEDIT_RUNTIME_DIR when it is
     set, else rsedit under XDG_RUNTIME_DIR, else /tmp/rsedit-UID, where UID
-    is your user's number. The editor makes it readable by you alone, and
+    is your user's number. macOS has no XDG_RUNTIME_DIR: on a Mac the
+    sockets are in /tmp/rsedit-UID, not in the TMPDIR of the user, under
+    /var/folders. The editor makes it readable by you alone, and
     refuses one that is a symbolic link, belongs to someone else, or is
     open to the group or the others: only you can attach to your sessions.
     The `configuration' page says where the other directories are.
@@ -128,6 +130,11 @@ EXAMPLES
     The sockets in a directory of your own:
 
         RSEDIT_RUNTIME_DIR=~/.rsedit-sessions rsedit --server work
+
+    The sockets of the sessions on a Mac, or wherever XDG_RUNTIME_DIR is not
+    set:
+
+        ls /tmp/rsedit-$(id -u)
 
 SEE ALSO
     rsedit, configuration

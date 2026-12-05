@@ -175,7 +175,8 @@ with a colon, after a word for password.")
 
 (defun eshell--default-shell ()
   "The name of the shell `eshell' runs when it is not told which: the login
-shell of the machine of the working directory."
+shell of the machine of the working directory, or sh when `eshell-shells' has
+no profile for it, as for zsh, the login shell of macOS."
   (cond (eshell-shell eshell-shell)
         ((eshell--windows-p) 'cmd)
         (t (let ((login (host-getenv "SHELL")))

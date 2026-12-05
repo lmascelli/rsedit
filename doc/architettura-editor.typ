@@ -9154,7 +9154,8 @@ quindi mai uno stdin che non c'è. L'apertura:
   riscritta, seguita dallo stdout di ssh: la `Connection` vede un saluto
   solo, quello buono, e diventa `ready`.
 
-L'agente di `SISTEMA-ARCH` si cerca tra quelli che l'eseguibile porta
+L'agente di `SISTEMA-ARCH`, che per ogni Mac è `macos-universal`
+(@remoto-piattaforme), si cerca tra quelli che l'eseguibile porta
 (@remoto-distribuzione), poi in `remote-agent-directory`, sotto
 `SISTEMA-ARCH/rsedit-agent`, e poi, per il sistema dell'editor, accanto
 all'eseguibile; il suo hash è l'FNV-1a che l'agente dice di sé. Se non c'è,
@@ -9813,6 +9814,74 @@ Tre decisioni:
   Scartati: compilare gli agenti sui runner
   macOS e Windows, che allunga la CI e non aiuta chi lavora in locale;
   `cross`, che chiede Docker; osxcross, che chiede l'SDK di Apple.
+
+== Le piattaforme <remoto-piattaforme>
+
+La macchina remota è Linux o macOS. Lo script vuole `sh`, `uname`, `dd`,
+`mkdir` e `mv`, che ci sono su entrambi, e l'agente è un programma solo,
+compilato per ognuno; cambiano l'agente che l'editor manda e la shell di
+login.
+
+- *Linux.* `x86_64` e `aarch64`, con gli agenti `linux-x86_64` e
+  `linux-aarch64`, statici con musl, che girano su ogni distribuzione
+  (@remoto-distribuzione). Un'altra architettura ha un agente solo se
+  qualcuno lo compila e lo mette in `remote-agent-directory`.
+- *macOS.* `uname -s` dice `Darwin` e `uname -m` `arm64` o `x86_64`, che
+  `need` legge come Rust: `macos`, e `aarch64` o `x86_64`. `agent_name`, in
+  `host/remote/bootstrap.rs`, dà `macos-universal` a ogni Mac, l'agente con
+  le due architetture in un file, e `SISTEMA-ARCH` a ogni altra macchina: è
+  il nome che l'apertura cerca nella tabella dell'eseguibile e in
+  `remote-agent-directory`, dopo `RSEDIT-NEED` e per il saluto, il cui hash
+  si confronta così con quello dell'universale. Accanto all'eseguibile
+  resta l'agente del sistema e dell'architettura dell'editor. Sul Mac va
+  acceso «Login remoto».
+- *La shell di login.* Su macOS è zsh, che `eshell-shells` non ha:
+  `eshell--default-shell` dà `sh`, come per ogni shell di login senza un
+  profilo (@mod-eshell).
+- *La directory di runtime.* macOS non ha `XDG_RUNTIME_DIR`: senza
+  `RSEDIT_RUNTIME_DIR`, i socket delle sessioni e quello delle domande di
+  ssh stanno in `/tmp/rsedit-UID`, come su ogni Unix che non lo ha
+  (@remoto-schermo).
+
+`remote_tests` prova la scelta con un falso `uname` nel `PATH` della
+macchina, che dice `Darwin arm64` e poi `Darwin x86_64`: in entrambi i casi
+la macchina tiene l'agente di `macos-universal`, un falso di due righe, che
+chiude la connessione senza far passare decine di MB per `dd`. Con
+`SHELL=/bin/zsh` nel falso `ssh`, `host-getenv` dà `/bin/zsh` ed
+`eshell--default-shell` dà `sh`, che zsh ci sia o no. `remote_tests` e
+`remote_file_tests` mettono l'agente compilato sotto il suo `agent_name`,
+così su un Mac lo trovano. In `release.yml` il passo «Run workspace tests»
+gira anche sui due runner macOS, `macos-15` e `macos-15-intel`, con
+`ssh_tests`, `remote_tests` e `remote_file_tests`, lo script e il falso
+`ssh` con l'agente compilato lì, che gira davvero, con la zsh di login del
+sistema; e con `server_tests`, `client_tests` e `attach_tests`, le sessioni
+sui socket del Mac.
+
+Tre decisioni:
+
++ *Un nome per tutti i Mac.* Il problema è che un Mac dice la sua
+  architettura, e l'editor ha un agente solo per le due. `agent_name` lo
+  dice in un punto, per la tabella, la directory e il messaggio d'errore.
+  Il costo è che un agente compilato a mano per un'architettura sola va
+  anche lui sotto `macos-universal`, e serve solo i Mac di quella.
+  Scartati: cercare prima `macos-ARCH` e poi `macos-universal`, due nomi
+  per una cosa e due posti da guardare; portare l'universale due volte,
+  sotto `macos-aarch64` e `macos-x86_64`, 3,9 MB in più.
++ *sh sul Mac.* Il problema è che la shell di login di un Mac è zsh, e
+  `eshell-shells` ha profili per bash, sh, cmd e PowerShell. Il ripiego
+  c'era già: una shell di login senza profilo dà sh, che ogni Mac ha e il
+  cui profilo è provato. Il costo è che alias e funzioni di `~/.zshrc` non
+  ci sono. Scartati: zsh con il profilo di sh, il cui prompt dice la
+  directory con `${PWD}`, che zsh non espande senza `PROMPT_SUBST`, e il
+  buffer non seguirebbe più la shell; un profilo per zsh, che resta da
+  scrivere.
++ *Sul Mac i test della connessione, non tutti.* Il problema è provare
+  l'agente di macOS dove gira davvero, che la compilazione incrociata non
+  prova. I test dello script, del falso `ssh` e delle sessioni passano per
+  `sh`, `dd`, l'agente, i suoi processi e i socket del sistema; il costo è
+  il tempo dei due runner macOS a ogni release. Scartato: tutti i test del
+  workspace anche lì, che proverebbero il terminale e la finestra, non la
+  macchina remota, e allungherebbero la CI.
 
 == Il taglio allo schermo <remoto-schermo>
 

@@ -459,12 +459,12 @@ impl Opening {
     }
 
     /// Returns the agent for SYSTEM and MACHINE, as `std::env::consts` names
-    /// them: in the table the executable carries; else in the directory of
-    /// the agents, under `SYSTEM-MACHINE/`; else, for this machine's own,
-    /// next to the editor's executable. When there is none, the error says
-    /// how to build it and where to put it.
+    /// them, by its [`agent_name`]: in the table the executable carries;
+    /// else in the directory of the agents, under that name; else, for this
+    /// machine's own, next to the editor's executable. When there is none,
+    /// the error says how to build it and where to put it.
     fn agent(&self, system: &str, machine: &str) -> Result<Agent, String> {
-        let name = format!("{system}-{machine}");
+        let name = agent_name(system, machine);
         let carried = EMBEDDED.get().copied().unwrap_or_default();
         if let Some((_, bytes)) = carried.iter().find(|(of, _)| *of == name) {
             return Ok(Agent {
@@ -502,6 +502,17 @@ impl Opening {
             "no agent for {system} {machine}: build it with `cargo build --release -p \
              rsedit-agent --target {target}` and copy it to {into}"
         ))
+    }
+}
+
+/// Returns the name of the agent for SYSTEM and MACHINE, as
+/// `std::env::consts` names them, in the table the executable carries and in
+/// the directory of the agents: `SYSTEM-MACHINE`, but `macos-universal` for
+/// every Mac, arm64 or x86_64, whose two architectures are in one file.
+pub(crate) fn agent_name(system: &str, machine: &str) -> String {
+    match system {
+        "macos" => "macos-universal".into(),
+        _ => format!("{system}-{machine}"),
     }
 }
 

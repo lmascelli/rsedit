@@ -207,8 +207,9 @@ AGENTS
     executable carries, when it was built with them: rsedit --agents lists
     them, each with its hash. Then in remote-agent-directory, as
     SYSTEM-ARCH/rsedit-agent, with the names Rust gives them:
-    linux-x86_64/rsedit-agent, macos-aarch64/rsedit-agent. Then, for the
-    editor's own system, next to its executable. When there is none, the
+    linux-x86_64/rsedit-agent, linux-aarch64/rsedit-agent; every Mac takes
+    macos-universal/rsedit-agent, as MACHINES says. Then, for the editor's
+    own system, next to its executable. When there is none, the
     connection ends, and the log names the system and the architecture of
     the machine, and the command that builds the agent, as
 
@@ -217,6 +218,23 @@ AGENTS
 
     remote-agent-directory is agents in the editor's data directory, unless
     you change it: the `configuration' page says where that is.
+
+MACHINES
+    The machine over there runs Linux or macOS. The script needs sh, uname,
+    dd, mkdir and mv, which both have, and the agent is one program, built
+    for each.
+
+    Linux, on x86_64 and aarch64, takes the agents linux-x86_64 and
+    linux-aarch64, linked statically with musl: they run on any
+    distribution. On another architecture, as armv7l, the agent is one you
+    build: see AGENTS.
+
+    macOS, on Apple silicon and on Intel: uname says Darwin, and arm64 or
+    x86_64, and the editor sends both the same agent, macos-universal, one
+    file with the two architectures. Remote Login must be on, in System
+    Settings, General, Sharing. The login shell of a Mac is zsh, which
+    eshell has no profile for: in a directory of a Mac, M-x eshell runs sh,
+    unless eshell-shell names another shell.
 
 LISTING CONNECTIONS
     M-x remote-list shows the connections in the *Remote Connections*
@@ -272,10 +290,12 @@ EXAMPLES
         macos-universal 9999740f67593c82
         windows-x86_64 281eb93ceb567fff
 
-    The agents in a directory of your own, with one for a Raspberry Pi:
+    The agents in a directory of your own, with one for a Raspberry Pi, and
+    the one for every Mac:
 
         (setq remote-agent-directory "~/rsedit-agents")
         ;; ~/rsedit-agents/linux-aarch64/rsedit-agent
+        ;; ~/rsedit-agents/macos-universal/rsedit-agent
 
     The connections listed, and the one to dev closed, done with it:
 
@@ -311,6 +331,12 @@ EXAMPLES
         (host-system-type)                              => gnu/linux
         (host-getenv "SHELL")                           => "/bin/bash"
         (member "cargo" (host-executables))             => ("cargo" ...)
+
+    In a directory of a Mac the login shell is zsh, and M-x eshell runs
+    sh; bash, there and on every machine, when you ask for it:
+
+        (host-getenv "SHELL")                           => "/bin/zsh"
+        (setq eshell-shell 'bash)
 
     Connections that never ask, for a session nobody is there to answer:
 

@@ -20,7 +20,7 @@
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::file_io::Lane;
-    use crate::host::remote::bootstrap::AGENT;
+    use crate::host::remote::bootstrap::{AGENT, agent_name};
     use crate::host::remote::connection::Connection;
     use crate::paths::split_for_completion;
     use crate::jobs::autosave::auto_save_path;
@@ -86,7 +86,7 @@ mod tests {
             std::fs::write(dir.join("ssh"), ssh).unwrap();
             std::fs::set_permissions(dir.join("ssh"), std::fs::Permissions::from_mode(0o755))
                 .unwrap();
-            let system = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+            let system = agent_name(std::env::consts::OS, std::env::consts::ARCH);
             let given = dir.join("agents").join(system);
             let kept = dir
                 .join("cache/rsedit/agent")

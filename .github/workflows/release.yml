@@ -144,10 +144,17 @@ jobs:
             libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev
 
       - name: Run workspace tests
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         env:
           NO_COLOR: ""
-        run: cargo test --locked --workspace --target "$TARGET"
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            cargo test --locked --workspace --target "$TARGET"
+          else
+            cargo test --locked --workspace --target "$TARGET" -- \
+              ssh_tests remote_tests remote_file_tests \
+              server_tests client_tests attach_tests
+          fi
 
       - name: Download agents
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
