@@ -1,8 +1,10 @@
 //! Opening a connection with the system's OpenSSH: `ssh -G` for the machine
 //! a name reaches; ssh in a session of its own, with the script that runs the
 //! agent or asks for it; the agent sent when the machine has none, and
-//! replaced with `Install` when its hash is not the editor's. All on the
-//! connection's own thread, before it reads the first frame.
+//! replaced with `Install` when its hash is not the editor's. A Windows
+//! machine, whose cmd answers the script, is started again with its own
+//! command, and sent the agent with sftp. All on the connection's own
+//! thread, before it reads the first frame.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
 use super::askpass;
@@ -12,11 +14,12 @@ use crate::host::local::{self, Leads, Spec, Variables};
 use crate::host::process::{self, Process};
 use crate::wire::{
     Frame, Greeting, Hello, Install, Kind, MAX_PREAMBLE, Op, Reader, SshHost, Unheard, WireError,
-    Writer, agent_script, config_arguments, read_config, read_frame, read_greeting, send_program,
-    sh_c, ssh_arguments, write_frame,
+    Writer, agent_script, cmd_answered, config_arguments, read_config, read_frame, read_greeting,
+    send_program, sftp_arguments, sftp_commands, sftp_program, sh_c, ssh_arguments,
+    windows_agent_command, write_frame,
 };
 use std::io::{self, Cursor, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,10 +64,14 @@ pub fn embedded_agents() -> Vec<(&'static str, String)> {
 /// `remote-idle-timeout` says otherwise.
 pub(crate) const IDLE: Duration = Duration::from_secs(600);
 
+/// How long the opening waits for the rest of ssh's errors, once ssh has
+/// ended without an answer, to see whether cmd wrote them.
+const ERRORS_WAIT: Duration = Duration::from_secs(5);
+
 /// How a connection is opened, read anew for each: `remote-ssh-program`,
 /// `remote-ssh-options`, `remote-agent-directory`, `remote-idle-timeout`,
-/// `remote-timeout`, `remote-cache-ttl` and `remote-batch`; and where ssh's
-/// questions go.
+/// `remote-timeout`, `remote-cache-ttl`, `remote-batch` and
+/// `remote-host-systems`; and where ssh's questions go.
 #[derive(Clone, Debug)]
 pub(crate) struct Settings {
     /// The program, `ssh` unless the user says otherwise.
@@ -84,6 +91,26 @@ pub(crate) struct Settings {
     /// The socket ssh's questions are asked on, through the editor's
     /// executable: `None`, ssh asks nothing it could not ask before.
     pub(crate) askpass: Option<PathBuf>,
+    /// The machines whose shell is cmd, each `[USER@]HOST[#PORT]` or HOST:
+    /// started with the command for Windows, not the script.
+    pub(crate) windows: Vec<String>,
+    /// What keeps that a machine answered the script as cmd.
+    pub(crate) remember: Remember,
+}
+
+/// What a connection calls with its machine, `[USER@]HOST[#PORT]`, once cmd
+/// has answered the script there: none, it is not kept.
+#[derive(Clone, Default)]
+pub(crate) struct Remember(pub(crate) Option<Arc<dyn Fn(&str) + Send + Sync>>);
+
+impl std::fmt::Debug for Remember {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "Remember(..)"
+        } else {
+            "Remember(None)"
+        })
+    }
 }
 
 impl Default for Settings {
@@ -97,6 +124,8 @@ impl Default for Settings {
             cache_ttl: cache::TTL,
             batch: false,
             askpass: None,
+            windows: Vec::new(),
+            remember: Remember::default(),
         }
     }
 }
@@ -180,20 +209,24 @@ impl Read for Opened {
 /// A pipe of ssh's that the opening hands over once ssh runs: its input,
 /// which the connection writes nothing to before the hello, or its errors.
 /// Used before, it waits for it; once the opening has ended without handing
-/// it, it is closed.
+/// it, it is closed. Errors that end are followed by those of the next ssh
+/// the opening starts, if it starts one.
 enum Later<T> {
     Waiting(Receiver<T>),
-    Ready(T),
+    Ready(T, Receiver<T>),
     Closed,
 }
 
 impl<T> Later<T> {
     fn pipe(&mut self) -> Option<&mut T> {
-        if let Later::Waiting(handed) = self {
-            *self = handed.recv().map_or(Later::Closed, Later::Ready);
+        if let Later::Waiting(_) = self
+            && let Later::Waiting(handed) = std::mem::replace(self, Later::Closed)
+            && let Ok(pipe) = handed.recv()
+        {
+            *self = Later::Ready(pipe, handed);
         }
         match self {
-            Later::Ready(pipe) => Some(pipe),
+            Later::Ready(pipe, _) => Some(pipe),
             _ => None,
         }
     }
@@ -201,7 +234,36 @@ impl<T> Later<T> {
 
 impl<T: Read> Read for Later<T> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.pipe().map_or(Ok(0), |pipe| pipe.read(buf))
+        loop {
+            let read = self.pipe().map_or(Ok(0), |pipe| pipe.read(buf))?;
+            if read == 0
+                && !buf.is_empty()
+                && let Later::Ready(_, handed) = std::mem::replace(self, Later::Closed)
+            {
+                *self = Later::Waiting(handed);
+                continue;
+            }
+            return Ok(read);
+        }
+    }
+}
+
+/// ssh's errors, as the connection reads them, with a copy of what it reads
+/// sent to the opening, while it listens.
+struct Errors {
+    pipe: ChildStderr,
+    copy: Option<Sender<Vec<u8>>>,
+}
+
+impl Read for Errors {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.pipe.read(buf)?;
+        if let Some(copy) = &self.copy
+            && copy.send(buf[..read].to_vec()).is_err()
+        {
+            self.copy = None;
+        }
+        Ok(read)
     }
 }
 
@@ -225,6 +287,27 @@ struct Agent {
     hash: String,
 }
 
+/// What came first from ssh, started with the agent's script or the command
+/// for Windows.
+enum Came {
+    /// The frame of the agent's hello.
+    Hello(Frame<Kind>),
+    /// The agent a Windows machine asked for, to be copied with sftp.
+    Need(Rc<Agent>),
+    /// ssh ended first.
+    Ended,
+}
+
+/// Returns what COPIES brought of ssh's errors, up to their end, or until
+/// none has come for [`ERRORS_WAIT`].
+fn said(copies: &Receiver<Vec<u8>>) -> Vec<u8> {
+    let mut said = Vec::new();
+    while let Ok(bytes) = copies.recv_timeout(ERRORS_WAIT) {
+        said.extend(bytes);
+    }
+    said
+}
+
 /// What the connection's thread opens it with.
 struct Opening {
     host: SshHost,
@@ -238,7 +321,7 @@ struct Opening {
     log: Arc<dyn Fn(&str) + Send + Sync>,
     /// Where ssh's input and errors go, once it runs.
     input: Sender<ChildStdin>,
-    errors: Sender<ChildStderr>,
+    errors: Sender<Errors>,
 }
 
 impl Opening {
@@ -255,23 +338,23 @@ impl Opening {
         opened.ok()
     }
 
-    /// Starts the program of the settings with ARGUMENTS and VARIABLES, in a
-    /// session of its own, where the hangup finds it, and returns its pipes.
+    /// Starts PROGRAM with ARGUMENTS and VARIABLES, in a session of its own,
+    /// where the hangup finds it, and returns its pipes.
     fn start(
         &self,
+        program: &str,
         arguments: Vec<String>,
         variables: Variables,
     ) -> Result<(ChildStdin, ChildStdout, ChildStderr), String> {
         if self.ended.load(Ordering::SeqCst) {
             return Err("closed".into());
         }
-        let program = &self.settings.program;
         let directory = std::env::home_dir()
             .unwrap_or_else(std::env::temp_dir)
             .to_string_lossy()
             .into_owned();
         let spec = Spec {
-            program: program.clone(),
+            program: program.to_string(),
             arguments,
             directory: directory.clone(),
             variables,
@@ -323,6 +406,7 @@ impl Opening {
     fn ask_machine(&self) {
         let asked = self
             .start(
+                &self.settings.program,
                 config_arguments(&self.host, &self.settings.options),
                 Vec::new(),
             )
@@ -353,14 +437,18 @@ impl Opening {
     /// Starts ssh with the agent's script, and reads what comes until the
     /// hello of an agent whose hash is the editor's: sends the agent after
     /// `RSEDIT-NEED`, and replaces it with `Install` when the hash is
-    /// another. Hands ssh's input and errors over, and returns that hello's
-    /// frame, as it came, before what ssh writes next.
+    /// another. When cmd answers the script, or the settings say the machine
+    /// is Windows, starts ssh again with the command for Windows, copies the
+    /// agent with sftp when that asks for it, and starts once more. Hands
+    /// ssh's input and errors over, and returns that hello's frame, as it
+    /// came, before what ssh writes next.
     fn bring_up(&self) -> Result<io::Chain<Cursor<Vec<u8>>, ChildStdout>, String> {
-        let command = sh_c(&agent_script(VERSION));
-        let batch = self.settings.batch;
-        let arguments = ssh_arguments(&self.host, batch, &self.settings.options, &command);
-        let (mut input, mut output, errors) = self.start(arguments, self.askpass())?;
-        let _ = self.errors.send(errors);
+        let named = self.host.to_string();
+        let mut windows = self
+            .settings
+            .windows
+            .iter()
+            .any(|known| *known == named || *known == self.host.host);
         // The same agent answers the need and the hello: read once.
         let mut kept: Option<(String, Rc<Agent>)> = None;
         let mut agent = |system: &str, machine: &str| -> Result<Rc<Agent>, String> {
@@ -374,42 +462,40 @@ impl Opening {
             kept = Some((name, Rc::clone(&agent)));
             Ok(agent)
         };
-        let mut sent = false;
-        let mut frame = loop {
-            let mut skipped = Vec::new();
-            let greeting = read_greeting(&mut output, &mut skipped);
-            self.skipped(&skipped);
-            match greeting {
-                Ok(Greeting::Need(system, machine)) if !sent => {
-                    let agent = agent(&system, &machine)?;
-                    send_program(&mut input, &agent.bytes)
-                        .map_err(|why| format!("sending the agent: {why}"))?;
-                    sent = true;
+        let mut copied = false;
+        let (mut input, mut output, mut frame) = loop {
+            let command = if windows {
+                windows_agent_command(VERSION)
+            } else {
+                sh_c(&agent_script(VERSION))
+            };
+            let batch = self.settings.batch;
+            let arguments = ssh_arguments(&self.host, batch, &self.settings.options, &command);
+            let (mut input, mut output, errors) =
+                self.start(&self.settings.program, arguments, self.askpass())?;
+            let (copy, copies) = mpsc::channel();
+            let copy = (!windows).then_some(copy);
+            let _ = self.errors.send(Errors { pipe: errors, copy });
+            match self.greet(&mut input, &mut output, windows, &mut agent)? {
+                Came::Hello(frame) => break (input, output, frame),
+                Came::Need(agent) if !copied => {
+                    drop((input, output));
+                    let _ = process::reap(&self.program);
+                    self.copy(&agent)?;
+                    copied = true;
                 }
-                Ok(Greeting::Need(..)) => {
+                Came::Need(_) => {
                     return Err(format!("{} asked for the agent again", self.host));
                 }
-                Ok(Greeting::Failed) => {
-                    return Err(format!(
-                        "{} could not keep the agent sent, or run it",
-                        self.host
-                    ));
-                }
-                Ok(Greeting::Hello(header)) => {
-                    match read_frame::<Kind>(&mut (&header[..]).chain(&mut output)) {
-                        Ok(Some(frame)) => break frame,
-                        Ok(None) => return Err("the agent's hello is cut short".into()),
-                        Err(why) => return Err(format!("the agent's hello: {why}")),
+                Came::Ended if !windows && cmd_answered(&said(&copies)) => {
+                    drop((input, output));
+                    let _ = process::reap(&self.program);
+                    if let Some(remember) = &self.settings.remember.0 {
+                        remember(&named);
                     }
+                    windows = true;
                 }
-                Err(Unheard::Ended) => return Err("ssh ended before the agent answered".into()),
-                Err(Unheard::TooLong) => {
-                    return Err(format!(
-                        "{MAX_PREAMBLE} bytes came from {} and no answer of the agent",
-                        self.host
-                    ));
-                }
-                Err(Unheard::Io(why)) => return Err(format!("reading ssh: {why}")),
+                Came::Ended => return Err("ssh ended before the agent answered".into()),
             }
         };
         let mut installed = false;
@@ -456,6 +542,107 @@ impl Opening {
         for line in String::from_utf8_lossy(text).lines() {
             (self.log)(&format!("before the agent: {line}"));
         }
+    }
+
+    /// Reads OUTPUT, ssh's, until the agent's hello, and returns its frame:
+    /// after `RSEDIT-NEED`, sends AGENT's agent on INPUT, once, or returns it
+    /// when WINDOWS, whose start cannot take it there. `Ended` when ssh ends
+    /// first.
+    fn greet(
+        &self,
+        input: &mut ChildStdin,
+        output: &mut ChildStdout,
+        windows: bool,
+        agent: &mut impl FnMut(&str, &str) -> Result<Rc<Agent>, String>,
+    ) -> Result<Came, String> {
+        let mut sent = false;
+        loop {
+            let mut skipped = Vec::new();
+            let greeting = read_greeting(output, &mut skipped);
+            self.skipped(&skipped);
+            match greeting {
+                Ok(Greeting::Need(system, machine)) if windows => {
+                    return Ok(Came::Need(agent(&system, &machine)?));
+                }
+                Ok(Greeting::Need(system, machine)) if !sent => {
+                    let agent = agent(&system, &machine)?;
+                    send_program(input, &agent.bytes)
+                        .map_err(|why| format!("sending the agent: {why}"))?;
+                    sent = true;
+                }
+                Ok(Greeting::Need(..)) => {
+                    return Err(format!("{} asked for the agent again", self.host));
+                }
+                Ok(Greeting::Failed) => {
+                    return Err(format!(
+                        "{} could not keep the agent sent, or run it",
+                        self.host
+                    ));
+                }
+                Ok(Greeting::Hello(header)) => {
+                    return match read_frame::<Kind>(&mut (&header[..]).chain(output)) {
+                        Ok(Some(frame)) => Ok(Came::Hello(frame)),
+                        Ok(None) => Err("the agent's hello is cut short".into()),
+                        Err(why) => Err(format!("the agent's hello: {why}")),
+                    };
+                }
+                Err(Unheard::Ended) => return Ok(Came::Ended),
+                Err(Unheard::TooLong) => {
+                    return Err(format!(
+                        "{MAX_PREAMBLE} bytes came from {} and no answer of the agent",
+                        self.host
+                    ));
+                }
+                Err(Unheard::Io(why)) => return Err(format!("reading ssh: {why}")),
+            }
+        }
+    }
+
+    /// Copies AGENT to the Windows machine with the sftp of the settings'
+    /// ssh, in a connection of its own, where the command for Windows finds
+    /// it: through a file of the temporary directory here, since sftp puts
+    /// files, removed after.
+    fn copy(&self, agent: &Agent) -> Result<(), String> {
+        let local = std::env::temp_dir().join(format!(
+            "rsedit-agent-{}-{}.exe",
+            std::process::id(),
+            agent.hash
+        ));
+        let _ = std::fs::remove_file(&local);
+        let written = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&local)
+            .and_then(|mut file| file.write_all(&agent.bytes));
+        let copied = written
+            .map_err(|why| format!("writing the agent to {}: {why}", local.display()))
+            .and_then(|()| self.sftp(&local));
+        let _ = std::fs::remove_file(&local);
+        copied
+    }
+
+    /// Runs sftp with the commands that keep LOCAL as the agent over there,
+    /// and returns why it failed: its errors, when it did not exit with 0.
+    fn sftp(&self, local: &Path) -> Result<(), String> {
+        let program = sftp_program(&self.settings.program);
+        let arguments = sftp_arguments(&self.host, self.settings.batch, &self.settings.options);
+        let (mut input, mut output, mut errors) =
+            self.start(&program, arguments, self.askpass())?;
+        let commands = sftp_commands(VERSION, &local.to_string_lossy());
+        let written = input.write_all(commands.as_bytes());
+        drop(input);
+        let _ = output.read_to_end(&mut Vec::new());
+        let mut said = Vec::new();
+        let _ = errors.read_to_end(&mut said);
+        let status = process::reap(&self.program).map_err(|why| why.to_string())?;
+        if status != process::Ended::Exited(0) || written.is_err() {
+            return Err(format!(
+                "{program} could not copy the agent to {}: {}",
+                self.host,
+                String::from_utf8_lossy(&said).trim()
+            ));
+        }
+        Ok(())
     }
 
     /// Returns the agent for SYSTEM and MACHINE, as `std::env::consts` names

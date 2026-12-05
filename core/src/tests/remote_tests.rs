@@ -3,8 +3,11 @@
 //! connection sends the agent, the second finds it; an agent whose hash is
 //! another is replaced with `Install`; what a `.bashrc` prints first is
 //! skipped and said; a Mac, arm64 or x86_64 as a false `uname` says, is sent
-//! the agent of `macos-universal`; `remote-connect` opens without waiting and
-//! calls back.
+//! the agent of `macos-universal`; a machine whose ssh answers as cmd is
+//! started again for Windows, sent the agent with a false sftp, and kept in
+//! the session, so that the next connection starts it so at once;
+//! `remote-host-systems` says it first; `remote-connect` opens without
+//! waiting and calls back.
 //! The agent is the real one, in the tests' target directory, above `deps/`:
 //! `cargo build -q -p rsedit-agent` first, or these tests say they skipped.
 //! The life of a connection, with an agent served in the test's process: it
@@ -22,15 +25,17 @@ mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::DirectoryScope;
     use crate::host::Host;
+    use crate::editor::{REMOTE_HOST_SYSTEMS, remote_settings};
     use crate::host::remote::bootstrap::{AGENT, Settings, agent_name, connect, hash_of};
+    use crate::managers::KeptValues;
     use crate::host::remote::connection::{Body, Connection, State};
     use crate::serve_agent;
-    use crate::wire::{Kind, Op, Reader, SshHost};
+    use crate::wire::{Kind, Op, Reader, SshHost, windows_agent_command};
     use crate::work::Stop;
     use crate::{ELispExp, EditorState, Env, Parser, create_global_env, eval};
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, mpsc};
+    use std::sync::{Arc, RwLock, mpsc};
     use std::time::{Duration, Instant};
 
     /// How long a connection may take to open, at most: the first sends the
@@ -86,6 +91,83 @@ mod tests {
             std::fs::set_permissions(dir.join("ssh"), std::fs::Permissions::from_mode(0o755))
                 .unwrap();
             Machine(dir)
+        }
+
+        /// Makes the machine TAG as a Windows one: its false ssh answers the
+        /// POSIX script as cmd, and runs the agent where the command for
+        /// Windows looks, else says what it needs; its false sftp, beside it,
+        /// does what the editor asks in the home. Each writes its name in
+        /// [`Machine::calls`] when it runs: `sh`, `cmd` or `sftp`.
+        fn windows(tag: &str) -> Machine {
+            let machine = Machine::new(tag, "");
+            let home = machine.0.join("home");
+            std::fs::create_dir_all(home.join("AppData/Local")).unwrap();
+            let calls = machine.0.join("calls");
+            let ssh = format!(
+                "#!/bin/sh\n\
+                 if [ \"$1\" = -G ]; then printf '{SAID}'; exit 0; fi\n\
+                 for last; do :; done\n\
+                 case $last in\n\
+                 'sh -c '*) echo sh >>'{calls}'\n\
+                 echo \"'sh' is not recognized as an internal or external command,\" >&2\n\
+                 echo 'operable program or batch file.' >&2; exit 1 ;;\n\
+                 esac\n\
+                 echo cmd >>'{calls}'\n\
+                 [ \"$last\" = '{command}' ] || exit 1\n\
+                 agent='{agent}'\n\
+                 if [ -f \"$agent\" ]; then exec \"$agent\"; fi\n\
+                 printf 'RSEDIT-NEED windows AMD64\\r\\n'\n",
+                SAID = SAID.replace('\n', "\\n"),
+                calls = calls.display(),
+                command = windows_agent_command(env!("CARGO_PKG_VERSION")),
+                agent = machine.windows_kept().display(),
+            );
+            let sftp = format!(
+                "#!/bin/sh\n\
+                 echo sftp >>'{calls}'\n\
+                 for last; do :; done\n\
+                 [ \"$last\" = dev ] || exit 1\n\
+                 cd '{home}' || exit 1\n\
+                 while IFS= read -r line; do\n\
+                 eval \"set -- $line\"\n\
+                 case $1 in\n\
+                 -mkdir) mkdir \"$2\" 2>/dev/null ;;\n\
+                 put) cp \"$2\" \"$3\" && chmod 755 \"$3\" || exit 1 ;;\n\
+                 rename) mv \"$2\" \"$3\" || exit 1 ;;\n\
+                 *) exit 1 ;;\n\
+                 esac\n\
+                 done\n",
+                calls = calls.display(),
+                home = home.display(),
+            );
+            for (name, text) in [("ssh", ssh), ("sftp", sftp)] {
+                std::fs::write(machine.0.join(name), text).unwrap();
+                std::fs::set_permissions(
+                    machine.0.join(name),
+                    std::fs::Permissions::from_mode(0o755),
+                )
+                .unwrap();
+            }
+            machine
+        }
+
+        /// What ran, in order: `sh`, `cmd` and `sftp`, as the false ssh and
+        /// sftp of [`Machine::windows`] write them.
+        fn calls(&self) -> Vec<String> {
+            std::fs::read_to_string(self.0.join("calls"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .collect()
+        }
+
+        /// Where the command for Windows finds the agent, over there:
+        /// `%LOCALAPPDATA%`, `AppData/Local` in the home.
+        fn windows_kept(&self) -> PathBuf {
+            self.0
+                .join("home/AppData/Local/rsedit/agent")
+                .join(env!("CARGO_PKG_VERSION"))
+                .join("rsedit-agent.exe")
         }
 
         /// The false ssh.
@@ -292,6 +374,77 @@ mod tests {
             assert!(connection.ready(DEADLINE).is_err(), "{said}: no hello");
             assert_eq!(std::fs::read(machine.kept()).unwrap(), universal, "{said}");
         }
+    }
+
+    #[test]
+    fn a_machine_whose_cmd_answers_the_script_is_started_for_windows_and_kept_so() {
+        let Some(agent) = built_agent() else {
+            return;
+        };
+        let machine = Machine::windows("cmd");
+        let bytes = machine.give(&agent, b"");
+        // What the false cmd asks for: the agent built here, which runs here.
+        let dir = machine.agents().join("windows-x86_64");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(AGENT), &bytes).unwrap();
+        let (_ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let kept = Arc::new(RwLock::new(KeptValues::default()));
+        let connect_now = || {
+            let settings = Settings {
+                program: machine.ssh(),
+                agents: Some(machine.agents()),
+                idle: None,
+                ..remote_settings(&env, &kept)
+            };
+            let host = SshHost::parse("dev").unwrap();
+            connect("/ssh:dev:", host, settings, &spawn, |_: &str| {}).expect("a connection")
+        };
+
+        let first = connect_now();
+        let hello = first.ready(DEADLINE).expect("the agent copied says hello");
+        assert_eq!(hello.hash, hash_of(&bytes));
+        assert!(first.ping(DEADLINE).is_ok(), "the agent answers");
+        drop(first);
+        assert_eq!(machine.calls(), ["sh", "cmd", "sftp", "cmd"]);
+        assert_eq!(std::fs::read(machine.windows_kept()).unwrap(), bytes);
+        let copied = std::fs::read_dir(machine.windows_kept().parent().unwrap()).unwrap();
+        assert_eq!(copied.count(), 1, "no part left over there");
+        let remembered = kept.read().unwrap().get(REMOTE_HOST_SYSTEMS);
+        assert_eq!(remembered.as_deref(), Some(r#"(("dev" . windows))"#));
+
+        let second = connect_now();
+        let hello = second.ready(DEADLINE).expect("the agent kept says hello");
+        assert_eq!(hello.hash, hash_of(&bytes));
+        assert!(second.ping(DEADLINE).is_ok(), "the agent answers");
+        assert_eq!(
+            machine.calls(),
+            ["sh", "cmd", "sftp", "cmd", "cmd"],
+            "the machine kept is started for Windows at once"
+        );
+    }
+
+    #[test]
+    fn remote_host_systems_says_which_machines_are_windows_before_the_session() {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let kept = Arc::new(RwLock::new(KeptValues::default()));
+        kept.write().unwrap().set(
+            REMOTE_HOST_SYSTEMS,
+            r#"(("linux" . windows) ("kept" . windows))"#.into(),
+        );
+        assert_eq!(remote_settings(&env, &kept).windows, ["linux", "kept"]);
+        run(
+            r#"(setq remote-host-systems '(("winbox" . windows) ("linux" . posix) 7))"#,
+            &env,
+            &ctx,
+        );
+        let settings = remote_settings(&env, &kept);
+        assert_eq!(settings.windows, ["winbox", "kept"]);
+        let remember = settings.remember.0.expect("a machine found is kept");
+        remember("leo@other#22");
+        assert_eq!(
+            kept.read().unwrap().get(REMOTE_HOST_SYSTEMS).as_deref(),
+            Some(r#"(("linux" . windows) ("kept" . windows) ("leo@other#22" . windows))"#)
+        );
     }
 
     fn run(src: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> ELispExp<GapBuffer> {

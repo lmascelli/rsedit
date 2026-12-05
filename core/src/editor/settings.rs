@@ -12,7 +12,7 @@ use crate::editor::visits::{RECENT_FILES_LENGTH, SAVE_PLACE};
 use crate::feature::isearch::{CASE_FOLD, ISEARCH_LAZY_COUNT};
 use crate::feature::minibuffer::HISTORY_LENGTH;
 use crate::feature::password::{PASSWORD_CACHE, PASSWORD_CACHE_EXPIRY, READ_HIDE_CHAR};
-use crate::host::remote::bootstrap::Settings;
+use crate::host::remote::bootstrap::{Remember, Settings};
 use crate::jobs::autosave::{AUTO_SAVE, AUTO_SAVE_DIRECTORY, AUTO_SAVE_INTERVAL};
 use crate::jobs::watcher::WATCH_FILE_INTERVAL;
 use crate::primitives::fill::{
@@ -551,6 +551,17 @@ pub const SETTINGS: &[Setting] = &[
               Example:\n\
               \x20 (setq remote-batch t)",
     },
+    Setting {
+        name: REMOTE_HOST_SYSTEMS,
+        doc: "An alist of (HOST . SYSTEM): windows for a machine whose ssh runs cmd, which is \
+              started with its own command and sent the agent with sftp; posix for one that runs \
+              the POSIX script. HOST is the host of a remote name, or [USER@]HOST[#PORT]. A \
+              machine not listed is tried with the script, and one whose cmd answers it is kept \
+              in the session, under the same name, with `set-session-value'. nil unless you \
+              change it. Read at each connection opened. See the `remote' page.\n\n\
+              Example:\n\
+              \x20 (setq remote-host-systems '((\"winbox\" . windows)))",
+    },
 ];
 
 /// Gives every setting in [`SETTINGS`] its documentation, where `defvar` puts
@@ -1014,16 +1025,55 @@ pub const REMOTE_CACHE_TTL: &str = "remote-cache-ttl";
 /// The name of the Lisp variable that has ssh ask nothing.
 pub const REMOTE_BATCH: &str = "remote-batch";
 
+/// The name of the Lisp variable saying which machines are Windows, and of
+/// the session value that keeps those found to be.
+pub const REMOTE_HOST_SYSTEMS: &str = "remote-host-systems";
+
+/// Returns the entries of VALUE, an alist of (HOST . SYSTEM), each HOST a
+/// string and SYSTEM a symbol: what is not is left out.
+fn host_systems<B: BufferTrait>(value: Option<ELispExp<B>>) -> Vec<(String, String)> {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    value
+        .iter()
+        .filter_map(|entry| match entry {
+            ELispExp::Cons(cell) => match (&cell.car, &cell.cdr) {
+                (ELispExp::String(host), ELispExp::Symbol(system)) => {
+                    Some((host.to_string(), system.to_string()))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// Returns the machines KEPT says, under `remote-host-systems`, are
+/// Windows or not, as [`host_systems`] reads them.
+fn kept_host_systems<B: BufferTrait>(kept: &KeptValues) -> Vec<(String, String)> {
+    let Some(text) = kept.get(REMOTE_HOST_SYSTEMS) else {
+        return Vec::new();
+    };
+    host_systems(risp::Parser::for_data(&text).next::<EditorState<B>>().ok())
+}
+
 /// Returns how a connection is opened, as `remote-ssh-program`,
 /// `remote-ssh-options`, `remote-agent-directory`, `remote-idle-timeout`,
-/// `remote-timeout`, `remote-cache-ttl` and `remote-batch` say: `ssh` for
+/// `remote-timeout`, `remote-cache-ttl`, `remote-batch` and
+/// `remote-host-systems`, then the session value of that name in KEPT, say:
+/// `ssh` for
 /// anything but a string, no options for anything but a list of strings, no
 /// directory for anything but a string, whose `~` is expanded, an idle
 /// timeout of 600 s for anything but a positive number or nil, which never
 /// closes, a timeout of 2 s for anything but a positive number, answers kept
 /// 2 s for anything but a number not below 0 or nil, which keeps none, and
-/// batch for anything but nil.
-pub(crate) fn remote_settings<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> Settings {
+/// batch for anything but nil. A machine whose cmd answers the script is
+/// kept in KEPT as `windows`.
+pub(crate) fn remote_settings<B: BufferTrait>(
+    env: &Arc<Env<EditorState<B>>>,
+    kept: &Arc<RwLock<KeptValues>>,
+) -> Settings {
     let mut settings = Settings::default();
     if let Some(ELispExp::String(program)) = env.get_variable(REMOTE_SSH_PROGRAM)
         && !program.is_empty()
@@ -1069,5 +1119,41 @@ pub(crate) fn remote_settings<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) ->
     settings.batch = env
         .get_variable(REMOTE_BATCH)
         .is_some_and(|value| value.is_truthy());
+    let said = host_systems(env.get_variable(REMOTE_HOST_SYSTEMS));
+    let remembered = kept_host_systems::<B>(
+        &kept
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    let unsaid = remembered
+        .into_iter()
+        .filter(|(host, _)| !said.iter().any(|(said, _)| said == host));
+    settings.windows = said
+        .iter()
+        .cloned()
+        .chain(unsaid)
+        .filter(|(_, system)| system == "windows")
+        .map(|(host, _)| host)
+        .collect();
+    let kept = Arc::clone(kept);
+    settings.remember = Remember(Some(Arc::new(move |host: &str| {
+        let mut kept = kept
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut systems = kept_host_systems::<B>(&kept);
+        systems.retain(|(kept, _)| kept != host);
+        systems.push((host.to_string(), "windows".into()));
+        let value = ELispExp::<B>::proper_list(
+            systems
+                .into_iter()
+                .map(|(host, system)| {
+                    ELispExp::cons(ELispExp::string(host), ELispExp::symbol(system.into()))
+                })
+                .collect(),
+        );
+        if let Ok(text) = risp::write_readable(&value) {
+            kept.set(REMOTE_HOST_SYSTEMS, text);
+        }
+    })));
     settings
 }

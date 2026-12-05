@@ -20,6 +20,7 @@ SYNOPSIS
     remote-timeout
     remote-cache-ttl
     remote-batch
+    remote-host-systems
 
     (remote-list)
     (remote-list-refresh)
@@ -220,9 +221,10 @@ AGENTS
     you change it: the `configuration' page says where that is.
 
 MACHINES
-    The machine over there runs Linux or macOS. The script needs sh, uname,
-    dd, mkdir and mv, which both have, and the agent is one program, built
-    for each.
+    The machine over there runs Linux, macOS or Windows. The script needs
+    sh, uname, dd, mkdir and mv, which Linux and macOS have, and the agent
+    is one program, built for each; Windows is started otherwise, as
+    WINDOWS MACHINES says.
 
     Linux, on x86_64 and aarch64, takes the agents linux-x86_64 and
     linux-aarch64, linked statically with musl: they run on any
@@ -235,6 +237,30 @@ MACHINES
     Settings, General, Sharing. The login shell of a Mac is zsh, which
     eshell has no profile for: in a directory of a Mac, M-x eshell runs sh,
     unless eshell-shell names another shell.
+
+WINDOWS MACHINES
+    A Windows machine with OpenSSH Server, whose ssh runs cmd, answers the
+    script with 'sh' is not recognized. The editor then opens the
+    connection again with a command for cmd, and keeps the machine, under
+    [USER@]HOST[#PORT], in the session value remote-host-systems, with
+    set-session-value: from then on, in this run and the next ones, it is
+    started so at once. remote-host-systems, the variable, an alist of
+    (HOST . windows) or (HOST . posix), says it first, and spares the
+    first try; it counts before what the session keeps. HOST is the host
+    of a remote name, or [USER@]HOST[#PORT].
+
+    The command for cmd runs the agent where it is kept over there,
+    %LOCALAPPDATA%\rsedit\agent\VERSION\rsedit-agent.exe, with ssh's
+    channel as its input and output, and no shell in between. When it is
+    not there, it says the architecture of the machine, and the editor
+    copies the agent with sftp -- the one beside remote-ssh-program when
+    that is named ssh, else the sftp of the PATH -- in a connection of its
+    own, which may ask for the password again, into AppData\Local of the
+    home, under another name and then renamed. Then it opens the connection
+    once more. The first time, a machine takes four starts: the script, the
+    command, sftp, the command; then one. The text 'sh' is not recognized
+    is the one of an English Windows: on another, list the machine in
+    remote-host-systems.
 
 WINDOWS NAMES
     A path on a Windows machine starts with its drive:
@@ -364,6 +390,14 @@ EXAMPLES
             => "/ssh:winbox:C:/Users/b.txt"
         (file-name-directory "/ssh:winbox:C:\\src\\a.rs")
             => "/ssh:winbox:C:\\src\\"
+
+    A Windows machine started for cmd at once; and one the session keeps
+    as Windows, given back to the script:
+
+        (session-value 'remote-host-systems)
+            => (("vm#2222" . windows))
+        (setq remote-host-systems '(("winbox" . windows)
+                                    ("vm#2222" . posix)))
 
     Connections that never ask, for a session nobody is there to answer:
 

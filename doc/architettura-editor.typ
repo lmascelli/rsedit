@@ -9854,10 +9854,10 @@ Tre decisioni:
 
 == Le piattaforme <remoto-piattaforme>
 
-La macchina remota è Linux o macOS. Lo script vuole `sh`, `uname`, `dd`,
-`mkdir` e `mv`, che ci sono su entrambi, e l'agente è un programma solo,
-compilato per ognuno; cambiano l'agente che l'editor manda e la shell di
-login.
+La macchina remota è Linux, macOS o Windows. Lo script vuole `sh`, `uname`,
+`dd`, `mkdir` e `mv`, che ci sono sui primi due, e l'agente è un programma
+solo, compilato per ognuno; cambiano l'agente che l'editor manda e la shell di
+login. Windows ha un avvio suo.
 
 - *Linux.* `x86_64` e `aarch64`, con gli agenti `linux-x86_64` e
   `linux-aarch64`, statici con musl, che girano su ogni distribuzione
@@ -9872,6 +9872,25 @@ login.
   si confronta così con quello dell'universale. Accanto all'eseguibile
   resta l'agente del sistema e dell'architettura dell'editor. Sul Mac va
   acceso «Login remoto».
+- *Windows.* OpenSSH Server dà il comando a cmd, che allo script risponde
+  sugli errori `'sh' is not recognized`. `bring_up`, in
+  `host/remote/bootstrap.rs`, consegna gli errori di ogni ssh che avvia alla
+  connessione in un `Errors`, che ne manda una copia all'apertura finché
+  ascolta; se ssh finisce senza risposta e `cmd_answered` la trova lì,
+  l'apertura chiama `Settings::remember`, che `remote_settings`
+  (`editor/settings.rs`) fa scrivere nei valori della sessione, sotto
+  `remote-host-systems` come `set-session-value`, e riavvia ssh con
+  `windows_agent_command` (`wire/ssh.rs`). Quel comando esegue
+  `%LOCALAPPDATA%\rsedit\agent\VERSIONE\rsedit-agent.exe`, se c'è, con lo
+  stdin e lo stdout del canale; se no scrive `RSEDIT-NEED windows ARCH`, con
+  `%PROCESSOR_ARCHITECTURE%`, che `need` legge come `x86_64` o `aarch64`.
+  Allora l'apertura scrive l'agente in un file temporaneo e lo copia con
+  l'sftp accanto a `remote-ssh-program` (`sftp_program`), in un processo a
+  parte con le stesse domande di ssh, con i comandi di `sftp_commands`, e
+  riavvia il comando. `Settings::windows`, la variabile
+  `remote-host-systems` e poi il valore della sessione, fa partire da lì.
+  `Later` legge gli errori di un ssh dopo l'altro: finiti quelli di uno,
+  aspetta il successivo, finché l'apertura non ne ha più.
 - *La shell di login.* Su macOS è zsh, che `eshell-shells` non ha:
   `eshell--default-shell` dà `sh`, come per ogni shell di login senza un
   profilo (@mod-eshell).
@@ -9892,9 +9911,14 @@ gira anche sui due runner macOS, `macos-15` e `macos-15-intel`, con
 `ssh_tests`, `remote_tests` e `remote_file_tests`, lo script e il falso
 `ssh` con l'agente compilato lì, che gira davvero, con la zsh di login del
 sistema; e con `server_tests`, `client_tests` e `attach_tests`, le sessioni
-sui socket del Mac.
+sui socket del Mac. Per Windows `remote_tests` ha un falso `ssh` che allo
+script risponde come cmd, sugli errori, e al comando per Windows esegue
+l'agente dove `%LOCALAPPDATA%` lo mette o dice `RSEDIT-NEED windows AMD64`, e
+un falso `sftp` accanto, che fa ciò che i comandi chiedono nella home: la
+prima connessione avvia lo script, il comando, sftp e il comando; la seconda,
+con i valori della sessione che la prima ha scritto, solo il comando.
 
-Tre decisioni:
+Quattro decisioni:
 
 + *Un nome per tutti i Mac.* Il problema è che un Mac dice la sua
   architettura, e l'editor ha un agente solo per le due. `agent_name` lo
@@ -9912,6 +9936,19 @@ Tre decisioni:
   directory con `${PWD}`, che zsh non espande senza `PROMPT_SUBST`, e il
   buffer non seguirebbe più la shell; un profilo per zsh, che resta da
   scrivere.
++ *Windows con una connessione in più, la prima volta.* Il problema è che la
+  shell di Windows non è `sh`, e lo script non gira. L'editor prova lo
+  script, riconosce la risposta di cmd e ricorda la macchina; l'agente si
+  copia con sftp, che OpenSSH su Windows ha, e poi è lui il comando di ssh,
+  senza una shell in mezzo. Il costo è la prima volta: quattro avvii, e
+  sftp, una connessione a parte, che senza un master chiede di nuovo la
+  password; e il testo di cmd è quello di un Windows inglese, su un altro
+  la macchina va in `remote-host-systems`. Scartati: uno script PowerShell
+  che legge i byte dallo stdin e poi lo passa all'agente, perché PowerShell
+  e .NET hanno i loro buffer, e quanto leggono oltre ciò che si chiede non è
+  garantito; un comando che vada bene sia per sh sia per cmd, che
+  funzionerebbe per sbaglio; `sftp -b`, che mette `BatchMode=yes` e non
+  chiede la password.
 + *Sul Mac i test della connessione, non tutti.* Il problema è provare
   l'agente di macOS dove gira davvero, che la compilazione incrociata non
   prova. I test dello script, del falso `ssh` e delle sessioni passano per

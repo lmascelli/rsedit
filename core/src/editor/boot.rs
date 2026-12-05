@@ -618,9 +618,11 @@ pub fn create_global_env<B: BufferTrait>()
             Err(_) => ELispExp::nil(),
         },
     );
+    env.set_variable(REMOTE_HOST_SYSTEMS.into(), ELispExp::nil());
     let settings = env.clone();
+    let kept = Arc::clone(&editor_state.kept_values);
     editor_state.connections_mut(|connections| {
-        connections.read_settings_with(Arc::new(move || remote_settings(&settings)))
+        connections.read_settings_with(Arc::new(move || remote_settings(&settings, &kept)))
     });
 
     document_settings(&env);

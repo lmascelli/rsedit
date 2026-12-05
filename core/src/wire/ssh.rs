@@ -1,7 +1,8 @@
 //! What ssh is told to reach the other end of a wire, and what comes back
 //! before its first frame: the command line, the script that finds the
-//! program to run on the other machine or asks for it, and the text a login
-//! shell prints first, skipped; and the machine `ssh -G` says a name
+//! program to run on the other machine or asks for it, or the command for a
+//! Windows machine's cmd and the sftp that copies it the agent, and the text
+//! a login shell prints first, skipped; and the machine `ssh -G` says a name
 //! reaches. The agent's connection and the screen's bridge share it.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
@@ -186,6 +187,82 @@ pub fn agent_script(version: &str) -> String {
     )
 }
 
+/// Whether ERRORS, what ssh wrote on its errors, has cmd's answer to the
+/// POSIX script: a line `'sh' is not recognized ...`, from a Windows machine
+/// whose shell is cmd.
+pub fn cmd_answered(errors: &[u8]) -> bool {
+    String::from_utf8_lossy(errors)
+        .lines()
+        .any(|line| line.starts_with("'sh' is not recognized"))
+}
+
+/// Returns the command, for cmd, that runs the agent of VERSION on a Windows
+/// machine: `%LOCALAPPDATA%\rsedit\agent\VERSION\rsedit-agent.exe` when it is
+/// there, the command itself, with the channel's input and output; else
+/// `RSEDIT-NEED windows ARCH`, as `%PROCESSOR_ARCHITECTURE%` says, and
+/// nothing read: [`sftp_commands`] copy the agent in a connection of its own.
+/// VERSION is letters, digits, `-`, `_` and `.`.
+pub fn windows_agent_command(version: &str) -> String {
+    let agent = format!("\"%LOCALAPPDATA%\\rsedit\\agent\\{version}\\rsedit-agent.exe\"");
+    format!("if exist {agent} ({agent}) else (echo RSEDIT-NEED windows %PROCESSOR_ARCHITECTURE%)")
+}
+
+/// Returns the sftp that goes with PROGRAM, the ssh of the settings: the one
+/// beside it when its name is `ssh` or `ssh.exe`, else `sftp`, from the
+/// `PATH`.
+pub fn sftp_program(program: &str) -> String {
+    let path = std::path::Path::new(program);
+    match path.file_name().and_then(|name| name.to_str()) {
+        Some("ssh") => path.with_file_name("sftp").display().to_string(),
+        Some("ssh.exe") => path.with_file_name("sftp.exe").display().to_string(),
+        _ => "sftp".into(),
+    }
+}
+
+/// Returns the arguments of sftp that reach HOST as [`ssh_arguments`] does:
+/// the options of [`SSH_OPTIONS`] sftp takes, `BatchMode=yes` when BATCH,
+/// the user and the port, EXTRA, the user's own options, and the host. Its
+/// commands come on its input.
+pub fn sftp_arguments(host: &SshHost, batch: bool, extra: &[String]) -> Vec<String> {
+    let mut arguments: Vec<String> = SSH_OPTIONS[3..]
+        .iter()
+        .map(|option| option.to_string())
+        .collect();
+    if batch {
+        arguments.extend(["-o".into(), "BatchMode=yes".into()]);
+    }
+    if let Some(user) = &host.user {
+        arguments.extend(["-o".into(), format!("User={user}")]);
+    }
+    if let Some(port) = host.port {
+        arguments.extend(["-P".into(), port.to_string()]);
+    }
+    arguments.extend(extra.iter().cloned());
+    arguments.push(if host.host.contains(':') {
+        format!("[{}]", host.host)
+    } else {
+        host.host.clone()
+    });
+    arguments
+}
+
+/// Returns the commands that have sftp keep LOCAL, the agent, as
+/// `AppData/Local/rsedit/agent/VERSION/rsedit-agent.exe` in the home of a
+/// Windows machine, where [`windows_agent_command`] looks: the directories
+/// made where they are missing, and the agent put under another name and
+/// then renamed, so that a copy cut short is never run.
+pub fn sftp_commands(version: &str, local: &str) -> String {
+    let dir = format!("AppData/Local/rsedit/agent/{version}");
+    let local = local.replace('\\', r"\\").replace('"', "\\\"");
+    format!(
+        "-mkdir AppData/Local/rsedit\n\
+         -mkdir AppData/Local/rsedit/agent\n\
+         -mkdir {dir}\n\
+         put \"{local}\" {dir}/rsedit-agent.exe.part\n\
+         rename {dir}/rsedit-agent.exe.part {dir}/rsedit-agent.exe\n"
+    )
+}
+
 /// Returns the arguments of `ssh -G`, which prints the configuration ssh
 /// would use for HOST, and connects nowhere: the user and the port of HOST,
 /// and EXTRA, the user's own options, as [`ssh_arguments`] gives them.
@@ -303,15 +380,16 @@ pub fn read_greeting(input: &mut impl Read, skipped: &mut Vec<u8>) -> Result<Gre
 }
 
 /// Returns the `Need` of SYSTEM and MACHINE, as `uname -s` and `uname -m`
-/// say them, named as `std::env::consts` names them.
+/// say them, or `%PROCESSOR_ARCHITECTURE%` on Windows, named as
+/// `std::env::consts` names them.
 fn need(system: &str, machine: &str) -> Greeting {
     let system = match system {
         "Darwin" => "macos".into(),
         other => other.to_lowercase(),
     };
     let machine = match machine {
-        "arm64" => "aarch64".into(),
-        "amd64" => "x86_64".into(),
+        "arm64" | "ARM64" => "aarch64".into(),
+        "amd64" | "AMD64" => "x86_64".into(),
         other => other.into(),
     };
     Greeting::Need(system, machine)
