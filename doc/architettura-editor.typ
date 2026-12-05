@@ -10650,6 +10650,24 @@ tutti i buffer.
   chiusura del buffer ferma la shell da `after-close-hook`, con
   `closed-buffer-name`, che è il nome del processo.
 
+*La shell remota.* In un buffer la cui directory è di un'altra macchina,
+`eshell--launch` chiama `process-start` lì, e la shell gira sotto l'agente
+(@remoto-processi); il marcatore, i filtri, le password e la storia non lo
+sanno. Ciò che il modulo chiedeva alla macchina dell'editor lo chiede a quella
+della directory corrente: la shell di login e il sistema (`host-getenv`,
+`host-system-type`), i programmi del PATH (`host-executables`, una richiesta,
+che anche in locale prende il posto del giro in Lisp sulle directory, 50 ms a
+ogni Tab con 2 900 programmi), le variabili (`host-getenv-names`) e gli host
+di ssh (`remote-hosts` con la directory del buffer). Il percorso della OSC 7
+prende il prefisso della directory del buffer, `file-remote-p`: il nome
+dell'host nell'URI è quello che la macchina dà a se stessa, che può non essere
+l'alias. Dopo ogni riga mandata, `remote-forget-cache` dimentica ciò che la
+connessione sapeva della directory, perché il comando può aver creato o tolto
+file e il completamento deve vederli; costa una domanda all'agente per prompt,
+la `file-directory-p` della OSC 7 che la cache non copre più. Scartato:
+lasciare che la cache scada da sé, con il completamento indietro di
+`remote-cache-ttl` secondi.
+
 ==== Far girare una shell senza un terminale <shell-senza-terminale>
 
 Una shell interattiva si aspetta un terminale: un dispositivo che le dice

@@ -6,7 +6,7 @@ SYNOPSIS
     (remote-connections)
     (remote-disconnect NAME)
     (remote-forget-cache &optional NAME)
-    (remote-hosts)
+    (remote-hosts &optional DIRECTORY)
     (file-remote-p NAME &optional PART)
     (file-local-name NAME)
     (host-system-type)

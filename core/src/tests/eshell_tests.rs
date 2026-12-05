@@ -1,7 +1,7 @@
 //! `eshell.lisp`: a shell in a buffer. The filters that clean what a shell
 //! prints and the history are checked on their own; the rest with real
 //! shells, sh and bash, polled through the host's ticks as the processes'
-//! tests are.
+//! tests are, here and over there, through an agent served in the test.
 //!
 //! Design: `doc/architettura-editor.typ, <mod-eshell>`.
 #[cfg(test)]
@@ -539,7 +539,13 @@ mod tests {
     #[test]
     fn a_command_is_completed_over_the_path_and_the_shells_own_commands() {
         let (ctx, env) = editor();
+        use std::os::unix::fs::PermissionsExt;
         let bin = Scratch::new("path", &["rsedit-test-tool", "subdirectory/"]);
+        std::fs::set_permissions(
+            bin.0.join("rsedit-test-tool"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .expect("a program");
         let here = Scratch::new("path-here", &[]);
         run(&format!("(setenv \"PATH\" {})", quoted(&bin.path())), &env, &ctx);
         // After a ; a command starts again. What is offered is all of them:
@@ -1096,6 +1102,221 @@ mod tests {
             assert!(!text.contains("job control"), "{text:?}");
             assert!(!text.contains("terminal process group"), "{text:?}");
             stop(&env, &ctx);
+        }
+
+        /// A shell on another machine, `/ssh:dev:`: this one, through an
+        /// agent served in the test's own process.
+        mod remote {
+            use super::*;
+            use crate::host::remote::connection::{Body, Connection};
+            use crate::serve_agent;
+            use crate::wire::Op;
+            use crate::work::Stop;
+
+            /// How long the agent may take to say hello and find its login
+            /// environment, at most.
+            const DEADLINE: Duration = Duration::from_secs(60);
+
+            /// The connection to the agent, closed when it goes.
+            struct Dev(Arc<Connection>);
+
+            impl Drop for Dev {
+                fn drop(&mut self) {
+                    self.0.close();
+                }
+            }
+
+            fn spawn(name: &str, body: Body) -> bool {
+                std::thread::Builder::new()
+                    .name(name.to_string())
+                    .spawn(move || body(&Stop::default()))
+                    .is_ok()
+            }
+
+            /// Serves an agent in a thread and connects CTX's `/ssh:dev:` to
+            /// it once it has said hello and found its login environment.
+            fn connect(ctx: &Ctx) -> Dev {
+                let (agent_in, output) = std::io::pipe().expect("a pipe");
+                let (input, agent_out) = std::io::pipe().expect("a pipe");
+                std::thread::spawn(move || serve_agent(agent_in, agent_out));
+                let connection = Connection::over(
+                    "ssh dev",
+                    input,
+                    output,
+                    std::io::empty(),
+                    || {},
+                    &spawn,
+                    |_| {},
+                )
+                .expect("a connection");
+                connection.ready(DEADLINE).expect("a hello");
+                connection
+                    .call(Op::Env, |_| {}, DEADLINE)
+                    .expect("the login environment");
+                let connection = Arc::new(connection);
+                ctx.connected("/ssh:dev:", connection.clone());
+                Dev(connection)
+            }
+
+            /// SCRATCH's directory as `pwd` says it, on `/ssh:dev:`.
+            fn over_there(scratch: &Scratch) -> String {
+                let physical = scratch.0.canonicalize().expect("a directory");
+                format!("/ssh:dev:{}", physical.display())
+            }
+
+            /// Starts SHELL in *eshell*, in DIRECTORY, with HOME the empty
+            /// directory HOME: no ~/.bashrc changes its prompt. Waits for the
+            /// prompt.
+            fn start(shell: &str, directory: &str, home: &Scratch, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+                run(
+                    &format!(
+                        r#"(let ((profile (cdr (assq '{shell} eshell-shells))))
+                             (setq eshell-shells
+                                   (cons (cons 'over-there
+                                               (append (list :environment
+                                                             (cons {home}
+                                                                   (eshell--property profile :environment)))
+                                                       profile))
+                                         eshell-shells)))
+                           (with-directory {directory}
+                                           (lambda () (eshell-start 'over-there "*eshell*")))
+                           (switch-to-buffer "*eshell*")"#,
+                        home = quoted(&format!("HOME={}", home.path())),
+                        directory = quoted(directory),
+                    ),
+                    env,
+                    ctx,
+                );
+                tick_until(r#"(string-match-p "[#$] $" (buffer-string))"#, env, ctx);
+            }
+
+            /// What SHELL started over there does: it runs there, in the
+            /// login environment; what a line makes there is completed at
+            /// once; its cd moves the buffer to a directory over there.
+            fn a_shell_over_there(shell: &str) {
+                if on_path(shell).is_none() {
+                    return;
+                }
+                let (ctx, env) = editor();
+                let _dev = connect(&ctx);
+                let here = Scratch::new(&format!("remote-{shell}"), &["sub/"]);
+                let home = Scratch::new(&format!("remote-{shell}-home"), &[]);
+                let directory = over_there(&here);
+                run(r#"(setenv "RSEDIT_EDITOR_ONLY" "here")"#, &env, &ctx);
+                start(shell, &directory, &home, &env, &ctx);
+                enter("echo ${RSEDIT_EDITOR_ONLY-none}", &env, &ctx);
+                tick_until(r#"(string-match-p "\nnone\n" (buffer-string))"#, &env, &ctx);
+
+                run(r#"(goto-char (point-max)) (insert "cat ")"#, &env, &ctx);
+                let before = completion(&env, &ctx).expect("an answer").1;
+                assert!(!values(&before).contains(&"made-there"), "{before:?}");
+                run("(eshell-kill-input)", &env, &ctx);
+                enter("touch made-there; echo touched", &env, &ctx);
+                tick_until(
+                    r#"(string-match-p "\ntouched\n[^\n]*[#$] $" (buffer-string))"#,
+                    &env,
+                    &ctx,
+                );
+                run(r#"(goto-char (point-max)) (insert "cat ")"#, &env, &ctx);
+                let after = completion(&env, &ctx).expect("an answer").1;
+                assert!(values(&after).contains(&"made-there"), "{after:?}");
+                run("(eshell-kill-input)", &env, &ctx);
+
+                enter("cd sub", &env, &ctx);
+                tick_until(
+                    &format!(
+                        "(equal (working-directory) {})",
+                        quoted(&format!("{directory}/sub"))
+                    ),
+                    &env,
+                    &ctx,
+                );
+                stop(&env, &ctx);
+            }
+
+            #[test]
+            fn sh_runs_over_there_and_its_directory_is_one_over_there() {
+                a_shell_over_there("sh");
+            }
+
+            #[test]
+            fn bash_runs_over_there_and_its_directory_is_one_over_there() {
+                a_shell_over_there("bash");
+            }
+
+            #[test]
+            fn the_osc_7_of_a_shell_over_there_names_a_directory_over_there() {
+                let (ctx, env) = editor();
+                let _dev = connect(&ctx);
+                let here = Scratch::new("remote-osc", &["sub/"]);
+                let directory = over_there(&here);
+                let local = directory.trim_start_matches("/ssh:dev:");
+                shell_buffer("", &env, &ctx);
+                run(&format!("(set-buffer-directory {})", quoted(&directory)), &env, &ctx);
+                // The name the machine gives itself is not the alias.
+                let osc = format!("\u{1b}]7;file://machine.example{local}/sub\u{1b}\\$ ");
+                run(&format!("(eshell--output {})", quoted(&osc)), &env, &ctx);
+                assert_eq!(contents(&ctx, "*eshell*"), "$ ");
+                assert_eq!(
+                    run("(working-directory)", &env, &ctx),
+                    string(&format!("{directory}/sub"))
+                );
+            }
+
+            #[test]
+            fn commands_and_variables_are_completed_from_the_shells_machine() {
+                let (ctx, env) = editor();
+                let _dev = connect(&ctx);
+                let here = Scratch::new("remote-commands", &[]);
+                // The editor's own PATH and variables are not the login ones.
+                run(
+                    r#"(setenv "PATH" "/nowhere") (setenv "RSEDIT_EDITOR_ONLY" "here")"#,
+                    &env,
+                    &ctx,
+                );
+                typed_at_prompt("s", &over_there(&here), &env, &ctx);
+                let commands = completion(&env, &ctx).expect("an answer").1;
+                assert!(
+                    commands.contains(&("sh".to_string(), "command".to_string())),
+                    "{commands:?}"
+                );
+                run("(eshell-kill-input) (insert \"echo $\")", &env, &ctx);
+                let variables = completion(&env, &ctx).expect("an answer").1;
+                assert!(values(&variables).contains(&"$PATH"), "{variables:?}");
+                assert!(!values(&variables).contains(&"$RSEDIT_EDITOR_ONLY"));
+                // Here, the same PATH has nothing on it.
+                run(
+                    &format!(
+                        "(eshell-kill-input) (set-buffer-directory {}) (insert \"s\")",
+                        quoted(&here.path())
+                    ),
+                    &env,
+                    &ctx,
+                );
+                let here_commands = completion(&env, &ctx).expect("an answer").1;
+                assert!(!values(&here_commands).contains(&"sh"));
+            }
+
+            #[test]
+            fn ssh_is_offered_the_hosts_the_machine_over_there_knows() {
+                use crate::tests::home_guard::guard::HomeAs;
+                let there = Scratch::new("remote-ssh-there", &[".ssh/"]);
+                let mine = Scratch::new("remote-ssh-here", &[".ssh/"]);
+                std::fs::write(there.0.join(".ssh/config"), "Host far\n").expect("a config");
+                std::fs::write(mine.0.join(".ssh/config"), "Host near\n").expect("a config");
+                let here = Scratch::new("remote-ssh", &[]);
+                let (ctx, env) = editor();
+                // The agent says its home as it says hello.
+                let home = HomeAs::directory(&there.0);
+                let _dev = connect(&ctx);
+                drop(home);
+                let _home = HomeAs::directory(&mine.0);
+                typed_at_prompt("ssh ", &over_there(&here), &env, &ctx);
+                assert_eq!(
+                    completion(&env, &ctx).expect("an answer").1,
+                    [("far".to_string(), "host".to_string())]
+                );
+            }
         }
     }
 }

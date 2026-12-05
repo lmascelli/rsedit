@@ -170,14 +170,15 @@ with a colon, after a word for password.")
   (cdr (assq (eshell--get 'eshell--shell buffer) eshell-shells)))
 
 (defun eshell--windows-p ()
-  "Non-nil on Windows, where the directories of a path are split by ;."
-  (string= (path-separator) ";"))
+  "Non-nil when the machine of the working directory runs Windows."
+  (eq (host-system-type) 'windows-nt))
 
 (defun eshell--default-shell ()
-  "The name of the shell `eshell' runs when it is not told which."
+  "The name of the shell `eshell' runs when it is not told which: the login
+shell of the machine of the working directory."
   (cond (eshell-shell eshell-shell)
         ((eshell--windows-p) 'cmd)
-        (t (let ((login (getenv "SHELL")))
+        (t (let ((login (host-getenv "SHELL")))
              (let ((named (and login (intern (file-name-nondirectory login)))))
                (if (and named (assq named eshell-shells)) named 'sh))))))
 
@@ -210,13 +211,15 @@ with a colon, after a word for password.")
       start)))
 
 (defun eshell--directory (payload)
-  "The directory an OSC 7 PAYLOAD names, or nil: file://HOST/PATH or PATH."
+  "The directory an OSC 7 PAYLOAD names, or nil: file://HOST/PATH or PATH, on
+the machine of the buffer's directory, whatever name HOST gives it."
   (let ((path (if (string-prefix-p "file://" payload)
                   (let ((rest (substring payload 7)))
                     (if (string-match "/" rest) (substring rest (match-beginning 0)) ""))
                   payload)))
     ;; file:///C:\Users, as cmd writes it, is the directory C:\Users.
-    (if (string-match-p "^/[A-Za-z]:" path) (substring path 1) path)))
+    (concat (or (file-remote-p (working-directory)) "")
+            (if (string-match-p "^/[A-Za-z]:" path) (substring path 1) path))))
 
 (defun eshell--escapes (text)
   "TEXT without its terminal escape sequences; one that says where the shell
@@ -696,7 +699,10 @@ its prompt, after the last prompt."
             (eshell--remember line)
             (if lisp
                 (eshell--evaluate (substring line (length eshell-lisp-prefix)) prompt)
-                (eshell--send handle line)))))))))
+                (progn
+                  (eshell--send handle line)
+                  ;; The line may make or remove files: completion sees them.
+                  (remote-forget-cache (working-directory)))))))))))
 
 (defun eshell--recall (step)
   "Put after the prompt the line STEP away in the history from the one shown."
@@ -956,25 +962,9 @@ completer of cd."
   (eshell-complete-files (car (reverse words)) t))
 
 (defun eshell--path-commands ()
-  "The names of the programs in the directories of the PATH: on Windows those
-whose extension PATHEXT names."
-  (let ((names nil)
-        (extensions (and (eshell--windows-p)
-                         (split-string (downcase (or (getenv "PATHEXT") ".com;.exe;.bat;.cmd"))
-                                       ";"))))
-    (dolist (directory (split-string (or (getenv "PATH") "") (path-separator)))
-      (unless (string= directory "")
-        (dolist (entry (list-dir directory))
-          (unless (string-suffix-p "/" entry)
-            (when (or (null extensions)
-                      (let ((kept nil))
-                        (dolist (extension extensions)
-                          (when (and (not (string= extension ""))
-                                     (string-suffix-p extension (downcase entry)))
-                            (setq kept t)))
-                        kept))
-              (setq names (cons entry names)))))))
-    names))
+  "The names of the programs in the directories of the PATH of the shell's
+machine: `host-executables'."
+  (host-executables))
 
 (defun eshell--commands (word)
   "What WORD, in the place of a command, can be completed to."
@@ -992,7 +982,7 @@ names them, or nil when RAW does not start like a variable."
         (setq form pair)))
     (when form
       (mapcar (lambda (name) (cons (concat (car form) name (cdr form)) "variable"))
-              (getenv-names)))))
+              (host-getenv-names)))))
 
 (defun eshell--unwrapped (words)
   "WORDS without the commands of `eshell-completion-wrappers' in front, and
@@ -1071,8 +1061,9 @@ word is: a variable, a command, an argument of a command of
     (eshell--described (reverse targets) "target")))
 
 (defun eshell--ssh-hosts ()
-  "The hosts ~/.ssh/config names and ~/.ssh/known_hosts knows: `remote-hosts'."
-  (remote-hosts))
+  "The hosts ~/.ssh/config names and ~/.ssh/known_hosts knows, on the shell's
+machine: `remote-hosts'."
+  (remote-hosts (working-directory)))
 
 (defun eshell--complete-ssh (words)
   "The hosts ssh knows of."

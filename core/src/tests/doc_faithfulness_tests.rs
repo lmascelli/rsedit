@@ -155,7 +155,7 @@ mod tests {
             let first = doc.lines().next().unwrap_or("").trim().to_string();
             let declared = strings(&run(&format!("(function-arglist '{name})"), &env, &ctx));
             for parameter in &declared {
-                if !first.contains(parameter.trim_start_matches('&')) {
+                if !first.to_lowercase().contains(parameter.trim_start_matches('&')) {
                     wrong.push(format!(
                         "{name}: {first:?} does not mention {parameter:?} of {declared:?}"
                     ));

@@ -123,15 +123,17 @@ left out."
               (setq hosts (cons host hosts)))))))
     (reverse hosts)))
 
-(defun remote-hosts ()
-  "(remote-hosts): The hosts ~/.ssh/config names, then those ~/.ssh/known_hosts
-knows, each once, patterns and hashed names left out: what a name after /ssh:
-completes to, and what eshell offers after ssh. Read anew at each call.
+(defun remote-hosts (&optional directory)
+  "(remote-hosts &optional DIRECTORY): The hosts ~/.ssh/config names, then those
+~/.ssh/known_hosts knows, each once, patterns and hashed names left out: what a
+name after /ssh: completes to, and what eshell offers after ssh. Read anew at
+each call, on this machine, or on DIRECTORY's when it is remote.
 
 Example:
   (remote-hosts) => (\"dev\" \"build\" \"10.0.0.7\")"
-  (remote--hosts-of (or (read-file-to-string "~/.ssh/config") "")
-                    (or (read-file-to-string "~/.ssh/known_hosts") "")))
+  (let ((prefix (or (and directory (file-remote-p directory)) "")))
+    (remote--hosts-of (or (read-file-to-string (concat prefix "~/.ssh/config")) "")
+                      (or (read-file-to-string (concat prefix "~/.ssh/known_hosts")) ""))))
 
 (define-key 'remote-list-mode "d" 'remote-list-disconnect)
 (define-key 'remote-list-mode "g" 'remote-list-refresh)
