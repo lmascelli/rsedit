@@ -19,6 +19,7 @@ mod menus;
 mod minor_policies;
 mod modes;
 mod runtime;
+mod tabs;
 mod visits;
 mod windows;
 
@@ -40,6 +41,7 @@ pub(crate) use minor_policies::{DecidedBy, MinorPolicies};
 pub(crate) use modes::AutoMode;
 pub use modes::{Binding, BindingSource, Modes};
 pub use runtime::Runtime;
+pub use tabs::{TabRemoved, Tabs};
 #[cfg(test)]
 pub(crate) use visits::PLACES_LIMIT;
 pub use visits::{DEFAULT_RECENT_FILES_LENGTH, Visits};

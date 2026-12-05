@@ -141,14 +141,28 @@ pub struct Window {
     /// Set on the window a prompt is read in, the minibuffer split at the
     /// bottom of the frame; `None` on every other.
     pub prompt: Option<Prompt>,
+
+    /// The buffers it showed before this one, the most recent first, without
+    /// repeats and never the one it shows: at most [`WINDOW_HISTORY_LENGTH`]
+    /// names, what it goes back to when the buffer it shows is closed.
+    pub history: Vec<String>,
 }
+
+/// How many buffers a window remembers having shown.
+pub const WINDOW_HISTORY_LENGTH: usize = 16;
 
 impl Window {
     /// Shows BUFFER_NAME in this window, from its top, forgetting the scroll
     /// and the point that belonged to the buffer it showed, whose marker is
-    /// the caller's to remove from that buffer.
+    /// the caller's to remove from that buffer. The buffer left goes to the
+    /// front of the history.
     pub fn show(&mut self, buffer_name: &str) {
-        buffer_name.clone_into(&mut self.buffer_name);
+        if self.buffer_name != buffer_name {
+            let left = std::mem::replace(&mut self.buffer_name, buffer_name.to_string());
+            self.history.retain(|name| name != buffer_name && *name != left);
+            self.history.insert(0, left);
+            self.history.truncate(WINDOW_HISTORY_LENGTH);
+        }
         self.scroll_x = 0;
         self.scroll_y = 0;
         self.wrap = None;
@@ -172,11 +186,43 @@ impl Window {
             followed: None,
             gutter_width: 0,
             prompt: None,
+            history: Vec::new(),
         }
     }
 
     pub fn is_prompt(&self) -> bool {
         self.prompt.is_some()
+    }
+
+    /// Returns the most recent buffer of the history that KEEP accepts.
+    pub fn previous_buffer(&self, keep: impl Fn(&str) -> bool) -> Option<&str> {
+        self.history
+            .iter()
+            .map(String::as_str)
+            .find(|name| keep(name))
+    }
+
+    /// Points what this window shows and remembers from OLD to NEW, a buffer
+    /// renamed.
+    pub fn rename_buffer(&mut self, old: &str, new: &str) {
+        if self.buffer_name == old {
+            new.clone_into(&mut self.buffer_name);
+        }
+        if self.history.iter().any(|name| name == old) {
+            // A name left by a buffer gone some other way than closing would
+            // otherwise be there twice.
+            self.history.retain(|name| name != new);
+            for name in self.history.iter_mut() {
+                if name == old {
+                    new.clone_into(name);
+                }
+            }
+        }
+    }
+
+    /// Takes NAME, a buffer closed, out of the history.
+    pub fn forget_buffer(&mut self, name: &str) {
+        self.history.retain(|remembered| remembered != name);
     }
 }
 

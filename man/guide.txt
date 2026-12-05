@@ -35,6 +35,7 @@ THE REFERENCE
         editing-index     every function that edits, and its page
         buffers           what is being edited
         windows           what shows a buffer
+        tabs              layouts of windows, one in view at a time
         dired             a directory in a buffer
         mouse             clicking, dragging and the wheel
         menus             the menu bar, the context menu, and adding to them

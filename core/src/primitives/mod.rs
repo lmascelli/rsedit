@@ -76,6 +76,7 @@ mod sexp;
 pub(crate) mod shell;
 mod subword;
 mod syntax_table;
+mod tabs;
 mod theme;
 mod undo;
 pub(crate) mod verbs;
@@ -185,6 +186,7 @@ pub fn install_primitives<B: BufferTrait>(
     processes::install(&into);
     shell::install(&into);
     syntax_table::install(&into);
+    tabs::install(&into);
     theme::install(&into);
     undo::install(&into);
     verbs::install(&into);

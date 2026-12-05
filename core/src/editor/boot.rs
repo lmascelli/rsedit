@@ -132,6 +132,7 @@ impl<B: BufferTrait> EditorState<B> {
             grammar_epoch: Arc::new(AtomicU64::new(0)),
             syntax_changed,
             windows: Arc::new(RwLock::new(Windows::default())),
+            tabs: Arc::new(RwLock::new(Tabs::default())),
             commands: Arc::new(RwLock::new(Commands::default())),
             shell_commands: Arc::new(AtomicUsize::new(0)),
             child_processes: Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -558,6 +559,9 @@ pub fn create_global_env<B: BufferTrait>()
     // No buffer has been closed yet.
     env.set_variable(CLOSED_BUFFER_NAME.into(), ELispExp::nil());
     env.set_variable(CLOSED_BUFFER_FILE.into(), ELispExp::nil());
+    // No tab has been left or closed yet.
+    env.set_variable(PREVIOUS_TAB.into(), ELispExp::nil());
+    env.set_variable(CLOSING_TAB.into(), ELispExp::nil());
     // No buffer has been renamed yet.
     env.set_variable(RENAMED_BUFFER_OLD_NAME.into(), ELispExp::nil());
 

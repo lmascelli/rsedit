@@ -46,6 +46,7 @@ SYNOPSIS
     (previous-error)
     (results-select &optional BUFFER)
     (results-buffer)
+    (set-results-buffer BUFFER)
     (results-count &optional BUFFER)
     (results-entry N &optional BUFFER)
     (results-state &optional BUFFER)
@@ -261,7 +262,10 @@ LISTS FROM LISP
     it, the entries are taken to follow one header line, one to a line, as a
     search's do. `results-count', `results-entry' and `results-state' read a
     list, `results-visit' goes to one of its places, and `results-buffer'
-    names the list M-g n walks. `results-file-name' names a file as the
+    names the list M-g n walks. `set-results-buffer' makes the list in a
+    buffer the one M-g n walks, or with nil none: with `results-buffer', a
+    module sets a list aside and puts it back, as when it keeps one list
+    for each tab. `results-file-name' names a file as the
     lists do, by `results-path-style', for a list made in Lisp to read like
     the others. Where BUFFER may be left out, nil means
     the same: the current buffer, or for the questions the list M-g n

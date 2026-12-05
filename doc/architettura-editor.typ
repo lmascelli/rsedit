@@ -182,15 +182,15 @@ lì e nella mappa di `lib.rs`.
   [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), i processi, i loro thread e le finestre dei loro canali (`processes.rs`), l'ambiente di login e `print_env` (`environment.rs`), la sorveglianza dei file (`watch.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
-  [`managers/`], [I compartimenti dello stato: `Buffers`, `Windows`, `Modes`, `Commands`, `KillYank`, `Macros`, `History`, `Visits`, `KeptValues`, `Findings`, `Log`, `Runtime`, `Loader`.],
-  [`editor/`], [`EditorState` e le porte dei compartimenti (`mod.rs`); la metà della facciata di ogni compartimento, nel file con il suo nome (`buffers.rs`, `windows.rs`, `modes.rs`, `commands.rs`, `kill_yank.rs`, `macros.rs`, `log.rs`, `runtime.rs`, `loader.rs`, `visits.rs`, `findings.rs`); ciò che coordina più cose, nei file che portano il nome di ciò che coordinano (`keys.rs`, `mouse.rs`, `frame.rs`, `boot.rs`, `settings.rs`, `replace.rs`, `results.rs`, `background.rs`, `session.rs`, `work.rs`). Vedi @coppie.],
+  [`managers/`], [I compartimenti dello stato: `Buffers`, `Windows`, `Tabs`, `Modes`, `Commands`, `KillYank`, `Macros`, `History`, `Visits`, `KeptValues`, `Findings`, `Log`, `Runtime`, `Loader`.],
+  [`editor/`], [`EditorState` e le porte dei compartimenti (`mod.rs`); la metà della facciata di ogni compartimento, nel file con il suo nome (`buffers.rs`, `windows.rs`, `tabs.rs`, `modes.rs`, `commands.rs`, `kill_yank.rs`, `macros.rs`, `log.rs`, `runtime.rs`, `loader.rs`, `visits.rs`, `findings.rs`); ciò che coordina più cose, nei file che portano il nome di ciò che coordinano (`keys.rs`, `mouse.rs`, `frame.rs`, `boot.rs`, `settings.rs`, `replace.rs`, `results.rs`, `background.rs`, `session.rs`, `work.rs`). Vedi @coppie.],
   [`primitives/`], [Le 327 primitive dell'editor, in 43 moduli, e `install_primitives`.],
   [`modes/`], [`MajorMode` (`mod.rs`), la grammatica di colorazione (`grammar.rs`), la tabella sintattica (`syntax_table.rs`) e lo scanner delle espressioni, che la legge (`sexp.rs`) (@modi).],
   [`jobs/`], [I lavori di sfondo dell'editor: `Highlighter`, `Prescanner`, `FileWatcher` e `AutoSaver` (@lavori-editor).],
   [`feature/`], [Le due funzionalità che non possono dipendere da un file Lisp: il minibuffer e la ricerca incrementale (@minibuffer).],
   [`wire/`], [Le cornici (`frame.rs`) e i campi scritti a mano, `Writer` e `Reader` (`fields.rs`); i tipi, le operazioni, il saluto e `Install` dell'agente, lo stato di un percorso, `Status` (`agent.rs`) (@remoto-protocollo).],
   [`work/`], [Il WorkManager: il nucleo dello scheduler, l'esecutore, il registro, i thread dedicati, il watchdog, gli argomenti e le opzioni (@sfondo).],
-  [`ui/`], [La descrizione dello schermo: l'albero delle finestre e le flottanti (`windows.rs`), la composizione di una finestra (`compose.rs`), le righe e le loro colonne (`layout.rs`), il margine dei numeri (`gutter.rs`), le segnalazioni sullo schermo (`findings.rs`), la riga di stato (`mode_line.rs`), facce e temi (`faces.rs`), `FrameSnapshot` (`frame.rs`) (@frame).],
+  [`ui/`], [La descrizione dello schermo: l'albero delle finestre e le flottanti (`windows.rs`), il numero di una tab, `TabId` (`tab_bar.rs`, @le-tab), la composizione di una finestra (`compose.rs`), le righe e le loro colonne (`layout.rs`), il margine dei numeri (`gutter.rs`), le segnalazioni sullo schermo (`findings.rs`), la riga di stato (`mode_line.rs`), facce e temi (`faces.rs`), `FrameSnapshot` (`frame.rs`) (@frame).],
   [`screen/`], [La fotografia sul filo, intera o per righe, con il tema solo quando cambia (`snapshot.rs`); gli eventi del front-end, `Input` (`events.rs`); i tipi dei messaggi e il saluto dello schermo (`mod.rs`) (@remoto-protocollo).],
   [`tests/`], [Circa cento file di test dell'editor, più `perf/` (@test).],
   [`../lisp/`], [I venticinque moduli Lisp distribuiti con l'editor, in tre cartelle: `base/`, `features/`, `languages/` (@moduli-lisp).],
@@ -1072,7 +1072,8 @@ e tiene un'invariante che i suoi campi presi uno per uno non terrebbero.
   columns: (3.2cm, 1fr),
   header: ([Compartimento], [Che cosa garantisce]),
   [`Buffers`], [La tabella non è mai vuota, e `current` nomina sempre un buffer della tabella: `make_current` e `bind_current` rifiutano un nome assente, `rename` e `remove` spostano `current` nello stesso passo.],
-  [`Windows`], [Il focus nomina sempre una finestra che esiste, e l'ultima finestra affiancata non si chiude.],
+  [`Windows`], [Il focus nomina sempre una finestra che esiste nell'albero in vista, e l'ultima finestra affiancata non si chiude; ogni tab nascosta ha il suo albero, e un id nomina una finestra sola in tutto l'editor (@le-tab).],
+  [`Tabs`], [La lista non è mai vuota, `selected` nomina una tab della lista, due tab non hanno lo stesso nome e un id non torna (@le-tab).],
   [`Modes`], [Le metà globali e quelle dei modi --- keymap, sorgenti di completamento, hook --- si leggono sotto lo stesso lock, nell'ordine in cui la risoluzione le consulta.],
   [`Commands`], [L'argomento prefisso appartiene a un comando solo, e i comandi in attesa di argomenti si chiudono in ordine inverso a quello in cui sono cominciati.],
   [`KillYank`], [I flag «il comando precedente ha ucciso, ha incollato» valgono rispetto all'anello e si spostano insieme, una volta per comando.],
@@ -1117,6 +1118,9 @@ perché il WorkManager registra senza tenere un editor, che lo contiene.
   che il mouse chiede alle finestre in `windows.rs`.
 - Un compartimento senza metodi di facciata non ha un file in `editor/`: oggi
   `history`, le cui porte bastano.
+- `editor/tabs.rs` tiene solo ciò che cambia le tab e le finestre insieme:
+  creare, scegliere e chiudere una tab. I nomi, l'ordine e i dati, che
+  toccano `Tabs` soltanto, le primitive li chiedono alla porta (@le-tab).
 - Chi ha bisogno di un compartimento solo, primitive comprese, usa la porta:
   `ctx.modes(|m| …)` in una primitiva è previsto.
 
@@ -1149,7 +1153,9 @@ prende un altro o mentre gira il Lisp (@processi-dialoganti). E lo è `menus`:
 la risoluzione di un menu ne copia fuori le voci e lo rilascia prima di
 valutarne le condizioni (@menu). Anche `connections` è una foglia: `host_of`
 ne clona l'`Arc` della connessione e lo rilascia prima di ogni richiesta, e
-nessun lock di una connessione si prende mentre lo si tiene.
+nessun lock di una connessione si prende mentre lo si tiene. E lo è `tabs`:
+il cambio di tab prende `windows` e poi `tabs`, uno alla volta, e i dati di
+una tab escono copiati (@le-tab).
 
 #canvas(height: 3.4cm)[
   #node(1.4cm, 1.0cm, 2.4cm, 0.8cm, [ambiente Lisp\ (`Env`)], fill: paper)
@@ -3680,7 +3686,8 @@ cosa: una lista di posti dove andare. `results.rs` la definisce una volta, così
 produrre la lista e percorrerla sono lavori separati. Così anche le primitive:
 `primitives/occur.rs` produce le liste di occur e di grep (@ricerche), e
 `primitives/results.rs` le legge, le percorre con `next-error`, ne attacca una
-da Lisp e la mostra.
+da Lisp e la mostra, e con `set-results-buffer` sceglie quella che `M-g n`
+percorre, o nessuna.
 
 #ref-table(
   columns: (2.6cm, 1fr),
@@ -5838,6 +5845,270 @@ non ha il focus, `None` per una finestra nuova, che adotta quello del buffer;
 `show_mode_line` è falso per le strisce, che mostrano le righe chieste e non
 una di meno.
 
+Ogni finestra affiancata ricorda anche i buffer che ha mostrato prima, in
+`history`: dal più recente, senza ripetizioni e senza quello che mostra, al più
+sedici nomi (`WINDOW_HISTORY_LENGTH`). `Window::show`, da cui passa ogni cambio
+di buffer, vi mette quello che lascia; `Window::rename_buffer`, che
+`Windows::rename_buffer` chiama su ogni finestra, rinomina anche lì. Una
+finestra nata da una divisione copia la storia della finestra divisa, come ne
+copia il buffer. Le finestre del prompt e le flottanti non la usano: le une
+durano una domanda, le altre si chiudono con il loro buffer.
+
+La storia serve quando un buffer si chiude. Ogni finestra che lo mostrava, in
+ogni tab (@le-tab), torna al primo buffer della sua storia che c'è ancora; se
+non ce n'è, al più recente dell'editor; poi a `*scratch*`. È ciò che fa Emacs,
+che chiama `switch-to-prev-buffer` sulla lista `window-prev-buffers` di ogni
+finestra. `close_buffer` lo fa in tre passi:
+
++ dalla porta di `buffers`, i nomi che restano --- tutti tranne quello che si
+  chiude e quello del minibuffer --- e il più recente dell'editor come
+  ripiego: presi prima di `windows`, perché la porta di un compartimento non
+  richiama la facciata (@coppie);
++ in `windows_mut`, `Windows::show_instead_of`: ogni finestra di ogni albero
+  che mostrava il buffer mostra il primo nome della sua storia che resta, o il
+  ripiego, e il nome chiuso esce da tutte le storie;
++ se il buffer chiuso era il corrente, il corrente diventa quello che la
+  finestra con il focus mostra ora.
+
+#figure(
+  canvas(height: 3.9cm)[
+    #group(0.1cm, 0.35cm, 7.0cm, 3.3cm, [prima])
+    #node(3.6cm, 1.25cm, 6.4cm, 1.0cm, [nella tab «1», in vista: `notes.txt`\ storia: `main.rs`, `*scratch*`])
+    #node(3.6cm, 2.75cm, 6.4cm, 1.0cm, [nella tab «rsedit», nascosta: `notes.txt`\ storia: `lib.rs`, `Cargo.toml`])
+
+    #group(9.1cm, 0.35cm, 7.0cm, 3.3cm, [dopo `C-x k` su `notes.txt`])
+    #node(12.6cm, 1.25cm, 6.4cm, 1.0cm, [nella tab «1»: `main.rs`\ storia: `*scratch*`])
+    #node(12.6cm, 2.75cm, 6.4cm, 1.0cm, [nella tab «rsedit»: `lib.rs`\ storia: `Cargo.toml`])
+
+    #carrow((6.85cm, 1.25cm), (9.35cm, 1.25cm))
+    #carrow((6.85cm, 2.75cm), (9.35cm, 2.75cm))
+  ],
+  kind: image,
+  caption: [
+    Due finestre, una per tab, mostrano il buffer che si chiude. Ognuna torna
+    al primo buffer della sua storia, anche quella della tab nascosta; senza
+    storia tutte e due mostrerebbero il buffer più recente dell'editor, lo
+    stesso per tutte.
+  ],
+)
+
+Con una finestra sola il buffer di prima della finestra è quasi sempre il più
+recente dell'editor; con più finestre ognuna torna al suo.
+
+== Le tab <le-tab>
+
+Una tab è una disposizione di finestre con un nome e dei dati. L'editor ne ha
+sempre almeno una, `"1"`, quella con cui parte, e una sola è #emph[scelta]:
+quella le cui finestre sono sullo schermo. Una tab non ha buffer suoi: ogni
+buffer è di tutte le tab, come è di tutte le finestre. Il nucleo dà le tab, i
+loro dati, tre hook e le primitive di `primitives/tabs.rs`; che cosa una tab
+voglia dire --- un progetto, per esempio --- lo decide un modulo, con quelli.
+
+=== La struttura
+
+Una tab si nomina con un `TabId` (`ui/tab_bar.rs`), un numero che non torna,
+come quello di una finestra. Il suo nome, il suo posto e i suoi dati sono nel
+compartimento `Tabs` (`managers/tabs.rs`); le sue finestre in `Windows`.
+
+#estratto("managers/tabs.rs")[
+```rust
+pub struct Tabs<B: BufferTrait> {
+    tabs: Vec<Tab<B>>,      // nell'ordine di tab-list
+    selected: TabId,
+    recent: Vec<TabId>,     // tutte, dalla scelta più recente
+    next_id: usize,
+}
+
+struct Tab<B: BufferTrait> {
+    id: TabId,
+    name: String,
+    data: HashMap<String, ELispExp<B>>,
+}
+```
+]
+
+L'invariante: la lista non è mai vuota, `selected` nomina una tab della lista,
+due tab non hanno lo stesso nome, e un id non torna. Le operazioni rispondono
+con verdetti, come quelle delle finestre. `add` rifiuta un nome vuoto o già
+usato, mette la tab dopo la scelta, le dà il più piccolo numero libero quando
+non ha un nome, e non la sceglie: anche le sue finestre devono venire in vista,
+ed è la facciata a farlo. `remove` non toglie l'ultima tab e, se toglie quella
+scelta, sceglie la più recente delle altre e lo dice (`TabRemoved::Reselect`),
+perché il cambio di finestre che ne segue è della facciata. `rename`,
+`move_to` e `put` sono scritture di un campo. Come `Modes`, il compartimento
+conserva valori Lisp, i dati, e non li valuta.
+
+`Windows` tiene l'albero in vista con il numero della sua tab (`tab`) e, in
+`hidden`, l'albero di ogni tab nascosta con l'id della finestra che vi aveva il
+focus. Gli id delle finestre sono unici in tutto l'editor: un albero nascosto
+tiene i suoi, e `next_id` è uno. `switch_tab` mette da parte l'albero in vista
+sotto la sua tab e prende quello della tab chiesta, o ne fa uno con una
+finestra che mostra il buffer dato, per una tab appena nata; restituisce la
+finestra con il focus dell'albero arrivato. `drop_tab` butta l'albero di una
+tab chiusa, e restituisce i marcatori dei punti delle sue finestre, che la
+facciata toglie dai loro buffer come fa per una finestra chiusa; rifiuta la tab
+in vista. `rename_buffer` e `show_instead_of` passano per tutti gli alberi:
+un buffer rinominato o chiuso si aggiorna nelle tab nascoste nello stesso passo
+(@finestre).
+
+Le flottanti, il trascinamento e l'ultimo clic sono del frame, non di una tab.
+Il cambio chiude le flottanti prima di cominciare, e interrompe un
+trascinamento a metà, che nomina una finestra o una divisione dell'albero che
+se ne va. Le primitive delle finestre --- `select-window`, `window-buffer`,
+`delete-window`, `count-windows`, il giro di `C-x o` --- vedono solo l'albero
+in vista: una finestra di una tab nascosta è come se non ci fosse, finché la
+sua tab non torna.
+
+=== I lock
+
+`Tabs` è una foglia nell'ordine dei lock (@ordine-lock): si prende da solo, e
+nessun altro lock si prende mentre lo si tiene. Non vi si fa nulla di lento:
+nomi, un ordine, e dati che `tab-get` copia fuori. La facciata cambia tab in
+due compartimenti, uno dopo l'altro e mai insieme. Tra i due `Windows` mostra
+la tab nuova e `Tabs` nomina ancora la vecchia, come il buffer corrente, in
+`Buffers`, e quello della finestra con il focus, in `Windows`, finché
+`follow_focus` non li rimette d'accordo: tutto avviene sul thread dei comandi,
+e la fotografia legge solo le finestre.
+
+=== Il cambio di tab
+
+`EditorState::select_tab`, in `editor/tabs.rs`, sul thread dei comandi:
+
++ è rifiutato mentre il prompt del minibuffer è aperto (`minibuffer_is_open`),
+  e un messaggio lo dice;
++ le flottanti si chiudono, restituendo il focus come fanno chiudendosi: la
+  finestra a cui lo restituirebbero è nell'albero che se ne va;
++ la finestra con il focus prende come marcatore il punto del suo buffer
+  (`keep_focused_point`), come lo ha una finestra senza focus;
++ `windows_mut`: `switch_tab(nuova)`;
++ `tabs_mut`: `select(nuova)`;
++ `follow_focus` sulla finestra con il focus dell'albero arrivato: il suo
+  buffer diventa corrente, e il punto torna al suo marcatore, che le modifiche
+  fatte intanto dalle altre tab hanno spostato;
++ `after-select-tab-hook` gira, con `previous-tab` che nomina la tab lasciata.
+
+Scegliere la tab già scelta non fa nulla e non fa girare l'hook.
+
+#figure(
+  canvas(height: 5.6cm)[
+    #node(8.1cm, 0.55cm, 8.6cm, 0.75cm, [`select_tab("notes")`, sul thread dei comandi], fill: paper)
+
+    #group(0.1cm, 1.9cm, 7.6cm, 3.4cm, [`Windows`])
+    #node(3.9cm, 2.65cm, 7.0cm, 0.7cm, [in vista: l'albero di «1» e il suo focus])
+    #node(3.9cm, 3.6cm, 7.0cm, 0.7cm, [`hidden`: «rsedit» → un albero e il suo focus])
+    #node(3.9cm, 4.55cm, 7.0cm, 0.7cm, [`hidden`: «notes» → un albero e il suo focus])
+
+    #group(8.3cm, 1.9cm, 4.3cm, 3.4cm, [`Tabs`])
+    #node(10.45cm, 2.65cm, 3.7cm, 0.7cm, [«1», «rsedit», «notes»])
+    #node(10.45cm, 3.6cm, 3.7cm, 0.7cm, [scelta: «1»])
+    #node(10.45cm, 4.55cm, 3.7cm, 0.7cm, [i dati di ogni tab])
+
+    #group(13.2cm, 1.9cm, 2.9cm, 3.4cm, [`Buffers`])
+    #node(14.65cm, 3.6cm, 2.4cm, 0.9cm, [il buffer\ corrente])
+
+    #carrow((5.2cm, 0.95cm), (3.9cm, 2.25cm), label: [4. `switch_tab`], dx: -38pt)
+    #carrow((9.6cm, 0.95cm), (10.45cm, 2.25cm), label: [5. `select`], dx: 22pt)
+    #carrow((12.0cm, 0.95cm), (14.65cm, 3.15cm), label: [6. `follow_focus`], dx: 54pt, dy: -20pt)
+  ],
+  kind: image,
+  caption: [
+    Il cambio di tab: la facciata prende un lock alla volta, le finestre, poi
+    le tab, poi la tabella dei buffer. Le finestre delle tab nascoste stanno in
+    `Windows`, accanto a quelle in vista, e non in `Tabs`: così rinominare e
+    chiudere un buffer le aggiornano sotto il lock che già prendono.
+  ],
+)
+
+Creare una tab, `make_tab`: con il prompt aperto è rifiutato come sopra;
+`Tabs::add` la mette dopo la scelta; poi la si sceglie come sopra, con un
+albero di una finestra che mostra il buffer corrente, e gira
+`after-select-tab-hook`; poi `after-make-tab-hook`, con la tab nuova già scelta
+e `previous-tab` che nomina quella da cui è nata: un modulo può darle dei dati
+senza nominarla.
+
+Chiuderla, `close_tab`: l'ultima tab non si chiude, e la scelta non si chiude
+con il prompt aperto. `before-close-tab-hook` gira con `closing-tab` che nomina
+la tab che si chiude, che può non essere la scelta; se lo è, si sceglie la più
+recente delle altre come sopra; poi `Windows::drop_tab` e `Tabs::remove`. Lo si
+controlla di nuovo dopo l'hook, che può aver chiuso la tab, o tutte le altre. I
+buffer restano tutti.
+
+I tre hook fanno girare le funzioni aggiunte con nil, come `kill-editor-hook`:
+`run_hook_of` senza un modo, perché una tab non è un genere di buffer.
+`previous-tab` e `closing-tab` tengono un numero mentre l'hook gira, e dopo
+tornano a ciò che tenevano, come `closed-buffer-name`.
+
+I dati di una tab, `tab-put` e `tab-get`, sono per una tab ciò che `buffer-put`
+e `buffer-get` sono per un buffer (@primitive-buffer): un valore Lisp qualunque
+sotto una chiave, conservato e mai valutato, che se ne va con la tab. Due
+primitive servono ai moduli che costruiscono sulle tab: `recent-buffer-names`
+dà i nomi dei buffer nell'ordine della lista `recency` di `Buffers`, quelli mai
+stati correnti in fondo, e `set-results-buffer` sceglie la lista che `M-g n`
+percorre, o nessuna, sicché un modulo può tenerne una per tab (@risultati).
+
+=== Le decisioni <decisioni-tab>
+
++ *Tab normali nel nucleo, il loro senso nei moduli.* Il nucleo dà tab, dati e
+  hook, e un modulo decide che cosa una tab voglia dire. Scartato: fare di ogni
+  tab un'area di lavoro nel nucleo, con i suoi buffer e i suoi lavori, molto
+  nucleo per una politica che ha senso solo con i progetti, e che toglieva le
+  tab normali.
++ *Un compartimento per le tab, le finestre in `Windows`.* Nomi, ordine e dati
+  non hanno bisogno del lock delle finestre, che `snapshot` tiene mentre
+  compone, e non devono pesare su di esso; gli alberi invece stanno accanto a
+  quello in vista, perché rinominare e chiudere un buffer ripuntano già le
+  finestre sotto quel lock, e con gli alberi nascosti lo fanno in un passo
+  solo. Scartati: tutto in `Windows`, che vi metterebbe valori Lisp; e
+  disposizioni tenute dal Lisp, come in `tab-bar.el`, che resterebbero
+  indietro a ogni rinomina o chiusura di un buffer.
++ *I dati della tab, non variabili della tab.* L'editor non ha variabili locali
+  al buffer, e i moduli usano `buffer-put`; per le tab vale lo stesso.
+  Scartato: variabili di contesto nell'interprete, che cambierebbero il
+  linguaggio per ogni host e renderebbero ambiguo un `setq` nella
+  configurazione.
++ *La storia per finestra.* Chiuso un buffer, una finestra torna a ciò che
+  mostrava, come in Emacs; in una tab che un modulo dedica a un lavoro vuol
+  dire un buffer di quel lavoro. Scartati: il buffer più recente dell'editor,
+  lo stesso per tutte le finestre, che può venire da un'altra tab; e una
+  correzione di un modulo dopo `after-close-hook`, che non raggiunge le
+  finestre delle tab nascoste.
++ *Per tutti, senza opzione.* Con una finestra sola la storia dà quasi sempre
+  il buffer più recente dell'editor; con più finestre ognuna torna al suo, ed è
+  ciò che si aspetta chi viene da Emacs. Scartato: un'opzione per il
+  comportamento di prima, una regola in più senza un caso che la chieda.
++ *L'ordine d'uso da una primitiva.* `recent-buffer-names` legge la lista dei
+  recenti che `Buffers` tiene già. Scartato: tenerla in Lisp con gli hook, una
+  copia dello stesso fatto che può sbagliare.
++ *Una lista di risultati per tab, nel modulo.* `set-results-buffer` lascia a
+  un modulo salvare e rimettere la lista al cambio di tab. Scartato: una lista
+  per tab nel nucleo, che le tab normali non vogliono.
++ *Con un prompt aperto la tab non cambia.* La risposta a un prompt si applica
+  dove la domanda è stata fatta, e il prompt, una finestra affiancata in basso,
+  andrebbe portato da un albero all'altro. Una tab nascosta si può chiudere
+  anche allora: sullo schermo non cambia nulla.
++ *Le flottanti si chiudono al cambio.* Ognuna ricorda la finestra a cui
+  restituire il focus, che è nell'albero che se ne va. Durano un momento --- un
+  aiuto al punto, un backtrace --- e riaprirle costa poco.
++ *Gli id non tornano.* Come quelli delle finestre: un numero tenuto da un
+  modulo non può finire a nominare una tab nata dopo.
++ *Ogni tab ha un nome.* Serve a scegliere una tab per nome, e a un modulo che
+  dà alle sue tab il nome di ciò che contengono. Scartato: il nome del buffer
+  corrente, come in Emacs, che cambia a ogni `C-x b`.
++ *Hook per ogni modo, e la tab nuova anche scelta.* Gli hook delle tab sono
+  globali, perché una tab non è un genere di buffer; una tab nuova fa girare
+  `after-select-tab-hook` prima di `after-make-tab-hook`, così un modulo che al
+  cambio mette da parte lo stato della tab lasciata lo fa anche quando nasce
+  una tab. Scartato: gli hook del modo del buffer corrente, che darebbero a una
+  tab il comportamento del buffer da cui la si apre.
++ *`tab-move` fa il giro.* Come in Emacs: spostare l'ultima tab a destra la
+  porta in testa, e un passo non è mai rifiutato.
++ *Chiudere una tab non chiude i buffer.* Un buffer può avere modifiche, un
+  processo, una copia di recupero; un modulo può chiederlo, se vuole.
+  Scartato: chiuderli sempre, che perderebbe una shell al primo `tab-close`.
++ *Le tab non si salvano, per ora.* L'editor non riapre i buffer a un nuovo
+  avvio, e riaprire le tab vorrebbe dire riaprire i loro file: è una funzione a
+  sé.
+
 == `snapshot`: dalla memoria alla fotografia <snapshot>
 
 `snapshot(&env, larghezza, altezza)` costruisce il `FrameSnapshot`. Prende i
@@ -7263,6 +7534,7 @@ e i lavori Lisp sono nel capitolo sul lavoro in background (@comandi-shell,
   [`quit.rs`], [`quit` e `save-some-buffers`, e `has_unsaved_work`, che dice se chiudere un buffer perderebbe qualcosa.],
   [`buffers.rs`], [Creare, cambiare, leggere e chiudere buffer; i valori Lisp appesi a un buffer; ciò che un buffer dice di sé.],
   [`windows.rs`], [Dividere, chiudere, scegliere e scorrere le finestre, `recenter`, le finestre flottanti.],
+  [`tabs.rs`], [Le tab: elencarle, crearle, sceglierle, rinominarle, spostarle e chiuderle, e i loro dati, `tab-put` e `tab-get` (@le-tab).],
   [`mouse.rs`], [I comandi di un clic, di un trascinamento e della rotella (@mouse).],
   [`ask.rs`], [Le domande: `y-or-n`, `yes-or-no`, e `ask_with_keys` per chi ne fa di sue.],
   [`args.rs`], [I lettori degli argomenti, che usano tutti gli altri file.],

@@ -167,6 +167,7 @@ mod tests {
             "managers/runtime.rs",
             include_str!("../managers/runtime.rs"),
         ),
+        ("managers/tabs.rs", include_str!("../managers/tabs.rs")),
         ("managers/visits.rs", include_str!("../managers/visits.rs")),
         (
             "managers/windows.rs",
@@ -253,6 +254,7 @@ mod tests {
         ("ui/layout.rs", include_str!("../ui/layout.rs")),
         ("ui/menu.rs", include_str!("../ui/menu.rs")),
         ("ui/mode_line.rs", include_str!("../ui/mode_line.rs")),
+        ("ui/tab_bar.rs", include_str!("../ui/tab_bar.rs")),
         ("ui/width.rs", include_str!("../ui/width.rs")),
         ("ui/windows.rs", include_str!("../ui/windows.rs")),
     ];

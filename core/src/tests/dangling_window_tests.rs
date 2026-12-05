@@ -143,30 +143,51 @@ mod tests {
     // ----------------------------------------------------------------
 
     #[test]
-    fn the_replacement_is_the_most_recently_used_buffer() {
-        // `*scratch*` is a poor answer when the person had files open.
+    fn the_replacement_is_the_buffer_the_window_showed_before() {
+        // `*scratch*` is a poor answer when the person had files open, and so
+        // is the buffer used last in another window: the window goes back to
+        // what it showed.
         let (ctx, env) = editor();
         run(
             r#"(buffer-create "older" 'fundamental-mode)
                (buffer-create "newer" 'fundamental-mode)
+               (buffer-create "doomed" 'fundamental-mode)
                (switch-to-buffer "older")
-               (switch-to-buffer "newer")
-               (switch-to-buffer "doomed-not-really")"#,
-            &env,
-            &ctx,
-        );
-        run(
-            r#"(buffer-create "doomed" 'fundamental-mode)
                (switch-to-buffer "doomed")
-               (close-buffer "doomed")"#,
+               (split-window-right)
+               (other-window 1)
+               (switch-to-buffer "newer")
+               (other-window 1)"#,
             &env,
             &ctx,
         );
+        // "newer" is the buffer most recently current before "doomed".
+        run(r#"(close-buffer "doomed")"#, &env, &ctx);
         assert_eq!(
             ctx.get_current_buffer_name(),
-            "newer",
-            "the buffer used most recently before the one that was killed"
+            "older",
+            "the buffer the focused window showed before the one that was killed"
         );
+        assert_eq!(shown(&ctx, &env), vec!["older", "newer"]);
+    }
+
+    #[test]
+    fn a_window_with_nothing_to_go_back_to_shows_the_most_recently_used_buffer() {
+        // The first window has shown nothing else: the editor's own order
+        // decides, as it did for every window before windows had a history.
+        let (ctx, env) = editor();
+        run(
+            r#"(buffer-create "used" 'fundamental-mode)
+               (split-window-right)
+               (other-window 1)
+               (switch-to-buffer "used")
+               (other-window 1)
+               (close-buffer "*scratch*")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(shown(&ctx, &env), vec!["used", "used"]);
+        assert_eq!(ctx.get_current_buffer_name(), "used");
     }
 
     #[test]

@@ -1,0 +1,104 @@
+NAME
+    tabs - layouts of windows, one in view at a time
+
+SYNOPSIS
+    (tab-list &optional RECENT)
+    (selected-tab)
+    (tab-name &optional TAB)
+    (tab-new &optional NAME)
+    (tab-select TAB)
+    (tab-close &optional TAB)
+    (tab-rename NAME &optional TAB)
+    (tab-move N)
+    (tab-put KEY VALUE &optional TAB)
+    (tab-get KEY &optional TAB)
+    previous-tab
+    closing-tab
+
+DESCRIPTION
+    A tab is a layout of windows with a name. The editor has one tab at
+    least, "1", the one it starts with, and one tab is selected: the one
+    whose windows are on the screen. The others keep theirs as they were
+    left, each window with its buffer, its place in it and its history,
+    until they are selected again.
+
+    A tab has no buffers of its own: every buffer belongs to every tab, as
+    it belongs to every window. Killing a buffer sends each window that
+    showed it back to the buffer it showed before, in every tab; renaming
+    one renames it everywhere. Closing a tab keeps its buffers.
+
+    For now the tabs are reached from Lisp, with M-: or in init.lisp; the
+    functions below are those a module builds on.
+
+NAMING A TAB
+    Where a function takes TAB, it is a tab's number or its name; nil, or
+    nothing, is the selected tab. A number is given to one tab and never
+    to another, so a number kept by a module never comes to name a tab
+    made after. A name is unique among the tabs: the one given when the
+    tab is made, or the smallest number free, "2", "3", and so on.
+
+    `tab-list' gives the numbers, in the order the tabs stand, or with
+    RECENT the most recently selected first; `selected-tab' the selected
+    one's, and `tab-name' a tab's name.
+
+MAKING AND CLOSING TABS
+    `tab-new' makes a tab after the selected one and selects it: it has
+    one window, showing the buffer you are in. `tab-select' selects a tab:
+    its windows come back as they were left, and the buffer of the window
+    that had the cursor is current again, with the cursor where that
+    window left it, after whatever another tab did to the text meanwhile.
+    `tab-close' closes a tab, selecting the one selected before it when it
+    was the selected one; the last tab does not close.
+
+    While the minibuffer asks something, the tab does not change: the
+    answer belongs where the question was asked. Floating windows close
+    when another tab is selected.
+
+    `tab-rename' gives a tab a new name, which no other tab may have, and
+    `tab-move' moves the selected tab along the others, round the end.
+
+DATA OF A TAB
+    `tab-put' keeps a Lisp value with a tab under a key, and `tab-get'
+    gives it back, as `buffer-put' and `buffer-get' do for a buffer: the
+    value is kept, never evaluated, and goes when the tab closes. nil as
+    VALUE takes it away.
+
+HOOKS
+    Three hooks run the functions added for every mode, with nil in place
+    of the mode in `add-hook':
+
+        after-make-tab-hook     a tab has been made and selected;
+                                previous-tab is the one it came from
+        after-select-tab-hook   another tab has been selected;
+                                previous-tab is the one left
+        before-close-tab-hook   a tab is about to close; closing-tab
+                                says which, and it may not be selected
+
+    A tab just made runs after-select-tab-hook and then
+    after-make-tab-hook. previous-tab and closing-tab hold a tab's number
+    while the hooks run, and nil otherwise.
+
+EXAMPLES
+    A tab for notes, and back to the first:
+
+        (tab-new "notes")
+        (tab-select "1")
+
+    Remember in each tab the directory it was made in:
+
+        (defun my-tab-directory ()
+          (tab-put 'directory (working-directory)))
+        (add-hook nil "after-make-tab-hook" 'my-tab-directory)
+
+    Say which tab is closing:
+
+        (defun my-closing ()
+          (message "closing %s" (tab-name closing-tab)))
+        (add-hook nil "before-close-tab-hook" 'my-closing)
+
+    The names of the tabs, the most recently selected first:
+
+        (mapcar 'tab-name (tab-list t))
+
+SEE ALSO
+    windows, buffers, modes

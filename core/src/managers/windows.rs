@@ -1,14 +1,16 @@
-//! Every window the frame has -- the tiled tree, the floats over it, which one
-//! has focus, the next id -- and what the mouse is in the middle of doing: one
-//! fact in several pieces, and the only code that changes it. A window names a
-//! buffer and knows nothing else of it: what an operation needs from the
-//! buffer is passed in as a number.
+//! Every window the editor has -- the tiled tree in view and those of the
+//! hidden tabs, the floats over it, which one has focus, the next id -- and
+//! what the mouse is in the middle of doing: one fact in several pieces, and
+//! the only code that changes it. A window names a buffer and knows nothing
+//! else of it: what an operation needs from the buffer is passed in as a
+//! number.
 //!
 //! Design: `doc/architettura-editor.typ, <compartimenti>`.
 use crate::ui::{
-    Division, FloatingWindow, LayoutNode, Orientation, Prompt, Rect, Side, SplitPath, Window,
-    WindowId,
+    Division, FloatingWindow, LayoutNode, Orientation, Prompt, Rect, Side, SplitPath, TabId,
+    Window, WindowId,
 };
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// How often a drag held outside its window scrolls it.
@@ -108,9 +110,22 @@ pub enum WindowRemoved {
 /// with the last one gives the reader nothing to place themselves by.
 const NEXT_SCREEN_CONTEXT_LINES: usize = 2;
 
-/// The window tree, the floats, focus, the next id, and the mouse's state.
+/// A hidden tab's tiled windows, put aside until the tab is selected again.
+struct HiddenTree {
+    root: LayoutNode,
+    /// The window that had focus when the tab was hidden.
+    focused: WindowId,
+}
+
+/// The window tree in view and the hidden ones, the floats, focus, the next
+/// id, and the mouse's state.
 pub struct Windows {
     root: LayoutNode,
+    /// The tab whose tree `root` is.
+    tab: TabId,
+    /// Every other tab's tree. The ids of their windows are taken from
+    /// `next_id` too: a window id names one window in the whole editor.
+    hidden: HashMap<TabId, HiddenTree>,
     floating: Vec<FloatingWindow>,
     focused: WindowId,
     /// The id the next window will get.
@@ -128,6 +143,8 @@ impl Default for Windows {
     fn default() -> Self {
         Self {
             root: LayoutNode::Leaf(Window::new(WindowId(0), "*scratch*")),
+            tab: TabId(0),
+            hidden: HashMap::new(),
             floating: Vec::new(),
             focused: WindowId(0),
             next_id: 1,
@@ -269,20 +286,107 @@ impl Windows {
         self.drag.take()
     }
 
-    /// Points every window showing OLD at NEW, tiled and floating: a window
-    /// holds the name of what it shows, and any of them may show the buffer
-    /// renamed.
+    /// Points every window showing or remembering OLD at NEW, tiled and
+    /// floating, in view and in the hidden tabs: a window holds the names of
+    /// what it shows and showed, and any of them may be the buffer renamed.
     pub fn rename_buffer(&mut self, old: &str, new: &str) {
-        self.root.each_window_mut(&mut |window| {
-            if window.buffer_name == old {
-                new.clone_into(&mut window.buffer_name);
-            }
-        });
+        self.each_tiled_window_mut(&mut |window| window.rename_buffer(old, new));
         for float in self.floating.iter_mut() {
-            if float.window.buffer_name == old {
-                new.clone_into(&mut float.window.buffer_name);
-            }
+            float.window.rename_buffer(old, new);
         }
+    }
+
+    /// Calls VISIT on every tiled window, the tree in view first and then
+    /// the hidden ones.
+    fn each_tiled_window_mut(&mut self, visit: &mut impl FnMut(&mut Window)) {
+        self.root.each_window_mut(visit);
+        for tree in self.hidden.values_mut() {
+            tree.root.each_window_mut(visit);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // The tabs' trees
+    // ------------------------------------------------------------------
+
+    /// Returns the tab whose windows are in view.
+    pub fn tab(&self) -> TabId {
+        self.tab
+    }
+
+    /// Puts the tree in view aside under its tab and brings TAB's into view,
+    /// or makes TAB a tree of one window showing BUFFER when it has none yet,
+    /// a tab just made; returns the window with focus in it, whose buffer the
+    /// caller makes current.
+    ///
+    /// A drag in progress ends: it names a window or a split of the tree
+    /// that has gone. The floats are the caller's to close first, since each
+    /// gives focus back to a window of that tree.
+    pub fn switch_tab(&mut self, tab: TabId, buffer: &str) -> WindowId {
+        if tab == self.tab {
+            return self.focused;
+        }
+        let arriving = match self.hidden.remove(&tab) {
+            Some(tree) => tree,
+            None => {
+                let id = self.next_id();
+                HiddenTree {
+                    root: LayoutNode::Leaf(Window::new(id, buffer)),
+                    focused: id,
+                }
+            }
+        };
+        let leaving = HiddenTree {
+            root: std::mem::replace(&mut self.root, arriving.root),
+            focused: std::mem::replace(&mut self.focused, arriving.focused),
+        };
+        self.hidden.insert(self.tab, leaving);
+        self.tab = tab;
+        self.drag = None;
+        self.focused
+    }
+
+    /// Throws away the tree of TAB, a tab closed, and returns the buffer and
+    /// the point's marker of each of its windows that has one, for the caller
+    /// to take out of the buffers; `None` for the tab in view, whose tree
+    /// cannot go.
+    pub fn drop_tab(&mut self, tab: TabId) -> Option<Vec<(String, u64)>> {
+        if tab == self.tab {
+            return None;
+        }
+        let mut points = Vec::new();
+        if let Some(mut tree) = self.hidden.remove(&tab) {
+            tree.root.each_window_mut(&mut |window| {
+                if let Some(marker) = window.point {
+                    points.push((window.buffer_name.clone(), marker));
+                }
+            });
+        }
+        Some(points)
+    }
+
+    /// Points every tiled window showing CLOSING, in view and in the hidden
+    /// tabs, at the most recent buffer of its history that is in REMAINING,
+    /// or at FALLBACK when none is, and takes CLOSING out of every history.
+    pub fn show_instead_of(
+        &mut self,
+        closing: &str,
+        remaining: &HashSet<String>,
+        fallback: &str,
+    ) {
+        self.each_tiled_window_mut(&mut |window| {
+            window.forget_buffer(closing);
+            if window.buffer_name != closing {
+                return;
+            }
+            let instead = window
+                .previous_buffer(|name| remaining.contains(name))
+                .unwrap_or(fallback)
+                .to_string();
+            window.show(&instead);
+            // `show` has just put the buffer it left at the front.
+            window.forget_buffer(closing);
+        });
     }
 
     /// Records a left button going down at (X, Y), and returns whether it is

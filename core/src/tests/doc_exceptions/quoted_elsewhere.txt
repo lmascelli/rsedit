@@ -13,9 +13,12 @@ yield
 
 # Hooks, which add-hook takes by name
 after-close-hook
+after-make-tab-hook
 after-rename-buffer-hook
 after-revert-hook
 after-save-hook
+after-select-tab-hook
+before-close-tab-hook
 before-save-hook
 find-file-hook
 post-command-hook

@@ -23,7 +23,7 @@ use crate::{
     managers::{
         Binding, BindingSource, BufferRemoved, BufferRenamed, Buffers, ClickCount, Commands,
         Connections, Findings, History, Hit, KeptValues, KillYank, Loader, Log, Macros, Menus,
-        Modes, MouseDrag, Runtime, Scrolled, Visits, WindowRemoved, Windows,
+        Modes, MouseDrag, Runtime, Scrolled, TabRemoved, Tabs, Visits, WindowRemoved, Windows,
     },
     modes::{Grammar, MajorMode, SyntaxTable},
     primitives::{install_primitives, movement::goto_offset},
@@ -77,6 +77,7 @@ mod results;
 mod runtime;
 pub(crate) mod session;
 mod settings;
+mod tabs;
 mod visits;
 mod visual_lines;
 mod windows;
@@ -198,9 +199,14 @@ pub struct EditorState<B: BufferTrait> {
     /// table is the other lexer's, and changing one must not make every
     /// colouring look out of date.
     syntax_changed: Topic,
-    /// Every window: the tiled tree, the floats over it, the focus, the next
-    /// id, and what the mouse is doing. See [`Windows`].
+    /// Every window: the tiled tree in view and those of the hidden tabs, the
+    /// floats over it, the focus, the next id, and what the mouse is doing.
+    /// See [`Windows`].
     windows: Arc<RwLock<Windows>>,
+
+    /// The tabs: their order, the selected one, their names and data. See
+    /// [`Tabs`].
+    tabs: Arc<RwLock<Tabs<B>>>,
 
     /// What can be run by name, what is waiting for its arguments, and what
     /// ran last. See [`Commands`].
@@ -421,6 +427,22 @@ impl<B: BufferTrait> EditorState<B> {
     pub(crate) fn windows_mut<R>(&self, f: impl FnOnce(&mut Windows) -> R) -> R {
         f(&mut self
             .windows
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// Runs F on the tabs, under their read lock.
+    pub(crate) fn tabs<R>(&self, f: impl FnOnce(&Tabs<B>) -> R) -> R {
+        f(&self
+            .tabs
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// Runs F on the tabs, under their write lock.
+    pub(crate) fn tabs_mut<R>(&self, f: impl FnOnce(&mut Tabs<B>) -> R) -> R {
+        f(&mut self
+            .tabs
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner))
     }

@@ -148,7 +148,7 @@ impl<B: BufferTrait> EditorState<B> {
 
     /// Removes the markers of POINTS, those of windows closed: nothing gives
     /// them back to a buffer, and every edit moves them.
-    fn forget_window_points(&self, points: Vec<(String, u64)>) {
+    pub(super) fn forget_window_points(&self, points: Vec<(String, u64)>) {
         for (buffer, marker) in points {
             self.with_buffer_mut(&buffer, |buf| buf.markers.remove(marker));
         }
@@ -322,7 +322,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// `Windows::focus_other` and `Windows::remove` move focus themselves,
     /// holding the list of survivors, and cannot touch a buffer. Every move of
     /// focus ends here, with no lock held.
-    fn follow_focus(&self, id: WindowId) {
+    pub(super) fn follow_focus(&self, id: WindowId) {
         if let Some(name) = self.window_buffer(id) {
             self.set_current_buffer_name(&name);
             self.restore_window_point(id, &name);

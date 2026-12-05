@@ -115,6 +115,22 @@ pub const SETTINGS: &[Setting] = &[
               \x20 (message \"closed %s\" closed-buffer-name)",
     },
     Setting {
+        name: PREVIOUS_TAB,
+        doc: "The number of the tab left, while `after-select-tab-hook' runs, and of the tab \
+              a new one was made from, while `after-make-tab-hook' runs; nil otherwise. Set by \
+              the editor: setting it changes nothing.\n\n\
+              Example:\n\
+              \x20 (message \"from %s\" (tab-name previous-tab))",
+    },
+    Setting {
+        name: CLOSING_TAB,
+        doc: "The number of the tab about to close, while `before-close-tab-hook' runs; nil \
+              otherwise. It may not be the selected tab. Set by the editor: setting it changes \
+              nothing.\n\n\
+              Example:\n\
+              \x20 (tab-get 'project-root closing-tab)",
+    },
+    Setting {
         name: RENAMED_BUFFER_OLD_NAME,
         doc: "The name the buffer had before it was renamed, while `after-rename-buffer-hook' \
               runs with the buffer current under its new name; nil otherwise. Set by the \
@@ -702,6 +718,14 @@ pub const THIS_COMMAND: &str = "this-command";
 /// The name of the Lisp variable holding the name of the buffer whose
 /// `after-close-hook` is running.
 pub const CLOSED_BUFFER_NAME: &str = "closed-buffer-name";
+
+/// The name of the Lisp variable holding the tab left, while
+/// `after-select-tab-hook` and `after-make-tab-hook` run.
+pub const PREVIOUS_TAB: &str = "previous-tab";
+
+/// The name of the Lisp variable holding the tab about to close, while
+/// `before-close-tab-hook` runs.
+pub const CLOSING_TAB: &str = "closing-tab";
 
 /// The name of the Lisp variable holding the name a buffer had before it was
 /// renamed, while its `after-rename-buffer-hook` runs.

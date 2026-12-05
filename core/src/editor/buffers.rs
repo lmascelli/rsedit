@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::buffer::BufferRole;
+use std::collections::HashSet;
 
 impl<B: BufferTrait> EditorState<B> {
     /// Makes a buffer NAME in START_MODE: empty, or holding the text of the
@@ -342,9 +343,11 @@ impl<B: BufferTrait> EditorState<B> {
     /// Closes the buffer NAME, and returns false when there is no such buffer.
     ///
     /// A float showing it closes, giving focus back to the window that had it.
-    /// Every tiled window showing it shows instead the buffer most recently
-    /// current but the minibuffer's, or `*scratch*`, and the buffer leaves the
-    /// table, a fresh `*scratch*` taking the place of the last one but the
+    /// Every tiled window showing it, in every tab, shows instead the most
+    /// recent buffer of its own history that is still there, or the buffer
+    /// most recently current but the minibuffer's, or `*scratch*`; when it was
+    /// current, what the window with focus shows now is. The buffer leaves
+    /// the table, a fresh `*scratch*` taking the place of the last one but the
     /// minibuffer's. The work writing into it
     /// stops, and its mode's `after-close-hook` runs, `closed-buffer-name` and
     /// `closed-buffer-file` saying which buffer it was. Its auto-save file is
@@ -430,19 +433,24 @@ impl<B: BufferTrait> EditorState<B> {
             self.set_focused_window_id(restore_id);
         }
 
-        // Every tiled window showing it, not only the focused one: a window
-        // left naming a closed buffer would make it current again once
-        // focused. The replacement is found before the windows are taken: a
-        // door's closure does not call back into the editor.
-        let replacement = self
-            .most_recent_buffer(name)
-            .unwrap_or_else(|| "*scratch*".to_string());
-        self.windows_mut(|windows| {
-            windows.root_mut().each_window_mut(&mut |window| {
-                if window.buffer_name == name {
-                    window.show(&replacement);
-                }
-            })
+        // Every tiled window showing it, in every tab, not only the focused
+        // one: a window left naming a closed buffer would make it current
+        // again once focused. What remains, and the fallback for a window
+        // whose history has nothing left, are found before the windows are
+        // taken: a door's closure does not call back into the editor.
+        let prompt = crate::feature::minibuffer::PROMPT_BUFFER;
+        let (remaining, fallback) = self.buffers(|buffers| {
+            let remaining: HashSet<String> = buffers
+                .names()
+                .into_iter()
+                .filter(|other| other != name && other != prompt)
+                .collect();
+            (remaining, buffers.most_recent_but(&[name, prompt]))
+        });
+        let fallback = fallback.unwrap_or_else(|| "*scratch*".to_string());
+        let shown = self.windows_mut(|windows| {
+            windows.show_instead_of(name, &remaining, &fallback);
+            windows.focused_buffer()
         });
 
         // Removing it and settling what is current in one acquisition: between
@@ -465,10 +473,10 @@ impl<B: BufferTrait> EditorState<B> {
         });
         if let BufferRemoved::Current(successor) = removed {
             // The table picked the most recent survivor. What is current should
-            // be what the windows were just pointed at, when that is still
+            // be what the window with focus shows now, when that is still
             // there.
-            if replacement != successor {
-                self.set_current_buffer_name(&replacement);
+            if let Some(shown) = shown.filter(|shown| *shown != successor) {
+                self.set_current_buffer_name(&shown);
             }
         }
 
@@ -547,6 +555,14 @@ impl<B: BufferTrait> EditorState<B> {
     pub(crate) fn most_recent_buffer(&self, except: &str) -> Option<String> {
         self.buffers(|buffers| {
             buffers.most_recent_but(&[except, crate::feature::minibuffer::PROMPT_BUFFER])
+        })
+    }
+
+    /// Returns every buffer's name but the minibuffer's, the most recently
+    /// current first, and those never current after them, sorted.
+    pub(crate) fn recent_buffer_names(&self) -> Vec<String> {
+        self.buffers(|buffers| {
+            buffers.names_by_recency(&[crate::feature::minibuffer::PROMPT_BUFFER])
         })
     }
 

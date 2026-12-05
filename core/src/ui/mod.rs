@@ -14,6 +14,7 @@ mod gutter;
 pub mod layout;
 mod menu;
 mod mode_line;
+mod tab_bar;
 pub(crate) mod visual_lines;
 pub mod width;
 mod windows;
@@ -30,6 +31,7 @@ pub use faces::{Color, Face, NAMED_COLORS, Style, Theme};
 pub use fill_column::FillColumnGuide;
 pub use findings::{BufferFindings, FindingMark, FindingMarks, finding_message_at};
 pub use mode_line::{DirectoryStyle, ModeLineDirectory};
+pub use tab_bar::TabId;
 // For the tests, which try a registry of their own.
 #[cfg(test)]
 pub(crate) use faces::Registry as FaceRegistry;

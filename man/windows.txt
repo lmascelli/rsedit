@@ -35,6 +35,11 @@ DESCRIPTION
     one gives its space back. A floating window -- a prompt, a pop-up --
     is drawn above the tiling and takes no space from it.
 
+    Each tab has windows of its own, laid out as it left them. Everything
+    here works on the windows of the selected tab: those of another tab are
+    not there until it is selected again, and a window id never names two
+    windows. See `tabs'.
+
 SPLITTING AND CLOSING
         C-x 2           split this window, one above the other
         C-x 3           split it, side by side
@@ -45,6 +50,10 @@ SPLITTING AND CLOSING
     A new window shows the same buffer at the same place, and the cursor
     stays where it was. After C-x o, a plain o goes on to the next window,
     and C-u 2 C-x o skips one.
+
+    A window remembers the buffers it has shown, the last sixteen. When the
+    buffer it shows is killed it goes back to the one it showed before,
+    so that two windows each go back to their own; see `buffers'.
 
     From Lisp a split can be given a size, which is what the window being
     split *keeps*: (split-window-right 40) leaves this window 40 columns
@@ -174,4 +183,4 @@ KEYS
     C-l                     recenter
 
 SEE ALSO
-    buffers, mouse, files, first-steps
+    buffers, tabs, mouse, files, first-steps

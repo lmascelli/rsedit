@@ -566,6 +566,28 @@ primitive!(results_select, args, _env, ctx, {
     Ok(ELispExp::string(name))
 });
 
+pub const SET_RESULTS_BUFFER_DOC: &str = "(set-results-buffer BUFFER): Make the list in BUFFER \
+         the one `next-error' walks, or with nil forget it, and return BUFFER. Nil, changing \
+         nothing, when BUFFER holds no list. With `results-buffer', a module keeps a list aside \
+         and puts it back.\n\n\
+         Example:\n\
+         (let ((kept (results-buffer)))\n\
+         \x20 (set-results-buffer nil)\n\
+         \x20 (set-results-buffer kept))";
+
+primitive!(set_results_buffer, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let Some(name) = args::optional_name(args.first(), "String naming a buffer, or nil")? else {
+        ctx.set_current_results(None);
+        return Ok(ELispExp::nil());
+    };
+    if !has_results(ctx, &name) {
+        return Ok(ELispExp::nil());
+    }
+    ctx.set_current_results(Some(name.clone()));
+    Ok(ELispExp::string(name))
+});
+
 pub const RESULTS_PUT_DOC: &str = "(results-put PATTERN OVER ENTRIES &optional BUFFER): Attach \
          ENTRIES to BUFFER, or to the current buffer when BUFFER is nil or left off, as a list of \
          places, make it the list `next-error' walks, and return how many there are. PATTERN and \
@@ -726,6 +748,11 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("results-visit", results_visit, RESULTS_VISIT_DOC);
     into.function("results-buffer", results_buffer, RESULTS_BUFFER_DOC);
     into.command("results-select", results_select, &[], RESULTS_SELECT_DOC);
+    into.function(
+        "set-results-buffer",
+        set_results_buffer,
+        SET_RESULTS_BUFFER_DOC,
+    );
     into.function("results-put", results_put, RESULTS_PUT_DOC);
     into.function("results-display", results_display, RESULTS_DISPLAY_DOC);
     into.function(

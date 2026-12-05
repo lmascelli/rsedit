@@ -411,6 +411,22 @@ primitive!(other_buffer, args, _env, ctx, {
         .map_or_else(ELispExp::nil, ELispExp::string))
 });
 
+pub const RECENT_BUFFER_NAMES_DOC: &str = "(recent-buffer-names): Return the names of every \
+         buffer but the minibuffer's, the most recently current first; those never current come \
+         last, sorted. Where `other-buffer' gives the first, this gives the whole order.\n\n\
+         Example:\n\
+         (car (recent-buffer-names)) => \"*scratch*\"";
+
+primitive!(recent_buffer_names, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    Ok(ELispExp::proper_list(
+        ctx.recent_buffer_names()
+            .into_iter()
+            .map(ELispExp::string)
+            .collect(),
+    ))
+});
+
 pub const EXECUTE_EXTENDED_COMMAND_DOC: &str = "(execute-extended-command NAME &optional \
          PREFIX): Run the command NAME as M-x does, asking for its arguments, or say No such \
          command when it is none. PREFIX, when given, is the prefix argument it runs with, as \
@@ -560,6 +576,11 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     );
     into.function("all-buffer-names", all_buffer_names, ALL_BUFFER_NAMES_DOC);
     into.function("other-buffer", other_buffer, OTHER_BUFFER_DOC);
+    into.function(
+        "recent-buffer-names",
+        recent_buffer_names,
+        RECENT_BUFFER_NAMES_DOC,
+    );
     into.function(
         "call-interactively",
         call_interactively,

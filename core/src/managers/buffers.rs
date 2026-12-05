@@ -133,6 +133,28 @@ impl<B: BufferTrait> Buffers<B> {
             .cloned()
     }
 
+    /// Returns every buffer's name but EXCEPT, the most recently current
+    /// first; those never current come last, sorted.
+    pub fn names_by_recency(&self, except: &[&str]) -> Vec<String> {
+        let wanted = |name: &String| !except.contains(&name.as_str());
+        let mut names: Vec<String> = self
+            .recency
+            .iter()
+            .filter(|name| self.table.contains_key(*name) && wanted(name))
+            .cloned()
+            .collect();
+        let current: std::collections::HashSet<&String> = self.recency.iter().collect();
+        let mut never: Vec<String> = self
+            .table
+            .keys()
+            .filter(|name| !current.contains(name) && wanted(name))
+            .cloned()
+            .collect();
+        never.sort_unstable();
+        names.extend(never);
+        names
+    }
+
     // ------------------------------------------------------------------
     // Changing
     // ------------------------------------------------------------------

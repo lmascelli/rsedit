@@ -261,8 +261,8 @@ pub const CLOSE_BUFFER_DOC: &str = "(close-buffer &optional BUFFER-OR-NAME): Kil
 pub const KILL_BUFFER_DOC: &str = "(kill-buffer &optional BUFFER-OR-NAME): Kill the buffer named \
          BUFFER-OR-NAME, the current one by default or when the name is empty, and return t when \
          it is gone. A buffer with unsaved changes to a file asks first, with yes typed in full, \
-         and returns nil: it is killed when the answer comes. The windows that showed it show \
-         another buffer.\n\n\
+         and returns nil: it is killed when the answer comes. Each window that showed it, in any \
+         tab, goes back to the buffer it showed before.\n\n\
          Example:\n\
          (kill-buffer \"*report*\")";
 

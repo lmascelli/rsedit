@@ -7,6 +7,7 @@ SYNOPSIS
     (current-buffer)
     (all-buffer-names)
     (other-buffer &optional BUFFER)
+    (recent-buffer-names)
     (buffer-create NAME &optional MODE &key :mode :role)
     (kill-buffer &optional BUFFER-OR-NAME)
     (kill-buffer-without-saving &optional BUFFER-OR-NAME)
@@ -61,7 +62,9 @@ SWITCHING
     name. Return with nothing typed goes back to the buffer you were in
     before, which the question shows, as Switch to buffer (default
     notes.txt):, and a name no buffer has makes a new, empty buffer called
-    so. `other-buffer' says which buffer was current before, from Lisp.
+    so. `other-buffer' says which buffer was current before, from Lisp,
+    and `recent-buffer-names' gives them all in that order, the most
+    recent first and those never current last.
     C-x C-b lists every buffer, one per line:
 
           * notes.txt        fundamental-mode  /home/me/notes.txt
@@ -104,8 +107,10 @@ KILLING A BUFFER
     full. A buffer with no file behind it is killed without a question.
     M-x kill-buffer-without-saving asks nothing.
 
-    A window that showed the buffer shows the one you used before it, never
-    the minibuffer's, and a floating window showing it closes. Killing the
+    A window that showed the buffer, in any tab, goes back to the buffer
+    it showed before, as in Emacs: each window remembers the last sixteen.
+    One that has none of them left shows the buffer you used last; never
+    the minibuffer's. A floating window showing it closes. Killing the
     last buffer, the minibuffer's aside, leaves a new, empty *scratch*. A
     command still writing into the buffer, such as a shell command, is
     stopped.
@@ -225,4 +230,4 @@ KEYS IN BUFFER LIST MODE
     p                       previous-line
 
 SEE ALSO
-    files, windows, modes, first-steps
+    files, windows, tabs, modes, first-steps
