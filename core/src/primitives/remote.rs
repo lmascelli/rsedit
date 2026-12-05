@@ -2,11 +2,16 @@
 //! opens the one of a remote name, without waiting, and calls back once it
 //! is open or could not be; `remote-connections` lists them,
 //! `remote-disconnect` closes one, and `remote-forget-cache` has them forget
-//! the answers they keep.
+//! the answers they keep. `file-remote-p` and `file-local-name` take a remote
+//! name apart; the `host-` primitives answer for the machine of the working
+//! directory, this one or another.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
 use super::*;
-use crate::host::remote::connection::{RemoteError, State};
+use crate::host::remote::connection::{Connection, RemoteError, State};
+use crate::wire::{Op, Reader, SshHost, WireError};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -185,7 +190,250 @@ primitive!(remote_forget_cache, args, _env, ctx, {
     Ok(ELispExp::nil())
 });
 
-/// Registers the primitives of the connections to other machines.
+pub const FILE_REMOTE_P_DOC: &str = "(file-remote-p NAME &optional PART): Return nil when NAME, \
+         read in the working directory, is on this machine, and the prefix of its machine, as \
+         /ssh:dev:, when it is on another. PART asks for a piece of it instead, as in Emacs: \
+         method, user -- nil when the name has none --, host, with its #PORT, or localname, \
+         what `file-local-name' returns. Nothing is connected. See the `remote' page.\n\n\
+         Example:\n\
+         (file-remote-p \"/ssh:leo@dev:/tmp/x\" 'host) => \"dev\"";
+
+primitive!(file_remote_p, args, _env, ctx, {
+    let Some(ELispExp::String(name)) = args.first() else {
+        return Err(EvalError::WrongArgumentType {
+            expected: "String".into(),
+            got: args.first().cloned().unwrap_or_else(ELispExp::nil),
+        });
+    };
+    let name = ctx.expand_path(name);
+    let Some((prefix, path)) = crate::paths::split_remote(&name) else {
+        return Ok(ELispExp::nil());
+    };
+    let machine = SshHost::parse(&prefix[crate::paths::METHOD.len()..prefix.len() - 1]).ok();
+    let part = match args.get(1) {
+        Some(ELispExp::Symbol(part)) => part.to_string(),
+        _ => String::new(),
+    };
+    Ok(match part.as_str() {
+        "method" => ELispExp::string(crate::paths::METHOD.trim_matches(['/', ':']).to_string()),
+        "user" => machine
+            .and_then(|machine| machine.user)
+            .map_or_else(ELispExp::nil, ELispExp::string),
+        "host" => match machine {
+            Some(SshHost {
+                host,
+                port: Some(port),
+                ..
+            }) => ELispExp::string(format!("{host}#{port}")),
+            Some(SshHost { host, .. }) => ELispExp::string(host),
+            None => ELispExp::nil(),
+        },
+        "localname" => ELispExp::string(path.to_string()),
+        _ => ELispExp::string(prefix.to_string()),
+    })
+});
+
+pub const FILE_LOCAL_NAME_DOC: &str = "(file-local-name NAME): Return the path NAME names on its \
+         own machine: a remote name, read in the working directory, without its prefix, what a \
+         program started over there is given; a name on this machine as it is. See the \
+         `remote' page.\n\n\
+         Example:\n\
+         (file-local-name \"/ssh:dev:/tmp/x\") => \"/tmp/x\"";
+
+primitive!(file_local_name, args, _env, ctx, {
+    let Some(ELispExp::String(name)) = args.first() else {
+        return Err(EvalError::WrongArgumentType {
+            expected: "String".into(),
+            got: args.first().cloned().unwrap_or_else(ELispExp::nil),
+        });
+    };
+    let expanded = ctx.expand_path(name);
+    Ok(match crate::paths::split_remote(&expanded) {
+        Some((_, path)) => ELispExp::string(path.to_string()),
+        None => ELispExp::string(name.to_string()),
+    })
+});
+
+/// The machine of the working directory.
+enum Machine {
+    /// The one the editor runs on.
+    Here,
+    /// Another, through its connection, opened when it was not and not
+    /// waited for.
+    There(Arc<Connection>),
+}
+
+/// Returns the machine of the working directory; an error says why the
+/// connection to it could not be opened.
+fn machine<B: BufferTrait>(ctx: &EditorState<B>) -> Result<Machine, String> {
+    match crate::paths::split_remote(&ctx.default_directory()) {
+        None => Ok(Machine::Here),
+        Some((prefix, _)) => ctx.connection(prefix).map(Machine::There),
+    }
+}
+
+/// Asks CONNECTION for OP, which takes no arguments and answers without
+/// `Part`s, as a question answered at once, and returns what READ reads of
+/// the whole reply: on a connection that is connecting, or does not respond,
+/// it fails at once; otherwise it waits at most `remote-timeout`.
+fn ask<T>(
+    connection: &Connection,
+    op: Op,
+    read: impl FnOnce(&mut Reader) -> Result<T, WireError>,
+) -> Result<T, String> {
+    if connection.state() == State::Connecting {
+        return Err(RemoteError::Connecting.to_string());
+    }
+    let answer = connection
+        .call(op, |_| {}, connection.timeout())
+        .map_err(|why| why.to_string())?;
+    let mut r = Reader::new(&answer.reply);
+    let value = read(&mut r).map_err(|why| why.to_string())?;
+    r.finish().map_err(|why| why.to_string())?;
+    Ok(value)
+}
+
+/// Returns the login environment of CONNECTION's machine, what its `Env`
+/// answers: the variables whose name is UTF-8, each with its value, `None`
+/// when that is not.
+fn login_environment(connection: &Connection) -> Result<BTreeMap<String, Option<String>>, String> {
+    ask(connection, Op::Env, |r| {
+        let mut variables = BTreeMap::new();
+        for _ in 0..r.count()? {
+            let name = r.bytes()?.to_vec();
+            let value = r.bytes()?.to_vec();
+            if let Ok(name) = String::from_utf8(name) {
+                variables.insert(name, String::from_utf8(value).ok());
+            }
+        }
+        Ok(variables)
+    })
+}
+
+/// Says in the log why WHO has no answer from the machine of the working
+/// directory, and returns what it returns then: nil.
+fn unanswered<B: BufferTrait>(ctx: &EditorState<B>, who: &str, why: &str) -> ELispExp<B> {
+    ctx.log_diagnostic(&format!("{who}: {why}"));
+    ELispExp::nil()
+}
+
+/// Returns Emacs' `system-type` of OS, a system as Rust names it: the name
+/// itself for one Emacs has no name for.
+fn system_type(os: &str) -> &str {
+    match os {
+        "linux" => "gnu/linux",
+        "macos" => "darwin",
+        "windows" => "windows-nt",
+        "freebsd" | "openbsd" | "netbsd" | "dragonfly" => "berkeley-unix",
+        other => other,
+    }
+}
+
+pub const HOST_SYSTEM_TYPE_DOC: &str = "(host-system-type): Return the system of the machine of \
+         the working directory, a symbol, as Emacs' system-type names it: gnu/linux, darwin, \
+         berkeley-unix or windows-nt, or the system's own name for another. nil while a remote \
+         machine is connecting. See the `remote' page.\n\n\
+         Example:\n\
+         (eq (host-system-type) 'windows-nt)";
+
+primitive!(host_system_type, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    let os = match machine(ctx) {
+        Ok(Machine::Here) => std::env::consts::OS.to_string(),
+        Ok(Machine::There(connection)) => match connection.hello() {
+            Some(hello) => hello.os,
+            None => {
+                let why = RemoteError::Connecting.to_string();
+                return Ok(unanswered(ctx, "host-system-type", &why));
+            }
+        },
+        Err(why) => return Ok(unanswered(ctx, "host-system-type", &why)),
+    };
+    Ok(ELispExp::symbol(system_type(&os).into()))
+});
+
+pub const HOST_GETENV_DOC: &str = "(host-getenv NAME): Return the value of the environment \
+         variable NAME on the machine of the working directory, as the programs started there \
+         are given it: `getenv''s here, the login environment's over there. nil when it is not \
+         set, is not valid Unicode, or the machine does not answer at once: the log says why. \
+         See the `remote' page.\n\n\
+         Example:\n\
+         (host-getenv \"SHELL\")";
+
+primitive!(host_getenv, args, _env, ctx, {
+    let Some(ELispExp::String(name)) = args.first() else {
+        return Err(EvalError::WrongArgumentType {
+            expected: "String".into(),
+            got: args.first().cloned().unwrap_or_else(ELispExp::nil),
+        });
+    };
+    let name: &str = name;
+    let value = match machine(ctx) {
+        Ok(Machine::Here) => ctx.getenv(name),
+        Ok(Machine::There(connection)) => match login_environment(&connection) {
+            Ok(mut variables) => variables.remove(name).flatten(),
+            Err(why) => return Ok(unanswered(ctx, "host-getenv", &why)),
+        },
+        Err(why) => return Ok(unanswered(ctx, "host-getenv", &why)),
+    };
+    Ok(value.map_or_else(ELispExp::nil, ELispExp::string))
+});
+
+pub const HOST_GETENV_NAMES_DOC: &str = "(host-getenv-names): Return the names of the environment \
+         variables of the machine of the working directory, sorted: `getenv-names' here, the \
+         login environment's over there. nil when the machine does not answer at once: the log \
+         says why. See the `remote' page.\n\n\
+         Example:\n\
+         (member \"PATH\" (host-getenv-names))";
+
+primitive!(host_getenv_names, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    let names = match machine(ctx) {
+        Ok(Machine::Here) => ctx.getenv_names(),
+        Ok(Machine::There(connection)) => match login_environment(&connection) {
+            Ok(variables) => variables.into_keys().collect(),
+            Err(why) => return Ok(unanswered(ctx, "host-getenv-names", &why)),
+        },
+        Err(why) => return Ok(unanswered(ctx, "host-getenv-names", &why)),
+    };
+    Ok(ELispExp::proper_list(
+        names.into_iter().map(ELispExp::string).collect(),
+    ))
+});
+
+pub const HOST_EXECUTABLES_DOC: &str = "(host-executables): Return the names of the programs in \
+         the directories of the PATH of the machine of the working directory, sorted, each once: \
+         the files that may be run, by their bits on Unix, by PATHEXT on Windows. The PATH is \
+         `getenv''s here, the login one over there. nil when the machine does not answer at \
+         once: the log says why. See the `remote' page.\n\n\
+         Example:\n\
+         (member \"git\" (host-executables))";
+
+primitive!(host_executables, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    let names = match machine(ctx) {
+        Ok(Machine::Here) => {
+            let path = ctx.getenv("PATH").unwrap_or_default();
+            crate::host::local::executables(std::ffi::OsStr::new(&path))
+        }
+        Ok(Machine::There(connection)) => {
+            let names = ask(&connection, Op::Executables, |r| {
+                (0..r.count()?).map(|_| r.text()).collect()
+            });
+            match names {
+                Ok(names) => names,
+                Err(why) => return Ok(unanswered(ctx, "host-executables", &why)),
+            }
+        }
+        Err(why) => return Ok(unanswered(ctx, "host-executables", &why)),
+    };
+    Ok(ELispExp::proper_list(
+        names.into_iter().map(ELispExp::string).collect(),
+    ))
+});
+
+/// Registers the primitives of the connections to other machines, and of
+/// the machine of the working directory.
 ///
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
@@ -193,4 +441,10 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("remote-connections", remote_connections, REMOTE_CONNECTIONS_DOC);
     into.function("remote-disconnect", remote_disconnect, REMOTE_DISCONNECT_DOC);
     into.function("remote-forget-cache", remote_forget_cache, REMOTE_FORGET_CACHE_DOC);
+    into.function("file-remote-p", file_remote_p, FILE_REMOTE_P_DOC);
+    into.function("file-local-name", file_local_name, FILE_LOCAL_NAME_DOC);
+    into.function("host-system-type", host_system_type, HOST_SYSTEM_TYPE_DOC);
+    into.function("host-getenv", host_getenv, HOST_GETENV_DOC);
+    into.function("host-getenv-names", host_getenv_names, HOST_GETENV_NAMES_DOC);
+    into.function("host-executables", host_executables, HOST_EXECUTABLES_DOC);
 }

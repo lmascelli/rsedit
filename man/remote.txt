@@ -7,6 +7,12 @@ SYNOPSIS
     (remote-disconnect NAME)
     (remote-forget-cache &optional NAME)
     (remote-hosts)
+    (file-remote-p NAME &optional PART)
+    (file-local-name NAME)
+    (host-system-type)
+    (host-getenv NAME)
+    (host-getenv-names)
+    (host-executables)
     remote-ssh-program
     remote-ssh-options
     remote-agent-directory
@@ -92,6 +98,38 @@ QUESTIONS ANSWERED AT ONCE
     after remote-forget-cache, which forgets what is kept of a name, or
     of everything. remote-timeout and remote-cache-ttl are read when a
     connection is opened.
+
+THE MACHINE OF A DIRECTORY
+    file-remote-p tells a remote name from a local one, as in Emacs: nil
+    for a name on this machine, its prefix, /ssh:leo@dev#2222:, for one
+    on another, and with PART a piece of that: method, "ssh"; user,
+    "leo", or nil when the name has none; host, "dev#2222", the port
+    after #; localname, "/tmp/x", the path over there, which
+    file-local-name returns too. A relative NAME is read in the working
+    directory, as everywhere, and nothing is connected to answer.
+
+    The host- functions answer for the machine of the working directory:
+    this one in a local directory, the other in a remote one, as a shell
+    or a command started there would see it.
+
+        host-system-type    the system, as Emacs' system-type names it:
+                            gnu/linux, darwin, berkeley-unix for the
+                            BSDs, windows-nt; another system's own name
+        host-getenv         a variable of the environment the programs
+        host-getenv-names   started there are given: here what getenv
+                            and setenv say; over there the environment
+                            of a login shell, which setenv does not
+                            change
+        host-executables    the programs of that PATH, sorted and each
+                            once: the files that may be run, by their
+                            bits on Unix, by PATHEXT on Windows
+
+    Over there they are questions answered at once: a connection that is
+    not open yet is opened, and not waited for; until it is open, and
+    when the machine does not answer in remote-timeout seconds, they
+    answer nil, and the log says why. host-system-type asks nothing, the
+    agent says its system when it connects; the others ask the machine
+    each time.
 
 CONNECTING
     ssh runs in a session of its own, with no terminal:
@@ -264,6 +302,15 @@ EXAMPLES
 
         (remote-hosts)
             => ("dev" "build" "10.0.0.7")
+
+    A name taken apart, and the machine of a buffer of dev, whose
+    directory is /ssh:leo@dev:/home/leo/src, asked from Lisp:
+
+        (file-remote-p "/ssh:leo@dev:/tmp/x" 'host)     => "dev"
+        (file-local-name "/ssh:leo@dev:/tmp/x")         => "/tmp/x"
+        (host-system-type)                              => gnu/linux
+        (host-getenv "SHELL")                           => "/bin/bash"
+        (member "cargo" (host-executables))             => ("cargo" ...)
 
     Connections that never ask, for a session nobody is there to answer:
 

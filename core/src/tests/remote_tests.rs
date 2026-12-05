@@ -8,12 +8,16 @@
 //! The life of a connection, with an agent served in the test's process: it
 //! closes once unused for its idle timeout, not while a process runs;
 //! `remote-disconnect`, and `stop-worker` with its thread's name, close it;
-//! `remote-list` shows its state.
+//! `remote-list` shows its state. `file-remote-p` and `file-local-name` take
+//! a remote name apart; the `host-` primitives answer for this machine in a
+//! local directory, for the agent's in a remote one, and nil at once while
+//! it is connecting.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
 #[cfg(all(test, unix))]
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
+    use crate::editor::DirectoryScope;
     use crate::host::Host;
     use crate::host::remote::bootstrap::{AGENT, Settings, connect, hash_of};
     use crate::host::remote::connection::{Body, Connection, State};
@@ -478,5 +482,186 @@ mod tests {
         assert_eq!(connection.state(), State::Closed);
         let text = listing(&env, &ctx);
         assert!(text.lines().nth(1).unwrap().contains(" closed "), "{text}");
+    }
+
+    /// The text of VALUE, a string; `None` for anything else.
+    fn text(value: ELispExp<GapBuffer>) -> Option<String> {
+        match value {
+            ELispExp::String(text) => Some(text.to_string()),
+            _ => None,
+        }
+    }
+
+    /// The strings of VALUE, a list of them.
+    fn texts(value: ELispExp<GapBuffer>) -> Vec<String> {
+        value
+            .iter()
+            .map(|item| match item {
+                ELispExp::String(text) => text.to_string(),
+                other => panic!("a string, not {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The `host-system-type` of this machine, the one the agents the tests
+    /// serve run on too.
+    const SYSTEM: &str = if cfg!(target_os = "macos") {
+        "darwin"
+    } else if cfg!(target_os = "linux") {
+        "gnu/linux"
+    } else {
+        "berkeley-unix"
+    };
+
+    #[test]
+    fn file_remote_p_and_file_local_name_take_a_remote_name_apart() {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let said = |src: &str| text(run(src, &env, &ctx));
+        assert_eq!(said(r#"(file-remote-p "/tmp/x")"#), None);
+        let name = "/ssh:leo@dev#2222:/tmp/x";
+        assert_eq!(
+            said(&format!("(file-remote-p {name:?})")).as_deref(),
+            Some("/ssh:leo@dev#2222:")
+        );
+        for (part, piece) in [
+            ("method", "ssh"),
+            ("user", "leo"),
+            ("host", "dev#2222"),
+            ("localname", "/tmp/x"),
+        ] {
+            assert_eq!(
+                said(&format!("(file-remote-p {name:?} '{part})")).as_deref(),
+                Some(piece),
+                "{part}"
+            );
+        }
+        assert_eq!(said(r#"(file-remote-p "/ssh:dev:/tmp/x" 'user)"#), None);
+        assert_eq!(
+            said(r#"(file-remote-p "/ssh:[::1]:/tmp" 'host)"#).as_deref(),
+            Some("::1")
+        );
+        assert_eq!(
+            said(r#"(file-local-name "/ssh:dev:/tmp/x")"#).as_deref(),
+            Some("/tmp/x")
+        );
+        assert_eq!(
+            said(r#"(file-local-name "notes.txt")"#).as_deref(),
+            Some("notes.txt")
+        );
+        // A relative name is read in the working directory, here a remote one.
+        let _scope = DirectoryScope::enter(Some("/ssh:dev:/tmp".into()));
+        assert_eq!(said(r#"(file-remote-p "x")"#).as_deref(), Some("/ssh:dev:"));
+        assert_eq!(said(r#"(file-local-name "x")"#).as_deref(), Some("/tmp/x"));
+    }
+
+    #[test]
+    fn the_host_primitives_answer_for_this_machine_in_a_local_directory() {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let system = run("(host-system-type)", &env, &ctx);
+        assert!(
+            matches!(&system, ELispExp::Symbol(name) if name.as_ref() == SYSTEM),
+            "{system:?}"
+        );
+        run(r#"(setenv "RSEDIT_HOST_TEST" "here")"#, &env, &ctx);
+        assert_eq!(
+            text(run(r#"(host-getenv "RSEDIT_HOST_TEST")"#, &env, &ctx)).as_deref(),
+            Some("here")
+        );
+        assert!(run(r#"(host-getenv "RSEDIT_HOST_TEST_UNSET")"#, &env, &ctx).is_nil());
+        assert_eq!(
+            texts(run("(host-getenv-names)", &env, &ctx)),
+            texts(run("(getenv-names)", &env, &ctx))
+        );
+        // The PATH `setenv' gave: a program in it, and a file that may not
+        // be run.
+        let directory =
+            std::env::temp_dir().join(format!("rsedit-host-executables-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let program = directory.join("rsedit-tool");
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(directory.join("notes.txt"), "").unwrap();
+        run(
+            &format!("(setenv \"PATH\" {:?})", directory.display().to_string()),
+            &env,
+            &ctx,
+        );
+        let programs = texts(run("(host-executables)", &env, &ctx));
+        std::fs::remove_dir_all(&directory).unwrap();
+        assert_eq!(programs, ["rsedit-tool"]);
+    }
+
+    #[test]
+    fn the_host_primitives_answer_for_the_agents_machine_in_a_remote_directory() {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let connection = served(&ctx, None);
+        // The login environment, found once first: a login shell may take
+        // longer than a question answered at once waits.
+        let reply = connection
+            .call(Op::Env, |_| {}, DEADLINE)
+            .expect("the login environment")
+            .reply;
+        let mut r = Reader::new(&reply);
+        let login: Vec<(String, String)> = (0..r.count().unwrap())
+            .map(|_| {
+                let name = String::from_utf8_lossy(r.bytes().unwrap()).into_owned();
+                (name, String::from_utf8_lossy(r.bytes().unwrap()).into_owned())
+            })
+            .collect();
+        let path = login
+            .iter()
+            .find(|(name, _)| name == "PATH")
+            .map(|(_, value)| value.clone());
+        // What `setenv' changes stays on this machine.
+        run(r#"(setenv "RSEDIT_HOST_ONLY_HERE" "here")"#, &env, &ctx);
+        run(r#"(setenv "PATH" "/nowhere")"#, &env, &ctx);
+        let _scope = DirectoryScope::enter(Some("/ssh:dev:/tmp".into()));
+        let system = run("(host-system-type)", &env, &ctx);
+        assert!(
+            matches!(&system, ELispExp::Symbol(name) if name.as_ref() == SYSTEM),
+            "{system:?}"
+        );
+        assert_eq!(text(run(r#"(host-getenv "PATH")"#, &env, &ctx)), path);
+        assert!(run(r#"(host-getenv "RSEDIT_HOST_ONLY_HERE")"#, &env, &ctx).is_nil());
+        let names = texts(run("(host-getenv-names)", &env, &ctx));
+        assert!(names.iter().any(|name| name == "PATH"), "{names:?}");
+        assert!(!names.iter().any(|name| name == "RSEDIT_HOST_ONLY_HERE"));
+        assert!(names.is_sorted(), "{names:?}");
+        let programs = texts(run("(host-executables)", &env, &ctx));
+        assert!(programs.iter().any(|name| name == "sh"), "{programs:?}");
+        connection.close();
+    }
+
+    #[test]
+    fn the_host_primitives_answer_nil_at_once_for_a_machine_that_is_connecting() {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        // An agent that never says hello.
+        let (input, _silent) = std::io::pipe().expect("a pipe");
+        let (_unread, output) = std::io::pipe().expect("a pipe");
+        let connection = Connection::over(
+            "ssh slow",
+            input,
+            output,
+            std::io::empty(),
+            || {},
+            &spawn,
+            |_| {},
+        )
+        .expect("a connection");
+        let connection = Arc::new(connection);
+        ctx.connected("/ssh:slow:", Arc::clone(&connection));
+        assert_eq!(connection.state(), State::Connecting);
+        let _scope = DirectoryScope::enter(Some("/ssh:slow:/tmp".into()));
+        let asked = Instant::now();
+        for src in [
+            "(host-system-type)",
+            r#"(host-getenv "PATH")"#,
+            "(host-getenv-names)",
+            "(host-executables)",
+        ] {
+            assert!(run(src, &env, &ctx).is_nil(), "{src}");
+        }
+        assert!(asked.elapsed() < connection.timeout(), "none waits");
+        connection.close();
     }
 }

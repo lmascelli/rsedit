@@ -597,6 +597,12 @@ PATHS
     `data-directory' is the data directory, where the editor writes out
     its own modules, pages and themes.
 
+    These answer for this machine. For the machine of the working
+    directory, another one when it is remote, `host-getenv',
+    `host-getenv-names', `host-executables' and `host-system-type' answer,
+    and `file-remote-p' and `file-local-name' take a remote name apart:
+    the `remote' page has them, under THE MACHINE OF A DIRECTORY.
+
 EXAMPLES
     Answer every yes-or-no question with y or n:
 
