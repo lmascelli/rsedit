@@ -40,6 +40,15 @@ fn write_buffer_expected<B: BufferTrait>(
     let Some(path) = ctx.with_buffer(name, |buf| buf.file_path.clone()).flatten() else {
         return false;
     };
+    let (host, there) = match connected_host(ctx, &path) {
+        Ok((_, host, there)) => (host, there),
+        Err(why) => {
+            let message = format!("Cannot save {path}: {why}");
+            ctx.set_echo_message(&message);
+            ctx.log_diagnostic(&message);
+            return false;
+        }
+    };
     let Some(_reservation) = ctx.reserve_file_write(handle.clone(), &path) else {
         ctx.set_echo_message("File operation already pending; no overlapping save was started");
         return false;
@@ -76,7 +85,6 @@ fn write_buffer_expected<B: BufferTrait>(
     let written = if stale && confirmed.is_none() {
         Err(WriteFailure::Conflict(stamp))
     } else {
-        let (host, there) = ctx.host_of(&path);
         host.write_checked(&there, &bytes, confirmed.unwrap_or(stamp))
     };
     match written {
@@ -656,7 +664,13 @@ primitive!(save_buffer, _args, env, ctx, {
         ctx.set_echo_message("File operation already pending; no overlapping save was started");
         return Ok(ELispExp::nil());
     }
-    let (host, there) = ctx.host_of(&path);
+    let (host, there) = match connected_host(ctx, &path) {
+        Ok((_, host, there)) => (host, there),
+        Err(why) => {
+            ctx.set_echo_message(&format!("Cannot save {path}: {why}"));
+            return Ok(ELispExp::nil());
+        }
+    };
     let found = match host.try_stamp(&there) {
         Ok(found) => found,
         Err(why) => {
@@ -706,8 +720,9 @@ primitive!(save_buffer_overwrite, _args, env, ctx, {
         .with_buffer(&name, |buf| buf.file_path.clone())
         .flatten()
     {
-        let (host, there) = ctx.host_of(&path);
-        match host.try_stamp(&there) {
+        let found = connected_host(ctx, &path)
+            .and_then(|(_, host, there)| host.try_stamp(&there).map_err(|why| why.to_string()));
+        match found {
             Ok(found) => {
                 write_buffer_expected(ctx, &env, &name, Some(found));
             }
@@ -1024,7 +1039,13 @@ primitive!(write_file, args, env, ctx, {
             got: args.first().cloned().unwrap_or_else(ELispExp::nil),
         });
     };
-    let path = ctx.expand_path(path_str);
+    let (path, host, there) = match connected_host(ctx, &ctx.expand_path(path_str)) {
+        Ok(found) => found,
+        Err(why) => {
+            ctx.set_echo_message(&format!("Cannot write {path_str}: {why}"));
+            return Ok(ELispExp::nil());
+        }
+    };
     let current = ctx.get_current_buffer_name();
 
     // What the buffer should be called once it lives at this path -- and, on
@@ -1050,7 +1071,6 @@ primitive!(write_file, args, env, ctx, {
     {
         ctx.with_current_buffer(|buf| buf.file_stamp)
     } else {
-        let (host, there) = ctx.host_of(&path);
         match host.try_stamp(&there) {
             Ok(stamp) => stamp,
             Err(why) => {
@@ -1082,7 +1102,6 @@ primitive!(write_file, args, env, ctx, {
     if let Err(why) = &recovery {
         ctx.log_diagnostic(&format!("[ERROR] Recovery copy unavailable: {why}"));
     }
-    let (host, there) = ctx.host_of(&path);
     let stamp = match host.write_checked(&there, &bytes, expected) {
         Ok(stamp) => Some(stamp),
         Err(why) => {

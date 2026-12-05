@@ -8,7 +8,7 @@
 use super::*;
 use crate::editor::file_index::{self, Progress};
 use crate::editor::locate::{self, Located, Question};
-use crate::host::{Refusal, Rules};
+use crate::host::{Host, Refusal, Rules};
 
 pub const FILE_EXISTS_P_DOC: &str = "(file-exists-p PATH): Return t when something is at PATH, a \
          broken symbolic link included, nil otherwise. A leading ~ is expanded.";
@@ -61,7 +61,9 @@ primitive!(delete_file, args, _env, ctx, {
     }
     let path = path_arg(ctx, args.first())?;
     let recursive = args.get(1).is_some_and(|flag| flag.is_truthy());
-    let (host, there) = ctx.host_of(&path);
+    let Some((host, there)) = reached(ctx, &path, &format!("Cannot delete {path}")) else {
+        return Ok(ELispExp::nil());
+    };
     match host.delete(&there, recursive) {
         Ok(()) => Ok(ELispExp::t()),
         Err(why) => {
@@ -72,8 +74,9 @@ primitive!(delete_file, args, _env, ctx, {
 });
 
 pub const RENAME_FILE_DOC: &str = "(rename-file FROM TO): Rename FROM to TO, which may be in \
-         another directory of the same filesystem, and return t, or nil when it failed. An \
-         existing TO is not replaced: the rename is refused. A leading ~ is expanded in both.\n\n\
+         another directory of the same filesystem, never on another machine, and return t, or \
+         nil when it failed. An existing TO is not replaced: the rename is refused. A leading ~ \
+         is expanded in both.\n\n\
          Example:\n\
          (rename-file \"~/notes.txt\" \"~/notes.md\")";
 
@@ -81,8 +84,16 @@ primitive!(rename_file, args, _env, ctx, {
     exact_arity(args, 2)?;
     let from = path_arg(ctx, args.first())?;
     let to = path_arg(ctx, args.get(1))?;
-    let (host, from_there) = ctx.host_of(&from);
-    let (_, to_there) = ctx.host_of(&to);
+    let failing = format!("Cannot rename {from} to {to}");
+    let (Some((host, from_there)), Some((to_host, to_there))) =
+        (reached(ctx, &from, &failing), reached(ctx, &to, &failing))
+    else {
+        return Ok(ELispExp::nil());
+    };
+    if !host.same_machine(&to_host) {
+        ctx.log_diagnostic(&format!("{failing}: they are on two machines"));
+        return Ok(ELispExp::nil());
+    }
     match host.rename(&from_there, &to_there) {
         Ok(()) => Ok(ELispExp::t()),
         Err(refusal) => {
@@ -99,7 +110,8 @@ pub const COPY_FILE_DOC: &str = "(copy-file FROM TO &optional RECURSIVE): Copy t
          to TO, and return t, or nil when it failed. A directory is copied, with everything \
          under it, only when RECURSIVE is non-nil; a symbolic link inside one is copied as a \
          link where the platform has them, never followed. An existing TO is not replaced: the \
-         copy is refused. A leading ~ is expanded in both.\n\n\
+         copy is refused. FROM and TO may be on two machines: a file is then read on one and \
+         written on the other, and a directory is not copied. A leading ~ is expanded in both.\n\n\
          Example:\n\
          (copy-file \"~/notes.txt\" \"~/notes.bak\")";
 
@@ -113,9 +125,18 @@ primitive!(copy_file, args, _env, ctx, {
     let from = path_arg(ctx, args.first())?;
     let to = path_arg(ctx, args.get(1))?;
     let recursive = args.get(2).is_some_and(|flag| flag.is_truthy());
-    let (host, from_there) = ctx.host_of(&from);
-    let (_, to_there) = ctx.host_of(&to);
-    match host.copy(&from_there, &to_there, recursive) {
+    let failing = format!("Cannot copy {from} to {to}");
+    let (Some((host, from_there)), Some((to_host, to_there))) =
+        (reached(ctx, &from, &failing), reached(ctx, &to, &failing))
+    else {
+        return Ok(ELispExp::nil());
+    };
+    let copied = if host.same_machine(&to_host) {
+        host.copy(&from_there, &to_there, recursive)
+    } else {
+        host.copy_to(&from_there, &to_host, &to_there)
+    };
+    match copied {
         Ok(()) => Ok(ELispExp::t()),
         Err(refusal) => {
             ctx.log_diagnostic(&match refusal {
@@ -130,6 +151,51 @@ primitive!(copy_file, args, _env, ctx, {
         }
     }
 });
+
+pub const MAKE_DIRECTORY_DOC: &str = "(make-directory PATH &optional PARENTS): Make the \
+         directory PATH, and return t, or nil when it could not be made. With PARENTS non-nil \
+         the directories above it that are missing are made too, and a directory already at \
+         PATH is no error. A leading ~ is expanded.\n\n\
+         Example:\n\
+         (make-directory \"~/build/out\" t)";
+
+primitive!(make_directory, args, _env, ctx, {
+    if args.is_empty() || args.len() > 2 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    let path = path_arg(ctx, args.first())?;
+    let parents = args.get(1).is_some_and(|flag| flag.is_truthy());
+    let Some((host, there)) = reached(ctx, &path, &format!("Cannot make {path}")) else {
+        return Ok(ELispExp::nil());
+    };
+    match host.make_dir(&there, parents) {
+        Ok(()) => Ok(ELispExp::t()),
+        Err(why) => {
+            ctx.log_diagnostic(&format!("Cannot make {path}: {why}"));
+            Ok(ELispExp::nil())
+        }
+    }
+});
+
+/// The host PATH is on and its path there, its `~` that host's home; `None`,
+/// logged after FAILING, while the host is connecting, which these do not
+/// wait for (`files::connected_host`).
+fn reached<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    path: &str,
+    failing: &str,
+) -> Option<(Host, String)> {
+    match super::files::connected_host(ctx, path) {
+        Ok((_, host, there)) => Some((host, there)),
+        Err(why) => {
+            ctx.log_diagnostic(&format!("{failing}: {why}"));
+            None
+        }
+    }
+}
 
 /// Reads a path argument: a string, expanded, so that every one of these
 /// takes `~`.
@@ -496,6 +562,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("delete-file", delete_file, DELETE_FILE_DOC);
     into.function("rename-file", rename_file, RENAME_FILE_DOC);
     into.function("copy-file", copy_file, COPY_FILE_DOC);
+    into.function("make-directory", make_directory, MAKE_DIRECTORY_DOC);
     into.function(
         "directory-files-recursive",
         directory_files_recursive,

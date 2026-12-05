@@ -140,6 +140,41 @@ impl Host {
         }
     }
 
+    /// Copies the file FROM, here, to TO on THERE, another machine, never over
+    /// something that is there: a `Read` on one and a `Write` on the other,
+    /// the bytes in pieces both ways. A directory is not copied.
+    pub(crate) fn copy_to(&self, from: &str, there: &Host, to: &str) -> Result<(), Refusal> {
+        let (bytes, _) = self.read_stable_bytes(from).map_err(Refusal::Failed)?;
+        match there.write_checked(to, &bytes, None) {
+            Ok(_) => Ok(()),
+            Err(WriteFailure::Conflict(_)) => Err(Refusal::Exists),
+            Err(WriteFailure::Io(why)) => Err(Refusal::Failed(why)),
+            Err(WriteFailure::Uncertain(why)) => Err(Refusal::Failed(std::io::Error::other(why))),
+        }
+    }
+
+    /// Makes the directory PATH; with PARENTS, the ones above it too, as
+    /// `local::make_dir` does.
+    pub(crate) fn make_dir(&self, path: &str, parents: bool) -> std::io::Result<()> {
+        match self {
+            Host::Local => local::make_dir(path, parents),
+            Host::Remote(connection) => {
+                let reply = ask(connection, Op::MakeDir, |w| {
+                    w.text(path).bool(parents);
+                })?;
+                Ok(whole(&reply, |_| Ok(()))?)
+            }
+        }
+    }
+
+    /// Whether this host and OTHER are one machine: the same host, or two
+    /// connections that `ssh -G` named the same.
+    pub(crate) fn same_machine(&self, other: &Host) -> bool {
+        self == other
+            || matches!((self, other), (Host::Remote(one), Host::Remote(other))
+                if one.machine().is_some_and(|machine| other.machine() == Some(machine)))
+    }
+
     /// The files under ROOT, as `local::walk_files` collects them.
     pub(crate) fn walk_files(
         &self,
@@ -517,7 +552,9 @@ fn read(connection: &Connection, path: &str) -> std::io::Result<(Vec<u8>, FileSt
 }
 
 /// Writes CONTENTS over the file at PATH on CONNECTION's machine, if its
-/// stamp is still EXPECTED: a `Write`, its bytes in `Part`s.
+/// stamp is still EXPECTED: a `Write`, its bytes in `Part`s. Once it is sent,
+/// only the agent's `Fail` says that nothing was written: a connection that
+/// ends, or an answer that does not come, leaves the file `Uncertain`.
 fn write(
     connection: &Connection,
     path: &str,
@@ -525,6 +562,10 @@ fn write(
     expected: Option<FileStamp>,
 ) -> Result<FileStamp, WriteFailure> {
     let failed = |why: RemoteError| WriteFailure::Io(why.into());
+    let unknown = |why: RemoteError| match why {
+        RemoteError::Failed(_) => failed(why),
+        why => WriteFailure::Uncertain(format!("{why}: the file may or may not have been written")),
+    };
     let pending = send(connection, Op::Write, |w| {
         w.path(Path::new(path)).bool(expected.is_some());
         if let Some(expected) = expected {
@@ -535,9 +576,9 @@ fn write(
     .map_err(failed)?;
     connection
         .part(pending.number(), contents)
-        .map_err(failed)?;
+        .map_err(unknown)?;
     let reply = receive(pending, Some(REMOTE_TIMEOUT), &|| true, &mut no_parts)
-        .map_err(failed)?
+        .map_err(unknown)?
         .unwrap_or_default();
     let stamp = |r: &mut Reader| -> Result<FileStamp, WireError> {
         let (len, modified) = r.stamp()?;
@@ -559,7 +600,7 @@ fn write(
             }
         })
     })
-    .map_err(failed)?
+    .map_err(unknown)?
 }
 
 /// What a `Rename` or a `Copy` answered: done, or why not.

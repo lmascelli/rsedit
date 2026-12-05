@@ -9327,8 +9327,9 @@ Una decisione:
 
 == I file <remoto-file>
 
-Un file remoto si apre, si rilegge e si legge con le primitive di sempre,
-attraverso `host_of` e `Host` (@smistamento). Cambia ciò che succede quando
+Un file remoto si apre, si rilegge, si legge, si salva e si copia con le
+primitive di sempre, attraverso `host_of` e `Host` (@smistamento). Cambia ciò
+che succede quando
 l'host non ha ancora risposto, che cosa vuol dire `~`, e quando due nomi sono
 lo stesso file.
 
@@ -9379,6 +9380,30 @@ tiene la macchina del suo lavoro, `host_of_key`: il prefisso, per una chiave
 macchina. Il limite di una corsia (@file-su-disco) conta ogni macchina per sé,
 in `start_file_io` come in `reserve_file_write`.
 
+*Salvare.* `save-buffer`, `write-file` e le varianti asincrone scrivono con
+`Host::write_checked`, che per un host remoto manda una `Write`: il timbro
+atteso, la lunghezza e i byte in `Part` nella coda del grosso. I controlli e
+il rename li fa l'agente, con l'orologio della sua macchina, e il conflitto è
+quello di un file locale; la copia di recupero si fa prima, su questa
+macchina. Le sincrone chiedono l'host a `connected_host`, e su un host che si
+connette falliscono subito. `save_named`, che serve `save-buffer-async` e
+`write-file-async`, aspetta il saluto con `after_connection`, come
+`find-file-async`, e nel seguito si richiama: il `~` di una destinazione si
+legge allora dalla home, prima dei controlli «già visitato». Una `Write` già
+mandata la cui connessione cade, o la cui risposta non arriva, è
+`WriteFailure::Uncertain`: il buffer resta modificato e la sua copia di
+recupero resta, anche quella di un buffer senza file.
+
+*Cancellare, rinominare, copiare.* `delete-file`, `rename-file`, `copy-file`
+e `make-directory` (`primitives/filesystem.rs`) leggono ogni nome con
+`connected_host`, che dà la home al `~` e non aspetta. Sulla stessa macchina
+--- lo stesso host, o due connessioni con la stessa terna,
+`Host::same_machine` --- ciascuna è una richiesta: `Delete`, `Rename`, `Copy`,
+`MakeDir`. `copy-file` fra due macchine è `Host::copy_to`: una `Read` su una e
+sull'altra una `Write` che non aspetta nessun timbro, e rifiuta quindi un file
+già presente; una directory non si copia. `rename-file` fra due macchine si
+rifiuta.
+
 `remote_file_tests` usa un falso ssh come quello di `remote_tests`, che a
 `-G` stampa la stessa terna per ogni nome, e l'agente vero, già tenuto
 dall'altra parte. `find-file-async "/ssh:dev:~/notes.txt"` dice che si
@@ -9390,8 +9415,17 @@ connette. `revert-buffer-async` rilegge; dopo `remote-disconnect`,
 rilegge a connessione riaperta. `/ssh:alias:~/notes.txt` torna al buffer
 aperto da `/ssh:dev:`. Due letture tenute ferme su `dev` riempiono la sua
 corsia, una terza è rifiutata, e un file locale si apre lo stesso.
+`save-buffer` e `save-buffer-async` scrivono il file di là; cambiato di là,
+`save-buffer` chiede, e scrive dopo il sì. `write-file` legge `~` di là, e
+dopo `remote-disconnect` `save-buffer` fallisce dicendo che si connette mentre
+`write-file-async` aspetta e scrive. Un falso ssh che passa all'agente solo i
+primi 64 KiB dell'editor, con `dd`, taglia una `Write` di 2 MB: il salvataggio
+è incerto, il buffer modificato, la copia di recupero c'è. Un file di 300 KB
+copiato di là e poi di qua è lo stesso byte per byte, e nessuna delle due
+copie scrive su un file che c'è; `make-directory`, `rename-file`, `copy-file`
+e `delete-file` agiscono di là, e un rename verso questa macchina è rifiutato.
 
-Quattro decisioni:
+Sei decisioni:
 
 + *Aspettare fuori dalle corsie.* Aprire una connessione può costare secondi e
   una password, e una `Read` mandata prima del saluto aspetterebbe in coda la
@@ -9428,6 +9462,23 @@ Quattro decisioni:
   limite di ciascuno. Scartato: una corsia unica per tutti gli host remoti,
   che farebbe aspettare un host per un altro; un argomento in più a
   `start_file_io`, che ogni chiamante dovrebbe passare.
++ *Incerto dopo l'invio.* Una `Write` partita può essere stata eseguita:
+  l'agente può aver fatto il rename, e la risposta essersi persa con la
+  connessione. Solo il `Fail` dell'agente, o un rifiuto prima dell'invio,
+  dice quindi che non è stato scritto niente; il resto è `Uncertain`, come
+  una scrittura locale che non si verifica. Il costo è che si dice incerta
+  anche una `Write` mai arrivata all'agente, e l'utente salva di nuovo.
+  Scartato: una `Stat` alla riconnessione per confrontare il timbro, che
+  aspetta una connessione che può non tornare e non distingue la scrittura
+  di un altro.
++ *La copia passa dall'editor, intera.* Due agenti non si parlano, e due
+  macchine possono non raggiungersi. `copy-file` fra due macchine legge
+  quindi il file intero e lo scrive dall'altra parte con la `Write` di un
+  salvataggio, che non scrive su un file già presente. Il costo è il file
+  in memoria e i byte due volte sulla rete; una directory non si copia.
+  Scartato: passare i `Part` della `Read` alla `Write` mentre arrivano, che
+  vuole la lunghezza prima e un modo di annullare la `Write` se la `Read` si
+  ferma a metà; `scp` fra le due macchine, che possono non vedersi.
 
 == Gli agenti nell'eseguibile <remoto-distribuzione>
 

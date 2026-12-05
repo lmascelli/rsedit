@@ -112,6 +112,12 @@ CHANGING FILES
     replaces a file that is there already: that one is left, and the
     message says how many could not be moved or copied.
 
+    In a listing of another machine's directory, D, x, R and C act on
+    that machine, each file at once. C copies a file to another machine
+    too, read on one and written on the other, but not a directory; R
+    never moves a file to another machine, and counts it among those that
+    could not be moved.
+
     ! asks for a shell command and runs it in the directory being listed,
     with the files' names, quoted for the shell: where a * stands alone in
     the command, or after it otherwise. What it prints is shown as by M-!.

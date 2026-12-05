@@ -352,9 +352,11 @@ fn start_save<B: BufferTrait>(
             } else {
                 host.write_checked(&there, &work.text, work.expected)
             };
-            // A refused or failed write leaves no copy under that name.
+            // A refused or failed write leaves no copy under that name; one
+            // whose outcome is uncertain keeps it.
             let mut kept = None;
-            if fileless && result.is_err() && let Ok(Some(copy)) = &recovery
+            let failed = matches!(result, Err(WriteFailure::Conflict(_) | WriteFailure::Io(_)));
+            if fileless && failed && let Ok(Some(copy)) = &recovery
                 && let Err(why) = recovery_worker.discard_recovery(&recovery_handle, copy) {
                 kept = Some(format!("{}: {}", copy.display(), FileIssue::from_io(&why)));
             }
@@ -484,9 +486,53 @@ pub(super) fn save_named<B: BufferTrait>(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .file_path
         .clone();
+    let asked = path.clone();
     let Some(path) = path.or_else(|| source.clone()) else {
         ctx.set_echo_message("No file associated with this buffer");
         return Ok(ELispExp::nil());
+    };
+    // A host still connecting is waited for off the command thread, and the
+    // save asked again in the callback: a remote `~` is known only then.
+    if let (Host::Remote(connection), _) = ctx.host_of(&path)
+        && connection.hello().is_none()
+    {
+        let host = crate::paths::split_remote(&path)
+            .map_or("", |(prefix, _)| prefix)
+            .to_string();
+        let accepted = ctx.after_connection(connection, move |state, env, hello| {
+            let saved = match (hello, state.file_handle_name(&handle)) {
+                (Ok(_), Some(name)) => {
+                    match save_named(state, env, &name, asked, callback.clone()) {
+                        Ok(accepted) => accepted.is_truthy(),
+                        Err(why) => {
+                            state.log_diagnostic(&format!("Cannot save {path}: {why:?}"));
+                            false
+                        }
+                    }
+                }
+                (Ok(_), None) => false,
+                (Err(why), _) => {
+                    let message = format!("Cannot save {path}: {why}");
+                    state.set_echo_message(&message);
+                    state.log_diagnostic(&message);
+                    false
+                }
+            };
+            if !saved {
+                after(state, env, &callback, &[ELispExp::nil()]);
+            }
+        });
+        if accepted {
+            ctx.set_echo_message(&format!("Connecting to {host}..."));
+        }
+        return Ok(ELispExp::boolean(accepted));
+    }
+    let path = match super::files::connected_host(ctx, &path) {
+        Ok((path, _, _)) => path,
+        Err(why) => {
+            ctx.set_echo_message(&format!("Cannot save {path}: {why}"));
+            return Ok(ELispExp::nil());
+        }
     };
     if visiting(ctx, &path).is_some_and(|other| other != name) {
         ctx.set_echo_message("Another buffer is already visiting this destination");

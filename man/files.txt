@@ -52,6 +52,7 @@ SYNOPSIS
     (delete-file PATH &optional RECURSIVE)
     (rename-file FROM TO)
     (copy-file FROM TO &optional RECURSIVE)
+    (make-directory PATH &optional PARENTS)
 
     (working-directory)
     (cd DIRECTORY &optional GLOBAL)
@@ -103,9 +104,11 @@ OPENING
     connected, saying "Connecting to /ssh:dev:...", and opens the file once
     the connection is open; you can go on working meanwhile. Its ~ is the
     home over there, and the buffer visits the name with the home written
-    out. The functions that answer at once -- find-file, revert-buffer,
-    read-file-to-string -- do not wait for a machine that is connecting:
-    they fail, saying so, and the connection goes on opening.
+    out. The functions that answer at once -- find-file, save-buffer,
+    write-file, revert-buffer, read-file-to-string, delete-file,
+    rename-file, copy-file, make-directory -- do not wait for a machine
+    that is connecting: they fail, saying so, and the connection goes on
+    opening.
 
 SAVING
     C-x C-s writes the buffer to its file. C-x C-w writes it to another
@@ -118,6 +121,14 @@ SAVING
     stops halfway -- a full disk, the power gone -- leaves the file as it
     was. A symbolic link stays a link, and a file with other names, or
     owned by somebody else, is written in place so that it stays so.
+
+    A file on another machine is saved there in the same way, the checks
+    made by that machine's clock; its recovery copy stays on this one. C-x
+    C-s and C-x C-w connect first when the machine is not connected, as C-x
+    C-f does. When the connection ends while a file is being written,
+    nobody can say whether it was: the save says the file may or may not
+    have been written, %i shows Outcome uncertain, the buffer stays
+    modified and its recovery copy is kept. Save again once connected.
 
     In a buffer with `whitespace-cleanup-mode' on, a save first takes away
     the spaces at the ends of lines: see the `editing' page.
@@ -394,10 +405,19 @@ FILES FROM LISP
     does not cross from one filesystem to another. `copy-file' refuses to
     replace one too, copies a directory, with everything under it, only
     when told it may, never into itself, and copies a symbolic link inside
-    one as a link where the platform has them.
+    one as a link where the platform has them. `make-directory' makes a
+    directory and, when told to, the ones above it that are missing; a
+    directory already there is then no error.
+
+    On another machine each of these is done there, at once. `copy-file'
+    copies a file from one machine to another too: it is read on one and
+    written on the other, never over a file that is there, and a directory
+    is not copied. `rename-file' does not move a file to another machine:
+    copy it and delete it.
 
     A leading ~ is the home directory to all of these except
-    directory-files-recursive, which takes its directory as it is given.
+    directory-files-recursive, which takes its directory as it is given;
+    on another machine, it is the home over there.
 
 LOOKING UPWARDS FOR A FILE
     `locate-dominating-file' answers where, above a directory, a file of
@@ -604,6 +624,16 @@ EXAMPLES
 
         (find-file-async "/ssh:dev:~/notes.txt"
           (lambda (name) (if name (message "%s is open" name))))
+
+    Save the current buffer, on whichever machine its file is, and say
+    when it is written:
+
+        (save-buffer-async (lambda (done) (if done (message "Saved"))))
+
+    Bring a log from the machine dev into a new directory here:
+
+        (make-directory "~/logs/dev" t)
+        (copy-file "/ssh:dev:/var/log/app.log" "~/logs/dev/app.log")
 
     Every file under the current directory but those in target and .git,
     and the lock files:
