@@ -3,7 +3,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-agente>`.
 use crate::host::{disk, local};
-use crate::wire::{Hello, PROTOCOL, Writer};
+use crate::wire::{Hello, Names, PROTOCOL, Writer};
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -36,6 +36,11 @@ pub(super) fn hello() -> Vec<u8> {
         home: variable(home).map(PathBuf::from).unwrap_or_default(),
         shell: PathBuf::from(variable(shell.0).unwrap_or_else(|| shell.1.into())),
         path: variable("PATH").map(bytes_of).unwrap_or_default(),
+        names: if cfg!(windows) {
+            Names::Windows
+        } else {
+            Names::Posix
+        },
     };
     let mut w = Writer::new();
     hello.write(&mut w);

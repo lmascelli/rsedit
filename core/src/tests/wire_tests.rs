@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests {
     use crate::wire::{
-        ERROR_KINDS, Failure, Frame, FrameKind, HEADER, Hello, Install, Kind, MAX_FRAME, Op,
+        ERROR_KINDS, Failure, Frame, FrameKind, HEADER, Hello, Install, Kind, MAX_FRAME, Names, Op,
         PROTOCOL, Reader, WireError, Writer, read_frame, write_frame,
     };
     use std::io;
@@ -269,6 +269,7 @@ mod tests {
             home: "/home/leo".into(),
             shell: "/bin/bash".into(),
             path: b"/usr/bin:/bin".to_vec(),
+            names: Names::Windows,
         }
     }
 
@@ -310,11 +311,13 @@ mod tests {
             home: "/".into(),
             shell: "s".into(),
             path: b"p".to_vec(),
+            names: Names::Windows,
         };
         let mut expected = vec![1, 0, 0, 0];
         for field in [b'v', b'h', b'o', b'a', b'n', b'u', b'/', b's', b'p'] {
             expected.extend_from_slice(&[1, 0, 0, 0, field]);
         }
+        expected.push(1);
         assert_eq!(written(|w| hello.write(w)), expected);
 
         let request = written(|w| {
@@ -326,5 +329,23 @@ mod tests {
             .write(w);
         });
         assert_eq!(request, [0, 2, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, b'h']);
+    }
+
+    /// An agent from before the kind of names wrote none: its host has POSIX
+    /// names, and a kind the protocol does not have is an error.
+    #[test]
+    fn a_hello_without_the_kind_of_names_is_of_a_posix_host() {
+        let old = Hello {
+            names: Names::Posix,
+            ..hello()
+        };
+        let mut bytes = written(|w| hello().write(w));
+        bytes.pop();
+        assert_eq!(Hello::read(&mut Reader::new(&bytes)).unwrap(), old);
+        bytes.push(7);
+        assert!(matches!(
+            Hello::read(&mut Reader::new(&bytes)),
+            Err(WireError::Invalid(_))
+        ));
     }
 }

@@ -160,6 +160,21 @@ pub struct Hello {
     pub shell: PathBuf,
     /// The `PATH` of a login shell, as bytes: a list of paths, not one.
     pub path: Vec<u8>,
+    /// The kind of names its paths have. After the rest, and only if there:
+    /// an agent that does not write it has POSIX names, and an editor that
+    /// does not read it stops before it.
+    pub names: Names,
+}
+
+/// The kind of names a host's paths have, as a `u8`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Names {
+    /// `/` separates, and case counts.
+    #[default]
+    Posix = 0,
+    /// A drive letter, `\` and `/` both separate, and case does not count.
+    Windows = 1,
 }
 
 impl Hello {
@@ -174,7 +189,8 @@ impl Hello {
             .text(&self.user)
             .path(&self.home)
             .path(&self.shell)
-            .bytes(&self.path);
+            .bytes(&self.path)
+            .u8(self.names as u8);
     }
 
     pub fn read(r: &mut Reader) -> Result<Hello, WireError> {
@@ -189,6 +205,18 @@ impl Hello {
             home: r.path()?,
             shell: r.path()?,
             path: r.bytes()?.to_vec(),
+            names: match r.remaining() {
+                0 => Names::Posix,
+                _ => match r.u8()? {
+                    0 => Names::Posix,
+                    1 => Names::Windows,
+                    _ => {
+                        return Err(WireError::Invalid(
+                            "a kind of names the protocol does not have",
+                        ));
+                    }
+                },
+            },
         })
     }
 }

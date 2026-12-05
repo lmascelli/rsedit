@@ -100,6 +100,7 @@ for the agents outside itself: the `remote` manual page says where.
 | Problem report | maintainers: the known defects, each with an ID | [`doc/rapporto-problemi.typ`](doc/rapporto-problemi.typ) |
 | Remote work design | developers: the plan, not yet written, for files, shells and language servers on another machine over SSH | [`doc/progetto-remoto.typ`](doc/progetto-remoto.typ) |
 | Terminal design | developers: the plan, not yet written, for a terminal emulator in the editor, faithful and fast, on Linux, macOS and Windows | [`doc/progetto-terminale.typ`](doc/progetto-terminale.typ) |
+| Tabs design | developers: the plan, not yet written, for tabs as separate workspaces: windows, buffers, shells, results and variables per tab | [`doc/progetto-tab.typ`](doc/progetto-tab.typ) |
 | Performance checks | developers: running the performance suite | [`PERFORMANCE.md`](PERFORMANCE.md) |
 | The Lisp | the interpreter itself, in its own repository | [lmascelli/risp](https://github.com/lmascelli/risp) |
 

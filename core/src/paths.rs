@@ -375,13 +375,14 @@ pub(crate) fn expand_path_from_start(path: &str) -> String {
 /// a directory listing means "in the directory being listed", which is not
 /// where the editor happens to have been started.
 ///
-/// A remote name, `/ssh:HOST:PATH`, is shaped by POSIX rules on its path, and
-/// a relative name read in a remote directory is remote; an absolute one, or
+/// A remote name, `/ssh:HOST:PATH`, is shaped by the rules of its path, POSIX
+/// or Windows (see [`is_windows`]), and a relative name read in a remote
+/// directory is remote; an absolute one, or
 /// one from `~`, is local even there, because a name written absolute is
 /// absolute.
 pub(crate) fn expand_path_in(path: &str, base: &std::path::Path) -> String {
     if let Some((host, rest)) = split_remote(path) {
-        return format!("{host}{}", normalise_posix(rest));
+        return format!("{host}{}", normalise_remote(rest));
     }
     if let Some((host, directory)) = base.to_str().and_then(split_remote) {
         let home = path
@@ -396,12 +397,14 @@ pub(crate) fn expand_path_in(path: &str, base: &std::path::Path) -> String {
             )
         );
         if relative && !home {
-            let joined = if directory.is_empty() || directory.ends_with('/') {
+            let joined = if directory.is_empty()
+                || directory.ends_with(|character| separates(directory, character))
+            {
                 format!("{directory}{path}")
             } else {
                 format!("{directory}/{path}")
             };
-            return format!("{host}{}", normalise_posix(&joined));
+            return format!("{host}{}", normalise_remote(&joined));
         }
     }
     // The base is made absolute too, which is what lets everything below
@@ -452,18 +455,69 @@ pub(crate) fn split_remote(name: &str) -> Option<(&str, &str)> {
 
 /// Returns NAME made absolute as a name that came from the host DIRECTORY is
 /// on: the output of a build, a line of `grep`. Read in a remote directory, an
-/// absolute name, or one from `~`, is of that host and takes its prefix;
-/// anything else is read as [`expand_path_in`] reads it.
+/// absolute name, or one from `~`, is of that host and takes its prefix, and
+/// so is one from a drive, `C:\src\a.rs`, on Windows; anything else is read
+/// as [`expand_path_in`] reads it.
 pub(crate) fn on_host_of(name: &str, directory: &str) -> String {
     match split_remote(directory) {
-        Some((host, _))
+        Some((host, there))
             if split_remote(name).is_none()
-                && (name.starts_with('/') || name == "~" || name.starts_with("~/")) =>
+                && (name.starts_with('/')
+                    || name == "~"
+                    || name.starts_with("~/")
+                    || (is_windows(name) && is_windows(there))) =>
         {
-            format!("{host}{}", normalise_posix(name))
+            format!("{host}{}", normalise_remote(name))
         }
         _ => expand_path_in(name, std::path::Path::new(directory)),
     }
+}
+
+/// Whether PATH, the path of a remote name, is a Windows one: it starts with a
+/// drive, `C:`, followed by a separator or by nothing. The shape decides, not
+/// the platform: `std::path` follows the rules of the local system, not those
+/// of the host. On a POSIX host only a name in the home whose first
+/// directory is called `C:` has that shape.
+pub(crate) fn is_windows(path: &str) -> bool {
+    match path.as_bytes() {
+        [drive, b':', rest @ ..] => {
+            drive.is_ascii_alphabetic() && matches!(rest.first(), None | Some(b'/' | b'\\'))
+        }
+        _ => false,
+    }
+}
+
+/// Whether CHARACTER separates names in PATH, a remote path: `/`, and `\` too
+/// on Windows.
+fn separates(path: &str, character: char) -> bool {
+    character == '/' || (character == '\\' && is_windows(path))
+}
+
+/// Collapses `.` and `..` in PATH, a remote path, by the rules of its kind.
+fn normalise_remote(path: &str) -> String {
+    if is_windows(path) {
+        normalise_windows(path)
+    } else {
+        normalise_posix(path)
+    }
+}
+
+/// Collapses `.` and `..` in PATH, a Windows path from its drive, written
+/// back with `/` and the drive letter in capitals: `c:\a\..\b` is `C:/b`.
+/// `..` stops at the root of the drive.
+fn normalise_windows(path: &str) -> String {
+    let (drive, rest) = path.split_at(2);
+    let mut kept: Vec<&str> = Vec::new();
+    for name in rest.split(['/', '\\']) {
+        match name {
+            "" | "." => {}
+            ".." => {
+                kept.pop();
+            }
+            other => kept.push(other),
+        }
+    }
+    format!("{}/{}", drive.to_ascii_uppercase(), kept.join("/"))
 }
 
 /// Collapses `.` and `..` in PATH, a path on a remote host, by POSIX rules
@@ -587,19 +641,32 @@ fn normalise(path: &std::path::Path) -> String {
 ///
 /// Read by name, as `expand_path_in` reads: `.` and `..` are collapsed first,
 /// and no link is followed. Two remote names on the same host are compared by
-/// POSIX rules; a remote name and a local one, or two hosts, share nothing.
+/// the rules of their paths, where a drive is a root; a remote name and a
+/// local one, or two hosts, share nothing.
 pub(crate) fn relative_path(path: &std::path::Path, base: &std::path::Path) -> Option<String> {
     use std::path::{Component, PathBuf};
     let (name, from) = (path.to_string_lossy(), base.to_string_lossy());
     match (split_remote(&name), split_remote(&from)) {
         (None, None) => {}
         (Some((host, path)), Some((other, base))) if host == other => {
-            let (path, base) = (normalise_posix(path), normalise_posix(base));
-            if path.starts_with('/') != base.starts_with('/') {
+            let (path, base) = (normalise_remote(path), normalise_remote(base));
+            let root = |path: &str| match path {
+                _ if is_windows(path) => path[..2].to_string(),
+                _ if path.starts_with('/') => "/".to_string(),
+                _ => String::new(),
+            };
+            let (from, to) = (root(&path), root(&base));
+            if from != to {
                 return None;
             }
-            let path: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
-            let base: Vec<&str> = base.split('/').filter(|name| !name.is_empty()).collect();
+            let names = |path: &str, root: &str| -> Vec<String> {
+                path[root.len()..]
+                    .split('/')
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            };
+            let (path, base) = (names(&path, &from), names(&base, &to));
             let shared = path
                 .iter()
                 .zip(base.iter())
@@ -608,7 +675,7 @@ pub(crate) fn relative_path(path: &std::path::Path, base: &std::path::Path) -> O
             if shared == 0 {
                 return None;
             }
-            let mut out = vec![".."; base.len() - shared];
+            let mut out = vec!["..".to_string(); base.len() - shared];
             out.extend_from_slice(&path[shared..]);
             if out.is_empty() {
                 return Some(".".into());
@@ -660,7 +727,7 @@ pub(crate) fn listed_name(path: &str, base: Option<&str>) -> String {
 /// it. A remote home, `/ssh:HOST:`, is a directory already.
 pub(crate) fn as_directory(path: &str) -> String {
     if let Some((_, rest)) = split_remote(path) {
-        if rest.is_empty() || rest.ends_with('/') {
+        if rest.is_empty() || rest.ends_with(|character| separates(rest, character)) {
             return path.to_string();
         }
         return format!("{path}/");
@@ -676,11 +743,11 @@ pub(crate) fn as_directory(path: &str) -> String {
 ///
 /// A root keeps its separator: `/` without it is the empty string, and `C:\`
 /// without it is `C:`, which names the drive's working directory rather than
-/// its root.
+/// its root. A remote one too: `/ssh:HOST:/`, `/ssh:HOST:C:/`.
 pub(crate) fn without_trailing_separator(path: &str) -> String {
     if let Some((host, rest)) = split_remote(path) {
-        let trimmed = rest.trim_end_matches('/');
-        if trimmed.is_empty() {
+        let trimmed = rest.trim_end_matches(|character| separates(rest, character));
+        if trimmed.is_empty() || (is_windows(rest) && trimmed.len() == 2) {
             return path.to_string();
         }
         return format!("{host}{trimmed}");
@@ -701,7 +768,9 @@ pub(crate) fn without_trailing_separator(path: &str) -> String {
 /// home: `"/ssh:dev:x"` gives `"/ssh:dev:"`.
 pub(crate) fn directory_part(path: &str) -> Option<String> {
     if let Some((host, rest)) = split_remote(path) {
-        let directory = rest.rfind('/').map_or("", |cut| &rest[..=cut]);
+        let directory = rest
+            .rfind(|character| separates(rest, character))
+            .map_or("", |cut| &rest[..=cut]);
         return Some(format!("{host}{directory}"));
     }
     let cut = path.rfind(std::path::is_separator)?;
@@ -712,7 +781,7 @@ pub(crate) fn directory_part(path: &str) -> Option<String> {
 pub(crate) fn last_component(path: &str) -> String {
     if let Some((_, rest)) = split_remote(path) {
         return rest
-            .rfind('/')
+            .rfind(|character| separates(rest, character))
             .map_or(rest, |cut| &rest[cut + 1..])
             .to_string();
     }
@@ -729,12 +798,14 @@ pub(crate) fn last_component(path: &str) -> String {
 /// for everything; `"ho"` lists the current directory. The split is on the last
 /// separator rather than on `Path::parent`, because a path that ends in a
 /// separator means "inside this directory" and `parent` would climb out of it.
-/// A remote name splits after its prefix, on `/` alone: `"/ssh:dev:no"` lists
-/// the home over there. One whose host is still typed, `"/ssh:de"`, splits
+/// A remote name splits after its prefix, on `/` alone, or `\` too on
+/// Windows: `"/ssh:dev:no"` lists the home over there. One whose host is still typed, `"/ssh:de"`, splits
 /// after [`METHOD`], which lists the hosts.
 pub(crate) fn split_for_completion(prefix: &str) -> (String, &str) {
     if let Some((host, rest)) = split_remote(prefix) {
-        let cut = rest.rfind('/').map_or(0, |cut| cut + 1);
+        let cut = rest
+            .rfind(|character| separates(rest, character))
+            .map_or(0, |cut| cut + 1);
         return (format!("{host}{}", &rest[..cut]), &rest[cut..]);
     }
     if let Some(host) = prefix.strip_prefix(METHOD)

@@ -7292,13 +7292,35 @@ indirizzo IPv6 va tra parentesi quadre, `/ssh:[::1]:/tmp`), e nel percorso
 dell'host. `expand_path_in`, `relative_path`, `as_directory`,
 `without_trailing_separator`, `directory_part`, `last_component` e `folder_of`
 di `editor/directory.rs` guardano prima se il nome è remoto: se sì, lavorano
-sul percorso con le regole POSIX di `normalise_posix`, senza `std::path`, e
-rimettono il prefisso. Anche su Windows `\` vi è un carattere e non un
-separatore, e `..` si ferma alla radice remota: un nome remoto non risale mai
-nel disco locale. Un nome relativo letto in una directory remota è remoto. Un
+sul percorso con le regole del suo genere, senza `std::path`, e rimettono il
+prefisso. Un percorso POSIX passa da `normalise_posix`: anche su Windows `\`
+vi è un carattere e non un separatore, e `..` si ferma alla radice remota: un
+nome remoto non risale mai nel disco locale. Un nome relativo letto in una directory remota è remoto. Un
 percorso che parte dalla home remota --- `~/src`, o nessuno, come `/ssh:dev:`,
 che è già una directory --- resta com'è, perché dove sia la sa solo l'host.
 `relative_path` nomina un file da una directory solo sullo stesso host.
+
+Un percorso di Windows comincia con l'unità: `/ssh:winbox:C:/Users/leo/x.txt`.
+Lo riconosce `is_windows` dalla forma, una lettera e `:` seguiti da un
+separatore o da nulla, e le funzioni hanno un ramo suo: `\` e `/` separano
+entrambi, `normalise_windows` riscrive il nome con `/` e la lettera
+maiuscola, `..` si ferma a `C:/`, che è la radice e tiene il suo separatore,
+e `relative_path` tratta l'unità come una radice. `on_host_of` dà il prefisso
+anche a un nome con l'unità letto in una directory di Windows, come
+`C:\src\a.rs` nell'output di un compilatore. Il saluto dell'agente dice il
+genere dei nomi del suo host, `Names`, in un byte dopo gli altri campi, che
+un agente più vecchio non scrive ed è allora POSIX; lo legge `same_file`, il
+controllo «già visitato», che sui nomi di Windows confronta i percorsi senza
+badare alle maiuscole.
+
++ *La forma, non il saluto, sceglie il ramo.* Le funzioni sui nomi sono pure:
+  ricevono una stringa e non sanno di connessioni, e un nome si espande anche
+  prima che la sua connessione sia aperta. Un percorso POSIX ha quella forma
+  solo se è relativo alla home e la sua prima directory si chiama `C:`. Il
+  saluto serve dove la forma non basta, il confronto senza maiuscole, che su
+  un host POSIX unirebbe due file diversi. Scartato: un registro globale degli
+  host di Windows, letto dalle funzioni pure, che darebbe risposte diverse
+  prima e dopo il collegamento.
 
 + *Un nome assoluto scritto è assoluto, uno ricevuto è dell'host.* In una
   directory remota, `/etc/hosts` scritto in un prompt è ancora il file locale,

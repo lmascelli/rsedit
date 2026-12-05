@@ -622,4 +622,100 @@ mod tests {
             expand_path_in(&abs(&["src", "a.rs"]), Path::new(&local))
         );
     }
+
+    /// The names of a Windows host, by their shape: the same table on every
+    /// system, since `std::path` plays no part in them.
+    #[test]
+    fn windows_names_follow_their_own_table_on_every_system() {
+        let here = Path::new("/");
+        let home = Path::new("/ssh:winbox:C:/Users/leo");
+        let expanded = [
+            (
+                "/ssh:winbox:C:/Users/leo/x.txt",
+                here,
+                "/ssh:winbox:C:/Users/leo/x.txt",
+            ),
+            (
+                "/ssh:winbox:c:\\Users\\leo\\x.txt",
+                here,
+                "/ssh:winbox:C:/Users/leo/x.txt",
+            ),
+            ("/ssh:winbox:C:/a/./b/../c", here, "/ssh:winbox:C:/a/c"),
+            ("/ssh:winbox:C:\\..\\..", here, "/ssh:winbox:C:/"),
+            ("/ssh:winbox:D:", here, "/ssh:winbox:D:/"),
+            ("x.txt", home, "/ssh:winbox:C:/Users/leo/x.txt"),
+            ("src\\a.rs", home, "/ssh:winbox:C:/Users/leo/src/a.rs"),
+            ("..\\..\\..", home, "/ssh:winbox:C:/"),
+        ];
+        for (name, base, expected) in expanded {
+            assert_eq!(expand_path_in(name, base), expected, "{name} in {base:?}");
+        }
+
+        assert_eq!(
+            split_remote("/ssh:winbox:C:/Users/leo/x.txt"),
+            Some(("/ssh:winbox:", "C:/Users/leo/x.txt"))
+        );
+        assert_eq!(as_directory("/ssh:winbox:C:\\a"), "/ssh:winbox:C:\\a/");
+        assert_eq!(as_directory("/ssh:winbox:C:\\a\\"), "/ssh:winbox:C:\\a\\");
+        assert_eq!(
+            without_trailing_separator("/ssh:winbox:C:/a/"),
+            "/ssh:winbox:C:/a"
+        );
+        assert_eq!(
+            without_trailing_separator("/ssh:winbox:C:/"),
+            "/ssh:winbox:C:/"
+        );
+        assert_eq!(
+            without_trailing_separator("/ssh:winbox:C:\\"),
+            "/ssh:winbox:C:\\"
+        );
+        assert_eq!(
+            directory_part("/ssh:winbox:C:\\a\\b").as_deref(),
+            Some("/ssh:winbox:C:\\a\\")
+        );
+        assert_eq!(last_component("/ssh:winbox:C:\\a\\b.txt"), "b.txt");
+        assert_eq!(last_component("/ssh:winbox:C:/a/b.txt"), "b.txt");
+
+        let from = |path: &str, base: &str| relative_path(Path::new(path), Path::new(base));
+        assert_eq!(
+            from("/ssh:winbox:C:/a/b/c.txt", "/ssh:winbox:c:\\a\\d").as_deref(),
+            Some("../b/c.txt")
+        );
+        assert_eq!(from("/ssh:winbox:C:/a/b", "/ssh:winbox:D:/a/b"), None);
+        assert_eq!(from("/ssh:winbox:C:/a", "/ssh:winbox:C:/b"), None);
+
+        let directory = "/ssh:winbox:C:/Users/leo";
+        assert_eq!(
+            on_host_of("C:\\src\\a.rs", directory),
+            "/ssh:winbox:C:/src/a.rs"
+        );
+        assert_eq!(
+            on_host_of("src\\a.rs", directory),
+            "/ssh:winbox:C:/Users/leo/src/a.rs"
+        );
+        assert_eq!(
+            crate::paths::split_for_completion("/ssh:winbox:C:\\Users\\le"),
+            ("/ssh:winbox:C:\\Users\\".to_string(), "le")
+        );
+        // The examples of the `remote' page, from Lisp.
+        let (ctx, env) = setup();
+        assert_eq!(
+            run(
+                r#"(expand-file-name "..\\b.txt" "/ssh:winbox:c:\\Users\\leo\\")"#,
+                &env,
+                &ctx
+            ),
+            LispExp::string("/ssh:winbox:C:/Users/b.txt".to_string())
+        );
+        assert_eq!(
+            run(
+                r#"(file-name-directory "/ssh:winbox:C:\\src\\a.rs")"#,
+                &env,
+                &ctx
+            ),
+            LispExp::string("/ssh:winbox:C:\\src\\".to_string())
+        );
+        // On a POSIX host a `\` is still a character.
+        assert_eq!(last_component("/ssh:dev:/a\\b"), "a\\b");
+    }
 }

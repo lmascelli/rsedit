@@ -236,6 +236,26 @@ MACHINES
     eshell has no profile for: in a directory of a Mac, M-x eshell runs sh,
     unless eshell-shell names another shell.
 
+WINDOWS NAMES
+    A path on a Windows machine starts with its drive:
+    /ssh:winbox:C:/Users/leo/x.txt. The shape says which rules a remote
+    path follows, whatever this machine runs: one that starts with a drive
+    letter and a colon, followed by \ or / or nothing, is a Windows path;
+    any other is a POSIX one, where only / separates and \ is a character
+    of the name.
+
+    In a Windows path \ and / both separate, and the name is written back
+    with /, the drive letter in capitals: /ssh:winbox:c:\Users\leo\x.txt
+    is /ssh:winbox:C:/Users/leo/x.txt. .. stops at the root of the drive,
+    C:/, and a relative name read in a directory of the machine joins it.
+    The output of a build or of grep run there, C:\src\a.rs, is a name of
+    that machine.
+
+    The agent says in its hello which names its machine has. On a machine
+    whose names are Windows ones, case does not count when a file is looked
+    for among the buffers: /ssh:winbox:C:/Users/Leo/x.txt opened after
+    /ssh:winbox:C:/users/leo/X.TXT goes back to the buffer of the first.
+
 LISTING CONNECTIONS
     M-x remote-list shows the connections in the *Remote Connections*
     buffer, one per line under a heading: the prefix of the names each one
@@ -337,6 +357,13 @@ EXAMPLES
 
         (host-getenv "SHELL")                           => "/bin/zsh"
         (setq eshell-shell 'bash)
+
+    Names of a Windows machine, taken apart and made whole:
+
+        (expand-file-name "..\\b.txt" "/ssh:winbox:c:\\Users\\leo\\")
+            => "/ssh:winbox:C:/Users/b.txt"
+        (file-name-directory "/ssh:winbox:C:\\src\\a.rs")
+            => "/ssh:winbox:C:\\src\\"
 
     Connections that never ask, for a session nobody is there to answer:
 
