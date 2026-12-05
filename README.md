@@ -65,6 +65,30 @@ configuration directory. Inside the editor, `C-h m` followed by `guide` opens
 the manual at its first page; the `configuration` page says where that
 directory is and what to put in the file.
 
+### With the agents
+
+To work on another machine through ssh, the editor sends it `rsedit-agent`,
+built for that machine's system. The release archives carry the agents for
+Linux on x86_64 and aarch64, macOS and Windows inside the executable. To build
+one like them, first the agents, into `target/agents`, then the editor with
+the feature `embedded-agents`:
+
+```sh
+scripts/build-agents.sh
+cargo build --release --features embedded-agents
+target/release/rsedit --agents
+```
+
+The script links the Linux agents, static with musl, with the `rust-lld` that
+Rust carries, given to them alone; it needs their targets (`rustup target add
+x86_64-unknown-linux-musl aarch64-unknown-linux-musl`). The agents for macOS
+and Windows need cargo-zigbuild too (`pip install -r
+scripts/agents-requirements.txt`, and the targets `aarch64-apple-darwin`,
+`x86_64-apple-darwin` and `x86_64-pc-windows-gnu`); `scripts/build-agents.sh
+linux-x86_64 linux-aarch64` builds only the Linux ones. With the feature and
+no agents, the build fails and says so. Without the feature the editor looks
+for the agents outside itself: the `remote` manual page says where.
+
 ## Documentation
 
 | Document | For | Where |
@@ -92,6 +116,7 @@ core/          rsedit_core: the editor as a library, with no terminal code
     languages/ one for each language it colours
 src/           the editor's two front ends: the terminal and a window
 agent/         rsedit-agent, which the editor runs on another machine
+scripts/       building the agents the executable carries
 man/           the manual pages
 themes/        the colour themes
 doc/           the documents for developers

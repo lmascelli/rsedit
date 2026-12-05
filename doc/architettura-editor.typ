@@ -197,6 +197,8 @@ lì e nella mappa di `lib.rs`.
   [`../build.rs`], [Scrive in `OUT_DIR/shipped_data.rs` la tabella dei moduli, dei temi e delle pagine del manuale, presi con `include_bytes!`, e il timbro che dice quali dati sono (@dati-distribuiti).],
   [`../../src/`], [I front-end: `main.rs` (la riga di comando e l'avvio); `tui/`, il terminale, con il ciclo in `mod.rs`, i tasti e il mouse in `input.rs`, i colori in `colour.rs` e il disegno in `render.rs` (@ciclo-tui, @tui); `gui/`, una finestra grafica con egui, con `Core` in `mod.rs`, il ciclo in `app.rs`, i tasti in `keys.rs` e il disegno in `paint.rs` (@gui).],
   [`../../agent/`], [Il crate `rsedit-agent`, con `rsedit_core` come sola dipendenza: `main.rs`, che con `--print-env` chiama `print_env` e altrimenti `serve_agent` sul suo stdin e sul suo stdout; `tests/`, che avvia l'eseguibile (@remoto-agente).],
+  [`../../build.rs`], [Con la feature `embedded-agents`, scrive in `OUT_DIR/agents.rs` la tabella degli agenti presi da `target/agents` con `include_bytes!` (@remoto-distribuzione).],
+  [`../../scripts/`], [`build-agents.sh`, che compila gli agenti per ogni sistema in `target/agents` con `SHA256SUMS`, e `agents-requirements.txt`, le versioni fissate di cargo-zigbuild e Zig (@remoto-distribuzione).],
 )
 
 == La superficie pubblica
@@ -491,7 +493,10 @@ parti, e i suoi byte presi con `include_bytes!`; più `STAMP`, la versione e
 un hash FNV-1a di ogni percorso e di ogni byte. L'indice delle funzioni
 dell'interprete, `risp::BASE_FUNCTION_INDEX`, diventa
 `man/risp-base-index.txt`. Accanto all'eseguibile non va più nulla: basta
-copiarlo.
+copiarlo. Gli agenti per le altre macchine, con la feature
+`embedded-agents`, stanno anch'essi nell'eseguibile, ma in una tabella del
+front-end, che `main` passa al nucleo, e non si scrivono mai su disco
+(@remoto-distribuzione).
 
 A ogni avvio `set_search_paths` chiama `shipped_data::ensure_in` sulla
 directory dei dati, che legge soltanto il file del timbro, `.shipped-data`.
@@ -9099,7 +9104,8 @@ quindi mai uno stdin che non c'è. L'apertura:
   riscritta, seguita dallo stdout di ssh: la `Connection` vede un saluto
   solo, quello buono, e diventa `ready`.
 
-L'agente di `SISTEMA-ARCH` si cerca in `remote-agent-directory`, sotto
+L'agente di `SISTEMA-ARCH` si cerca tra quelli che l'eseguibile porta
+(@remoto-distribuzione), poi in `remote-agent-directory`, sotto
 `SISTEMA-ARCH/rsedit-agent`, e poi, per il sistema dell'editor, accanto
 all'eseguibile; il suo hash è l'FNV-1a che l'agente dice di sé. Se non c'è,
 il log nomina sistema e architettura e il `cargo build` che lo costruisce, e
@@ -9316,6 +9322,95 @@ Una decisione:
   argomento; `BatchMode` e basta, con cui chi usa una password non potrebbe
   connettersi; il programma askpass del sistema, una finestra che non c'è in
   un terminale né su una macchina senza grafica.
+
+== Gli agenti nell'eseguibile <remoto-distribuzione>
+
+L'eseguibile dell'editor può portare con sé gli agenti degli altri sistemi,
+come porta i moduli, i temi e le pagine (@dati-distribuiti): l'agente
+viene dalla stessa compilazione dell'editor, e una macchina remota senza
+internet lo riceve lo stesso. La costruzione ha due passi, perché Cargo
+stabile non sa compilare un binario del workspace per altri sistemi e
+metterlo dentro un altro: prima gli agenti, poi l'editor.
+
+- *Gli agenti.* `scripts/build-agents.sh [AGENTE...]` compila `rsedit-agent`
+  in release per `linux-x86_64`, `linux-aarch64`, `macos-universal` e
+  `windows-x86_64`, tutti per default, e copia ognuno in
+  `target/agents/SISTEMA-ARCH/rsedit-agent`, o sotto `RSEDIT_AGENTS_DIR`,
+  quello di Windows senza `.exe`; poi scrive `SHA256SUMS` di tutti gli
+  agenti che ci sono, anche di quelli compilati prima. Linux, statico con
+  musl: lo script dà `linker = "rust-lld"` ai due target musl con
+  `--config`, per l'agente soltanto. macOS (`universal2-apple-darwin`, le due architetture in un file) e
+  Windows (`x86_64-pc-windows-gnu`): `cargo zigbuild`, alle versioni di
+  `scripts/agents-requirements.txt`. Nomi e strumenti si controllano prima
+  di compilare: senza cargo-zigbuild, un agente per macOS o Windows è un
+  errore che dice come installarlo.
+- *La feature.* `embedded-agents`, del crate `rsedit` e non di
+  `rsedit_core`, spenta per default. Il `build.rs` della radice, con la
+  feature, legge `target/agents` o `RSEDIT_AGENTS_DIR` e scrive in
+  `OUT_DIR/agents.rs` la tabella `AGENTS`: ogni `SISTEMA-ARCH` che ha un
+  `rsedit-agent`, in ordine di nome, con i byte presi con `include_bytes!`.
+  Senza nessun agente, `cargo::error` ferma la compilazione e dice dove ha
+  guardato e come costruirli. Senza la feature non fa niente.
+- *Il nucleo.* `main`, subito dopo `askpass_helper`, passa la tabella a
+  `embed_agents`, che la tiene in un `OnceLock` di
+  `host/remote/bootstrap.rs`: la prima volta vale, le altre no. L'apertura
+  cerca l'agente di `SISTEMA-ARCH` prima nella tabella, poi in
+  `remote-agent-directory`, poi, per il sistema dell'editor, accanto
+  all'eseguibile (@remoto-connessione); dalla tabella i byte si copiano in
+  memoria e il loro hash si calcola come per un file, senza passare dal
+  disco.
+- *`rsedit --agents`* elenca, una riga per agente, il nome e l'FNV-1a che il
+  suo saluto dirà, da `embedded_agents`, ed esce prima di ogni editor;
+  senza la feature dice che l'eseguibile non ne porta.
+- *La CI.* In `release.yml` il job `agents`, su Ubuntu, installa i target e
+  cargo-zigbuild, esegue lo script e carica `target/agents` come artefatto.
+  Il job `build` lo aspetta (`needs: agents`), lo scarica in
+  `target/agents` e compila con `--features embedded-agents`. Sui runner
+  macOS e Windows esegue una volta con `--print-env` l'agente del proprio
+  sistema, copiato con il bit di esecuzione e con `.exe`; nel passo
+  dell'archivio controlla `SHA256SUMS` e confronta `rsedit --agents` con
+  l'FNV-1a dei file, nell'eseguibile e in quello estratto dall'archivio.
+
+`options_tests` controlla che `--agents` sia un'opzione e, dopo `--`, un
+file. La tabella si prova costruendola: `cargo build` senza la feature,
+con la feature e senza agenti, che fallisce dicendolo, e con gli agenti,
+dove `rsedit --agents` li elenca; la CI fa lo stesso confronto a ogni
+release.
+
+Tre decisioni:
+
++ *Gli agenti dentro l'eseguibile.* Un editor senza agenti chiede a chi lo
+  usa di procurarsi quello giusto per ogni macchina, della stessa
+  compilazione. Dentro, l'eseguibile resta tutto ciò che c'è da copiare, e
+  una macchina remota senza internet funziona. Costa circa 9,7 MB con i
+  quattro agenti: 2,2 MB quello per Linux x86_64, 1,8 quelli per Linux
+  aarch64 e per Windows, 3,9 l'universale per macOS. Scartato, per ora:
+  scaricarli dalla release sulla macchina remota, come fa VS Code dal suo
+  CDN, che chiede internet di là; resta la strada se l'eseguibile
+  diventasse troppo grande.
++ *Una feature, e una compilazione che fallisce senza agenti.* Con la sola
+  variabile `RSEDIT_AGENTS_DIR` un percorso sbagliato darebbe in silenzio un
+  editor senza agenti. La feature dice l'intenzione, e chi la chiede senza
+  agenti ha un errore; spenta, `cargo build` resta quello di sempre, e chi
+  sviluppa non ha bisogno di compilatori incrociati. Il costo è un comando
+  in più prima della compilazione. Scartato: un `build.rs` che lancia cargo
+  per gli agenti, che vorrebbe un'altra directory `target`, ricompilerebbe
+  il nucleo e porterebbe la compilazione incrociata dentro ogni build; le
+  dipendenze da artefatti (`-Z bindeps`), la risposta giusta ma instabile.
++ *`rust-lld` per Linux, cargo-zigbuild per macOS e Windows.* Il problema è
+  collegare eseguibili per altri sistemi da una macchina Linux. Rust porta
+  `rust-lld` e la libreria C di musl: per Linux basta, senza compilatore C
+  né Docker. Zig porta la libreria di sistema di macOS e quelle MinGW di
+  Windows. Un job solo, su Ubuntu, e lo stesso comando in locale. Il costo
+  è uno strumento fuori da Cargo, a versioni fissate perché un
+  aggiornamento non cambi gli eseguibili, e la prova che solo il sistema
+  vero dà, fatta dai suoi runner. `rust-lld` lo dà lo script, non
+  `.cargo/config.toml`: lì varrebbe anche per l'editor musl della release,
+  che le dipendenze della finestra fanno collegare con `-ldl`, trovato con
+  `cc` nella libreria vuota della glibc e da `rust-lld` da nessuna parte.
+  Scartati: compilare gli agenti sui runner
+  macOS e Windows, che allunga la CI e non aiuta chi lavora in locale;
+  `cross`, che chiede Docker; osxcross, che chiede l'SDK di Apple.
 
 == Il taglio allo schermo <remoto-schermo>
 

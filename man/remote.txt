@@ -105,8 +105,10 @@ AGENTS
     its place and runs it, still on the same connection. When the editor has
     no agent for that system, the one over there stays.
 
-    The editor looks for the agent of a system in remote-agent-directory,
-    as SYSTEM-ARCH/rsedit-agent, with the names Rust gives them:
+    The editor looks for the agent of a system first among those its
+    executable carries, when it was built with them: rsedit --agents lists
+    them, each with its hash. Then in remote-agent-directory, as
+    SYSTEM-ARCH/rsedit-agent, with the names Rust gives them:
     linux-x86_64/rsedit-agent, macos-aarch64/rsedit-agent. Then, for the
     editor's own system, next to its executable. When there is none, the
     connection ends, and the log names the system and the architecture of
@@ -159,6 +161,14 @@ EXAMPLES
 
         (setq remote-ssh-program "/usr/local/bin/ssh")
         (setq remote-ssh-options '("-o" "ConnectTimeout=5"))
+
+    The agents the executable carries, from a shell:
+
+        rsedit --agents
+        linux-aarch64 7fdf8796d6ca05d8
+        linux-x86_64 11596f500185759c
+        macos-universal 9999740f67593c82
+        windows-x86_64 281eb93ceb567fff
 
     The agents in a directory of your own, with one for a Raspberry Pi:
 

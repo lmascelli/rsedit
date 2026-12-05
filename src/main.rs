@@ -29,6 +29,13 @@ mod tests;
 
 type BufferType = GapBuffer;
 
+/// The agents this executable carries, for the other machines: the table
+/// `build.rs` writes from `target/agents`.
+#[cfg(feature = "embedded-agents")]
+mod agents {
+    include!(concat!(env!("OUT_DIR"), "/agents.rs"));
+}
+
 /// The log's file, in the cache directory.
 const LOG_FILE: &str = "rsedit.log";
 
@@ -98,6 +105,9 @@ struct Options {
     /// `--attach-stdio NAME`: no editor, but the bridge ssh runs to the
     /// session NAME for a client on another machine.
     attach_stdio: Option<String>,
+    /// `--agents`: the agents the executable carries listed, and no editor
+    /// started.
+    agents: bool,
 }
 
 impl Options {
@@ -114,6 +124,7 @@ impl Options {
                 Some("--help" | "-h") if !positional => options.help = true,
                 Some("--restore-data") if !positional => options.restore_data = true,
                 Some("--sessions") if !positional => options.sessions = true,
+                Some("--agents") if !positional => options.agents = true,
                 Some("--server") if !positional => {
                     let name = args.next().ok_or("--server requires a session's name")?;
                     options.server = Some(session_name(name)?);
@@ -173,6 +184,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(status) = rsedit_core::askpass_helper() {
         std::process::exit(status);
     }
+    #[cfg(feature = "embedded-agents")]
+    rsedit_core::embed_agents(agents::AGENTS);
     let options = Options::parse(std::env::args_os().skip(1))?;
     if options.help {
         println!(
@@ -181,6 +194,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             rsedit --server NAME [--] [FILES...]\n\
             rsedit --sessions\n\
             rsedit --attach [HOST:]NAME [--gui] [--font MONOSPACE.ttf]\n\
+            rsedit --agents\n\
             In the terminal; in a window with --gui, or when stdin is not a terminal.\n\
             --restore-data writes the editor's own modules, themes and pages out again\n\
             into its data directory, replacing what is there, and exits.\n\
@@ -189,11 +203,24 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             NAME, and closing the terminal or the window leaves it running. Unix only;\n\
             but --attach HOST:NAME, from any system, reaches the session on HOST,\n\
             [USER@]HOST[#PORT], with ssh, which runs rsedit --attach-stdio NAME there.\n\
+            --agents lists the agents for other machines the executable carries, with\n\
+            their hashes, and exits.\n\
             M-x: commands; C-x C-f: open; C-x C-s: save; C-x C-c: quit.\n\
             In the window, on Linux and Windows: Ctrl+Shift+V pastes; Ctrl+V keeps its binding.\n\
             On macOS: Cmd+O/S/Q, Cmd+C/X/V and Cmd+Z are native shortcuts.\n\
             The manual, from inside the editor: C-h m guide."
         );
+        return Ok(());
+    }
+    // No editor: what the executable carries is all there is to say.
+    if options.agents {
+        let agents = rsedit_core::embedded_agents();
+        if agents.is_empty() {
+            println!("rsedit carries no agents: it was built without the feature embedded-agents");
+        }
+        for (name, hash) in agents {
+            println!("{name} {hash}");
+        }
         return Ok(());
     }
     // Before any editor, which would load what is there: what is there may

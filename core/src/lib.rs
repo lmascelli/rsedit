@@ -158,6 +158,7 @@ pub use crate::{
     },
     host::process::in_own_session,
     host::remote::askpass::{ASKPASS, askpass_helper},
+    host::remote::bootstrap::{embed_agents, embedded_agents},
     input::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseKind},
     managers::{Buffers, Windows},
     paths::{

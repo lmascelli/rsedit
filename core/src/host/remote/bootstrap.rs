@@ -35,6 +35,27 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// agent that reads it is gone once it has answered.
 const INSTALL: u32 = 1;
 
+/// The agents the editor's executable carries, `SYSTEM-MACHINE` and bytes:
+/// what [`embed_agents`] was given, once, at the start.
+static EMBEDDED: OnceLock<&'static [(&'static str, &'static [u8])]> = OnceLock::new();
+
+/// Gives the editor AGENTS, the agents its executable carries, each
+/// `SYSTEM-MACHINE` and its bytes: looked in before `remote-agent-directory`,
+/// and sent from memory. Only the first call counts.
+pub fn embed_agents(agents: &'static [(&'static str, &'static [u8])]) {
+    let _ = EMBEDDED.set(agents);
+}
+
+/// Returns the agents the executable carries, each `SYSTEM-MACHINE` with the
+/// hash its hello says; none unless [`embed_agents`] gave them.
+pub fn embedded_agents() -> Vec<(&'static str, String)> {
+    let agents = EMBEDDED.get().copied().unwrap_or_default();
+    agents
+        .iter()
+        .map(|(name, bytes)| (*name, hash_of(bytes)))
+        .collect()
+}
+
 /// How long a connection may go unused before it is closed, unless
 /// `remote-idle-timeout` says otherwise.
 pub(crate) const IDLE: Duration = Duration::from_secs(600);
@@ -425,11 +446,19 @@ impl Opening {
     }
 
     /// Returns the agent for SYSTEM and MACHINE, as `std::env::consts` names
-    /// them: in the directory of the agents, under `SYSTEM-MACHINE/`; else,
-    /// for this machine's own, next to the editor's executable. When there is
-    /// none, the error says how to build it and where to put it.
+    /// them: in the table the executable carries; else in the directory of
+    /// the agents, under `SYSTEM-MACHINE/`; else, for this machine's own,
+    /// next to the editor's executable. When there is none, the error says
+    /// how to build it and where to put it.
     fn agent(&self, system: &str, machine: &str) -> Result<Agent, String> {
         let name = format!("{system}-{machine}");
+        let carried = EMBEDDED.get().copied().unwrap_or_default();
+        if let Some((_, bytes)) = carried.iter().find(|(of, _)| *of == name) {
+            return Ok(Agent {
+                hash: hash_of(bytes),
+                bytes: bytes.to_vec(),
+            });
+        }
         let kept = self
             .settings
             .agents

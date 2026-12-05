@@ -91,7 +91,7 @@ cifrari sono quelli che l'utente ha già scritto per ssh.
   [`primitives/`], [Le circa trenta primitive che toccano il disco o avviano processi chiedono a `Host`; le primitive nuove: `file-remote-p`, `file-local-name`, `host-system-type`, `host-getenv`, `host-getenv-names`, `host-executables`, `remote-connect`, `remote-connections`, `remote-disconnect`, `remote-forget-cache`.],
   [`../../agent/` (nuovo crate del workspace)], [`rsedit-agent`: un `main` di poche righe che chiama `rsedit_core::serve_agent`.],
   [`../../build.rs` (nuovo)], [Con la feature `embedded-agents`, la tabella degli agenti che l'eseguibile porta (@distribuzione).],
-  [`../../scripts/build-agents.sh` (nuovo), `../../.cargo/config.toml`], [Gli agenti per ogni sistema in `target/agents`: `rust-lld` per Linux, cargo-zigbuild per macOS e Windows.],
+  [`../../scripts/build-agents.sh` (nuovo)], [Gli agenti per ogni sistema in `target/agents`: `rust-lld` per Linux, cargo-zigbuild per macOS e Windows.],
   [`../../.github/workflows/release.yml`], [Il job `agents`, che il job `build` aspetta.],
   [`../lisp/features/remote.lisp` (nuovo)], [Il comando `remote-list` e la lettura degli host di `~/.ssh/config` per il completamento.],
   [`eshell.lisp`, `lsp.lisp`, `manpage.lisp`], [Pochi cambiamenti, elencati in @eshell, @lsp e @processi.],
@@ -806,8 +806,10 @@ Provato in un container Linux x86_64, con il sostituto dell'agente di @agente:
 )
 
 - *Linux: `rust-lld` e basta.* Rust porta con sé il linker e, per musl, la
-  libreria C: due righe in `.cargo/config.toml` (`linker = "rust-lld"` per i
-  due target musl) e `rustup target add`. Nessun compilatore C, nessun Docker.
+  libreria C: `linker = "rust-lld"` per i due target musl, che lo script dà
+  con `--config`, e `rustup target add`. Nessun compilatore C, nessun Docker.
+  Non in `.cargo/config.toml`: varrebbe anche per l'editor musl della
+  release, che chiede `-ldl` e con `rust-lld` non si collega.
 - *macOS e Windows: cargo-zigbuild.* Usa Zig come linker, e Zig porta la
   libreria di sistema di macOS e le librerie MinGW di Windows. Senza, macOS
   chiede l'SDK di Apple, cioè un Mac, e Windows una toolchain MinGW. Si

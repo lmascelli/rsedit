@@ -1,0 +1,5 @@
+# What scripts/build-agents.sh links the agents for macOS and Windows with,
+# at fixed versions, so that an update does not change them unseen:
+#     pip install -r scripts/agents-requirements.txt
+cargo-zigbuild==0.24.1
+ziglang==0.17.1

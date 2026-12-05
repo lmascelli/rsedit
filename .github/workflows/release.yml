@@ -17,8 +17,51 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Gli agenti per ogni sistema, tutti da Linux: rust-lld per Linux,
+  # cargo-zigbuild per macOS e Windows. Il job build li mette
+  # nell'eseguibile.
+  agents:
+    name: Build agents
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
+            --target x86_64-unknown-linux-musl \
+            --target aarch64-unknown-linux-musl \
+            --target aarch64-apple-darwin \
+            --target x86_64-apple-darwin \
+            --target x86_64-pc-windows-gnu
+
+      - name: Install cargo-zigbuild
+        run: |
+          python3 -m pip install --user -r scripts/agents-requirements.txt
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build agents
+        run: scripts/build-agents.sh
+
+      - name: Upload agents
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: agents
+          path: target/agents
+          if-no-files-found: error
+          retention-days: 14
+
   build:
     name: Build ${{ matrix.target }}
+    needs: agents
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
 
@@ -106,10 +149,47 @@ jobs:
           NO_COLOR: ""
         run: cargo test --locked --workspace --target "$TARGET"
 
+      - name: Download agents
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: agents
+          path: target/agents
+
+      # La prova che la compilazione incrociata da sola non dà: l'agente
+      # del sistema del runner, eseguito una volta.
+      - name: Run own agent
+        if: runner.os != 'Linux'
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import tempfile
+
+          if os.environ["RUNNER_OS"] == "macOS":
+              agent = "macos-universal"
+          else:
+              agent = "windows-x86_64"
+          with tempfile.TemporaryDirectory() as scratch:
+              # L'artefatto perde il bit di esecuzione, e Windows vuole .exe.
+              program = Path(scratch) / "rsedit-agent.exe"
+              shutil.copy(Path("target/agents") / agent / "rsedit-agent", program)
+              program.chmod(0o755)
+              done = subprocess.run(
+                  [str(program), "--print-env"],
+                  capture_output=True,
+                  check=True,
+                  timeout=30,
+              )
+              if not done.stdout.startswith(b"RSEDIT-ENV\0"):
+                  raise RuntimeError("L'agente " + agent + " non risponde")
+          PY
+
       - name: Build executable
         run: |
           cargo build --locked --release \
-            --target "$TARGET" --bin rsedit
+            --target "$TARGET" --bin rsedit --features embedded-agents
 
       - name: Create and verify archive
         run: |
@@ -210,7 +290,40 @@ jobs:
                                   "Risorsa non corretta: " + str(packaged)
                               )
 
+          # Gli agenti del job agents, quelli di SHA256SUMS, ognuno con
+          # l'hash FNV-1a che il suo saluto dice.
+          agents = Path("target/agents")
+          expected_agents = {}
+          for line in (agents / "SHA256SUMS").read_text().splitlines():
+              digest, path = line.split(maxsplit=1)
+              data = (agents / path).read_bytes()
+              if hashlib.sha256(data).hexdigest() != digest:
+                  raise RuntimeError("Agente non corretto: " + path)
+              fnv = 0xcbf29ce484222325
+              for byte in data:
+                  fnv = ((fnv ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+              expected_agents[Path(path).parent.name] = "%016x" % fnv
+          if not expected_agents:
+              raise RuntimeError("Agenti mancanti: " + str(agents))
+
+          def check_agents(program):
+              # Gli agenti stanno nell'eseguibile: --agents dice nome e
+              # hash di ognuno, che devono essere quelli dei file.
+              listed = subprocess.run(
+                  [str(program), "--agents"],
+                  capture_output=True,
+                  text=True,
+                  check=True,
+                  timeout=30,
+              ).stdout.split("\n")
+              found = dict(line.split() for line in listed if line)
+              if found != expected_agents:
+                  raise RuntimeError(
+                      "Agenti diversi nell'eseguibile: " + str(sorted(found))
+                  )
+
           check_data(bundle / executable)
+          check_agents(bundle / executable)
           Path("dist").mkdir()
 
           archive = Path(shutil.make_archive(
@@ -227,6 +340,7 @@ jobs:
               if found != sorted([executable, "LICENSE", "README.md"]):
                   raise RuntimeError("Archivio non previsto: " + str(found))
               check_data(extracted / executable)
+              check_agents(extracted / executable)
               subprocess.run(
                   [str(extracted / executable), "--help"],
                   cwd=temporary,

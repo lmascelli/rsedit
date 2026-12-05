@@ -29,6 +29,16 @@ fn restore_data_is_an_option_and_after_the_terminator_a_file() {
 }
 
 #[test]
+fn agents_is_an_option_and_after_the_terminator_a_file() {
+    let options = Options::parse([OsString::from("--agents")]).unwrap();
+    assert!(options.agents);
+    assert!(options.files.is_empty());
+    let options = Options::parse(["--", "--agents"].map(OsString::from)).unwrap();
+    assert!(!options.agents);
+    assert_eq!(options.files, vec![PathBuf::from("--agents")]);
+}
+
+#[test]
 fn server_takes_a_session_name_and_sessions_is_a_flag() {
     let options = Options::parse(["--server", "work-1_a.b", "notes.txt"].map(OsString::from))
         .unwrap();
