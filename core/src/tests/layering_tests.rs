@@ -56,6 +56,7 @@ mod tests {
             "host/remote/bootstrap.rs",
             include_str!("../host/remote/bootstrap.rs"),
         ),
+        ("host/remote/cache.rs", include_str!("../host/remote/cache.rs")),
         (
             "host/remote/channel.rs",
             include_str!("../host/remote/channel.rs"),

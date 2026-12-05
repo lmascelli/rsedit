@@ -209,20 +209,20 @@ mod tests {
             format!("{root}/s"),
             format!("{root}/.h"),
         ] {
-            let here = local.file_completions(&typed, "/");
+            let here = local.file_completions(&typed, "/", Vec::new);
             assert!(!here.is_empty(), "completions of {typed}");
-            assert_eq!(remote.file_completions(&typed, "/"), here, "{typed}");
+            assert_eq!(remote.file_completions(&typed, "/", Vec::new), here, "{typed}");
             let prefixed: Vec<String> =
                 here.iter().map(|name| format!("/ssh:dev:{name}")).collect();
             assert_eq!(
-                remote.file_completions(&format!("/ssh:dev:{typed}"), "/"),
+                remote.file_completions(&format!("/ssh:dev:{typed}"), "/", Vec::new),
                 prefixed,
                 "/ssh:dev:{typed}"
             );
         }
         assert_eq!(
-            remote.file_completions("s", &root),
-            local.file_completions("s", &root)
+            remote.file_completions("s", &root, Vec::new),
+            local.file_completions("s", &root, Vec::new)
         );
     }
 

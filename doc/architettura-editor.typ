@@ -178,7 +178,7 @@ lì e nella mappa di `lib.rs`.
   [`shipped_data.rs`], [I moduli, i temi e le pagine che l'eseguibile porta con sé, e la loro scrittura nella directory dei dati: `ensure_in`, `restore_data` (@dati-distribuiti).],
   [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, undo, mark, overlay, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
   [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
-  [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento); un'altra macchina attraverso il suo agente, in `remote/`: la connessione, i suoi thread e le richieste in volo (`connection.rs`), i canali dei processi (`channel.rs`) (@remoto-connessione).],
+  [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento); un'altra macchina attraverso il suo agente, in `remote/`: la connessione, i suoi thread e le richieste in volo (`connection.rs`), i canali dei processi (`channel.rs`) (@remoto-connessione), la memoria breve delle sue risposte (`cache.rs`, @remoto-file).],
   [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), i processi, i loro thread e le finestre dei loro canali (`processes.rs`), l'ambiente di login e `print_env` (`environment.rs`), la sorveglianza dei file (`watch.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
@@ -9017,7 +9017,9 @@ che la trova usata. `close_when_unused` le dà un tempo, `idle`; senza, come
 per ogni `over`, non si chiude mai. Lo scrittore, nel battito, la chiude
 `closed` quando è inusata da `idle`, e il log lo dice; dorme al più fino a
 quel momento. `bootstrap::connect` le dà `remote-idle-timeout`, letto con le
-altre impostazioni a ogni apertura: 600 s, nil mai. La connessione resta nel
+altre impostazioni a ogni apertura: 600 s, nil mai; e allo stesso modo
+`remote-timeout`, `Connection::timeout`, e la sua memoria, `Cache`, con
+`remote-cache-ttl` (@remoto-file). La connessione resta nel
 compartimento, finita, e la prossima operazione la riapre. `processes` conta
 chi ascolta un `Exit`.
 
@@ -9394,6 +9396,53 @@ mandata la cui connessione cade, o la cui risposta non arriva, è
 `WriteFailure::Uncertain`: il buffer resta modificato e la sua copia di
 recupero resta, anche quella di un buffer senza file.
 
+*Le domande sincrone.* `file-exists-p`, `file-directory-p`, `cd`,
+`list-dir` e il completamento chiedono a `host_of` e poi a `Host`, senza
+`connected_host`: per un host remoto sono le funzioni `status` (`Stat`),
+`holds` (`Locate`) e `list` (`List`) di `host/mod.rs`, con `ask` per le
+operazioni senza `Part`. Tutte passano da `question`: su una connessione
+ancora `Connecting` falliscono subito con `RemoteError::Connecting` --- la
+connessione l'ha già aperta `host_of` --- e su una `Unresponsive` con
+`RemoteError::Unresponsive`, senza mandare niente. Altrimenti `receive`
+aspetta la risposta intera fino a una scadenza sola, `Patience::Until`, a
+`Connection::timeout` dall'invio (`remote-timeout`, 2 s). Le letture e le
+scritture aspettano invece ogni cornice per sé, `Patience::Frame` di 2 s:
+i loro byte durano quanto durano; le visite, `Patience::Unbounded`, finché
+il loro chiamante le lascia. `~` e un percorso non assoluto si leggono
+dalla home del saluto (`from_home`, come `files::at_home`), e
+`/ssh:dev:` è la home.
+
+*La memoria breve* (`host/remote/cache.rs`). Ogni `Connection` ha una
+`Cache`: le risposte di `Stat` e di `List`, ciascuna con il percorso
+chiesto, senza la `/` finale, e l'istante in cui è arrivata, sotto un
+`Mutex` suo. `status` e `list` la guardano prima di chiedere, e vi tengono
+ciò che arriva; `holds` risponde dall'elenco tenuto della directory, o da
+una `Stat` tenuta che ha trovato qualcosa, e altrimenti chiede la `Locate`,
+che non si tiene. Una risposta vale `remote-cache-ttl` secondi, 2 per
+default, 0 o nil nessuno; le scadute si tolgono a ogni inserimento. Ciò che
+l'editor stesso fa a un percorso dimentica il percorso, ciò che ci sta
+sotto e la sua directory (`Cache::forget`): `write_checked` (e quindi
+`copy_to`), `delete`, `rename` (i due nomi), `copy` (la destinazione),
+`make_dir` (con PARENTS anche le directory sopra), dopo la risposta, così
+che ciò che una domanda ha tenuto nel frattempo non resti.
+`remote-forget-cache` (`primitives/remote.rs`) dimentica un nome, letto
+con la home come le domande lo chiedono, o tutto. Il completamento fa così
+un giro al primo tasto e nessuno ai seguenti; dired un giro per elenco.
+
+*dired e gli host.* `dired` (`dired.lisp`) espande il nome e chiede la
+connessione con `remote-connect`, che richiama subito per un nome locale o
+una connessione aperta, e altrimenti quando si apre: il seguito fa
+`file-directory-p` e l'elenco. Finché non ha richiamato, dice `Connecting
+to`. Dopo `/ssh:` il completamento dà gli host: `split_for_completion`
+(`paths.rs`) divide un nome remoto dopo il prefisso, sulla sola `/`, e uno
+il cui host si sta scrivendo dopo `/ssh:` (`paths::METHOD`), che
+`local::file_completions` riconosce e completa fra gli host che riceve,
+chiesti solo allora. `file-name-completions` e il prompt dei comandi
+(`primitives/commands.rs`) le passano `file_names::remote_hosts`, che
+chiama la funzione Lisp `remote-hosts` di `remote.lisp`: la lettura di
+`~/.ssh/config` e di `known_hosts` che era di eshell, e che eshell ora
+chiama.
+
 *Cancellare, rinominare, copiare.* `delete-file`, `rename-file`, `copy-file`
 e `make-directory` (`primitives/filesystem.rs`) leggono ogni nome con
 `connected_host`, che dà la home al `~` e non aspetta. Sulla stessa macchina
@@ -9424,8 +9473,17 @@ primi 64 KiB dell'editor, con `dd`, taglia una `Write` di 2 MB: il salvataggio
 copiato di là e poi di qua è lo stesso byte per byte, e nessuna delle due
 copie scrive su un file che c'è; `make-directory`, `rename-file`, `copy-file`
 e `delete-file` agiscono di là, e un rename verso questa macchina è rifiutato.
+Un falso ssh che trattiene 600 ms, in un file suo, ciò che l'editor manda
+fa di ogni domanda un giro lungo: `dired` su `/ssh:dev:~` dice che si
+connette e poi elenca la home; il completamento in `~/src` dura un giro al
+primo tasto, e ai due seguenti non manda un byte; un file creato di là non
+si vede finché `remote-forget-cache` non lo dimentica, e una directory fatta
+da `make-directory` si vede subito. Con `remote-timeout` a 0,2 s,
+`file-directory-p` fallisce dopo la scadenza e prima della risposta, e su
+`/ssh:other:`, mai aperto, fallisce subito e apre la connessione. Un
+`remote-hosts` del test dà gli host dopo `/ssh:`, senza aprire niente.
 
-Sei decisioni:
+Otto decisioni:
 
 + *Aspettare fuori dalle corsie.* Aprire una connessione può costare secondi e
   una password, e una `Read` mandata prima del saluto aspetterebbe in coda la
@@ -9479,6 +9537,28 @@ Sei decisioni:
   Scartato: passare i `Part` della `Read` alla `Write` mentre arrivano, che
   vuole la lunghezza prima e un modo di annullare la `Write` se la `Read` si
   ferma a metà; `scp` fra le due macchine, che possono non vedersi.
++ *La memoria breve.* Il completamento elenca una directory a ogni tasto, e
+  dired chiede di ogni nome che cosa è: senza memoria ogni tasto è un giro.
+  La connessione tiene quindi le risposte di `Stat` e di `List` per due
+  secondi, e l'editor dimentica da sé ciò che cambia lui stesso. Il costo è
+  che per due secondi non si vede un file creato da una shell o da un altro,
+  e che chi lancia comandi di là deve chiamare
+  `remote-forget-cache`. Scartato: una memoria lunga, che nasconderebbe i
+  file degli altri; una sorveglianza `Watch` per ogni directory elencata,
+  che costa all'agente e non serve a un elenco chiesto una volta; rendere
+  asincrone tutte le primitive, che cambierebbe ogni modulo.
++ *Il thread dei comandi non apre connessioni.* Un'apertura può chiedere una
+  password, e la password si chiede su quel thread. Le domande sincrone di
+  `Host` falliscono quindi subito su una connessione senza saluto, come
+  `connected_host`, e su una che non risponde; le altre aspettano al più
+  `remote-timeout`, intero e non per cornice. I comandi da cui comincia il
+  lavoro su un host --- `find-file-async`, `dired` --- chiedono la
+  connessione con `remote-connect` e continuano nel seguito. Il costo è che
+  la prima domanda a un host mai aperto risponde come se non ci fosse
+  niente: un `file-exists-p` dà nil. Scartato: aspettare con una scadenza,
+  che ferma l'editor per tutta la scadenza ogni volta che serve una
+  password; una scadenza per cornice anche per le domande, che con un
+  elenco lungo a pezzi aspetterebbe più di `remote-timeout`.
 
 == Gli agenti nell'eseguibile <remoto-distribuzione>
 

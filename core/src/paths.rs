@@ -423,12 +423,14 @@ pub(crate) fn expand_path_in(path: &str, base: &std::path::Path) -> String {
     normalise(&joined)
 }
 
+/// What a remote name begins with, before its host.
+pub(crate) const METHOD: &str = "/ssh:";
+
 /// Splits NAME into the prefix that names its host, `/ssh:[USER@]HOST[#PORT]:`
 /// up to its second `:`, and the path on that host; `None` for a local name.
 /// An IPv6 address goes between brackets, `/ssh:[::1]:/tmp`, so a `:` between
 /// them does not end the host.
 pub(crate) fn split_remote(name: &str) -> Option<(&str, &str)> {
-    const METHOD: &str = "/ssh:";
     let rest = name.strip_prefix(METHOD)?;
     let mut bracketed = false;
     for (at, character) in rest.char_indices() {
@@ -727,7 +729,19 @@ pub(crate) fn last_component(path: &str) -> String {
 /// for everything; `"ho"` lists the current directory. The split is on the last
 /// separator rather than on `Path::parent`, because a path that ends in a
 /// separator means "inside this directory" and `parent` would climb out of it.
+/// A remote name splits after its prefix, on `/` alone: `"/ssh:dev:no"` lists
+/// the home over there. One whose host is still typed, `"/ssh:de"`, splits
+/// after [`METHOD`], which lists the hosts.
 pub(crate) fn split_for_completion(prefix: &str) -> (String, &str) {
+    if let Some((host, rest)) = split_remote(prefix) {
+        let cut = rest.rfind('/').map_or(0, |cut| cut + 1);
+        return (format!("{host}{}", &rest[..cut]), &rest[cut..]);
+    }
+    if let Some(host) = prefix.strip_prefix(METHOD)
+        && !host.contains('/')
+    {
+        return (METHOD.to_string(), host);
+    }
     // Any separator the platform recognises, not the character `/`: on Windows
     // a path typed as `C:\\Users\\me\\doc` has no `/` in it at all, and
     // splitting on one would offer completions from the working directory for

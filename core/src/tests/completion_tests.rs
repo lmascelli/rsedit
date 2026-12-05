@@ -270,7 +270,7 @@ mod tests {
         let _home = HomeAs::directory(&sandbox.0);
 
         assert_eq!(
-            file_completions("~/tar", "."),
+            file_completions("~/tar", ".", Vec::new),
             vec!["~/target.txt".to_string()],
             "the candidate stays written the way the user typed it"
         );
@@ -343,7 +343,7 @@ mod tests {
         let sandbox = Sandbox::new("whole-paths");
         sandbox.file("notes.txt").file("nonsense.txt").file("other");
 
-        let completions = file_completions(&format!("{}no", sandbox.inside()), ".");
+        let completions = file_completions(&format!("{}no", sandbox.inside()), ".", Vec::new);
 
         assert_eq!(
             completions,
@@ -359,7 +359,7 @@ mod tests {
         let sandbox = Sandbox::new("descend");
         sandbox.dir("project").file("project.txt");
 
-        let completions = file_completions(&format!("{}proj", sandbox.inside()), ".");
+        let completions = file_completions(&format!("{}proj", sandbox.inside()), ".", Vec::new);
 
         assert!(
             completions.contains(&format!("{}project/", sandbox.inside())),
@@ -377,11 +377,11 @@ mod tests {
         sandbox.dir("sub");
         std::fs::write(sandbox.0.join("sub/inner.txt"), "x").expect("writing inside");
 
-        let first = file_completions(&format!("{}s", sandbox.inside()), ".");
+        let first = file_completions(&format!("{}s", sandbox.inside()), ".", Vec::new);
         let directory = first.first().expect("the directory must be offered");
 
         assert_eq!(
-            file_completions(directory, "."),
+            file_completions(directory, ".", Vec::new),
             vec![format!("{directory}inner.txt")],
             "completing again from the directory candidate must descend into it"
         );
@@ -393,7 +393,7 @@ mod tests {
         sandbox.file("a").file("b");
 
         assert_eq!(
-            file_completions(&sandbox.inside(), "."),
+            file_completions(&sandbox.inside(), ".", Vec::new),
             vec![
                 format!("{}a", sandbox.inside()),
                 format!("{}b", sandbox.inside()),
@@ -410,12 +410,12 @@ mod tests {
         sandbox.file(".hidden").file("visible");
 
         assert_eq!(
-            file_completions(&sandbox.inside(), "."),
+            file_completions(&sandbox.inside(), ".", Vec::new),
             vec![format!("{}visible", sandbox.inside())],
             "a bare listing must not be swamped by dotfiles"
         );
         assert_eq!(
-            file_completions(&format!("{}.", sandbox.inside()), "."),
+            file_completions(&format!("{}.", sandbox.inside()), ".", Vec::new),
             vec![format!("{}.hidden", sandbox.inside())],
             "but typing a dot asks for exactly them"
         );
@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn completing_inside_a_directory_that_is_not_there_offers_nothing() {
-        assert!(file_completions("/no/such/place/at/all/x", ".").is_empty());
+        assert!(file_completions("/no/such/place/at/all/x", ".", Vec::new).is_empty());
     }
 
     // -----------------------------------------------------------------------
@@ -459,7 +459,7 @@ mod tests {
         );
         assert_eq!(
             strings(&offered),
-            file_completions(&format!("{}n", sandbox.inside()), ".")
+            file_completions(&format!("{}n", sandbox.inside()), ".", Vec::new)
         );
     }
 

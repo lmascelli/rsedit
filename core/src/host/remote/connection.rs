@@ -4,6 +4,7 @@
 //! its close once nothing has used it for a while.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
+use super::cache::{self, Cache};
 use super::channel::{Incoming, window};
 use crate::host::local::{self, Spec};
 use crate::host::process;
@@ -33,6 +34,10 @@ const HEARTBEAT: Duration = Duration::from_secs(5);
 /// How long nothing may come while something waits before the connection is
 /// unresponsive.
 const QUIET: Duration = Duration::from_secs(10);
+
+/// How long a question asked on the command thread waits for its whole
+/// answer, unless `remote-timeout` says otherwise.
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How many of the last lines of the program's errors are kept.
 const ERROR_LINES: usize = 10;
@@ -86,6 +91,9 @@ pub(crate) enum RemoteError {
     Closed,
     /// Nothing comes from the connection: a synchronous call does not wait.
     Unresponsive,
+    /// The agent has not said hello yet: a question asked on the command
+    /// thread does not wait.
+    Connecting,
     /// No answer before the deadline.
     TimedOut,
     /// The agent's `Fail`.
@@ -100,6 +108,7 @@ impl std::fmt::Display for RemoteError {
             RemoteError::Lost => write!(f, "connection lost"),
             RemoteError::Closed => write!(f, "connection closed"),
             RemoteError::Unresponsive => write!(f, "connection not responding"),
+            RemoteError::Connecting => write!(f, "connecting; try again once it is open"),
             RemoteError::TimedOut => write!(f, "no answer in time"),
             RemoteError::Failed(failure) => write!(f, "{}", failure.message),
             RemoteError::Invalid(what) => write!(f, "malformed answer: {what}"),
@@ -114,7 +123,7 @@ impl From<RemoteError> for io::Error {
         let kind = match &why {
             RemoteError::Failed(failure) => return failure.clone().into(),
             RemoteError::Lost => io::ErrorKind::ConnectionAborted,
-            RemoteError::Closed => io::ErrorKind::NotConnected,
+            RemoteError::Closed | RemoteError::Connecting => io::ErrorKind::NotConnected,
             RemoteError::Unresponsive | RemoteError::TimedOut => io::ErrorKind::TimedOut,
             RemoteError::Invalid(_) => io::ErrorKind::InvalidData,
         };
@@ -575,6 +584,10 @@ pub(crate) struct Connection {
     /// What [`Connection::machine`] answers, once the thread that opens the
     /// connection has asked ssh.
     pub(super) machine: Arc<OnceLock<SshHost>>,
+    /// What it keeps of its answers to `Stat` and `List`.
+    pub(crate) cache: Cache,
+    /// How long a question asked on the command thread waits.
+    pub(super) timeout: Duration,
 }
 
 impl Connection {
@@ -667,6 +680,8 @@ impl Connection {
         Ok(Connection {
             shared,
             machine: Arc::default(),
+            cache: Cache::new(cache::TTL),
+            timeout: TIMEOUT,
         })
     }
 
@@ -680,6 +695,12 @@ impl Connection {
     /// ssh could not say, and for a connection ssh did not open.
     pub(crate) fn machine(&self) -> Option<SshHost> {
         self.machine.get().cloned()
+    }
+
+    /// How long a question asked on the command thread waits for its whole
+    /// answer: `remote-timeout`, when the connection was opened.
+    pub(crate) fn timeout(&self) -> Duration {
+        self.timeout
     }
 
     /// The agent's hello, once it has come.

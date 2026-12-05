@@ -62,18 +62,18 @@ primitive!(list_dir, args, _env, ctx, {
 });
 
 pub const FILE_NAME_COMPLETIONS_DOC: &str = "(file-name-completions PREFIX &optional \
-         DIRECTORY): Return the paths PREFIX can be completed to, as a file name argument offers \
-         them at Tab: the entries of PREFIX's directory that begin with the name after it, each \
-         after that directory as PREFIX writes it, sorted, with a / after each subdirectory. A \
-         name that begins with a dot is offered only once the name typed does. A relative PREFIX \
-         is read in DIRECTORY, or in the working directory; a leading ~ is expanded, and a \
-         directory that cannot be read gives nil.\n\n\
+         DIRECTORY): Return the paths PREFIX completes to, as Tab offers them for a file name: \
+         the entries of PREFIX's directory that begin with the name after it, each after that \
+         directory as PREFIX writes it, sorted, a / after each subdirectory, those that begin \
+         with a dot once the name typed does; after /ssh:, the hosts `remote-hosts' names. A \
+         relative PREFIX is read in DIRECTORY, or the working directory; a leading ~ is \
+         expanded, and a directory that cannot be read gives nil.\n\n\
          Example:\n\
          (file-name-completions \"src/ma\")   => (\"src/main.rs\" \"src/managers/\")";
 
 // What `f` in a command's spec completes with, for any other prompt or
 // source: one rule for which files a part-typed name can become.
-primitive!(file_name_completions, args, _env, ctx, {
+primitive!(file_name_completions, args, env, ctx, {
     if args.is_empty() || args.len() > 2 {
         return Err(EvalError::WrongNumberOfArguments {
             expected: 2,
@@ -101,12 +101,44 @@ primitive!(file_name_completions, args, _env, ctx, {
     };
     let (host, _) = ctx.host_of(&expand_path_in(prefix, std::path::Path::new(&base)));
     Ok(ELispExp::proper_list(
-        host.file_completions(prefix, &base)
+        host.file_completions(prefix, &base, || remote_hosts(&env, ctx))
             .into_iter()
             .map(ELispExp::string)
             .collect(),
     ))
 });
+
+/// The hosts a name after `/ssh:` is completed among: what `remote-hosts`
+/// answers, its strings; none when it is not defined, or fails.
+pub(super) fn remote_hosts<B: BufferTrait>(
+    env: &std::sync::Arc<Env<EditorState<B>>>,
+    ctx: &EditorState<B>,
+) -> Vec<String> {
+    const REMOTE_HOSTS: &str = "remote-hosts";
+    if env.get_function(REMOTE_HOSTS).is_none() {
+        return Vec::new();
+    }
+    let hosts = risp::call_callable(
+        &ELispExp::symbol(REMOTE_HOSTS.into()),
+        &[],
+        env.clone(),
+        ctx,
+    );
+    hosts.map_or_else(
+        |_| Vec::new(),
+        |hosts| {
+            hosts
+                .split_list()
+                .0
+                .iter()
+                .filter_map(|host| match host {
+                    ELispExp::String(host) => Some(host.to_string()),
+                    _ => None,
+                })
+                .collect()
+        },
+    )
+}
 
 pub const MATCH_LIST_DOC: &str = "(match-list LIST PATTERN): Return the strings in LIST that \
          contain PATTERN, in their order; anything that is not a string is left out.\n\n\

@@ -357,10 +357,12 @@ primitive!(command_arg_complete, args, env, ctx, {
             let typed = typed_file_name(&prefix);
             let (host, _) = ctx.host_of(&ctx.expand_path(typed));
             return Ok(ELispExp::proper_list(
-                host.file_completions(typed, &ctx.default_directory())
-                    .into_iter()
-                    .map(ELispExp::string)
-                    .collect(),
+                host.file_completions(typed, &ctx.default_directory(), || {
+                    super::file_names::remote_hosts(&env, ctx)
+                })
+                .into_iter()
+                .map(ELispExp::string)
+                .collect(),
             ));
         }
         // Free text: nothing to complete over.

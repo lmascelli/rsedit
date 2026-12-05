@@ -639,8 +639,22 @@ fn runnable(path: &Path) -> bool {
 /// Hidden files are offered only once the typed name starts with a dot, which
 /// is the convention every shell uses and the reason a listing of a home
 /// directory is readable at all.
-pub(crate) fn file_completions(prefix: &str, base: &str) -> Vec<String> {
-    completions_in(prefix, base, directory_entries)
+///
+/// After `/ssh:` the host is completed, among HOSTS, asked only then: each
+/// one's prefix, `/ssh:dev:`, which goes on in its home.
+pub(crate) fn file_completions(
+    prefix: &str,
+    base: &str,
+    hosts: impl FnOnce() -> Vec<String>,
+) -> Vec<String> {
+    match split_for_completion(prefix) {
+        (directory, typed) if directory == crate::paths::METHOD => hosts()
+            .into_iter()
+            .filter(|host| host.starts_with(typed))
+            .map(|host| format!("{directory}{host}:"))
+            .collect(),
+        _ => completions_in(prefix, base, directory_entries),
+    }
 }
 
 /// The same, with the directory listed by LIST, which is given its name made

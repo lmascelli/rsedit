@@ -225,10 +225,20 @@ for deletion stay flagged."
     (goto-line 2)))
 
 (defcommand dired (directory) ("fDired: ")
-  "List DIRECTORY in a buffer where keys open, delete and rename its files."
-  (if (file-directory-p directory)
-      (dired--show directory)
-      (message "%s is not a directory" directory)))
+  "List DIRECTORY in a buffer where keys open, delete and rename its files; on
+another machine, once its connection is open."
+  ;; The command thread waits for no connection: `remote-connect' calls back
+  ;; once it is open, and at once when it already is, or the name is local.
+  (let ((directory (expand-file-name directory))
+        (called nil))
+    (remote-connect directory
+                    (lambda (open)
+                      (setq called t)
+                      (cond ((not open) (message "Cannot list %s: no connection; see the log" directory))
+                            ((file-directory-p directory) (dired--show directory))
+                            (t (message "%s is not a directory" directory)))))
+    (unless called
+      (message "Connecting to %s..." directory))))
 
 (defcommand dired-refresh () nil
   "Read the directory being listed again, keeping the cursor on the same line."

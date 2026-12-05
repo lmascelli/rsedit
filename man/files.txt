@@ -106,9 +106,16 @@ OPENING
     home over there, and the buffer visits the name with the home written
     out. The functions that answer at once -- find-file, save-buffer,
     write-file, revert-buffer, read-file-to-string, delete-file,
-    rename-file, copy-file, make-directory -- do not wait for a machine
-    that is connecting: they fail, saying so, and the connection goes on
-    opening.
+    rename-file, copy-file, make-directory, and the questions
+    file-exists-p, file-directory-p, list-dir and the completion of a
+    name -- do not wait for a machine that is connecting: they fail,
+    saying so, and the connection goes on opening.
+
+    Tab completes the machine too: after /ssh:, the hosts ~/.ssh/config
+    names and ~/.ssh/known_hosts knows, each as /ssh:HOST:, and after
+    that, the names in the home over there. Completion asks the machine
+    at the first Tab and not at the next: what it was told is kept for a
+    moment, as the `remote' page says under QUESTIONS ANSWERED AT ONCE.
 
 SAVING
     C-x C-s writes the buffer to its file. C-x C-w writes it to another
@@ -393,8 +400,9 @@ FILES FROM LISP
     with the directories first. `file-name-completions' is what a file
     name being typed can become, as Tab offers it at C-x C-f: the entries
     of its directory that begin with what is typed after it, each as a
-    whole path, and those that begin with a dot only once a dot is typed.
-    A prompt of your own completes file names with it.
+    whole path, and those that begin with a dot only once a dot is typed;
+    after /ssh:, the hosts `remote-hosts' names, as /ssh:HOST:. A prompt of
+    your own completes file names with it.
     `directory-files-recursive' lists every file under a directory,
     skipping the directory names and the file endings it is given, and
     stops at a limit; its answer says whether it stopped.
@@ -629,6 +637,13 @@ EXAMPLES
     when it is written:
 
         (save-buffer-async (lambda (done) (if done (message "Saved"))))
+
+    The names a typed host can become, and then those in its home:
+
+        (file-name-completions "/ssh:de")
+            => ("/ssh:dev:" "/ssh:devbox:")
+        (file-name-completions "/ssh:dev:no")
+            => ("/ssh:dev:notes.txt")
 
     Bring a log from the machine dev into a new directory here:
 

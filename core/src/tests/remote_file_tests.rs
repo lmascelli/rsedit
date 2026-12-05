@@ -8,7 +8,12 @@
 //! machine: the lanes count each host apart. A remote buffer is saved over
 //! there, a change there is a conflict, and a connection lost while writing
 //! leaves the save uncertain; files are made, renamed, copied and deleted
-//! there, and copied from one machine to the other byte for byte.
+//! there, and copied from one machine to the other byte for byte. Through a
+//! false ssh that holds what it is sent: the completion of a name asks the
+//! machine at the first key and not at the next, until the answer is
+//! forgotten; a question waits no longer than `remote-timeout`, and none for
+//! a machine not open, which it opens; dired connects first. A name after
+//! `/ssh:` completes to the hosts `remote-hosts` names.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-file>`.
 #[cfg(all(test, unix))]
@@ -16,6 +21,8 @@ mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::file_io::Lane;
     use crate::host::remote::bootstrap::AGENT;
+    use crate::host::remote::connection::Connection;
+    use crate::paths::split_for_completion;
     use crate::jobs::autosave::auto_save_path;
     use crate::{
         ELispExp, EditorState, Env, KeyCode, KeyEvent, KeyModifiers, Parser, create_global_env,
@@ -28,6 +35,9 @@ mod tests {
 
     /// How long a connection may take to open, at most.
     const DEADLINE: Duration = Duration::from_secs(300);
+
+    /// How long the false ssh of [`Machine::delay`] holds what it is sent.
+    const DELAY: Duration = Duration::from_millis(600);
 
     /// The machine the false ssh says every name reaches, with `-G`: `dev`
     /// and `alias` are one.
@@ -127,6 +137,26 @@ mod tests {
             std::fs::write(&ssh, script).unwrap();
         }
 
+        /// Makes the false ssh hold what the editor sends for HELD before
+        /// passing it on: each question is a round that long.
+        fn delay(&self, held: Duration) {
+            let ssh = self.0.join("ssh");
+            let script = std::fs::read_to_string(&ssh).unwrap().replace(
+                "exec /bin/sh -c \"$last\"",
+                &format!(
+                    "held=$(mktemp '{dir}/held.XXXXXX')\n\
+                     while :; do\n\
+                     dd bs=65536 count=1 of=\"$held\" 2>/dev/null\n\
+                     [ -s \"$held\" ] || break\n\
+                     sleep {seconds}; cat \"$held\"\n\
+                     done | /bin/sh -c \"$last\"",
+                    dir = self.0.display(),
+                    seconds = held.as_secs_f64(),
+                ),
+            );
+            std::fs::write(&ssh, script).unwrap();
+        }
+
         /// An editor whose connections reach this machine.
         fn editor(&self) -> (Ctx, Arc<Env<Ctx>>) {
             let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
@@ -191,6 +221,20 @@ mod tests {
     fn visited(ctx: &Ctx, name: &str) -> (Option<String>, String) {
         ctx.with_buffer(name, |buf| (buf.file_path.clone(), buf.text.to_string()))
             .expect("the buffer")
+    }
+
+    /// The strings of the list VALUE.
+    fn strings(value: &ELispExp<GapBuffer>) -> Vec<String> {
+        value.split_list().0.iter().filter_map(text).collect()
+    }
+
+    /// The connection of PREFIX.
+    fn connection(ctx: &Ctx, prefix: &str) -> Arc<Connection> {
+        ctx.all_connections()
+            .into_iter()
+            .find(|(open, _)| open == prefix)
+            .map(|(_, connection)| connection)
+            .unwrap_or_else(|| panic!("no connection for {prefix}"))
     }
 
     fn close_all(ctx: &Ctx) {
@@ -535,5 +579,136 @@ mod tests {
         // A host still connecting is not waited for.
         assert!(!says("(delete-file \"/ssh:other:~/a.txt\")"));
         close_all(&ctx);
+    }
+
+    #[test]
+    fn completion_asks_the_machine_at_the_first_key_and_not_at_the_next() {
+        let Some(agent) = built_agent() else {
+            return;
+        };
+        let machine = Machine::new("completion", &agent);
+        std::fs::create_dir_all(machine.there("src")).unwrap();
+        for name in ["src/notes.txt", "src/now.rs", "src/other.txt"] {
+            machine.write(name, "");
+        }
+        machine.delay(DELAY);
+        let (ctx, env) = machine.editor();
+        for module in [
+            include_str!("../../lisp/base/commands.lisp"),
+            include_str!("../../lisp/base/debug.lisp"),
+            include_str!("../../lisp/features/dired.lisp"),
+        ] {
+            run(&format!("(progn {module})"), &env, &ctx);
+        }
+        // Kept longer than the test lasts: only what forgets an answer does.
+        run("(setq remote-cache-ttl 60)", &env, &ctx);
+        // dired on a machine not connected yet connects first.
+        run("(dired \"/ssh:dev:~\")", &env, &ctx);
+        let said = ctx.get_echo_message();
+        assert!(said.starts_with("Connecting to /ssh:dev:"), "{said}");
+        until(&ctx, &env, "the listing of dired", || {
+            ctx.get_current_buffer_name() == "*dired*"
+        });
+        let listing = visited(&ctx, "*dired*").1;
+        assert!(listing.contains("src/"), "{listing}");
+
+        let home = machine.home();
+        let sent = || connection(&ctx, "/ssh:dev:").bytes().1;
+        let complete = |typed: &str| {
+            let asked = format!("(file-name-completions \"/ssh:dev:{home}/src/{typed}\")");
+            strings(&run(&asked, &env, &ctx))
+        };
+        let at = |names: &[&str]| -> Vec<String> {
+            names
+                .iter()
+                .map(|name| format!("/ssh:dev:{home}/src/{name}"))
+                .collect()
+        };
+        let before = sent();
+        let started = Instant::now();
+        assert_eq!(complete("n"), at(&["notes.txt", "now.rs"]));
+        assert!(started.elapsed() >= DELAY, "the first key asks the machine");
+        let asked = sent();
+        assert!(asked > before);
+        assert_eq!(complete("no"), at(&["notes.txt", "now.rs"]));
+        assert_eq!(complete("not"), at(&["notes.txt"]));
+        assert_eq!(sent(), asked, "the next keys ask nothing");
+
+        // A file made over there behind the editor's back is not seen while
+        // the answer is kept, and is once `remote-forget-cache' forgets it.
+        machine.write("src/notice.txt", "");
+        assert_eq!(complete("not"), at(&["notes.txt"]));
+        run("(remote-forget-cache \"/ssh:dev:~/src\")", &env, &ctx);
+        assert_eq!(complete("not"), at(&["notes.txt", "notice.txt"]));
+        // What the editor itself makes there is seen at once.
+        let made = run("(make-directory \"/ssh:dev:~/src/notebook\")", &env, &ctx);
+        assert!(made.is_truthy());
+        assert_eq!(
+            complete("not"),
+            at(&["notebook/", "notes.txt", "notice.txt"])
+        );
+        close_all(&ctx);
+    }
+
+    #[test]
+    fn a_question_waits_no_longer_than_remote_timeout_and_not_for_a_machine_not_open() {
+        let Some(agent) = built_agent() else {
+            return;
+        };
+        let machine = Machine::new("timeout", &agent);
+        machine.delay(DELAY);
+        let (ctx, env) = machine.editor();
+        let timeout = Duration::from_millis(200);
+        run(
+            &format!("(setq remote-timeout {})", timeout.as_secs_f64()),
+            &env,
+            &ctx,
+        );
+        run("(setq remote-file-opened 'waiting)", &env, &ctx);
+        run(
+            "(remote-connect \"/ssh:dev:\" (lambda (open) (setq remote-file-opened open)))",
+            &env,
+            &ctx,
+        );
+        until(&ctx, &env, "the callback of remote-connect", || {
+            !matches!(run("remote-file-opened", &env, &ctx), ELispExp::Symbol(name) if name.as_ref() == "waiting")
+        });
+        assert!(run("remote-file-opened", &env, &ctx).is_truthy());
+
+        // The answer would take DELAY: the question gives up at the timeout.
+        let asked = format!("(file-directory-p \"/ssh:dev:{}\")", machine.home());
+        let started = Instant::now();
+        assert!(run(&asked, &env, &ctx).is_nil());
+        let waited = started.elapsed();
+        assert!(waited >= timeout && waited < DELAY, "{waited:?}");
+
+        // A machine not open yet: the question fails at once, and opens it.
+        let started = Instant::now();
+        assert!(run("(file-directory-p \"/ssh:other:/\")", &env, &ctx).is_nil());
+        assert!(started.elapsed() < timeout, "{:?}", started.elapsed());
+        let other = connection(&ctx, "/ssh:other:");
+        until(&ctx, &env, "the connection to other", || other.hello().is_some());
+        close_all(&ctx);
+    }
+
+    #[test]
+    fn a_name_after_ssh_completes_to_the_hosts_remote_hosts_names() {
+        assert_eq!(split_for_completion("/ssh:de"), ("/ssh:".into(), "de"));
+        assert_eq!(split_for_completion("/ssh:dev:no"), ("/ssh:dev:".into(), "no"));
+        assert_eq!(
+            split_for_completion("/ssh:dev:/etc/ho"),
+            ("/ssh:dev:/etc/".into(), "ho")
+        );
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        run(
+            "(defun remote-hosts () '(\"dev\" \"build\" \"devbox\"))",
+            &env,
+            &ctx,
+        );
+        let completed = run("(file-name-completions \"/ssh:de\")", &env, &ctx);
+        assert_eq!(strings(&completed), ["/ssh:dev:", "/ssh:devbox:"]);
+        let all = run("(file-name-completions \"/ssh:\")", &env, &ctx);
+        assert_eq!(strings(&all), ["/ssh:dev:", "/ssh:build:", "/ssh:devbox:"]);
+        assert!(ctx.all_connections().is_empty(), "no machine is asked");
     }
 }

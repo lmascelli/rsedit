@@ -126,6 +126,7 @@ mod tests {
                 idle: None,
                 batch: false,
                 askpass: None,
+                ..Settings::default()
             }
         }
 

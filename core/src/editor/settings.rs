@@ -523,6 +523,25 @@ pub const SETTINGS: &[Setting] = &[
               \x20 (setq remote-idle-timeout 3600)",
     },
     Setting {
+        name: REMOTE_TIMEOUT,
+        doc: "How many seconds a question to another machine asked while you type waits for its \
+              answer -- `file-directory-p', `list-dir', the completion of a name -- before it \
+              fails: 2 unless you change it. Anything but a positive number counts as 2. Read \
+              at each connection opened. See the `remote' page.\n\n\
+              Example:\n\
+              \x20 (setq remote-timeout 5)",
+    },
+    Setting {
+        name: REMOTE_CACHE_TTL,
+        doc: "How many seconds a connection to another machine keeps what it was told of a \
+              file or a directory, and answers again without asking: 2 unless you change it; 0 \
+              or nil keeps nothing. Anything else counts as 2. What the editor itself changes \
+              is forgotten at once, the rest by `remote-forget-cache'. Read at each connection \
+              opened. See the `remote' page.\n\n\
+              Example:\n\
+              \x20 (setq remote-cache-ttl 10)",
+    },
+    Setting {
         name: REMOTE_BATCH,
         doc: "Whether ssh must ask nothing when it opens a connection: no password, no \
               passphrase, no host key to accept. Not nil, it runs with BatchMode=yes, and a \
@@ -984,16 +1003,26 @@ pub const REMOTE_AGENT_DIRECTORY: &str = "remote-agent-directory";
 /// unused before it is closed.
 pub const REMOTE_IDLE_TIMEOUT: &str = "remote-idle-timeout";
 
+/// The name of the Lisp variable holding how many seconds a question asked
+/// on the command thread waits.
+pub const REMOTE_TIMEOUT: &str = "remote-timeout";
+
+/// The name of the Lisp variable holding how many seconds a connection keeps
+/// its answers to `Stat` and `List`.
+pub const REMOTE_CACHE_TTL: &str = "remote-cache-ttl";
+
 /// The name of the Lisp variable that has ssh ask nothing.
 pub const REMOTE_BATCH: &str = "remote-batch";
 
 /// Returns how a connection is opened, as `remote-ssh-program`,
-/// `remote-ssh-options`, `remote-agent-directory`, `remote-idle-timeout` and
-/// `remote-batch` say: `ssh` for anything but a string, no options for
-/// anything but a list of strings, no directory for anything but a string,
-/// whose `~` is expanded, an idle timeout of 600 s for anything but a
-/// positive number or nil, which never closes, and batch for anything but
-/// nil.
+/// `remote-ssh-options`, `remote-agent-directory`, `remote-idle-timeout`,
+/// `remote-timeout`, `remote-cache-ttl` and `remote-batch` say: `ssh` for
+/// anything but a string, no options for anything but a list of strings, no
+/// directory for anything but a string, whose `~` is expanded, an idle
+/// timeout of 600 s for anything but a positive number or nil, which never
+/// closes, a timeout of 2 s for anything but a positive number, answers kept
+/// 2 s for anything but a number not below 0 or nil, which keeps none, and
+/// batch for anything but nil.
 pub(crate) fn remote_settings<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> Settings {
     let mut settings = Settings::default();
     if let Some(ELispExp::String(program)) = env.get_variable(REMOTE_SSH_PROGRAM)
@@ -1022,6 +1051,19 @@ pub(crate) fn remote_settings<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) ->
             settings.idle = Some(std::time::Duration::from_secs_f64(seconds));
         }
         Some(value) if value.is_nil() => settings.idle = None,
+        _ => {}
+    }
+    if let Some(ELispExp::Number(seconds)) = env.get_variable(REMOTE_TIMEOUT)
+        && seconds.is_finite()
+        && seconds > 0.0
+    {
+        settings.timeout = std::time::Duration::from_secs_f64(seconds);
+    }
+    match env.get_variable(REMOTE_CACHE_TTL) {
+        Some(ELispExp::Number(seconds)) if seconds.is_finite() && seconds >= 0.0 => {
+            settings.cache_ttl = std::time::Duration::from_secs_f64(seconds);
+        }
+        Some(value) if value.is_nil() => settings.cache_ttl = std::time::Duration::ZERO,
         _ => {}
     }
     settings.batch = env

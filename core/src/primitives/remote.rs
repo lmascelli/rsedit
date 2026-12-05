@@ -1,7 +1,8 @@
 //! The connections to other machines, as Lisp asks for them: `remote-connect`
 //! opens the one of a remote name, without waiting, and calls back once it
-//! is open or could not be; `remote-connections` lists them, and
-//! `remote-disconnect` closes one.
+//! is open or could not be; `remote-connections` lists them,
+//! `remote-disconnect` closes one, and `remote-forget-cache` has them forget
+//! the answers they keep.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
 use super::*;
@@ -139,6 +140,51 @@ primitive!(remote_disconnect, args, _env, ctx, {
     })
 });
 
+pub const REMOTE_FORGET_CACHE_DOC: &str = "(remote-forget-cache &optional NAME): Forget what \
+         the connections to other machines keep of what they were told -- which files there are \
+         and what they are, for `remote-cache-ttl' seconds -- about NAME, a remote name, what is \
+         under it and its directory; without NAME, or for a prefix alone as /ssh:dev:, all of \
+         it. The next question asks the machine again. For what a command run over there \
+         changed: what the editor itself changes is forgotten already. Return nil. See the \
+         `remote' page.\n\n\
+         Example:\n\
+         (remote-forget-cache \"/ssh:dev:~/build\")";
+
+primitive!(remote_forget_cache, args, _env, ctx, {
+    let name = match args.first() {
+        None => None,
+        Some(name) if name.is_nil() => None,
+        Some(ELispExp::String(name)) => Some(ctx.expand_path(name)),
+        Some(other) => {
+            return Err(EvalError::WrongArgumentType {
+                expected: "String or nil".into(),
+                got: other.clone(),
+            });
+        }
+    };
+    for (prefix, connection) in ctx.all_connections() {
+        let Some(name) = name.as_deref() else {
+            connection.cache.forget_all();
+            continue;
+        };
+        match crate::paths::split_remote(name) {
+            Some((there, "")) if there == prefix => connection.cache.forget_all(),
+            Some((there, path)) if there == prefix => {
+                // Kept as the questions ask it: `~` read from the home.
+                let name = match connection.hello() {
+                    Some(hello) => super::files::at_home(name, &hello.home),
+                    None => name.to_string(),
+                };
+                connection
+                    .cache
+                    .forget(crate::paths::split_remote(&name).map_or(path, |(_, path)| path));
+            }
+            _ => {}
+        }
+    }
+    Ok(ELispExp::nil())
+});
+
 /// Registers the primitives of the connections to other machines.
 ///
 /// Called by [`super::install_primitives`].
@@ -146,4 +192,5 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("remote-connect", remote_connect, REMOTE_CONNECT_DOC);
     into.function("remote-connections", remote_connections, REMOTE_CONNECTIONS_DOC);
     into.function("remote-disconnect", remote_disconnect, REMOTE_DISCONNECT_DOC);
+    into.function("remote-forget-cache", remote_forget_cache, REMOTE_FORGET_CACHE_DOC);
 }

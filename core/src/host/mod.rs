@@ -27,8 +27,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// How long a question to another machine waits for each frame of its
-/// answer. A walk waits for as long as it is let.
+/// How long a read or a write on another machine waits for each frame of
+/// its answer: its bytes take what they take. A question asked on the
+/// command thread waits `Connection::timeout` in all; a walk, for as long as
+/// it is let.
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How often a walk on another machine asks whether to go on waiting.
@@ -113,8 +115,9 @@ impl Host {
             Host::Remote(connection) => {
                 let reply = ask(connection, Op::Delete, |w| {
                     w.text(path).bool(recursive);
-                })?;
-                Ok(whole(&reply, |_| Ok(()))?)
+                });
+                connection.cache.forget(path);
+                Ok(whole(&reply?, |_| Ok(()))?)
             }
         }
     }
@@ -123,9 +126,14 @@ impl Host {
     pub(crate) fn rename(&self, from: &str, to: &str) -> Result<(), Refusal> {
         match self {
             Host::Local => local::rename(from, to),
-            Host::Remote(connection) => moved(ask(connection, Op::Rename, |w| {
-                w.text(from).text(to);
-            })),
+            Host::Remote(connection) => {
+                let reply = ask(connection, Op::Rename, |w| {
+                    w.text(from).text(to);
+                });
+                connection.cache.forget(from);
+                connection.cache.forget(to);
+                moved(reply)
+            }
         }
     }
 
@@ -134,9 +142,13 @@ impl Host {
     pub(crate) fn copy(&self, from: &str, to: &str, recursive: bool) -> Result<(), Refusal> {
         match self {
             Host::Local => local::copy(from, to, recursive),
-            Host::Remote(connection) => moved(ask(connection, Op::Copy, |w| {
-                w.text(from).text(to).bool(recursive);
-            })),
+            Host::Remote(connection) => {
+                let reply = ask(connection, Op::Copy, |w| {
+                    w.text(from).text(to).bool(recursive);
+                });
+                connection.cache.forget(to);
+                moved(reply)
+            }
         }
     }
 
@@ -161,8 +173,16 @@ impl Host {
             Host::Remote(connection) => {
                 let reply = ask(connection, Op::MakeDir, |w| {
                     w.text(path).bool(parents);
-                })?;
-                Ok(whole(&reply, |_| Ok(()))?)
+                });
+                // The directories made above it too, with PARENTS.
+                let mut made = Some(path);
+                while let Some(path) = made.filter(|path| !path.is_empty()) {
+                    connection.cache.forget(path);
+                    made = parents
+                        .then(|| path.rsplit_once('/').map(|(above, _)| above))
+                        .flatten();
+                }
+                Ok(whole(&reply?, |_| Ok(()))?)
             }
         }
     }
@@ -201,7 +221,7 @@ impl Host {
                     w.u64(limit as u64);
                 })
                 .and_then(|pending| {
-                    receive(pending, None, keep_going, &mut |body| {
+                    receive(pending, Patience::Unbounded, keep_going, &mut |body| {
                         read_texts(body, |name| found.push(name))
                     })
                 });
@@ -234,7 +254,7 @@ impl Host {
                     w.u64(rules.limit as u64);
                 })
                 .and_then(|pending| {
-                    receive(pending, None, keep_going, &mut |body| {
+                    receive(pending, Patience::Unbounded, keep_going, &mut |body| {
                         let mut batch: Vec<Arc<str>> = Vec::new();
                         read_texts(body, |name| batch.push(name.into()))?;
                         show(&batch);
@@ -347,7 +367,11 @@ impl Host {
     ) -> Result<FileStamp, WriteFailure> {
         match self {
             Host::Local => disk::write_checked(path, contents, expected),
-            Host::Remote(connection) => write(connection, path, contents, expected),
+            Host::Remote(connection) => {
+                let written = write(connection, path, contents, expected);
+                connection.cache.forget(path);
+                written
+            }
         }
     }
 
@@ -378,10 +402,16 @@ impl Host {
     }
 
     /// The paths PREFIX, read in BASE, can be completed to, as
-    /// `local::file_completions` finds them.
-    pub(crate) fn file_completions(&self, prefix: &str, base: &str) -> Vec<String> {
+    /// `local::file_completions` finds them, a host after `/ssh:` among
+    /// HOSTS.
+    pub(crate) fn file_completions(
+        &self,
+        prefix: &str,
+        base: &str,
+        hosts: impl FnOnce() -> Vec<String>,
+    ) -> Vec<String> {
         match self {
-            Host::Local => local::file_completions(prefix, base),
+            Host::Local => local::file_completions(prefix, base, hosts),
             Host::Remote(_) => local::completions_in(prefix, base, |directory| {
                 let there =
                     crate::paths::split_remote(directory).map_or(directory, |(_, path)| path);
@@ -389,6 +419,39 @@ impl Host {
             }),
         }
     }
+}
+
+/// PATH on CONNECTION's machine, `~` and a path that is not absolute read
+/// from the home its agent said, as `files::at_home` reads a name: what the
+/// questions ask, and keep, `/ssh:dev:` the home itself. As it is before the
+/// hello.
+fn from_home(connection: &Connection, path: &str) -> String {
+    match connection.hello() {
+        Some(hello) if !path.starts_with('/') => {
+            let rest = path
+                .strip_prefix('~')
+                .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+                .unwrap_or(path);
+            let home = hello.home.to_string_lossy();
+            format!(
+                "{}/{}",
+                home.trim_end_matches('/'),
+                rest.trim_start_matches('/')
+            )
+        }
+        _ => path.to_string(),
+    }
+}
+
+/// How long an answer is waited for.
+#[derive(Clone, Copy)]
+enum Patience {
+    /// Each frame at most this long: a read, a write.
+    Frame(Duration),
+    /// The whole answer by then: a question asked on the command thread.
+    Until(Instant),
+    /// For as long as KEEP_GOING says: a walk.
+    Unbounded,
 }
 
 /// Sends OP on CONNECTION, its arguments written by ARGUMENTS; on a
@@ -404,13 +467,27 @@ fn send(
     connection.request(op, arguments)
 }
 
-/// Waits for the answer to PENDING, and returns its reply; its `Part`s are
-/// handed to PART as they come. With a TIMEOUT, a frame that takes longer is
-/// `TimedOut`; without one, the wait goes on until KEEP_GOING says no, asked
-/// every `SLICE`, and is then `None`, the request cancelled.
+/// Sends OP on CONNECTION as a question asked on the command thread: on a
+/// connection that has not said hello, or does not respond, fails at once
+/// and sends nothing. The command thread waits for no connection to open.
+fn question(
+    connection: &Connection,
+    op: Op,
+    arguments: impl FnOnce(&mut Writer),
+) -> Result<Pending, RemoteError> {
+    if connection.state() == State::Connecting {
+        return Err(RemoteError::Connecting);
+    }
+    send(connection, op, arguments)
+}
+
+/// Waits for the answer to PENDING, as PATIENCE says, and returns its reply;
+/// its `Part`s are handed to PART as they come. A frame, or an answer, that
+/// comes too late is `TimedOut`; an unbounded wait goes on until KEEP_GOING
+/// says no, asked every `SLICE`, and is then `None`, the request cancelled.
 fn receive(
     mut pending: Pending,
-    timeout: Option<Duration>,
+    patience: Patience,
     keep_going: &dyn Fn() -> bool,
     part: &mut dyn FnMut(&[u8]) -> Result<(), WireError>,
 ) -> Result<Option<Vec<u8>>, RemoteError> {
@@ -418,25 +495,30 @@ fn receive(
         if !keep_going() {
             return Ok(None);
         }
-        let deadline = Instant::now() + timeout.unwrap_or(SLICE);
+        let deadline = match patience {
+            Patience::Frame(timeout) => Instant::now() + timeout,
+            Patience::Until(deadline) => deadline,
+            Patience::Unbounded => Instant::now() + SLICE,
+        };
         match pending.next(deadline) {
             Ok(frame) if frame.kind == Kind::Reply => return Ok(Some(frame.body)),
             Ok(frame) => part(&frame.body).map_err(invalid)?,
-            Err(RemoteError::TimedOut) if timeout.is_none() => {}
+            Err(RemoteError::TimedOut) if matches!(patience, Patience::Unbounded) => {}
             Err(why) => return Err(why),
         }
     }
 }
 
-/// Asks CONNECTION for OP, whose answer has no `Part`s, and returns its
-/// reply.
+/// Asks CONNECTION for OP, whose answer has no `Part`s, as a question asked
+/// on the command thread, and returns its reply.
 fn ask(
     connection: &Connection,
     op: Op,
     arguments: impl FnOnce(&mut Writer),
 ) -> Result<Vec<u8>, RemoteError> {
-    let pending = send(connection, op, arguments)?;
-    let reply = receive(pending, Some(REMOTE_TIMEOUT), &|| true, &mut no_parts)?;
+    let deadline = Instant::now() + connection.timeout();
+    let pending = question(connection, op, arguments)?;
+    let reply = receive(pending, Patience::Until(deadline), &|| true, &mut no_parts)?;
     Ok(reply.unwrap_or_default())
 }
 
@@ -482,18 +564,29 @@ fn read_texts(body: &[u8], mut each: impl FnMut(String)) -> Result<(), WireError
 }
 
 /// What is at PATH on CONNECTION's machine, a symbolic link followed: a
-/// `Stat`.
+/// `Stat`, or what the connection keeps of one.
 fn status(connection: &Connection, path: &str) -> std::io::Result<Option<Status>> {
+    let path = &from_home(connection, path);
+    if let Some(kept) = connection.cache.status(path) {
+        return Ok(kept);
+    }
     let reply = ask(connection, Op::Stat, |w| {
         w.path(Path::new(path));
     })?;
-    Ok(whole(&reply, Status::read_found)??)
+    let found = whole(&reply, Status::read_found)??;
+    connection.cache.keep_status(path, found);
+    Ok(found)
 }
 
 /// Whether something is at PATH on CONNECTION's machine, a link that points
 /// nowhere included, which a `Stat` would follow: a `Locate` of its name
-/// from its directory, which answers that directory when it holds it.
+/// from its directory, which answers that directory when it holds it,
+/// unless what the connection keeps says.
 fn holds(connection: &Connection, path: &str) -> bool {
+    let path = &from_home(connection, path);
+    if let Some(kept) = connection.cache.holds(path) {
+        return kept;
+    }
     let Some((directory, name)) = path.rsplit_once('/').filter(|(_, name)| !name.is_empty()) else {
         return matches!(status(connection, path), Ok(Some(_)));
     };
@@ -510,13 +603,19 @@ fn holds(connection: &Connection, path: &str) -> bool {
 }
 
 /// The names in DIRECTORY on CONNECTION's machine, each with what it is, a
-/// symbolic link not followed: a `List`.
+/// symbolic link not followed: a `List`, or what the connection keeps of
+/// one.
 fn list(connection: &Connection, directory: &str) -> std::io::Result<Vec<(String, Status)>> {
+    let directory = &from_home(connection, directory);
+    if let Some(kept) = connection.cache.list(directory) {
+        return Ok(kept);
+    }
     let mut entries = Vec::new();
-    let pending = send(connection, Op::List, |w| {
+    let deadline = Instant::now() + connection.timeout();
+    let pending = question(connection, Op::List, |w| {
         w.path(Path::new(directory));
     })?;
-    let reply = receive(pending, Some(REMOTE_TIMEOUT), &|| true, &mut |body| {
+    let reply = receive(pending, Patience::Until(deadline), &|| true, &mut |body| {
         let mut r = Reader::new(body);
         while r.remaining() > 0 {
             let name = r.path()?.to_string_lossy().into_owned();
@@ -525,6 +624,7 @@ fn list(connection: &Connection, directory: &str) -> std::io::Result<Vec<(String
         Ok(())
     })?;
     whole(&reply.unwrap_or_default(), |_| Ok(()))?;
+    connection.cache.keep_list(directory, &entries);
     Ok(entries)
 }
 
@@ -535,7 +635,8 @@ fn read(connection: &Connection, path: &str) -> std::io::Result<(Vec<u8>, FileSt
     let pending = send(connection, Op::Read, |w| {
         w.path(Path::new(path)).u64(u64::MAX);
     })?;
-    let reply = receive(pending, Some(REMOTE_TIMEOUT), &|| true, &mut |body| {
+    let patience = Patience::Frame(REMOTE_TIMEOUT);
+    let reply = receive(pending, patience, &|| true, &mut |body| {
         if stamp.is_some() {
             bytes.extend_from_slice(body);
             return Ok(());
@@ -577,9 +678,14 @@ fn write(
     connection
         .part(pending.number(), contents)
         .map_err(unknown)?;
-    let reply = receive(pending, Some(REMOTE_TIMEOUT), &|| true, &mut no_parts)
-        .map_err(unknown)?
-        .unwrap_or_default();
+    let reply = receive(
+        pending,
+        Patience::Frame(REMOTE_TIMEOUT),
+        &|| true,
+        &mut no_parts,
+    )
+    .map_err(unknown)?
+    .unwrap_or_default();
     let stamp = |r: &mut Reader| -> Result<FileStamp, WireError> {
         let (len, modified) = r.stamp()?;
         Ok(FileStamp { modified, len })

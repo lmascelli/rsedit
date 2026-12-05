@@ -3,7 +3,9 @@
 ;;; M-x remote-list shows the connections the editor has opened, one per line:
 ;;; the prefix of the names they serve, their state, the delay of the last
 ;;; heartbeat, the bytes read and written, the processes that run there; d
-;;; closes the one on the cursor's line. User manual: the `remote' page.
+;;; closes the one on the cursor's line. `remote-hosts' names the machines ssh
+;;; knows of, which a name after /ssh: completes to, and eshell offers after
+;;; ssh. User manual: the `remote' page.
 ;;; Design: `doc/architettura-editor.typ, <remoto-connessione>`.
 
 (require 'commands)
@@ -98,6 +100,38 @@ it again."
           (unless (remote-disconnect prefix)
             (message "%s is not open" prefix))
           (remote-list-refresh)))))
+
+;; ---------------------------------------------------------------------------
+;; The hosts ssh knows of
+;; ---------------------------------------------------------------------------
+
+(defun remote--hosts-of (config known)
+  "The hosts CONFIG, the text of an ssh configuration, names, then those KNOWN,
+the text of a known_hosts file, knows, each once; patterns and hashed names
+left out."
+  (let ((hosts nil))
+    (dolist (line (split-string config "\n"))
+      (when (string-match "^[ \t]*[Hh]ost[ \t]+(.+)$" line)
+        (dolist (name (split-string (match-string 1 line) " "))
+          (unless (or (string= name "") (string-match-p "[*?!]" name) (member name hosts))
+            (setq hosts (cons name hosts))))))
+    (dolist (line (split-string known "\n"))
+      (unless (or (string= line "") (string-match-p "^[|@#]" line))
+        (dolist (name (split-string (car (split-string line " ")) ","))
+          (let ((host (if (string-match "^\\[([^]]+)\\]" name) (match-string 1 name) name)))
+            (unless (or (string= host "") (string-match-p "^[|]" host) (member host hosts))
+              (setq hosts (cons host hosts)))))))
+    (reverse hosts)))
+
+(defun remote-hosts ()
+  "(remote-hosts): The hosts ~/.ssh/config names, then those ~/.ssh/known_hosts
+knows, each once, patterns and hashed names left out: what a name after /ssh:
+completes to, and what eshell offers after ssh. Read anew at each call.
+
+Example:
+  (remote-hosts) => (\"dev\" \"build\" \"10.0.0.7\")"
+  (remote--hosts-of (or (read-file-to-string "~/.ssh/config") "")
+                    (or (read-file-to-string "~/.ssh/known_hosts") "")))
 
 (define-key 'remote-list-mode "d" 'remote-list-disconnect)
 (define-key 'remote-list-mode "g" 'remote-list-refresh)

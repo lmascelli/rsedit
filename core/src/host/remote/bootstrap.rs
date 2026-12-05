@@ -6,7 +6,8 @@
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-connessione>`.
 use super::askpass;
-use super::connection::{Body, Connection, PIECE};
+use super::cache::{self, Cache};
+use super::connection::{Body, Connection, PIECE, TIMEOUT};
 use crate::host::local::{self, Leads, Spec, Variables};
 use crate::host::process::{self, Process};
 use crate::wire::{
@@ -61,8 +62,9 @@ pub fn embedded_agents() -> Vec<(&'static str, String)> {
 pub(crate) const IDLE: Duration = Duration::from_secs(600);
 
 /// How a connection is opened, read anew for each: `remote-ssh-program`,
-/// `remote-ssh-options`, `remote-agent-directory`, `remote-idle-timeout` and
-/// `remote-batch`; and where ssh's questions go.
+/// `remote-ssh-options`, `remote-agent-directory`, `remote-idle-timeout`,
+/// `remote-timeout`, `remote-cache-ttl` and `remote-batch`; and where ssh's
+/// questions go.
 #[derive(Clone, Debug)]
 pub(crate) struct Settings {
     /// The program, `ssh` unless the user says otherwise.
@@ -73,6 +75,10 @@ pub(crate) struct Settings {
     pub(crate) agents: Option<PathBuf>,
     /// How long it may go unused before it is closed: `None`, never.
     pub(crate) idle: Option<Duration>,
+    /// How long a question asked on the command thread waits.
+    pub(crate) timeout: Duration,
+    /// How long an answer to `Stat` or `List` is kept.
+    pub(crate) cache_ttl: Duration,
     /// Whether ssh may ask nothing: `BatchMode=yes`.
     pub(crate) batch: bool,
     /// The socket ssh's questions are asked on, through the editor's
@@ -87,6 +93,8 @@ impl Default for Settings {
             options: Vec::new(),
             agents: None,
             idle: Some(IDLE),
+            timeout: TIMEOUT,
+            cache_ttl: cache::TTL,
             batch: false,
             askpass: None,
         }
@@ -96,7 +104,8 @@ impl Default for Settings {
 /// Opens the connection NAME to HOST, as SETTINGS say, and returns it at
 /// once, connecting: its thread NAME asks `ssh -G`, starts ssh and brings
 /// the agent up before it reads the first frame, while what is asked waits.
-/// It is closed once unused for SETTINGS' idle timeout.
+/// It is closed once unused for SETTINGS' idle timeout, and keeps its
+/// answers, and waits for them, as SETTINGS say.
 /// When it cannot, the connection is lost and LOG says why; LOG also has
 /// ssh's errors, and the text the login shell printed first, skipped, with a
 /// warning. SPAWN and LOG are what [`Connection::over`] takes.
@@ -108,7 +117,7 @@ pub(crate) fn connect(
     log: impl Fn(&str) + Send + Sync + 'static,
 ) -> io::Result<Connection> {
     let log: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(log);
-    let idle = settings.idle;
+    let (idle, timeout, cache_ttl) = (settings.idle, settings.timeout, settings.cache_ttl);
     let program: Process = Arc::new(Mutex::new(None));
     let ended = Arc::new(AtomicBool::new(false));
     let machine = Arc::new(OnceLock::new());
@@ -138,6 +147,8 @@ pub(crate) fn connect(
         move |line: &str| log(line),
     )?;
     connection.machine = machine;
+    connection.cache = Cache::new(cache_ttl);
+    connection.timeout = timeout;
     connection.close_when_unused(idle);
     Ok(connection)
 }

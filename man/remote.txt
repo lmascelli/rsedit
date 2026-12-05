@@ -5,10 +5,14 @@ SYNOPSIS
     (remote-connect NAME &optional AFTER)
     (remote-connections)
     (remote-disconnect NAME)
+    (remote-forget-cache &optional NAME)
+    (remote-hosts)
     remote-ssh-program
     remote-ssh-options
     remote-agent-directory
     remote-idle-timeout
+    remote-timeout
+    remote-cache-ttl
     remote-batch
 
     (remote-list)
@@ -47,7 +51,13 @@ FILES
     find-file, revert-buffer and read-file-to-string answer at once, and
     do not wait for a machine that is connecting: they fail, saying so,
     and the connection goes on opening. Try again once it is open, or use
-    find-file-async.
+    find-file-async. M-x dired on a remote directory connects first too,
+    saying "Connecting to /ssh:dev:...", and lists it once the connection
+    is open.
+
+    At C-x C-f, Tab after /ssh: completes the host: those ~/.ssh/config
+    names and ~/.ssh/known_hosts knows, as remote-hosts gives them, each
+    as /ssh:HOST:; Tab after that lists the home over there.
 
     Two names that ssh -G says are one machine -- the same user, real name
     and port: an alias and its address, or two aliases -- visit one buffer
@@ -57,6 +67,31 @@ FILES
     The opens, saves and checks of each machine have their own limits, as
     the `files' page says under SLOW OR DISCONNECTED MOUNTS: a machine that
     is slow to answer holds up its own files, not those of this machine.
+
+QUESTIONS ANSWERED AT ONCE
+    Some questions are asked while you type, and their answer is needed
+    at once: whether a file is there or is a directory -- file-exists-p,
+    file-directory-p, cd --, what a directory holds -- list-dir, dired,
+    the completion of a name at Tab. On another machine each is a round
+    over the network, and these never hold the editor long:
+
+    - on a machine that is connecting they fail at once, and the
+      connection goes on opening: nil, or no names, until it is open;
+    - on a connection that is unresponsive, they fail at once too;
+    - otherwise they wait at most remote-timeout seconds, 2 unless you
+      change it, and then fail.
+
+    What a connection is told of a file or a directory it keeps for
+    remote-cache-ttl seconds, 2 unless you change it, and answers again
+    without asking: Tab asks the machine at the first key and not at the
+    next, and dired asks once for a listing. What the editor itself does
+    to a file over there -- writing it, deleting, renaming or copying it,
+    making a directory -- forgets what was kept of that file and of its
+    directory at once. What something else changes, a command run over
+    there or another person, is seen once the answer is old, or at once
+    after remote-forget-cache, which forgets what is kept of a name, or
+    of everything. remote-timeout and remote-cache-ttl are read when a
+    connection is opened.
 
 CONNECTING
     ssh runs in a session of its own, with no terminal:
@@ -213,6 +248,22 @@ EXAMPLES
 
         (setq remote-idle-timeout 3600)
         (setq remote-idle-timeout nil)
+
+    A slow link, where questions may wait five seconds, and answers kept
+    longer:
+
+        (setq remote-timeout 5)
+        (setq remote-cache-ttl 10)
+
+    A build run over there made files: forget what was kept of its
+    directory, so that dired and Tab see them now:
+
+        (remote-forget-cache "/ssh:dev:~/build")
+
+    The hosts Tab offers after /ssh:
+
+        (remote-hosts)
+            => ("dev" "build" "10.0.0.7")
 
     Connections that never ask, for a session nobody is there to answer:
 

@@ -9,6 +9,7 @@
 (require 'commands)
 (require 'debug)
 (require 'completion-at-point)
+(require 'remote)
 
 (make-mode 'eshell-mode)
 
@@ -1069,28 +1070,9 @@ word is: a variable, a command, an argument of a command of
             (setq targets (cons target targets))))))
     (eshell--described (reverse targets) "target")))
 
-(defun eshell--hosts-of (config known)
-  "The hosts CONFIG, the text of an ssh configuration, names, then those KNOWN,
-the text of a known_hosts file, knows, each once; patterns and hashed names
-left out."
-  (let ((hosts nil))
-    (dolist (line (split-string config "\n"))
-      (when (string-match "^[ \t]*[Hh]ost[ \t]+(.+)$" line)
-        (dolist (name (split-string (match-string 1 line) " "))
-          (unless (or (string= name "") (string-match-p "[*?!]" name) (member name hosts))
-            (setq hosts (cons name hosts))))))
-    (dolist (line (split-string known "\n"))
-      (unless (or (string= line "") (string-match-p "^[|@#]" line))
-        (dolist (name (split-string (car (split-string line " ")) ","))
-          (let ((host (if (string-match "^\\[([^]]+)\\]" name) (match-string 1 name) name)))
-            (unless (or (string= host "") (string-match-p "^[|]" host) (member host hosts))
-              (setq hosts (cons host hosts)))))))
-    (reverse hosts)))
-
 (defun eshell--ssh-hosts ()
-  "The hosts ~/.ssh/config names and ~/.ssh/known_hosts knows."
-  (eshell--hosts-of (or (read-file-to-string "~/.ssh/config") "")
-                    (or (read-file-to-string "~/.ssh/known_hosts") "")))
+  "The hosts ~/.ssh/config names and ~/.ssh/known_hosts knows: `remote-hosts'."
+  (remote-hosts))
 
 (defun eshell--complete-ssh (words)
   "The hosts ssh knows of."

@@ -34,6 +34,7 @@ mod tests {
             include_str!("../../lisp/base/commands.lisp"),
             include_str!("../../lisp/base/debug.lisp"),
             include_str!("../../lisp/features/completion-at-point.lisp"),
+            include_str!("../../lisp/features/remote.lisp"),
             include_str!("../../lisp/features/eshell.lisp"),
         ] {
             eval_str(source, &env, &ctx).expect("loading the shipped lisp");
@@ -626,7 +627,7 @@ mod tests {
         let (ctx, env) = editor();
         assert_eq!(
             run(
-                r#"(eshell--hosts-of "Host build box\nHost *.example\n  HostName x\n"
+                r#"(remote--hosts-of "Host build box\nHost *.example\n  HostName x\n"
                                      "box,10.0.0.1 ssh-ed25519 A\n[git.example]:2222 ssh-rsa B\n|1|hash= ssh-rsa C\n")"#,
                 &env,
                 &ctx
