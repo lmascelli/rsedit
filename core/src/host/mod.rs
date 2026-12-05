@@ -19,6 +19,7 @@ pub mod process;
 pub mod remote;
 
 use crate::buffer::{Eol, FileStamp, coding::Coding};
+use crate::text::search::Found;
 use crate::wire::{FileKind, Kind, Op, Reader, Status, WireError, Writer};
 pub(crate) use disk::{Stat, WriteFailure};
 pub(crate) use local::{Refusal, Rules, Walked};
@@ -600,6 +601,112 @@ fn holds(connection: &Connection, path: &str) -> bool {
         })
     });
     matches!(found, Ok(Some(found)) if found == Path::new(directory))
+}
+
+/// The nearest directory on CONNECTION's machine, from START upwards and
+/// START included, that holds one of NAMES, or the highest when TOPMOST: one
+/// `Locate`, the whole climb in one round, where a question for each
+/// directory and each name would be a round apiece. `None` when KEEP_GOING
+/// said no first, or no answer came.
+pub(crate) fn locate(
+    connection: &Connection,
+    start: &str,
+    names: &[String],
+    topmost: bool,
+    keep_going: &dyn Fn() -> bool,
+) -> Option<Option<String>> {
+    let start = from_home(connection, start);
+    let reply = question(connection, Op::Locate, |w| {
+        w.path(Path::new(&start));
+        texts(w, names);
+        w.bool(topmost);
+    })
+    .and_then(|pending| receive(pending, Patience::Unbounded, keep_going, &mut no_parts))
+    .ok()??;
+    whole(&reply, |r| {
+        Ok(if r.bool()? {
+            Some(r.path()?.to_string_lossy().into_owned())
+        } else {
+            None
+        })
+    })
+    .ok()
+}
+
+/// A search of the files under a directory of another machine, as its agent
+/// is asked for one: PATTERN, a regexp when REGEXP, folding case when FOLD,
+/// in the files under ROOT that a walk with PRUNE finds, at most FILES of
+/// them; at most MATCHES found.
+pub(crate) struct Grep<'a> {
+    pub(crate) root: &'a str,
+    pub(crate) pattern: &'a str,
+    pub(crate) regexp: bool,
+    pub(crate) fold: bool,
+    pub(crate) prune: &'a std::collections::HashSet<String>,
+    pub(crate) files: usize,
+    pub(crate) matches: usize,
+}
+
+/// Searches CONNECTION's machine as GREP says, with one `Grep`: only the
+/// lines found cross the network, handed to FOUND a `Part` at a time as they
+/// come, each with the path of its file relative to the root. Returns whether
+/// the search stopped early: at a limit, because KEEP_GOING said no, or
+/// because the answer did not come whole.
+pub(crate) fn grep(
+    connection: &Connection,
+    grep: &Grep,
+    keep_going: &dyn Fn() -> bool,
+    found: &mut dyn FnMut(Vec<(String, Found)>),
+) -> bool {
+    let root = from_home(connection, grep.root);
+    let searched = send(connection, Op::Grep, |w| {
+        w.path(Path::new(&root))
+            .text(grep.pattern)
+            .bool(grep.regexp)
+            .bool(grep.fold);
+        texts(w, grep.prune);
+        w.u64(grep.files as u64).u64(grep.matches as u64);
+    })
+    .and_then(|pending| {
+        receive(pending, Patience::Unbounded, keep_going, &mut |body| {
+            found(read_found(body)?);
+            Ok(())
+        })
+    });
+    match searched {
+        Ok(Some(reply)) => whole(&reply, |r| r.bool()).unwrap_or(true),
+        _ => true,
+    }
+}
+
+/// The matches in BODY, a `Part` of the answer to a `Grep`, each with the
+/// path of its file.
+fn read_found(body: &[u8]) -> Result<Vec<(String, Found)>, WireError> {
+    let mut r = Reader::new(body);
+    let mut found = Vec::new();
+    while r.remaining() > 0 {
+        let relative = r.text()?;
+        let start = r.u64()? as usize;
+        let end = r.u64()? as usize;
+        let line = r.u64()? as usize;
+        let column = r.u64()? as usize;
+        let line_text = r.text()?;
+        let groups = (0..r.count()?)
+            .map(|_| Ok(if r.bool()? { Some(r.text()?) } else { None }))
+            .collect::<Result<_, WireError>>()?;
+        found.push((
+            relative,
+            Found {
+                start,
+                end,
+                line,
+                column,
+                line_text,
+                groups,
+            },
+        ));
+    }
+    Ok(found)
 }
 
 /// The names in DIRECTORY on CONNECTION's machine, each with what it is, a

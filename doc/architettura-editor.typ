@@ -7417,10 +7417,14 @@ delle due --- e `dominating_directory` (`editor/locate.rs`) la risolve
 percorrendo gli antenati per nome, senza risolvere i collegamenti simbolici:
 la risposta è sempre un prefisso della partenza. La funzione non tocca il disco
 da sé: riceve `holds`, che dice se un percorso c'è, e `keep_going`, che chiede
-prima di ogni directory. La primitiva passa `Host::holds` dell'host della
-partenza, che su questa macchina chiede `symlink_metadata` (`host/local.rs`,
-@smistamento); i test, un disco che non risponde finché non lo si lascia
-andare.
+prima di ogni directory. `EditorState::locate` riceve un `Climb`, ciò con cui
+la risalita chiede, e la primitiva gli passa l'host della partenza
+(@smistamento). Questa macchina risale con `dominating_directory` e
+`Host::holds`, che chiede `symlink_metadata` (`host/local.rs`); un'altra
+risale tutta in un `Locate` al suo agente (`host::locate`), che percorre gli
+antenati allo stesso modo, e la directory che risponde riprende il prefisso
+della partenza. I test passano un disco che non risponde finché non lo si
+lascia andare.
 
 `Locate`, un campo di `EditorState` con un `Mutex` suo, tiene tre cose: le
 risposte date, per domanda, nil compreso; le domande la cui risalita non è
@@ -7469,6 +7473,17 @@ mai attraverso il disco. `EditorState::locate` fa tutto il resto.
   aspetta, ma non la registra. Le risposte sono al più 4 096; alla successiva
   si ricomincia da zero.
 
++ *Una risalita su un'altra macchina è una domanda sola.* Chiedere a un host
+  remoto ogni nome in ogni directory costa un giro per domanda: sei livelli e
+  tre nomi fanno diciotto giri. `Locate` porta all'agente la domanda intera,
+  e la risposta torna in un giro. La memoria e l'attesa restano quelle di
+  qui: la chiave è la partenza con il prefisso, e un host lento risponde
+  `timeout` e registra più tardi, come un disco lento; finché la connessione
+  non ha salutato, la risalita non chiede nulla e risponde `timeout` subito.
+  Costa la stessa risalita scritta due volte, qui e nell'agente
+  (`agent/ops.rs`). Scartato: `Host::holds` remoto per ogni directory, ciò
+  che c'era.
+
 === L'indice dei file <indice-file>
 
 `file-index` risponde con i file che stanno sotto una directory, come percorsi
@@ -7477,7 +7492,11 @@ stato è in `FileIndex` (`editor/file_index.rs`), un campo di `EditorState` con
 un `Mutex` suo, come `Locate`. La visita che legge il disco, `walk`, sta in
 `host/local.rs` con le `Rules` e `Walked`, il modo in cui è finita, e il thread
 la chiede a `Host::index` dell'host della radice (@smistamento); la sintassi
-dei pattern è in `host/ignore.rs`. Nessuna delle due sa nulla dell'editor.
+dei pattern è in `host/ignore.rs`. Nessuna delle due sa nulla dell'editor. Su
+un'altra macchina `Host::index` manda `Index` con le stesse `Rules`: la visita
+la fa l'agente, alla velocità del disco di là, e i suoi blocchi arrivano come
+`Part` e vanno a `show` come quelli di qui, sicché la lista cresce mentre si
+visita.
 
 Un indice vale per una coppia: la directory, già assoluta, e le `Rules` ---
 `exclude`, righe nella sintassi di un `.gitignore` che valgono dalla radice;
@@ -7848,17 +7867,32 @@ lettura. Alla fine la lista è segnata come completa e riceve una riga di chiusu
 
 La ricerca nei file non entra nelle directory di `PRUNE`, le stesse che salta
 `find-file-recursive` (`.git`, `target`, `node_modules` e simili), si ferma a
-20 000 file e a 10 000 corrispondenze. La visita e il testo dei file li chiede
-all'host della directory, `Host::walk_files` e `Host::file_text`
-(@smistamento). Legge ogni file nella sua codifica, come
+20 000 file e a 10 000 corrispondenze. Su questa macchina chiede la visita e il
+testo dei file a `Host::walk_files` e `Host::file_text` (@smistamento). Su
+un'altra `TreeSearch::run_there` manda un `Grep` (`host::grep`): l'agente
+visita e legge come qui, con lo stesso `Pattern` e lo stesso `looks_binary`,
+e sulla rete passano solo le righe trovate, con il file relativo alla radice
+e la posizione, scritte nella lista man mano che arrivano. Il modello viaggia
+come testo, con `regexp` e `case-fold-search`, e l'agente lo compila di
+nuovo; la stessa ricerca dà le stesse righe di qua e di là. Legge ogni file
+nella sua codifica, come
 `find-file` (@codifiche), così una corrispondenza in un file Windows-1252 si
 trova e si apre dove è; salta senza dirlo un file che non si legge e uno
 binario, quello che `looks_binary` riconosce da un byte nullo tra i primi 8000,
 come fa Git: in Windows-1252 ogni byte si decodifica, e decodificare non dice
-più che cosa è testo. Un file aperto in un buffer con modifiche si cerca nel testo del buffer.
+più che cosa è testo. Un file aperto in un buffer con modifiche si cerca nel testo del buffer;
+su un'altra macchina, com'è sul disco di là.
 La fermano `stop-worker` con il nome della lista e la chiusura della lista; ciò
 che è stato trovato resta. Occur e grep sono due produttori, ma le loro liste
 sono dello stesso modo, e si mostrano nella stessa striscia.
+
++ *Una ricerca remota va dove sono i file.* Leggere ogni file attraverso la
+  connessione per cercarlo qui porterebbe sulla rete un albero intero per
+  trovare dieci righe. `Grep` cerca sulla macchina dei file e porta indietro
+  solo ciò che ha trovato. Costa il modello compilato due volte, e le
+  modifiche non salvate di un buffer remoto, che l'agente non vede. Scartato:
+  `Host::walk_files` e `Host::file_text` remoti, un giro per file, ciò che
+  c'era.
 
 === Valutare e riferire <valutazione>
 

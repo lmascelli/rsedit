@@ -1081,4 +1081,92 @@ mod tests {
         );
         assert!(!ctx.has_buffer("*Shell Output*"));
     }
+
+    // -----------------------------------------------------------------------
+    // On another machine
+    // -----------------------------------------------------------------------
+
+    /// `/ssh:dev:`, this machine through an agent served in the test's own
+    /// process: the markers are looked for over there, in one `Locate`.
+    #[cfg(unix)]
+    mod remote {
+        use super::*;
+        use crate::host::remote::connection::{Body, Connection};
+        use crate::serve_agent;
+        use crate::work::Stop;
+
+        /// How long the agent may take to say hello, at most.
+        const DEADLINE: Duration = Duration::from_secs(60);
+
+        /// The connection to the agent, closed when it goes.
+        struct Dev(Arc<Connection>);
+
+        impl Drop for Dev {
+            fn drop(&mut self) {
+                self.0.close();
+            }
+        }
+
+        fn spawn(name: &str, body: Body) -> bool {
+            std::thread::Builder::new()
+                .name(name.to_string())
+                .spawn(move || body(&Stop::default()))
+                .is_ok()
+        }
+
+        /// Serves an agent in a thread and connects CTX's `/ssh:dev:` to it
+        /// once it has said hello.
+        fn connect(ctx: &Ctx) -> Dev {
+            let (agent_in, output) = std::io::pipe().expect("a pipe");
+            let (input, agent_out) = std::io::pipe().expect("a pipe");
+            std::thread::spawn(move || serve_agent(agent_in, agent_out));
+            let connection = Connection::over(
+                "ssh dev",
+                input,
+                output,
+                std::io::empty(),
+                || {},
+                &spawn,
+                |_| {},
+            )
+            .expect("a connection");
+            connection.ready(DEADLINE).expect("a hello");
+            let connection = Arc::new(connection);
+            ctx.connected("/ssh:dev:", connection.clone());
+            Dev(connection)
+        }
+
+        #[test]
+        fn the_root_of_a_remote_directory_is_found_over_there_and_keeps_its_prefix() {
+            let sandbox = Sandbox::new("remote-root");
+            sandbox
+                .dir(".git")
+                .file("crate/Cargo.toml", "")
+                .file("lone/README", "")
+                .dir("crate/src");
+            let (ctx, env) = editor();
+            let _dev = connect(&ctx);
+            // The wait is the setting's, and a loaded machine is no reason
+            // for a test to fail.
+            run("(setq locate-dominating-file-timeout 30)", &env, &ctx);
+            let there = format!(
+                "/ssh:dev:{}",
+                sandbox.0.canonicalize().expect("a directory").display()
+            );
+
+            assert_eq!(
+                string(root_of(&format!("{there}/crate/src"), &env, &ctx)),
+                format!("{there}/")
+            );
+            run(r#"(setq project-markers '("Cargo.toml"))"#, &env, &ctx);
+            assert_eq!(
+                string(root_of(&format!("{there}/crate/src"), &env, &ctx)),
+                format!("{there}/crate/")
+            );
+            assert_eq!(
+                root_of(&format!("{there}/lone"), &env, &ctx),
+                LispExp::nil()
+            );
+        }
+    }
 }

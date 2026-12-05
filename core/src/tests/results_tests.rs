@@ -484,6 +484,9 @@ mod tests {
     fn search(pattern: &str, root: &str, buffer: &str) -> crate::primitives::occur::TreeSearch {
         crate::primitives::occur::TreeSearch {
             pattern: crate::text::search::Pattern::new(pattern, false, false).expect("a pattern"),
+            source: pattern.to_string(),
+            regexp: false,
+            fold: false,
             root: PathBuf::from(root),
             buffer: buffer.to_string(),
             limit: 10_000,
@@ -1337,5 +1340,181 @@ mod tests {
         );
         run(&grep, &env, &ctx);
         assert_eq!(ctx.window_count(), 2, "{:?}", shown(&ctx, &env));
+    }
+
+    // ----------------------------------------------------------------
+    // Lists on another machine
+    // ----------------------------------------------------------------
+
+    /// `/ssh:dev:`, this machine through an agent served in the test's own
+    /// process: a search there is a `Grep`, and a place is read as of there.
+    #[cfg(unix)]
+    mod remote {
+        use super::*;
+        use crate::host::remote::connection::{Body, Connection};
+        use crate::serve_agent;
+        use crate::work::Stop;
+
+        /// How long the agent may take to say hello, at most.
+        const DEADLINE: Duration = Duration::from_secs(60);
+
+        /// The connection to the agent, closed when it goes.
+        struct Dev(Arc<Connection>);
+
+        impl Drop for Dev {
+            fn drop(&mut self) {
+                self.0.close();
+            }
+        }
+
+        fn spawn(name: &str, body: Body) -> bool {
+            std::thread::Builder::new()
+                .name(name.to_string())
+                .spawn(move || body(&Stop::default()))
+                .is_ok()
+        }
+
+        /// Serves an agent in a thread and connects CTX's `/ssh:dev:` to it
+        /// once it has said hello.
+        fn connect(ctx: &Ctx) -> Dev {
+            let (agent_in, output) = std::io::pipe().expect("a pipe");
+            let (input, agent_out) = std::io::pipe().expect("a pipe");
+            std::thread::spawn(move || serve_agent(agent_in, agent_out));
+            let connection = Connection::over(
+                "ssh dev",
+                input,
+                output,
+                std::io::empty(),
+                || {},
+                &spawn,
+                |_| {},
+            )
+            .expect("a connection");
+            connection.ready(DEADLINE).expect("a hello");
+            let connection = Arc::new(connection);
+            ctx.connected("/ssh:dev:", connection.clone());
+            Dev(connection)
+        }
+
+        /// SANDBOX's directory as the agent names it.
+        fn physical(sandbox: &Sandbox) -> String {
+            sandbox
+                .0
+                .canonicalize()
+                .expect("a directory")
+                .display()
+                .to_string()
+        }
+
+        /// The lines and the entries of a search of ROOT, started from there.
+        fn searched(root: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> (Vec<String>, Vec<Vec<String>>) {
+            let buffer = listing_name(run(
+                &format!(
+                    r#"(with-directory "{root}" (lambda () (grep--scan "(t)otal|(a)dd" nil t)))"#
+                ),
+                env,
+                ctx,
+            ));
+            settle(ctx, env, &buffer);
+            // The header names the directory searched, which is not the same.
+            let lines = text_of(ctx, &buffer)
+                .lines()
+                .skip(1)
+                .map(String::from)
+                .collect();
+            let count = number(&run("(results-count)", env, ctx)) as usize;
+            let entries = (0..count)
+                .map(|index| fields(&run(&format!("(results-entry {index})"), env, ctx)))
+                .collect();
+            (lines, entries)
+        }
+
+        #[test]
+        fn the_same_search_lists_the_same_lines_here_and_on_another_machine() {
+            let sandbox = Sandbox::new("remote-grep");
+            sandbox.file(
+                "src/main.rs",
+                "fn main() {\n    let total = add(1, 2);\n}\n",
+            );
+            sandbox.file(
+                "src/deep/lib.rs",
+                "pub fn Add(a: i32) -> i32 { a }\n// the total\n",
+            );
+            sandbox.file("notes.txt", "a total\n");
+            sandbox.file("target/out.rs", "total add\n");
+            std::fs::write(sandbox.0.join("data.bin"), b"total\0add").expect("writing a file");
+            let (ctx, env) = editor("");
+            let _dev = connect(&ctx);
+            let root = physical(&sandbox);
+
+            let (here_lines, here_entries) = searched(&root, &env, &ctx);
+            let (there_lines, there_entries) = searched(&format!("/ssh:dev:{root}"), &env, &ctx);
+
+            assert_eq!(there_lines, here_lines);
+            assert!(
+                here_lines
+                    .iter()
+                    .any(|line| line == "src/main.rs:2:     let total = add(1, 2);"),
+                "{here_lines:?}"
+            );
+            assert!(
+                here_lines
+                    .last()
+                    .is_some_and(|line| line == "--- 5 matches ---"),
+                "{here_lines:?}"
+            );
+            // The same places, each a file of the machine searched.
+            assert_eq!(there_entries.len(), here_entries.len());
+            for (there, here) in there_entries.iter().zip(&here_entries) {
+                let mut mine = here.clone();
+                mine[1] = format!("/ssh:dev:{}", here[1]);
+                assert_eq!(*there, mine);
+            }
+        }
+
+        /// A build on another machine prints that machine's absolute names: a
+        /// place it names opens the file over there, not the one of the same
+        /// name here.
+        #[test]
+        fn an_error_of_a_remote_build_with_an_absolute_path_opens_the_remote_file() {
+            let sandbox = Sandbox::new("remote-compile");
+            sandbox.file("src/a.c", "int a;\nint b = c;\n");
+            let (ctx, env) = editor("");
+            for source in [
+                include_str!("../../lisp/base/commands.lisp"),
+                include_str!("../../lisp/base/debug.lisp"),
+                include_str!("../../lisp/features/shell.lisp"),
+                include_str!("../../lisp/features/compile.lisp"),
+            ] {
+                run(source, &env, &ctx);
+            }
+            let _dev = connect(&ctx);
+            let root = physical(&sandbox);
+            let output = format!("$ make\\n{root}/src/a.c:2:9: error: c undeclared\\n");
+            run(
+                &format!(
+                    r#"(buffer-create "*compile*" 'compilation-mode)
+                       (switch-to-buffer "*compile*")
+                       (insert "{output}")
+                       (setq compilation--buffer "*compile*")"#
+                ),
+                &env,
+                &ctx,
+            );
+            ctx.with_buffer_mut("*compile*", |buf| {
+                buf.directory = Some(format!("/ssh:dev:{root}/"))
+            });
+
+            run(
+                r#"(compilation--rebuild "*compile*") (next-error)"#,
+                &env,
+                &ctx,
+            );
+
+            assert_eq!(visiting(&ctx), Some(format!("/ssh:dev:{root}/src/a.c")));
+            let at =
+                ctx.with_current_buffer(|buf| buf.text.cursor_1d_to_2d(buf.text.cursor_pos_1d()));
+            assert_eq!(at, (1, 8));
+        }
     }
 }

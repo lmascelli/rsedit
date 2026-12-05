@@ -4,6 +4,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <risalita>`.
 use super::*;
+use crate::host::Host;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
@@ -110,20 +111,53 @@ pub(crate) fn dominating_directory(
     Some(found)
 }
 
+/// What a climb asks: a disk, or the host the climb starts on.
+pub(crate) trait Climb: Send + 'static {
+    /// Answers QUESTION as [`dominating_directory`] does, KEEP_GOING asked
+    /// before each question to the disk.
+    fn climb(&self, question: &Question, keep_going: &dyn Fn() -> bool) -> Option<Option<String>>;
+}
+
+/// What says whether a path is there, asked of each directory in turn: a
+/// test's disk.
+impl<F: Fn(&std::path::Path) -> bool + Send + 'static> Climb for F {
+    fn climb(&self, question: &Question, keep_going: &dyn Fn() -> bool) -> Option<Option<String>> {
+        dominating_directory(question, self, keep_going)
+    }
+}
+
+/// This machine is asked a path at a time, with `Host::holds`; another
+/// climbs whole in one `Locate`, and the directory it answers takes the
+/// prefix of the start.
+impl Climb for Host {
+    fn climb(&self, question: &Question, keep_going: &dyn Fn() -> bool) -> Option<Option<String>> {
+        if let (Host::Remote(connection), Some((prefix, there))) =
+            (self, crate::paths::split_remote(&question.start))
+        {
+            let found = crate::host::locate(
+                connection,
+                there,
+                &question.names,
+                question.topmost,
+                keep_going,
+            )?;
+            return Some(
+                found.map(|found| crate::paths::as_directory(&format!("{prefix}{found}"))),
+            );
+        }
+        dominating_directory(question, &|path| self.holds(path), keep_going)
+    }
+}
+
 impl<B: BufferTrait> EditorState<B> {
-    /// Answers QUESTION from what is remembered, or climbs for it on a thread
-    /// of its own and waits for that at most WAIT.
+    /// Answers QUESTION from what is remembered, or climbs for it with DISK
+    /// on a thread of its own and waits for that at most WAIT.
     ///
     /// A climb that outlasts WAIT goes on, and records its answer when it
     /// comes: until then the same question is [`Located::Unanswered`] at
     /// once, without a second thread or a second wait, and so is any
     /// question while [`CLIMBS`] climbs are out.
-    pub(crate) fn locate(
-        &self,
-        question: Question,
-        wait: Duration,
-        holds: impl Fn(&std::path::Path) -> bool + Send + 'static,
-    ) -> Located {
+    pub(crate) fn locate(&self, question: Question, wait: Duration, disk: impl Climb) -> Located {
         enum Start {
             Known(Option<String>),
             Refused,
@@ -147,7 +181,7 @@ impl<B: BufferTrait> EditorState<B> {
         let (answered, answer) = std::sync::mpsc::sync_channel(1);
         let asked = question.clone();
         let started = self.spawn_work("locate", move |state, stop, _| {
-            let found = dominating_directory(&asked, &holds, &|| !stop.is_cancelled());
+            let found = disk.climb(&asked, &|| !stop.is_cancelled());
             state.locate.with(|locate| {
                 locate.climbing.remove(&asked);
                 if let Some(found) = &found

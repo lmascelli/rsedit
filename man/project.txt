@@ -215,6 +215,22 @@ DOING SOMETHING IN ANOTHER PROJECT
     there, but a command of another module that asks first, as M-s g
     does, runs its answer in the directory of the buffer you are in.
 
+ON ANOTHER MACHINE
+    A file of another machine, /ssh:HOST:..., has its root over there: the
+    markers are looked for by that machine, in one question however far
+    up they are, and the root keeps the prefix, as in
+    /ssh:dev:/home/leo/src/app/. The answers are remembered as they are
+    for this machine's disk. While the machine is still being connected,
+    or slow to answer, the command says so and does nothing; it works when
+    asked again.
+
+    At a root over there, C-x p f offers the files of the tree over there,
+    walked by that machine; C-x p g searches them there, and only the
+    lines found come back, the same lines a search here would list; C-x p
+    c builds there, and M-g n opens the places of that machine the build
+    names. The `remote' page has the machines, the `compile' page the
+    names a build prints.
+
 EXAMPLES
     Claim buffers by name, those named *notes: NAME* as well:
 
@@ -247,6 +263,11 @@ EXAMPLES
 
         (let ((root (project-root)))
           (if (stringp root) root nil))
+
+    The root of a file on another machine, which keeps its prefix:
+
+        (project-root "/ssh:dev:/home/leo/src/app/src/main.rs")
+        ;; => "/ssh:dev:/home/leo/src/app/"
 
     Build with make at the root of the project, from a key of your own:
 
@@ -292,4 +313,5 @@ KEYS
     M-x project-claim-mode  claiming buffers by name, on or off
 
 SEE ALSO
-    files, dired, searching, findings, compile, shell, eshell, session
+    files, dired, searching, findings, compile, shell, eshell, session,
+    remote

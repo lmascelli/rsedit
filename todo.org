@@ -19,7 +19,6 @@
       - Registri e segnalibri: C-x r è libero per questo.
       - Narrowing (C-x n n).
 - [ ] Popup dei tasti dopo un prefisso (come which-key), sopra il C-x C-h che c’è già.
-- [ ] Altri linguaggi: Markdown, JSON, YAML, Zig, MATLAB.
 
 --------------------------------------------------
 

@@ -390,8 +390,7 @@ primitive!(locate_dominating_file, args, env, ctx, {
         topmost,
     };
     let (host, _) = ctx.host_of(&question.start);
-    let holds = move |path: &std::path::Path| host.holds(path);
-    Ok(match ctx.locate(question, locate::timeout(&env), holds) {
+    Ok(match ctx.locate(question, locate::timeout(&env), host) {
         Located::Known(Some(directory)) => ELispExp::string(directory),
         Located::Known(None) => ELispExp::nil(),
         Located::Unanswered => ELispExp::symbol("timeout".into()),

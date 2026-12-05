@@ -3,6 +3,8 @@
 //!
 //! Design: `doc/architettura-editor.typ, <ricerche>`.
 use super::*;
+use crate::host::Host;
+use crate::host::remote::connection::Connection;
 use crate::primitives::args;
 use crate::primitives::results::attach;
 use crate::text::results::{Entry, KIND_BUFFER, KIND_FILE, RESULTS_KEY, Results};
@@ -140,21 +142,40 @@ fn collect<B: BufferTrait>(
         rendered.push_str(&entry.rendered(searched.name));
         rendered.push('\n');
     }
+    add(ctx, listing, entries, &rendered, scan.truncated)
+}
+
+/// Adds ENTRIES to the set of LISTING's buffer, stopped early when TRUNCATED,
+/// writes RENDERED, their lines, into the buffer, and returns how many were
+/// added: none when the buffer has gone, closed while the search ran, or is no
+/// longer the writer's.
+fn add<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    listing: Listing,
+    entries: Vec<Entry>,
+    rendered: &str,
+    truncated: bool,
+) -> usize {
     let added = entries.len();
     let stored = listing.with_results_mut(ctx, |results| {
         results.entries.extend(entries);
-        results.truncated |= scan.truncated;
+        results.truncated |= truncated;
     });
     if stored.is_none() {
         return 0;
     }
-    listing.write(ctx, &rendered);
+    listing.write(ctx, rendered);
     added
 }
 
 /// A search of a tree, which runs on a thread of its own.
 pub(crate) struct TreeSearch {
     pub(crate) pattern: Pattern,
+    /// What `pattern` was made from, which another machine makes it from
+    /// again: the text, whether a regexp, whether folding case.
+    pub(crate) source: String,
+    pub(crate) regexp: bool,
+    pub(crate) fold: bool,
     pub(crate) root: PathBuf,
     pub(crate) buffer: String,
     pub(crate) limit: usize,
@@ -176,6 +197,10 @@ impl TreeSearch {
         };
         let prune: HashSet<String> = PRUNE.iter().map(|name| name.to_string()).collect();
         let (host, there) = state.host_of(&self.root.to_string_lossy());
+        if let Host::Remote(connection) = &host {
+            self.run_there(state, listing, connection, &there, &prune, stop);
+            return;
+        }
         let (paths, walk_truncated) =
             host.walk_files(&there, &prune, &[], FILE_LIMIT, &|| !stop.is_cancelled());
         if walk_truncated {
@@ -215,6 +240,58 @@ impl TreeSearch {
                 &text,
                 self.limit - found,
             );
+        }
+        finish(state, listing, found);
+    }
+
+    /// Searches the tree on CONNECTION's machine, at THERE, with one `Grep`:
+    /// its agent walks and reads, as the search here does, and only the lines
+    /// found cross the network, listed as they come. The files are searched
+    /// as they are over there: a buffer's changes not saved are not seen.
+    fn run_there<B: BufferTrait>(
+        &self,
+        state: &EditorState<B>,
+        listing: Listing,
+        connection: &Connection,
+        there: &str,
+        prune: &HashSet<String>,
+        stop: &Stop,
+    ) {
+        let grep = crate::host::Grep {
+            root: there,
+            pattern: &self.source,
+            regexp: self.regexp,
+            fold: self.fold,
+            prune,
+            files: FILE_LIMIT,
+            matches: self.limit,
+        };
+        let mut found = 0usize;
+        let mut named: Option<(String, String, String)> = None;
+        let stopped =
+            crate::host::grep(connection, &grep, &|| !stop.is_cancelled(), &mut |batch| {
+                let mut entries = Vec::with_capacity(batch.len());
+                let mut rendered = String::new();
+                for (relative, one) in &batch {
+                    // A file's matches come one after another: named once.
+                    let (_, source, name) = match &mut named {
+                        Some(same) if same.0 == *relative => same,
+                        other => {
+                            let source = self.root.join(relative).to_string_lossy().to_string();
+                            let name =
+                                crate::paths::listed_name(&source, self.names_from.as_deref());
+                            other.insert((relative.clone(), source, name))
+                        }
+                    };
+                    let entry = Entry::new(KIND_FILE, source, one);
+                    rendered.push_str(&entry.rendered(name));
+                    rendered.push('\n');
+                    entries.push(entry);
+                }
+                found += add(state, listing, entries, &rendered, false);
+            });
+        if stopped {
+            listing.with_results_mut(state, |results| results.truncated = true);
         }
         finish(state, listing, found);
     }
@@ -330,12 +407,8 @@ primitive!(grep_scan, args, env, ctx, {
     };
     let regexp = args.get(2).is_some_and(|value| value.is_truthy());
     let mode = args::name_or(args.get(3), "occur-mode");
-    let pattern = Pattern::new(
-        &source_pattern,
-        regexp,
-        crate::feature::isearch::case_fold(&env),
-    )
-    .map_err(EvalError::RuntimeMessage)?;
+    let fold = crate::feature::isearch::case_fold(&env);
+    let pattern = Pattern::new(&source_pattern, regexp, fold).map_err(EvalError::RuntimeMessage)?;
     let root = PathBuf::from(ctx.expand_path(&directory));
     let (host, there) = ctx.host_of(&root.to_string_lossy());
     if !host.is_dir(&there) {
@@ -359,6 +432,9 @@ primitive!(grep_scan, args, env, ctx, {
     };
     let search = TreeSearch {
         pattern,
+        source: source_pattern,
+        regexp,
+        fold,
         root,
         buffer: buffer.clone(),
         limit: DEFAULT_LIMIT,

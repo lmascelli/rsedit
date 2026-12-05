@@ -146,6 +146,18 @@ THE PLACES AS FINDINGS
     The output, and the places M-g n walks in it, are the same as without
     the findings: they are two ways of showing what the compiler said.
 
+ON ANOTHER MACHINE
+    In a directory of another machine, /ssh:HOST:..., the command runs
+    over there, and the names it prints are names of that machine. A
+    relative one is read in the directory the build ran in, as here; an
+    absolute one takes the prefix of the machine, so that
+    /home/leo/src/app/src/main.rs:12:5 opens
+    /ssh:dev:/home/leo/src/app/src/main.rs, never the file of the same
+    name on this machine. A name you type at a prompt is not read so:
+    /etc/hosts typed there is this machine's file. The lines of M-s g and
+    the places of other lists of a directory over there are read the same
+    way. The `remote' page has the machines.
+
 EXAMPLES
     Build with cargo from a key of its own:
 
@@ -154,6 +166,12 @@ EXAMPLES
     Run the Ruby script you are editing, from a key of its own:
 
         (define-key nil "C-c r" '(compile-buffer-file "ruby"))
+
+    Build on another machine, wherever you are: M-g n then opens the
+    files over there.
+
+        (with-directory "/ssh:dev:/home/leo/src/app/"
+          (lambda () (compile "make -k")))
 
     Recognise a tool that writes "ERROR in FILE at line N":
 
@@ -199,4 +217,4 @@ KEYS IN COMPILATION MODE
     q                       results-quit
 
 SEE ALSO
-    findings, searching, shell, regexps, windows, buffers
+    findings, searching, shell, regexps, windows, buffers, remote
