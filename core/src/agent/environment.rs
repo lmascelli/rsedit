@@ -155,7 +155,7 @@ mod unix {
     use crate::host::local::{self, Leads, Spec};
     use crate::host::process;
     use std::io::Read;
-    use std::sync::{Arc, Mutex, mpsc};
+    use std::sync::mpsc;
     use std::time::Duration;
 
     /// How long the login shell may take to answer.
@@ -185,7 +185,7 @@ mod unix {
             leads: Leads::Session,
         };
         let (child, output) = local::spawn(spec).map_err(|why| format!("{shell}: {why}"))?;
-        let child: process::Process = Arc::new(Mutex::new(Some(child)));
+        let child = process::Process::local(Some(child));
         let (sender, printed) = mpsc::channel();
         let reading = output.map(|mut output| {
             std::thread::Builder::new()

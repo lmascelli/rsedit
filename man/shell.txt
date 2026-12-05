@@ -38,6 +38,12 @@ DESCRIPTION
     started. Its output keeps that directory as its own: a relative name
     the command printed, or typed while in its buffer, is read there.
 
+    It runs on the machine of that directory: M-! in a buffer of
+    /ssh:dev: runs the command on dev (see the remote page), under
+    /bin/sh -c whatever this machine is, with the environment a login
+    there gives; what `setenv' changed stays here. The directory of
+    `with-directory' wins over the buffer's, and keeps a command here.
+
 THE OUTPUT
     The output goes to *Shell Output*, and the next command takes that
     buffer again, emptied, once the one before has ended. A command
@@ -51,6 +57,8 @@ THE OUTPUT
         --- exited 0 ---        it worked
         --- exited 3 ---        it failed, with that code
         --- killed ---          it was stopped, or a signal ended it
+        --- connection lost --- it ran on another machine, whose
+                                connection dropped before it ended
         --- could not be waited for: WHY ---
                                 the system could not say how it ended
 
@@ -138,6 +146,11 @@ EXAMPLES
         (shell-command-to-string "sort" "b\na\n")
           => "a\nb\n"
 
+    The same, asked of another machine from any buffer:
+
+        (with-directory "/ssh:dev:~/src"
+          (lambda () (shell-command-to-string "git status --short")))
+
     A taller strip for the output:
 
         (setq shell-output-window-height 20)
@@ -166,4 +179,5 @@ KEYS IN SHELL OUTPUT MODE
     C-c C-k                 shell-command-kill
 
 SEE ALSO
-    background, compile, processes, writing-commands, buffers, windows
+    background, compile, processes, remote, writing-commands, buffers,
+    windows

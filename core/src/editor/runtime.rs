@@ -153,8 +153,12 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// Remembers PROCESS, a shell command's or a dialogue's, until it ends:
-    /// see [`Self::child_processes`].
+    /// see [`Self::child_processes`]. One on another machine is not: its
+    /// agent ends it when the connection closes.
     pub(crate) fn remember_child_process(&self, process: &Process) {
+        let Process::Local(process) = process else {
+            return;
+        };
         let mut processes = self
             .child_processes
             .lock()
@@ -170,6 +174,7 @@ impl<B: BufferTrait> EditorState<B> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .filter_map(std::sync::Weak::upgrade)
+            .map(Process::Local)
             .collect()
     }
 

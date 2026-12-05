@@ -7,16 +7,16 @@
 //! Design: `doc/architettura-editor.typ, <processi-dialoganti>`.
 use super::*;
 use crate::editor::processes::{Delivery, Exchange, Form, INPUT_QUEUE, Status, status_value};
+use crate::host::Host;
 use crate::host::local::{self, Leads, Spec, Variables};
 use crate::host::process::{
-    BATCH, Process, Signal, abandon, cannot_run, incomplete_tail, read_some, reap, signal,
-    stop_process,
+    BATCH, Ended, Process, Signal, abandon, cannot_run, incomplete_tail, read_some, reap, signal,
+    spawn_remote, stop_process,
 };
 use crate::work::Stop;
 use std::io::{Read, Write};
-use std::process::{ChildStderr, ChildStdin};
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex};
 
 /// The longest line delivered whole: a longer one comes in pieces this long,
 /// rather than be held for ever by a process that never ends it.
@@ -163,14 +163,14 @@ pub(crate) fn framed(text: &str) -> Vec<u8> {
     bytes
 }
 
-/// The pipes of a process just started.
+/// The pipes of a process just started, or its channels on another machine.
 struct Pipes {
-    input: ChildStdin,
+    input: Box<dyn Write + Send>,
     /// Its standard output, and its standard error too when they were
     /// merged.
     output: Box<dyn Read + Send>,
     /// Its standard error, when it has a pipe of its own.
-    errors: Option<ChildStderr>,
+    errors: Option<Box<dyn Read + Send>>,
 }
 
 /// How a process is started, past its program and its arguments.
@@ -182,28 +182,47 @@ struct Options {
     environment: Variables,
 }
 
-/// Starts PROGRAM with ARGUMENTS, as they are and with no shell between, in
-/// DIRECTORY, with the environment of CTX and that of OPTIONS over it, and
-/// pipes for its input, output and errors -- one for both of the two last
-/// when OPTIONS merges them -- in a session and a group of its own.
+/// Starts PROGRAM with ARGUMENTS, as they are and with no shell between, on
+/// the machine of DIRECTORY and in it, with pipes for its input, output and
+/// errors -- one for both of the two last when OPTIONS merges them -- in a
+/// session and a group of its own. Here it has the environment of CTX and
+/// that of OPTIONS over it; on another machine, the login environment there
+/// and that of OPTIONS over it: what `setenv` changed is the editor's own.
+/// Returns it, or what to say when it could not be started.
 fn start<B: BufferTrait>(
     ctx: &EditorState<B>,
     program: &str,
     arguments: &[String],
     directory: &str,
     options: &Options,
-) -> std::io::Result<(std::process::Child, Pipes)> {
-    let mut variables = ctx.apply_environment();
-    variables.extend(options.environment.iter().cloned());
-    let (mut child, merged) = local::spawn(Spec {
+) -> Result<(Process, Pipes), String> {
+    let (_, host, there) = super::files::connected_host(ctx, directory)
+        .map_err(|why| format!("Cannot run {program}: {why}"))?;
+    let mut spec = Spec {
         program: program.to_string(),
         arguments: arguments.to_vec(),
-        directory: directory.to_string(),
-        variables,
+        directory: there,
+        variables: options.environment.clone(),
         input: true,
         merged: options.merged,
         leads: Leads::Session,
-    })?;
+    };
+    if let Host::Remote(connection) = &host {
+        let (process, channels) = spawn_remote(connection, &spec)?;
+        let pipes = Pipes {
+            input: Box::new(channels.input),
+            output: Box::new(channels.output),
+            errors: channels
+                .errors
+                .map(|errors| Box::new(errors) as Box<dyn Read + Send>),
+        };
+        return Ok((process, pipes));
+    }
+    let mut variables = ctx.apply_environment();
+    variables.append(&mut spec.variables);
+    spec.variables = variables;
+    let (mut child, merged) =
+        local::spawn(spec).map_err(|why| cannot_run(program, directory, &why))?;
     let output: Option<Box<dyn Read + Send>> = match merged {
         Some(reader) => Some(Box::new(reader)),
         None => child
@@ -214,17 +233,18 @@ fn start<B: BufferTrait>(
     let errors = child.stderr.take();
     let pipes = match (child.stdin.take(), output) {
         (Some(input), Some(output)) if options.merged || errors.is_some() => Pipes {
-            input,
+            input: Box::new(input),
             output,
-            errors,
+            errors: errors.map(|errors| Box::new(errors) as Box<dyn Read + Send>),
         },
         _ => {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(std::io::Error::other("its pipes were not given"));
+            let why = std::io::Error::other("its pipes were not given");
+            return Err(cannot_run(program, directory, &why));
         }
     };
-    Ok((child, pipes))
+    Ok((Process::local(Some(child)), pipes))
 }
 
 /// Queues DELIVERY and tells the host; returns whether it was queued.
@@ -264,6 +284,8 @@ fn read_output<B: BufferTrait>(
         let read = match read_some(&mut output, &mut batch) {
             Ok(0) => break,
             Ok(read) => &batch[..read],
+            // Its connection has ended: the exit says so.
+            Err(_) if exchange.process().lost() => break,
             Err(why) => return fault(format!("the output could not be read: {why}")),
         };
         let pieces = match form {
@@ -319,7 +341,7 @@ fn read_errors<B: BufferTrait>(
     state: &EditorState<B>,
     exchange: &Exchange,
     stop: &Stop,
-    mut errors: ChildStderr,
+    mut errors: impl Read,
 ) {
     let mut batch = vec![0; BATCH];
     let mut lines = Lines::default();
@@ -341,7 +363,7 @@ fn read_errors<B: BufferTrait>(
 
 /// Writes what is queued for the input, in order, until the input is closed
 /// or the process stops reading it.
-fn write_input(mut input: ChildStdin, queued: Receiver<Vec<u8>>) {
+fn write_input(mut input: impl Write, queued: Receiver<Vec<u8>>) {
     for bytes in queued {
         if input
             .write_all(&bytes)
@@ -413,11 +435,10 @@ fn converse<B: BufferTrait>(
         status
     });
     let status = match status {
-        Ok(status) => match status.code() {
-            Some(code) => Status::Exited(code),
-            // Killed by a signal, which has no exit code to report.
-            None => Status::Killed,
-        },
+        Ok(Ended::Exited(code)) => Status::Exited(code),
+        // Killed by a signal, which has no exit code to report.
+        Ok(Ended::Killed(_)) => Status::Killed,
+        Ok(Ended::Lost) => Status::Lost,
         Err(why) => {
             state.log_diagnostic(&format!(
                 "[ERROR] process {name} could not be waited for: {why}"
@@ -464,7 +485,7 @@ fn form<B: BufferTrait>(form: Option<&ELispExp<B>>) -> Result<Form, EvalError<Ed
 
 pub const PROCESS_START_DOC: &str = "(process-start NAME PROGRAM ARGS FUNCTION &optional FORM \
          &key :errors :environment): Start PROGRAM with ARGS, a list of strings passed as they \
-         are with no shell, in `working-directory', and return NAME. Between commands FUNCTION \
+         are with no shell, in `working-directory' and on its machine, and return NAME. Between commands FUNCTION \
          is called with NAME, a kind and a value: output and what it printed, cut as FORM says \
          -- lines, chunks or messages --; error and a line of its standard error; last, exit and \
          how it ended. :errors merged sends the standard error with the output, in order. \
@@ -547,14 +568,13 @@ primitive!(process_start, args, _env, ctx, {
         )));
     }
     let directory = ctx.default_directory();
-    let (child, pipes) = match start(ctx, program, &arguments, &directory, &options) {
+    let (process, pipes) = match start(ctx, program, &arguments, &directory, &options) {
         Ok(started) => started,
         Err(why) => {
-            ctx.set_echo_message(&cannot_run(program, &directory, &why));
+            ctx.set_echo_message(&why);
             return Ok(ELispExp::nil());
         }
     };
-    let process: Process = Arc::new(Mutex::new(Some(child)));
     ctx.remember_child_process(&process);
     let (input, queued) = std::sync::mpsc::sync_channel(INPUT_QUEUE);
     let exchange = Arc::new(Exchange::new(process.clone(), input, form));
@@ -675,7 +695,8 @@ primitive!(process_signal, args, _env, ctx, {
 
 pub const PROCESS_STATUS_DOC: &str = "(process-status NAME): Return how the process NAME is: run, \
          (exit CODE) once it has ended by itself, killed once it was stopped or killed by a \
-         signal, nil when there is no such process.\n\n\
+         signal, lost once the connection to its machine dropped, nil when there is no such \
+         process.\n\n\
          Example:\n\
          (eq (process-status 'echo) 'run)";
 

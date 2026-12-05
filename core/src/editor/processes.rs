@@ -46,6 +46,9 @@ pub(crate) enum Status {
     Running,
     Exited(i32),
     Killed,
+    /// On another machine, whose connection ended first: how it went is not
+    /// known.
+    Lost,
 }
 
 /// One thing a process's function is called with.
@@ -371,7 +374,7 @@ impl<B: BufferTrait> EditorState<B> {
     }
 }
 
-/// Returns STATUS as Lisp has it: `run`, `(exit N)` or `killed`.
+/// Returns STATUS as Lisp has it: `run`, `(exit N)`, `killed` or `lost`.
 pub(crate) fn status_value<B: BufferTrait>(status: &Status) -> ELispExp<B> {
     match status {
         Status::Running => ELispExp::symbol("run".to_string()),
@@ -380,5 +383,6 @@ pub(crate) fn status_value<B: BufferTrait>(status: &Status) -> ELispExp<B> {
             ELispExp::number(*code as f64),
         ]),
         Status::Killed => ELispExp::symbol("killed".to_string()),
+        Status::Lost => ELispExp::symbol("lost".to_string()),
     }
 }

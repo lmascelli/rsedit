@@ -21,7 +21,7 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::Duration;
 
 /// The agent's executable, as the editor keeps one for each system and the
@@ -118,7 +118,7 @@ pub(crate) fn connect(
 ) -> io::Result<Connection> {
     let log: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(log);
     let (idle, timeout, cache_ttl) = (settings.idle, settings.timeout, settings.cache_ttl);
-    let program: Process = Arc::new(Mutex::new(None));
+    let program = Process::local(None);
     let ended = Arc::new(AtomicBool::new(false));
     let machine = Arc::new(OnceLock::new());
     let (input, waiting_input) = mpsc::channel();
@@ -126,7 +126,7 @@ pub(crate) fn connect(
     let opening = Opening {
         host,
         settings,
-        program: Arc::clone(&program),
+        program: program.clone(),
         ended: Arc::clone(&ended),
         machine: Arc::clone(&machine),
         log: Arc::clone(&log),
@@ -282,7 +282,9 @@ impl Opening {
         let (mut child, _) =
             local::spawn(spec).map_err(|why| process::cannot_run(program, &directory, &why))?;
         let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        *self.program.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
+        if let Process::Local(program) = &self.program {
+            *program.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
+        }
         // After the program is where the hangup looks: a hangup before this
         // found nothing to kill, and is seen here.
         if self.ended.load(Ordering::SeqCst) {
@@ -333,7 +335,7 @@ impl Opening {
                 let status = process::reap(&self.program).map_err(|why| why.to_string())?;
                 read.map_err(|why| why.to_string())?;
                 read_config(&text)
-                    .filter(|_| status.success())
+                    .filter(|_| status == process::Ended::Exited(0))
                     .ok_or_else(|| why.trim().to_string())
             });
         match asked {

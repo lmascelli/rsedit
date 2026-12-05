@@ -5292,11 +5292,13 @@ Ciò che vale per ogni processo che l'editor avvia sta in `host/`
   (`Leads`) --- e ne fa il `Command` e lo avvia; restituisce il `Child` con le
   pipe che non ha unito, e l'estremità di lettura di quella unita. Le
   variabili sono l'elenco che dà `apply_environment`, con sopra quelle del
-  chiamante. Il resto sta in `host/process.rs`.
-- *Il processo* è un `Process`, `Arc<Mutex<Option<Child>>>`, condiviso
-  tra i thread che lo leggono e chi lo ferma. `reap` lo aspetta guardando a
-  intervalli sotto il lock, e lo toglie quando è finito; `stop_process` e
-  `kill` mandano i segnali sotto lo stesso lock, e non trovano niente dopo
+  chiamante. Il resto sta in `host/process.rs`. Su un'altra macchina lo
+  stesso `Spec` va al suo agente con `spawn_remote` (@remoto-processi).
+- *Il processo* è un `Process`, condiviso tra i thread che lo leggono e chi
+  lo ferma: `Local`, un `Arc<Mutex<Option<Child>>>`, o `Remote`, su un'altra
+  macchina. `reap` aspetta quello locale guardando a intervalli sotto il
+  lock, lo toglie quando è finito e dice come con un `Ended`; `stop_process`
+  e `kill` mandano i segnali sotto lo stesso lock, e non trovano niente dopo
   `reap`: un numero di processo già aspettato può essere stato dato a un
   altro.
 - *Il gruppo*: `in_own_group` fa partire il processo in un gruppo che guida
@@ -5325,6 +5327,8 @@ Ciò che vale per ogni processo che l'editor avvia sta in `host/`
   `remember_child_process`, per riferimento debole, e `kill_left_over`, alla
   fine di `shutdown`, uccide i gruppi di quelli ancora vivi. Sono dell'editor
   (`editor/runtime.rs`), come `wait_for_finishing`: `host/` non lo conosce.
+  Uno remoto non si registra: lo ferma il suo agente quando la connessione si
+  chiude.
 - *La lettura*: `read_some` legge ciò che c'è nella pipe, fino a `BATCH`
   byte, e riprova dopo un'interruzione; `incomplete_tail` dice quanti byte in
   fondo sono l'inizio di un carattere non ancora arrivato intero.
@@ -5333,8 +5337,10 @@ Ciò che vale per ogni processo che l'editor avvia sta in `host/`
 
 Un processo dialogante è un programma che resta e risponde: un server di un
 linguaggio, una REPL, un filtro. `process-start` (`primitives/processes.rs`)
-lo avvia con `host::local::spawn` (@processi-figli), con i suoi argomenti,
-senza shell, nella directory di lavoro, in una sessione sua, con tre
+lo avvia sulla macchina della directory di lavoro --- qui con
+`host::local::spawn` (@processi-figli), su un'altra con `spawn_remote`, che
+dà canali al posto delle pipe (@remoto-processi) ---, con i suoi argomenti,
+senza shell, in quella directory, in una sessione sua, con tre
 pipe, o due quando `:errors merged` manda lo stderr nella pipe dello stdout;
 ciò che stampa arriva a una funzione Lisp, tra un comando e l'altro. Il
 mattone non sa chi parla con lui né in che lingua: cornice a parte, il
@@ -5382,7 +5388,9 @@ cosa vede chi lo usa.
   scrive il prompt sullo stderr e l'output dei comandi sullo stdout: con due
   pipe due thread li consegnano in un ordine che nessuno sa ricostruire.
 - *L'ambiente.* `:environment` aggiunge, dopo `apply_environment`, variabili
-  solo di quel processo, `NOME=VALORE`, o ne toglie una, `NOME`.
+  solo di quel processo, `NOME=VALORE`, o ne toglie una, `NOME`. Su un'altra
+  macchina va sopra l'ambiente di login di là, e `apply_environment` resta
+  qui.
 - *La cornice.* `Frames` legge un'intestazione di campi fino alla riga
   vuota, righe chiuse da `\r\n` o da `\n`, ne prende `Content-Length` senza
   badare alle maiuscole e lascia passare gli altri campi; poi aspetta il corpo
@@ -5409,7 +5417,8 @@ cosa vede chi lo usa.
   nome è libero.
 - *Lo stato.* `Exchange::status` è `Running` finché `reap` non dice come è
   finito; un processo che qualcuno ha fermato (`mark_stopped`, nell'azione
-  dello `Stop`) è `Killed` comunque finisca, come un comando di shell.
+  dello `Stop`) è `Killed` comunque finisca, come un comando di shell; uno
+  remoto la cui connessione finisce prima di lui è `Lost`.
 - *La tabella.* `EditorState::processes` tiene i processi per nome, anche
   finiti, finché un altro non prende il nome: `process-status` risponde
   ancora dopo la fine.
@@ -8415,8 +8424,9 @@ la scrittura dei file visitati, la risalita, l'indice e la ricerca nei file.
 Ci passano anche i processi: `process-start`, `shell-command-start` e
 `shell-command-to-string` descrivono il loro con uno `Spec`, che
 `host::local::spawn` avvia, e ciò che si fa a un processo avviato è in
-`host/process.rs` (@processi-figli); non ancora attraverso `Host`, che non ha
-un metodo per avviarli. Restano nell'editor ciò che non tocca il disco ---
+`host/process.rs` (@processi-figli); sulla macchina che `connected_host` dà
+per la directory, e su un'altra lo `Spec` va all'agente (@remoto-processi).
+Restano nell'editor ciò che non tocca il disco ---
 `dominating_directory` in `editor/locate.rs`, lo stato dell'indice in
 `editor/file_index.rs` --- e, dei processi, l'elenco delle variabili di
 `setenv` (`apply_environment`) e la lista di quelli da uccidere all'uscita
@@ -8456,8 +8466,8 @@ Tre decisioni:
   `Command` però non lascia la macchina. Ora dicono che cosa vogliono con uno
   `Spec`, dati e nient'altro, e il `Command` lo fa `host::local::spawn`, in un
   posto solo: lo stesso `Spec` potrà andare a un'altra macchina. Il costo sono
-  le variabili copiate in un elenco a ogni avvio, e un `Child` che resta il
-  tipo del processo finché `Process` non avrà un caso remoto. Scartato:
+  le variabili copiate in un elenco a ogni avvio, e un `Process` con un caso
+  per ciascuna delle due macchine (@remoto-processi). Scartato:
   passare a `host/` un `Command` già pronto.
 + *Ogni operazione una richiesta.* Chi chiama non deve sapere quale macchina
   ha davanti, e un'altra macchina deve quindi rispondere come questa. `Remote`
@@ -9604,6 +9614,82 @@ Nove decisioni:
   un salvataggio dell'editor, finché l'agente non ha guardato, vedrebbe un
   cambiamento che non c'è; mandare `Unwatch` da `close_buffer`, che non
   coprirebbe un buffer che cambia file o connessione.
+
+== I processi <remoto-processi>
+
+Un processo parte sulla macchina della directory corrente, come un nome
+relativo si legge lì: `process-start`, `shell-command-start` e
+`shell-command-to-string` chiedono a `connected_host` la macchina di
+`default_directory`, che è quella di `with-directory` prima di quella del
+buffer. Su questa il processo parte con `host::local::spawn`
+(@processi-figli); su un'altra `spawn_remote` (`host/process.rs`) manda
+all'agente una `Spawn` con lo stesso `Spec` (@remoto-protocollo) e ne aspetta
+la risposta, al più `remote-timeout`: il numero del processo, che è anche
+quello del canale del suo input; l'output è il seguente, gli errori quello
+dopo (@remoto-agente). Una connessione che non ha ancora salutato non si
+aspetta: `connected_host` lo dice, e il processo non parte.
+
+- *Che cosa parte.* `process-start` manda programma e argomenti come sono, in
+  una sessione sua; un comando di shell è `/bin/sh -c COMANDO`, in un gruppo
+  suo e con stdout e stderr in un canale solo, qualunque sia il sistema di
+  qui. `shell-command-to-string` lascia andare il canale degli errori: un
+  `ChannelReader` lasciato restituisce la finestra di ciò che arriva, e il
+  programma non si ferma per loro.
+- *I canali al posto delle pipe.* `Pipes` tiene un `Write` e dei `Read`: le
+  pipe di un processo di qui o, di uno di là, il `ChannelWriter` dell'input e
+  i `ChannelReader` dell'output e degli errori (@remoto-connessione).
+  `converse` e i thread che legge e scrive sono quelli di un processo locale,
+  e così la coda limitata e le consegne di `tick`: un lettore che trova la
+  coda piena smette di leggere, la finestra non torna all'agente, e l'agente
+  smette di leggere il programma, che aspetta come davanti a una pipe piena.
+  I thread sono gli stessi, non uno di più.
+- *Il processo* è il caso `Remote` di `Process`: il numero di là, la
+  connessione per riferimento debole, come una `Watch`, e il ricevitore del
+  suo `Exit` (`listen`), finché non è stato aspettato. `stop_process` manda
+  `Stop`; `signal` e `kill` mandano `Signal` con il codice del segnale; nessuno
+  aspetta la risposta, e niente parte dopo `reap`. `reap` guarda a intervalli
+  se l'`Exit` è arrivato e ne legge il codice o il segnale; `abandon` manda
+  `KILL` e smette di ascoltare. Un processo remoto non si registra con
+  `remember_child_process`: alla chiusura della connessione l'agente ferma i
+  suoi.
+- *La fine.* `reap` risponde con un `Ended`: `Exited`, `Killed`, o `Lost`
+  quando il ricevitore dell'`Exit` si scollega perché la connessione è
+  finita. `converse` ne fa `Status::Lost`, che `process-status` dice `lost`;
+  il buffer di un comando di shell finisce con `--- connection lost ---`. Un
+  errore di lettura su una connessione finita (`Process::lost`) non è del
+  programma: la lettura finisce lì, e l'uscita dice il resto.
+- *L'ambiente* è quello di login della macchina remota, che l'agente chiede
+  alla sua shell (@remoto-agente), con sopra le variabili di `:environment`;
+  ciò che `apply_environment` elenca resta qui.
+- *La password.* `process-send-password` mette in coda per l'input i byte del
+  segreto, come per un processo di qui, e il `ChannelWriter` li manda in una
+  cornice `Data` senza farne una stringa; ssh li cifra.
+- *`man` resta qui.* `manpage--system-page` si avvolge in `with-directory`
+  sulla directory dei dati, o sulla home se non c'è: il `MANPATH` che dà con
+  `setenv` e le pagine che cerca sono di questa macchina, anche da un buffer
+  remoto.
+
+Due decisioni:
+
++ *La directory decide.* Un processo deve partire dove l'utente lavora: un
+  `make` da un buffer remoto vuole i file di là, e un nome relativo nel suo
+  output si legge di là. La macchina è quindi quella della directory
+  corrente, come per un nome relativo, e `with-directory` vince sul buffer.
+  Il costo è che un processo che deve restare qui va avvolto in
+  `with-directory`: `man`, tra i moduli distribuiti, e quello di un modulo
+  dell'utente che non lo sa. Scartato: un argomento `:host` per ogni
+  primitiva, che ogni chiamante dovrebbe passare e che ripeterebbe ciò che la
+  directory dice già; tenere i processi sempre qui, che farebbe correre un
+  `M-!` di un buffer remoto sui file sbagliati.
++ *`setenv` non attraversa.* L'ambiente dell'editor è di questa macchina: il
+  suo `PATH` nomina programmi installati qui, la sua `HOME` una directory di
+  qui. Un processo remoto parte quindi con l'ambiente di login di là, come in
+  una sessione ssh, e sopra solo le variabili di `:environment`, che il
+  chiamante dà per quel processo. Il costo è che una variabile messa con
+  `setenv` per tutti i processi non arriva di là, e va ripetuta in
+  `:environment`. Scartato: mandare le variabili cambiate da `setenv`, che
+  porterebbe di là un `PATH` di qui; mandare l'ambiente intero, che farebbe
+  lo stesso con tutte le altre.
 
 == Gli agenti nell'eseguibile <remoto-distribuzione>
 

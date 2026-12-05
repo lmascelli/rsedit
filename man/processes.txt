@@ -22,6 +22,13 @@ DESCRIPTION
     gave (see the files page), and under NAME, a symbol or a string, by
     which every other function here finds it. It returns NAME at once.
 
+    It runs on the machine of the working directory, as a relative name
+    is read there: from a buffer of /ssh:dev:, or inside (with-directory
+    "/ssh:dev:..." ...), on dev, through the connection the remote page
+    describes. The directory of `with-directory' wins over the buffer's,
+    and is how a program that must run here does: (with-directory "~"
+    ...). Everything on this page works the same over there.
+
 WHAT YOU ARE GIVEN
     FUNCTION is called with three arguments: NAME, a kind, and a value.
 
@@ -69,6 +76,10 @@ ITS ERRORS AND ITS ENVIRONMENT
     editor gives every program: a list of strings, each "NAME=VALUE" to
     set NAME, or "NAME" alone to take it away. Only this program has
     them; `setenv' changes those of every program started after it.
+
+    On another machine the program has the environment a login there
+    gives, and :environment over it. What `setenv' changed stays this
+    editor's own: its PATH or its HOME mean nothing over there.
 
 WHEN YOU ARE GIVEN IT
     Never in the middle of a command: FUNCTION is called between one
@@ -126,6 +137,8 @@ STOPPING IT AND ASKING HOW IT IS
         run             it is running
         (exit CODE)     it ended by itself, with CODE
         killed          it was stopped, or a signal ended it
+        lost            it ran on another machine whose connection
+                        dropped: how it ended is not known
         nil             no process has that name
 
     A NAME that a running process has, or that the exit of one is still
@@ -135,7 +148,8 @@ STOPPING IT AND ASKING HOW IT IS
 
 LIMITS
     When the program cannot be started -- it is not found, or the working
-    directory has gone -- `process-start' says why and returns nil.
+    directory has gone, or its machine is still connecting -- `process-start'
+    says why and returns nil.
 
     The program has no terminal, even when the editor runs in one: one
     that asks at the terminal, for a password or to take it over as an
@@ -183,5 +197,12 @@ EXAMPLES
         (process-send 'sh "sleep 60\n")
         (process-signal 'sh 'interrupt)
 
+    Run a program on another machine, from wherever you are, and know
+    when its connection dropped:
+
+        (with-directory "/ssh:dev:~/src"
+          (lambda () (process-start 'build "make" nil 'my-show)))
+        (process-status 'build)         ; lost, if dev went away
+
 SEE ALSO
-    shell, eshell, passwords, background, files
+    shell, eshell, passwords, background, files, remote

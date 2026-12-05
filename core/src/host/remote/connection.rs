@@ -611,7 +611,7 @@ impl Connection {
         spec.merged = false;
         let (mut child, _) = local::spawn(spec)?;
         let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        let program: process::Process = Arc::new(Mutex::new(Some(child)));
+        let program = process::Process::local(Some(child));
         let (Some(input), Some(output), Some(errors)) = pipes else {
             process::abandon(&program);
             return Err(io::Error::other("the program has no pipes"));

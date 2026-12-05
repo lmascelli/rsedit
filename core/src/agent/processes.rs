@@ -7,11 +7,11 @@
 use super::ops;
 use super::writer::{PIECE, Queues};
 use crate::host::local::{self, Spec};
-use crate::host::process::{self, GRACE, Process, Signal};
+use crate::host::process::{self, Ended, GRACE, Process, Signal};
 use crate::wire::{Failure, Frame, Kind, Reader, Writer};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, ErrorKind, Read, Write};
-use std::process::{ChildStdin, ExitStatus};
+use std::process::ChildStdin;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -67,7 +67,11 @@ impl Running {
 
     /// Whether the process has ended, waited for here or by its own thread.
     fn ended(&self) -> bool {
-        lock(&self.process)
+        // The agent's processes are all of its own machine.
+        let Process::Local(process) = &self.process else {
+            return true;
+        };
+        lock(process)
             .as_mut()
             .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
     }
@@ -109,7 +113,7 @@ impl Processes {
             outputs.push((id + 2, Box::new(errors)));
         }
         let running = Arc::new(Running {
-            process: Arc::new(Mutex::new(Some(child))),
+            process: Process::local(Some(child)),
             input: Mutex::default(),
             windows: Mutex::new([WINDOW; 2]),
             changed: Condvar::new(),
@@ -327,19 +331,13 @@ fn read_output(running: &Running, queues: &Queues, channel: u32, mut output: imp
 /// Returns the `Exit` of the process NUMBER, which ended with STATUS: a
 /// `u8`, 0 and the code it exited with, an `i32`; 1 and the signal that
 /// ended it, an `i32`; 2 and why it could not be followed, a text.
-fn exit(number: u32, status: io::Result<ExitStatus>) -> Frame<Kind> {
+fn exit(number: u32, status: io::Result<Ended>) -> Frame<Kind> {
     let mut w = Writer::new();
     match status {
-        Ok(status) => match status.code() {
-            Some(code) => w.u8(0).i32(code),
-            None => {
-                #[cfg(unix)]
-                let signal = std::os::unix::process::ExitStatusExt::signal(&status).unwrap_or(0);
-                #[cfg(not(unix))]
-                let signal = 0;
-                w.u8(1).i32(signal)
-            }
-        },
+        Ok(Ended::Exited(code)) => w.u8(0).i32(code),
+        Ok(Ended::Killed(signal)) => w.u8(1).i32(signal),
+        // A process of this machine has no connection to lose.
+        Ok(Ended::Lost) => w.u8(2).text("connection lost"),
         Err(why) => w.u8(2).text(&why.to_string()),
     };
     Frame {

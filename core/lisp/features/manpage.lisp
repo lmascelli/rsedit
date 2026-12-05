@@ -67,20 +67,24 @@ word, so that a space, a `;' or a `*' in it reaches man and not the shell."
       (shell-quote-argument name)))
 
 (defun manpage--system-page (name)
-  "The text of the system's page NAME, formatted by man, or nil."
+  "The text of the system's page NAME, formatted by man, or nil. The system is
+this machine, even from a buffer on another: man runs in the data directory,
+or the home when there is none."
   (setenv "MANPATH" (manpage--join manpage-path (path-separator)))
-  ;; `man -w' first: `man' alone prints "No manual entry" on stdout on some
-  ;; systems, which reads like a page.
-  (let* ((arguments (manpage--man-arguments name))
-         (located (shell-command-to-string
-                   (format "man -w %s 2>/dev/null" arguments))))
-    (if (not (manpage--located-p located))
-        nil
-        ;; `-P cat': no pager waiting for a key. The overstrike is stripped
-        ;; when the page is shown.
-        (let ((text (shell-command-to-string
-                     (format "man -P cat %s 2>/dev/null" arguments))))
-          (if (or (null text) (string= text "")) nil text)))))
+  (with-directory (or (data-directory) "~")
+    (lambda ()
+      ;; `man -w' first: `man' alone prints "No manual entry" on stdout on
+      ;; some systems, which reads like a page.
+      (let* ((arguments (manpage--man-arguments name))
+             (located (shell-command-to-string
+                       (format "man -w %s 2>/dev/null" arguments))))
+        (if (not (manpage--located-p located))
+            nil
+            ;; `-P cat': no pager waiting for a key. The overstrike is
+            ;; stripped when the page is shown.
+            (let ((text (shell-command-to-string
+                         (format "man -P cat %s 2>/dev/null" arguments))))
+              (if (or (null text) (string= text "")) nil text)))))))
 
 (defun manpage--located-p (located)
   "Whether LOCATED, what man -w printed, is the path of a page."

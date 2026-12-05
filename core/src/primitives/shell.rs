@@ -4,55 +4,86 @@
 //!
 //! Design: `doc/architettura-editor.typ, <comandi-shell>`.
 use super::*;
+use crate::host::Host;
 use crate::host::local::{self, Leads, Spec};
 use crate::host::process::{
-    BATCH, Process, abandon, cannot_run, incomplete_tail, read_some, reap, stop_process,
+    BATCH, Channels, Ended, Process, abandon, cannot_run, incomplete_tail, read_some, reap,
+    spawn_remote, stop_process,
 };
+use crate::host::remote::connection::Connection;
 use crate::work::{Stop, WorkId};
-use std::io::{PipeReader, Write};
-use std::process::{Child, ChildStdin};
-use std::sync::{Arc, Mutex};
+use std::io::{Read, Write};
+use std::sync::Arc;
 
 /// The buffer the first shell command writes into.
 const OUTPUT_BUFFER: &str = "*Shell Output*";
 
-/// Returns how COMMAND runs through the platform's shell, so that what is
-/// typed means what it would at a prompt: pipes, redirection, globs and all.
-/// It starts in DIRECTORY, and stays there whatever the editor does next: the
-/// process's own directory is never what it is given. It has the environment
-/// of CTX, with what `setenv` changed, and nothing types at it.
-fn shell_invocation<B: BufferTrait>(ctx: &EditorState<B>, command: &str, directory: &str) -> Spec {
+/// Returns how COMMAND runs through the shell of HOST, so that what is typed
+/// means what it would at a prompt: pipes, redirection, globs and all. It
+/// starts in DIRECTORY, there, and stays there whatever the editor does next:
+/// the process's own directory is never what it is given. Here it is the
+/// platform's shell, with the environment of CTX and what `setenv` changed;
+/// on another machine, `/bin/sh` whatever this one is, with the login
+/// environment there. Nothing types at it.
+fn shell_invocation<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    host: &Host,
+    command: &str,
+    directory: &str,
+) -> Spec {
     #[cfg(windows)]
-    let (program, flag) = ("cmd", "/C");
+    let here = ("cmd", "/C");
     #[cfg(not(windows))]
-    let (program, flag) = ("/bin/sh", "-c");
+    let here = ("/bin/sh", "-c");
+    let ((program, flag), variables) = match host {
+        Host::Local => (here, ctx.apply_environment()),
+        Host::Remote(_) => (("/bin/sh", "-c"), Vec::new()),
+    };
     Spec {
         program: program.to_string(),
         arguments: vec![flag.to_string(), command.to_string()],
         directory: directory.to_string(),
-        variables: ctx.apply_environment(),
+        variables,
         input: false,
         merged: false,
         leads: Leads::Nothing,
     }
 }
 
-/// Starts COMMAND in DIRECTORY with its standard output and error going into
-/// one pipe, and returns the process and the pipe's reading end. With INPUT,
-/// its standard input is a pipe, left in the process for [`feed`].
+/// The output of a shell command, and the input [`feed`] writes.
+type Started = (Process, Box<dyn Read + Send>, Option<Box<dyn Write + Send>>);
+
+/// Starts COMMAND in DIRECTORY, on its machine, with its standard output and
+/// error going into one pipe, and returns the process and the pipe's reading
+/// end; with INPUT, its standard input too, for [`feed`]. Returns what to say
+/// when it could not be started.
 fn start<B: BufferTrait>(
     ctx: &EditorState<B>,
     command: &str,
     directory: &str,
     input: bool,
-) -> std::io::Result<(Child, PipeReader)> {
-    let mut invocation = shell_invocation(ctx, command, directory);
+) -> Result<Started, String> {
+    let (_, host, there) = super::files::connected_host(ctx, directory)
+        .map_err(|why| format!("Cannot run the shell: {why}"))?;
+    let mut invocation = shell_invocation(ctx, &host, command, &there);
     invocation.input = input;
     invocation.merged = true;
     // A group of its own, led by the shell: what stopping it reaches.
     invocation.leads = Leads::Group;
-    let (child, output) = local::spawn(invocation)?;
-    Ok((child, output.expect("merged output has a pipe")))
+    if let Host::Remote(connection) = &host {
+        let (process, channels) = spawn_remote(connection, &invocation)?;
+        // Without INPUT its input ends now, and it has nothing to read.
+        let stdin = input.then(|| Box::new(channels.input) as Box<dyn Write + Send>);
+        return Ok((process, Box::new(channels.output), stdin));
+    }
+    let (mut child, output) =
+        local::spawn(invocation).map_err(|why| cannot_run("the shell", directory, &why))?;
+    let stdin = child
+        .stdin
+        .take()
+        .map(|stdin| Box::new(stdin) as Box<dyn Write + Send>);
+    let output = Box::new(output.expect("merged output has a pipe"));
+    Ok((Process::local(Some(child)), output, stdin))
 }
 
 /// Writes INPUT into STDIN, a command's standard input, on a thread of its
@@ -60,7 +91,7 @@ fn start<B: BufferTrait>(
 /// because a command may print before it has read it all, and what it prints
 /// is read only once this has returned. A command that ends without reading
 /// it all takes the pipe with it, and the thread ends then.
-fn feed(mut stdin: ChildStdin, input: &str) -> std::io::Result<()> {
+fn feed(mut stdin: impl Write + Send + 'static, input: &str) -> std::io::Result<()> {
     let input = input.to_string();
     std::thread::Builder::new()
         .name("shell command input".into())
@@ -90,7 +121,7 @@ fn optional_input<B: BufferTrait>(
 /// One command, and the buffer it writes into.
 struct ShellCommand {
     process: Process,
-    output: PipeReader,
+    output: Box<dyn Read + Send>,
     buffer: String,
 }
 
@@ -146,6 +177,8 @@ impl ShellCommand {
                     }
                     pending.drain(..cut);
                 }
+                // Its connection has ended: the trailer says so.
+                Err(_) if process.lost() => break,
                 Err(why) => {
                     let gap = if at_line_start { "" } else { "\n" };
                     write(&format!("{gap}[the output could not be read: {why}]\n"));
@@ -168,11 +201,10 @@ impl ShellCommand {
             "--- killed ---\n".to_string()
         } else {
             match status {
-                Ok(status) => match status.code() {
-                    Some(code) => format!("--- exited {code} ---\n"),
-                    // Killed by a signal, which has no exit code to report.
-                    None => "--- killed ---\n".to_string(),
-                },
+                Ok(Ended::Exited(code)) => format!("--- exited {code} ---\n"),
+                // Killed by a signal, which has no exit code to report.
+                Ok(Ended::Killed(_)) => "--- killed ---\n".to_string(),
+                Ok(Ended::Lost) => "--- connection lost ---\n".to_string(),
                 Err(why) => format!("--- could not be waited for: {why} ---\n"),
             }
         };
@@ -221,16 +253,13 @@ primitive!(shell_command_start, args, env, ctx, {
     // Asked before the output buffer is made, which may become current: where
     // the command runs is where it was asked for.
     let directory = ctx.default_directory();
-    let (mut child, output) = match start(ctx, command, &directory, input.is_some()) {
+    let (process, output, stdin) = match start(ctx, command, &directory, input.is_some()) {
         Ok(started) => started,
         Err(why) => {
-            ctx.set_echo_message(&cannot_run("the shell", &directory, &why));
+            ctx.set_echo_message(&why);
             return Ok(ELispExp::nil());
         }
     };
-
-    let stdin = child.stdin.take();
-    let process: Process = Arc::new(Mutex::new(Some(child)));
     ctx.remember_child_process(&process);
 
     if let (Some(stdin), Some(input)) = (stdin, &input)
@@ -370,7 +399,7 @@ primitive!(shell_quote_argument, args, _env, _ctx, {
 });
 
 pub const SHELL_COMMAND_TO_STRING_DOC: &str = "(shell-command-to-string COMMAND &optional INPUT): Run \
-         COMMAND with the shell in `working-directory', wait for it to end, and return what it \
+         COMMAND with the shell in `working-directory', on its machine, wait for it to end, and return what it \
          printed on its standard output, newline and all; nil, saying why, when the shell cannot \
          be started. INPUT, a string, is what it reads on its standard input; without it, it has \
          nothing to read. What it printed on standard error is left out, and how it ended makes \
@@ -389,28 +418,69 @@ primitive!(shell_command_to_string, args, _env, ctx, {
     };
     let input = optional_input(args, 1)?;
     let directory = ctx.default_directory();
-    let mut invocation = shell_invocation(ctx, command, &directory);
-    invocation.input = input.is_some();
-    let output = local::spawn(invocation).and_then(|(mut child, _)| {
-        if let (Some(stdin), Some(input)) = (child.stdin.take(), &input)
-            && let Err(why) = feed(stdin, input)
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(why);
-        }
-        child.wait_with_output()
-    });
+    let output = super::files::connected_host(ctx, &directory)
+        .map_err(|why| format!("Cannot run the shell: {why}"))
+        .and_then(|(_, host, there)| {
+            let mut invocation = shell_invocation(ctx, &host, command, &there);
+            invocation.input = input.is_some();
+            if let Host::Remote(connection) = &host {
+                return output_there(connection, &invocation, input.as_deref());
+            }
+            let output = local::spawn(invocation).and_then(|(mut child, _)| {
+                if let (Some(stdin), Some(input)) = (child.stdin.take(), &input)
+                    && let Err(why) = feed(stdin, input)
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(why);
+                }
+                child.wait_with_output()
+            });
+            output
+                .map(|output| output.stdout)
+                .map_err(|why| cannot_run("the shell", &directory, &why))
+        });
     match output {
-        Ok(output) => Ok(ELispExp::string(
-            String::from_utf8_lossy(&output.stdout).to_string(),
+        Ok(stdout) => Ok(ELispExp::string(
+            String::from_utf8_lossy(&stdout).to_string(),
         )),
         Err(why) => {
-            ctx.set_echo_message(&cannot_run("the shell", &directory, &why));
+            ctx.set_echo_message(&why);
             Ok(ELispExp::nil())
         }
     }
 });
+
+/// Runs INVOCATION on CONNECTION's machine, INPUT what it reads, and returns
+/// what it printed on its standard output once that has ended, or what to
+/// say when it could not be run. Its errors are let go as they come.
+fn output_there(
+    connection: &Arc<Connection>,
+    invocation: &Spec,
+    input: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let cannot = |why: std::io::Error| format!("Cannot run {}: {why}", invocation.program);
+    let (process, channels) = spawn_remote(connection, invocation)?;
+    let Channels {
+        input: stdin,
+        mut output,
+        errors,
+    } = channels;
+    drop(errors);
+    match input {
+        Some(input) => feed(stdin, input).map_err(|why| {
+            abandon(&process);
+            cannot(why)
+        })?,
+        // Its input ends now, and it has nothing to read.
+        None => drop(stdin),
+    }
+    let mut stdout = Vec::new();
+    let read = output.read_to_end(&mut stdout);
+    let _ = reap(&process);
+    read.map_err(cannot)?;
+    Ok(stdout)
+}
 
 pub const PARSE_OVERSTRIKE_DOC: &str = "(parse-overstrike TEXT): Return TEXT without the \
          overstrike man prints for a terminal, and where it was, as (PLAIN SPANS). A character, a \
