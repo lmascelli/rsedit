@@ -233,19 +233,20 @@ when it is the first on it. On in every buffer unless turned off.")
 
 (defun electric-indent--leave-line ()
   "Tidy the line point is on, which Return has just ended, and return the
-column it chose when it was blank, nil otherwise."
+column it chose when it was blank, nil otherwise. Modes can preserve the
+blanks with the electric-indent-keep-trailing-space property."
   (beginning-of-line)
-  (let ((text (current-line)))
+  (let ((text (current-line))
+        (keep-space (get (major-mode) 'electric-indent-keep-trailing-space)))
     (if (electric-indent--blank-p text)
         ;; Blank: the indentation chosen there, by Tab or a level picked, is
-        ;; kept for the next line, column 0 included, and the blank line
-        ;; itself left empty.
+        ;; kept for the next line, column 0 included.
         (let ((column (length text)))
-          (indent-line-to 0)
+          (unless keep-space (indent-line-to 0))
           column)
         (progn
           ;; The blanks before where Return was pressed.
-          (if (string-match "[ \t]+$" text)
+          (if (and (not keep-space) (string-match "[ \t]+$" text))
               (let ((from (+ (point) (match-beginning 0))))
                 (delete-region from (+ (point) (length text)))))
           ;; Indented again, as Emacs does, where the mode has a rule and does

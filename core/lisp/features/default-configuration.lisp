@@ -27,6 +27,11 @@ loaded anyway.")
     toml-mode           ; colouring and indentation for TOML
     bash-mode           ; colouring and indentation for Bash
     cmake-mode          ; colouring and indentation for CMake
+    markdown-mode       ; headings, links and code in Markdown
+    json-mode           ; colouring and indentation for JSON
+    yaml-mode           ; colouring and indentation for YAML
+    zig-mode            ; colouring and indentation for Zig and ZON
+    matlab-mode         ; colouring and indentation for MATLAB
     dired               ; a directory in a buffer, C-x d
     completion          ; Tab shows every candidate at once, in a strip
     preview             ; C-x r t shows its replacement before you commit to it

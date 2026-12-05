@@ -29,6 +29,11 @@ SYNOPSIS
     (cmake-indent-line)
     (cc-indent-line)
     (rust-indent-line)
+    (markdown-indent-line)
+    (json-indent-line)
+    (yaml-indent-line)
+    (zig-indent-line)
+    (matlab-indent-line)
     tab-width
     tab-always-indent
     indent-region-style
@@ -116,6 +121,10 @@ RETURN
     python-mode does, since there a dedent is a choice:
 
         (put 'MODE 'electric-indent-inhibit t)
+
+    A mode can keep meaningful trailing whitespace on the line Return ends:
+
+        (put 'MODE 'electric-indent-keep-trailing-space t)
 
     A mode can also name characters that indent their line when typed
     first on it, such as the brace that closes a block in C and Rust:
@@ -206,6 +215,32 @@ LANGUAGE RULES
     in when the ( ends it; a ) alone returns to the command's column. The
     lines inside a quoted argument, a bracket argument or a bracket
     comment keep their indentation.
+
+    Markdown keeps the indentation already written and suggests the
+    column of a list item's text on the next line. Return keeps trailing
+    spaces, including the two that make a hard line break.
+
+    JSON indents one level inside each array or object. A closing
+    delimiter returns to the indentation of the opening line.
+
+    YAML preserves written block indentation. A new line inherits the
+    previous line's column, or goes one level deeper after a mapping
+    header or a bare sequence marker. Block scalar headers honor an
+    explicit indentation indicator. Flow collections use bracket
+    alignment. The syntax table treats # as a comment marker anywhere
+    outside quotes and approximates quotes in plain scalars.
+
+    Zig indents one level inside braces and aligns parenthesis and
+    bracket continuations. Return keeps trailing spaces in multiline
+    string lines.
+
+    MATLAB indents blocks, aligns else, elseif, catch and end with
+    their opener, and puts case and otherwise one level inside switch.
+    Continued lines after ... add one level. The delimiter scanner
+    treats apostrophes as punctuation, so brackets and percent signs
+    inside single-quoted character vectors can affect structural motion
+    and indentation. The colouring grammar handles common vector
+    contexts separately.
 
     C/C++ indent within braces, align continued argument lists, recognize
     unbraced control statements, and indent case bodies one level beyond

@@ -236,6 +236,11 @@ INDENTING
         cmake-indent-line         the column of this line, in CMake
         cc-indent-line            the column of this line, in C or C++
         rust-indent-line          the column of this line, in Rust
+        markdown-indent-line      the column of this line, in Markdown
+        json-indent-line          the column of this line, in JSON
+        yaml-indent-line          the column of this line, in YAML
+        zig-indent-line           the column of this line, in Zig
+        matlab-indent-line        the column of this line, in MATLAB
 
 FILLING
     On the `filling' page:

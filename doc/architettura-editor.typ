@@ -11847,9 +11847,10 @@ Togliere l'hook basta a togliere la pulizia; nessun ramo nativo la ripete.
 === I modi dei linguaggi <mod-linguaggi>
 
 `rust-mode`, `risp-mode`, `cc-mode` (C e C++), `python-mode`, `toml-mode`,
-`bash-mode` e `cmake-mode`: ognuno crea il suo modo, ne dichiara i due lessici (@lessici) ---
-la grammatica che colora e la tabella che dice che cos'è il testo ---, le
-parole che si completano, la regola d'indentazione e le estensioni dei file.
+`bash-mode`, `cmake-mode`, `markdown-mode`, `json-mode`, `yaml-mode`, `zig-mode`
+e `matlab-mode` dichiarano le estensioni, l'indentazione e i due lessici
+(@lessici). La grammatica colora il testo. La tabella sintattica guida
+l'indentazione e il movimento fra espressioni.
 `rust-mode` è il modello che la pagina `writing-modes` indica da copiare.
 
 + *Due lessici, e una forma in tutti e due.* La grammatica dice come appare il

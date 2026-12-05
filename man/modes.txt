@@ -48,6 +48,13 @@ SYNOPSIS
     cmake-commands
     cmake-constants
     cmake-operators
+    json-constants
+    yaml-constants
+    zig-keywords
+    zig-constants
+    zig-types
+    matlab-keywords
+    matlab-constants
 
 DESCRIPTION
     Every buffer has one major mode, and the mode says what the buffer is
@@ -282,6 +289,11 @@ WHICH MODE A FILE GETS
         bash-mode           .sh .bash .bashrc .bash_profile .bash_login
                             .bash_logout .profile
         cmake-mode          CMakeLists.txt .cmake
+        markdown-mode       .md .markdown .mdown .mkd
+        json-mode           .json .geojson
+        yaml-mode           .yaml .yml
+        zig-mode            .zig .zon
+        matlab-mode         .m
         fundamental-mode    any other name
 
     `add-auto-mode' adds a name to these. PATTERN is a regular expression
@@ -313,6 +325,11 @@ MODES THAT SHIP
         toml-mode           TOML configuration and Cargo.lock
         bash-mode           Bash and Bourne-style shell scripts
         cmake-mode          CMake build scripts
+        markdown-mode       Markdown prose
+        json-mode           JSON data
+        yaml-mode           YAML data
+        zig-mode            Zig source and ZON data
+        matlab-mode         MATLAB scripts, functions and classes
         risp-mode           this editor's own Lisp
         dired-mode          a directory listing
         buffer-list-mode    the list of buffers
@@ -349,9 +366,16 @@ THE LANGUAGES
         bash-mode     builtins, variables, functions, heredocs
         cmake-mode    commands, variables, generator expressions,
                       bracket arguments and bracket comments
+        markdown-mode headings, links, lists, emphasis and fenced code
+        json-mode     object keys, string values, numbers and literals
+        yaml-mode     keys, anchors, aliases, tags and scalar markers
+        zig-mode      types, builtins, functions, doc comments and
+                      multiline string lines
+        matlab-mode   numbers, function calls, section comments and
+                      character vectors
 
-    All of them but rust-mode indent as their language does, as the
-    `indentation' page says; in rust-mode Tab matches the line above.
+    Each language mode has an indentation rule described in
+    `indentation'.
 
     Their words are lists you can read: `rust-keywords', `rust-constants'
     and `rust-types'; `c-keywords', `c-constants' and `c-types';
@@ -359,11 +383,11 @@ THE LANGUAGES
     `python-constants', `python-builtins' and `python-types';
     `toml-constants'; `bash-keywords' and `bash-builtins';
     `cmake-keywords', `cmake-commands', `cmake-constants' and
-    `cmake-operators'; `risp-special-forms' and `risp-constants'. C-M-i
-    offers them as
-    keywords. The colouring and what C-M-i offers are both made from the
-    lists when the module loads, so changing a list afterwards changes
-    neither.
+    `cmake-operators'; `risp-special-forms' and `risp-constants';
+    `json-constants' and `yaml-constants'; `zig-keywords', `zig-constants'
+    and `zig-types'; `matlab-keywords' and `matlab-constants'. C-M-i
+    offers them as keywords. The colours and completions use the lists
+    the module reads when it loads.
 
     risp-mode does not list the functions and macros it colours: it asks
     the interpreter, which knows every one there is, yours included. It
@@ -380,6 +404,19 @@ LANGUAGE CONFIGURATION
         (require 'toml-mode)
         (require 'bash-mode)
         (require 'cmake-mode)
+        (require 'markdown-mode)
+        (require 'json-mode)
+        (require 'yaml-mode)
+        (require 'zig-mode)
+        (require 'matlab-mode)
+
+    The .m pattern also catches Objective-C filenames. To assign them to
+    another mode, put an `add-auto-mode' rule before the default modules.
+    Zig, MATLAB, Markdown, JSON and YAML supply language server defaults.
+    See `lsp' for the commands and overrides.
+
+    Markdown's colouring follows top-level backtick and tilde fences.
+    Fences of six or more characters share the same closing rule.
 
     C/C++ include C11/C23 and modern C++ vocabulary, preprocessor directives,
     attributes, numeric suffixes and character literals. C++ raw strings

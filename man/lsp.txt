@@ -86,6 +86,24 @@ THE SERVERS
     the one that came. A mode has one server: a second one, a linter beside
     the language's server, is not run.
 
+    These language modules supply a default when their mode has no entry
+    in `lsp-servers':
+
+        markdown-mode   marksman server
+        json-mode       vscode-json-language-server --stdio
+        yaml-mode       yaml-language-server --stdio
+        zig-mode        zls
+        matlab-mode     matlab-language-server --stdio
+
+    Install the server and put its command on the editor's PATH. The JSON
+    command comes from vscode-langservers-extracted. MATLAB's server is
+    from MathWorks and requires MATLAB R2021b or later. Each mode's menu
+    offers Start Language Server.
+
+    An entry of just (MODE) suppresses the default for that mode:
+
+        (setq lsp-servers (cons '(yaml-mode) lsp-servers))
+
 WHAT THE SERVER HEARS
     When lsp-mode comes on the server is sent the whole text of the
     buffer. Each time its changes are sent, a server that offers to

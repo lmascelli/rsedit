@@ -29,6 +29,11 @@ fn editor() -> (Ctx, Arc<Env<Ctx>>) {
         include_str!("../../lisp/languages/toml-mode.lisp"),
         include_str!("../../lisp/languages/bash-mode.lisp"),
         include_str!("../../lisp/languages/cmake-mode.lisp"),
+        include_str!("../../lisp/languages/markdown-mode.lisp"),
+        include_str!("../../lisp/languages/json-mode.lisp"),
+        include_str!("../../lisp/languages/yaml-mode.lisp"),
+        include_str!("../../lisp/languages/zig-mode.lisp"),
+        include_str!("../../lisp/languages/matlab-mode.lisp"),
     ] {
         run(source, &env, &ctx);
     }
@@ -98,6 +103,15 @@ fn filenames_select_the_specific_languages_and_do_not_claim_unrelated_files() {
         ("src/CMakeLists.txt", "cmake-mode"),
         (r"C:\project\CMakeLists.txt", "cmake-mode"),
         ("cmake/toolchain.cmake", "cmake-mode"),
+        ("README.md", "markdown-mode"),
+        ("guide.markdown", "markdown-mode"),
+        ("settings.json", "json-mode"),
+        ("maps.geojson", "json-mode"),
+        ("workflow.yaml", "yaml-mode"),
+        ("pipeline.yml", "yaml-mode"),
+        ("src/main.zig", "zig-mode"),
+        ("build.zig.zon", "zig-mode"),
+        ("solver.m", "matlab-mode"),
     ] {
         assert_eq!(ctx.auto_mode_for(path).as_deref(), Some(mode), "{path}");
     }
@@ -109,6 +123,10 @@ fn filenames_select_the_specific_languages_and_do_not_claim_unrelated_files() {
         "notes.txt",
         "MyCMakeLists.txt",
         "CMakeLists.txt.bak",
+        "notes.md.bak",
+        "settings.jsonc",
+        "solver.mat",
+        "build.zig.old",
     ] {
         assert_eq!(ctx.auto_mode_for(path), None, "{path}");
     }
@@ -127,6 +145,10 @@ fn completion_vocabulary_matches_each_language() {
         ("cmake-mode", "target_link_libraries"),
         ("cmake-mode", "STREQUAL"),
         ("cmake-mode", "ON"),
+        ("json-mode", "null"),
+        ("yaml-mode", ".nan"),
+        ("zig-mode", "comptime"),
+        ("matlab-mode", "classdef"),
         ("c-mode", "_Generic"),
         ("cpp-mode", "co_await"),
         ("cpp-mode", "static_cast"),
@@ -149,6 +171,165 @@ fn completion_vocabulary_matches_each_language() {
             &ctx
         )
         .is_nil()
+    );
+}
+
+#[test]
+fn new_language_defaults_load_with_the_standard_configuration() {
+    let (ctx, env) = create_global_env::<GapBuffer>().expect("editor");
+    env.set_variable("frame-width".into(), LispExp::number(80.0));
+    env.set_variable("frame-height".into(), LispExp::number(24.0));
+    crate::tests::shipped::load_default_modules(&env, &ctx);
+
+    for (mode, language, command) in [
+        ("markdown-mode", "markdown", r#"("marksman" "server")"#),
+        (
+            "json-mode",
+            "json",
+            r#"("vscode-json-language-server" "--stdio")"#,
+        ),
+        ("yaml-mode", "yaml", r#"("yaml-language-server" "--stdio")"#),
+        ("zig-mode", "zig", r#"("zls")"#),
+        (
+            "matlab-mode",
+            "matlab",
+            r#"("matlab-language-server" "--stdio")"#,
+        ),
+    ] {
+        assert!(
+            run(
+                &format!(
+                    "(let ((entry (lsp--entry '{mode})))
+                       (and (equal (nth 2 entry) '{command})
+                            (equal (lsp--language entry) \"{language}\")))"
+                ),
+                &env,
+                &ctx,
+            )
+            .is_truthy(),
+            "{mode}"
+        );
+    }
+
+    assert!(
+        run(
+            r#"(setq lsp-servers (cons '(json-mode "custom" ("custom-json"))
+                                      (cons '(yaml-mode) lsp-servers)))
+                (and (equal (nth 2 (lsp--entry 'json-mode)) '("custom-json"))
+                     (null (lsp--entry 'yaml-mode)))"#,
+            &env,
+            &ctx,
+        )
+        .is_truthy()
+    );
+}
+
+#[test]
+fn new_language_grammars_read_keys_literals_and_comments() {
+    let (ctx, _) = editor();
+    for (mode, line, token, face) in [
+        ("markdown-mode", "## Title", "Title", "type"),
+        ("markdown-mode", "[guide](guide.md)", "guide", "function"),
+        (
+            "json-mode",
+            r#"{"k\"ey": "null", "n": -1.2e-3}"#,
+            r#"k\"ey"#,
+            "variable",
+        ),
+        (
+            "json-mode",
+            r#"{"k": "null", "n": -1.2e-3}"#,
+            "null",
+            "string",
+        ),
+        ("json-mode", r#"{"n": -1.2e-3}"#, "-1.2e-3", "builtin"),
+        ("yaml-mode", "mapping: &base", "mapping", "variable"),
+        ("yaml-mode", "mapping: &base", "&base", "attribute"),
+        ("yaml-mode", "mapping: # note", "# note", "comment"),
+        (
+            "yaml-mode",
+            "path: x#part # comment",
+            "# comment",
+            "comment",
+        ),
+        ("yaml-mode", "value: 'it''s # text'", "# text", "string"),
+        ("zig-mode", "const n: u24 = 0xff;", "u24", "type"),
+        ("zig-mode", r"\\literal // text", "// text", "string"),
+        ("zig-mode", "//! Package docs", "Package", "doc-comment"),
+        (
+            "matlab-mode",
+            "value = A'; % transpose",
+            "% transpose",
+            "comment",
+        ),
+        ("matlab-mode", "value = 'a''b%';", "%", "string"),
+        ("matlab-mode", "if ok, disp(x); end", "if", "keyword"),
+    ] {
+        let at = line.find(token).expect("token");
+        assert_eq!(
+            face_at(&grammar(&ctx, mode), line, at, &SyntaxState::default()).as_deref(),
+            Some(face),
+            "{mode}: {line}"
+        );
+    }
+}
+
+#[test]
+fn markdown_fences_ignore_shorter_and_different_delimiters() {
+    let (ctx, _) = editor();
+    let grammar = grammar(&ctx, "markdown-mode");
+    let mut state = SyntaxState::default();
+    for line in ["````zig", "```", "~~~~", "# still code", "`````"] {
+        let (spans, next) = highlight_line(&grammar, line, &state);
+        assert_eq!(spans[0].face.name().as_ref(), "string", "{line}");
+        state = next;
+    }
+    assert_eq!(
+        face_at(&grammar, "# heading", 2, &state).as_deref(),
+        Some("type")
+    );
+}
+
+#[test]
+fn new_language_indenters_handle_delimiters_and_matlab_clauses() {
+    columns("markdown-mode", &[("3. text\n", 3), ("    literal", 4)]);
+    columns(
+        "json-mode",
+        &[("{\n\"x\": [\ntrue", 2), ("{\n  \"x\": [\n]", 2)],
+    );
+    columns(
+        "yaml-mode",
+        &[
+            ("list:\n", 2),
+            ("text: |3-\n", 3),
+            ("- |2\n", 2),
+            ("- text: |2\n", 4),
+            ("key: [\n", 2),
+            ("list:\n  - item\nother: value", 0),
+            ("script: |\n  echo [\nother: value", 0),
+        ],
+    );
+    columns(
+        "zig-mode",
+        &[
+            ("fn f() void {\nconst x = 1;", 4),
+            ("    const x = .{\n        .a = 1,\n};", 4),
+            ("var x = f(first,\nsecond);", 10),
+        ],
+    );
+    columns(
+        "matlab-mode",
+        &[
+            ("function y = f(x)\ny = x';", 4),
+            (
+                "if ready\n    if other\n        process();\n    end\nelse",
+                0,
+            ),
+            ("switch x\ncase 1", 4),
+            ("switch x\n    case 1\nresult = 1;", 8),
+            ("x = a + ... comment\n    b + ...\nc;", 4),
+            ("if ready\n    s = 'end';\nend", 0),
+        ],
     );
 }
 
@@ -748,11 +929,16 @@ fn return_uses_the_registered_indenter_in_each_new_mode() {
         ("toml-mode", "values = [", "\n  "),
         ("bash-mode", "if true; then", "\n    "),
         ("cmake-mode", "if(ready)", "\n  "),
+        ("markdown-mode", "- text  ", "\n  "),
+        ("json-mode", "{", "\n  "),
+        ("yaml-mode", "text: |2", "\n  "),
+        ("zig-mode", "fn start() void {", "\n    "),
+        ("matlab-mode", "if ready", "\n    "),
         ("c-mode", "int main() {", "\n    "),
         ("cpp-mode", "class Widget {", "\n    "),
     ] {
         text(&ctx, mode, source);
-        run("(newline-and-indent)", &env, &ctx);
+        run("(newline) (electric-indent-post-self-insert)", &env, &ctx);
         assert_eq!(
             ctx.with_current_buffer(|b| b.text.to_string()),
             format!("{source}{suffix}")

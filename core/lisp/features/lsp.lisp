@@ -26,7 +26,8 @@ language's name for the server, by default MODE without -mode;
 :initialization-options, a map sent as it is when the server starts;
 :settings, a map from sections to the settings the server asks for; and
 :root, a function used for this entry in place of `lsp-root-function'. Of two
-entries for one mode the first wins.")
+entries for one mode the first wins. A mode can supply a default when it has
+no entry here. An entry of just (MODE) disables its default.")
 
 (defvar lsp-root-function 'project-root
   "The function that gives the directory a server runs in, called with the
@@ -128,13 +129,16 @@ one that no longer reads, and stopped.")
   (lsp--prop (nthcdr 3 (get server 'entry)) key))
 
 (defun lsp--entry (mode)
-  "The first entry of `lsp-servers' for the major mode MODE, or nil."
+  "The first server entry for MODE, its mode default, or nil."
   (let ((found nil) (entries lsp-servers))
     (while (and entries (not found))
       (if (eq (car (car entries)) mode)
           (setq found (car entries)))
       (setq entries (cdr entries)))
-    found))
+    (if found
+        (when (nth 2 found) found)
+        (let ((default (get mode 'lsp-server-default)))
+          (when default (cons mode default))))))
 
 (defun lsp--language (entry)
   "The language ENTRY names for its mode's files."
