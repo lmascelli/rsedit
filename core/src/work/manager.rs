@@ -89,6 +89,11 @@ impl<C: Send + 'static> WorkManager<C> {
         Self::build(clock.clone(), Some(clock), Box::new(log))
     }
 
+    /// Returns the editor's monotonic time, shared with the manual scheduler in tests.
+    pub(crate) fn now(&self) -> Instant {
+        self.shared.clock.now()
+    }
+
     /// Builds a WorkManager on CLOCK, which is MANUAL when the tests move it.
     fn build(
         clock: Arc<dyn Clock>,

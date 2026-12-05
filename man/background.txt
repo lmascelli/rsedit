@@ -3,6 +3,7 @@ NAME
 
 SYNOPSIS
     (background-call NAME JOB &optional ON-PROGRESS ON-DONE INTERVAL)
+    (run-with-idle-timer SECONDS REPEAT FUNCTION &rest ARGS)
     (define-worker NAME FIBER &optional INTERVAL)
     (stop-worker NAME)
     (running-workers)
@@ -34,6 +35,16 @@ DESCRIPTION
     goes on for as long as the editor does: an index kept up to date as
     you edit, something that watches. Each has a name, and the name is
     how it is listed, stopped and replaced.
+
+IDLE TIMERS
+    `run-with-idle-timer' calls FUNCTION with ARGS after the editor has
+    waited for input for SECONDS. The delay may be fractional. Pass nil
+    for REPEAT to run FUNCTION once. A key, a mouse action or a paste
+    starts a fresh idle interval when the editor returns to waiting.
+
+    The callback runs between commands and can use the editor's buffers,
+    keymaps and prompts. It inherits the directory scope where it was
+    scheduled. An error in the callback is written to the log.
 
 FIBERS
     A job is a function of no arguments, called once, or a fiber: a body
@@ -205,6 +216,10 @@ WHEN A STEP DOES NOT END
     The `diagnostics' page says where the log is.
 
 EXAMPLES
+    Show a message after five seconds of inactivity.
+
+        (run-with-idle-timer 5 nil 'message "Ready when you are.")
+
     A sum worked out in the background, said when it is ready:
 
         (defvar my-sum nil)

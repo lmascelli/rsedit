@@ -413,6 +413,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// when the entry was greyed out, or while a prompt is open, which a
     /// command asking a question of its own would stack another prompt on.
     pub fn run_menu_item(&self, id: MenuItemId, env: &Arc<Env<EditorState<B>>>) -> bool {
+        self.note_input_activity();
         let Some((command, enabled)) = self.menus(|menus| menus.action(id.generation, id.index))
         else {
             self.set_echo_message("That menu entry is no longer there");

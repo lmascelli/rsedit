@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::buffer::BufferRole;
-use crate::managers::{Admission, PolicyOrigin, Refusal};
+use crate::managers::{Admission, AutoMode, PolicyOrigin, Refusal};
 
 /// The hook a minor mode runs, with the buffer current, each time it is
 /// turned on or off there.
@@ -40,7 +40,16 @@ impl<B: BufferTrait> EditorState<B> {
     /// run, all but `read-only-mode`, and those `minor-mode-enable` asks for in
     /// MODE come on.
     pub(crate) fn change_major_mode(&self, name: &str, mode: &str, env: &Arc<Env<EditorState<B>>>) {
-        let changed = self.with_buffer_mut(name, |buf| {
+        if self.set_buffer_major_mode(name, mode) {
+            self.run_buffer_hook(name, "major-mode-hook", env);
+            self.apply_minor_rules(name, env);
+            self.run_buffer_hook(name, "after-change-major-mode-hook", env);
+        }
+    }
+
+    /// Sets the major mode, returning whether it changed, before running any hooks.
+    pub(super) fn set_buffer_major_mode(&self, name: &str, mode: &str) -> bool {
+        self.with_buffer_mut(name, |buf| {
             if buf.current_mode == mode {
                 return false;
             }
@@ -54,12 +63,7 @@ impl<B: BufferTrait> EditorState<B> {
             // worked out about it is to be worked out again.
             buf.changed.emit();
             true
-        });
-        if changed == Some(true) {
-            self.run_buffer_hook(name, "major-mode-hook", env);
-            self.apply_minor_rules(name, env);
-            self.run_buffer_hook(name, "after-change-major-mode-hook", env);
-        }
+        }) == Some(true)
     }
 
     // ------------------------------------------------------------------
@@ -283,17 +287,61 @@ impl<B: BufferTrait> EditorState<B> {
     // The mode a file opens in
     // ------------------------------------------------------------------
 
-    /// Opens in MODE the files whose name matches PATTERN: nothing else leads
-    /// from a file to its language's mode.
-    pub(crate) fn add_auto_mode(&self, pattern: regex::Regex, mode: &str) {
-        self.modes_mut(|modes| modes.add_auto_mode(pattern, mode));
+    /// Associates matching file paths with MODE and its optional FEATURE.
+    pub(crate) fn add_auto_mode(
+        &self,
+        pattern: regex::Regex,
+        mode: String,
+        feature: Option<String>,
+    ) {
+        self.modes_mut(|modes| modes.add_auto_mode(pattern, AutoMode { mode, feature }));
     }
 
     /// Returns the mode a file at PATH opens in, if a pattern claims it.
     /// Matched against the whole path, so a pattern can name a directory as
     /// well as an extension.
-    pub(crate) fn auto_mode_for(&self, path: &str) -> Option<String> {
+    pub(crate) fn auto_mode_for(&self, path: &str) -> Option<AutoMode> {
         self.modes(|modes| modes.auto_mode_for(path))
+    }
+
+    /// Loads the selected rule's feature with the buffer current, then returns
+    /// the live buffer name and the mode to assign to it.
+    pub(crate) fn prepare_file_mode(
+        &self,
+        handle: &super::file_io::Handle<B>,
+        path: &str,
+        selection: AutoMode,
+        env: &Arc<Env<Self>>,
+    ) -> Option<(String, String)> {
+        let name = self.file_handle_visiting(handle, path)?;
+        let AutoMode { mode, feature } = selection;
+        let Some(feature) = feature else {
+            return Some((name, mode));
+        };
+
+        let previous = self.set_current_buffer(&name)?;
+        let depth = self.call_frame_depth();
+        let loaded = self.require(&feature, None, env);
+        self.truncate_call_frames(depth);
+        self.set_current_buffer(&previous);
+        match loaded {
+            Ok(value) if value.is_truthy() => {}
+            Ok(_) => return None,
+            Err(error) => {
+                self.log_diagnostic(&format!(
+                    "[ERROR] auto mode {mode} from {feature}: {error:?}"
+                ));
+                return None;
+            }
+        }
+        if !self.modes(|modes| modes.get(&mode).is_some_and(|mode| !mode.is_minor())) {
+            self.log_diagnostic(&format!(
+                "[ERROR] {feature} did not define major mode {mode}"
+            ));
+            return None;
+        }
+        // Loading Lisp can rename, close or repoint the buffer.
+        Some((self.file_handle_visiting(handle, path)?, mode))
     }
 
     // ------------------------------------------------------------------

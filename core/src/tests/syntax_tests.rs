@@ -1314,8 +1314,8 @@ mod tests {
         )
         .expect("add-auto-mode");
 
-        assert_eq!(ctx.auto_mode_for("/tmp/thing.toy"), Some("toy".to_string()));
-        assert_eq!(ctx.auto_mode_for("/tmp/thing.txt"), None);
+        assert_eq!(ctx.auto_mode_for("/tmp/thing.toy").unwrap().mode, "toy");
+        assert!(ctx.auto_mode_for("/tmp/thing.txt").is_none());
     }
 
     /// Overlapping patterns are common, so which wins has to be a decision
@@ -1332,8 +1332,8 @@ mod tests {
         )
         .expect("add-auto-mode");
 
-        assert_eq!(ctx.auto_mode_for("build.rs"), Some("special".to_string()));
-        assert_eq!(ctx.auto_mode_for("main.rs"), Some("general".to_string()));
+        assert_eq!(ctx.auto_mode_for("build.rs").unwrap().mode, "special");
+        assert_eq!(ctx.auto_mode_for("main.rs").unwrap().mode, "general");
     }
 
     #[test]
@@ -1371,7 +1371,7 @@ mod tests {
         )
         .expect("loading rust-mode");
 
-        assert_eq!(ctx.auto_mode_for("src/main.rs"), Some("rust-mode".into()));
+        assert_eq!(ctx.auto_mode_for("src/main.rs").unwrap().mode, "rust-mode");
         let grammar = grammar_of(&ctx, "rust-mode");
 
         assert_eq!(

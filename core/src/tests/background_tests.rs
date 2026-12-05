@@ -439,6 +439,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn idle_timers_run_once_in_deadline_order_on_the_editor_tick() {
+        let (ctx, env) = editor();
+        run(
+            "(setq echo-message-timeout nil calls nil)\n\
+             (defun note (name) (setq calls (cons name calls)))\n\
+             (run-with-idle-timer 2 nil 'note 'last)\n\
+             (run-with-idle-timer 0.5 nil 'note 'first)\n\
+             (run-with-idle-timer 0.5 nil 'note 'second)",
+            &env,
+            &ctx,
+        );
+        let frame = ctx.snapshot(&env, 80, 24);
+        assert_eq!(
+            ctx.next_redraw_in(&env, &frame),
+            Some(Duration::from_millis(500))
+        );
+        ctx.work().advance(Duration::from_secs(2));
+        assert!(run("calls", &env, &ctx).is_nil());
+        assert!(ctx.tick(&env));
+        ctx.tick(&env);
+        assert_eq!(
+            run("(reverse calls)", &env, &ctx),
+            run("'(first second last)", &env, &ctx)
+        );
+        assert_eq!(ctx.next_redraw_in(&env, &frame), None);
+    }
+
+    #[test]
+    fn idle_timers_refuse_invalid_delays_and_repetition() {
+        let (ctx, env) = editor();
+        for source in [
+            "(run-with-idle-timer -1 nil 'ignore)",
+            "(run-with-idle-timer (* 1e308 10) nil 'ignore)",
+            "(run-with-idle-timer 1 t 'ignore)",
+        ] {
+            let form = Parser::new(source).next().expect("test form");
+            assert!(eval(&form, env.clone(), &ctx).is_err(), "{source}");
+        }
+    }
+
     // ----------------------------------------------------------------
     // The door Lisp comes through
     // ----------------------------------------------------------------

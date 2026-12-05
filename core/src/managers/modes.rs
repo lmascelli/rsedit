@@ -68,6 +68,13 @@ impl<B: BufferTrait> Binding<B> {
     }
 }
 
+/// The major mode a file pattern selects and the feature that supplies it.
+#[derive(Clone, Debug)]
+pub(crate) struct AutoMode {
+    pub(crate) mode: String,
+    pub(crate) feature: Option<String>,
+}
+
 /// The mode registry, the global keymap, completion sources and hooks, the
 /// file-name patterns, the transient keymap and the repeat keys.
 pub struct Modes<B: BufferTrait> {
@@ -84,7 +91,7 @@ pub struct Modes<B: BufferTrait> {
     completion_priorities: Vec<(ELispExp<B>, f64)>,
     /// Which file names get which major mode, in the order they were
     /// declared: patterns overlap, and the first declared wins.
-    auto_modes: Vec<(regex::Regex, String)>,
+    auto_modes: Vec<(regex::Regex, AutoMode)>,
     /// A keymap consulted before every other, for as long as it is
     /// installed: see [`TransientKeymap`].
     transient: Option<TransientKeymap<B>>,
@@ -579,18 +586,18 @@ impl<B: BufferTrait> Modes<B> {
     // File names, and repeat keys
     // ------------------------------------------------------------------
 
-    /// Says that a file whose path matches PATTERN opens in MODE.
-    pub fn add_auto_mode(&mut self, pattern: regex::Regex, mode: &str) {
-        self.auto_modes.push((pattern, mode.to_string()));
+    /// Associates PATTERN with the selected mode and its optional feature.
+    pub(crate) fn add_auto_mode(&mut self, pattern: regex::Regex, selection: AutoMode) {
+        self.auto_modes.push((pattern, selection));
     }
 
     /// Returns the mode a file at PATH opens in: the first declared pattern
     /// matching the whole path, so that a pattern can name a directory.
-    pub fn auto_mode_for(&self, path: &str) -> Option<String> {
+    pub(crate) fn auto_mode_for(&self, path: &str) -> Option<AutoMode> {
         self.auto_modes
             .iter()
             .find(|(pattern, _)| pattern.is_match(path))
-            .map(|(_, mode)| mode.clone())
+            .map(|(_, selection)| selection.clone())
     }
 
     /// Says that COMMAND may be repeated by pressing KEY on its own

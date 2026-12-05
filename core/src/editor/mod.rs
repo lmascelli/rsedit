@@ -61,6 +61,7 @@ pub(crate) mod file_index;
 pub(crate) mod file_io;
 pub(crate) mod findings;
 mod frame;
+mod idle;
 mod keys;
 mod kill_yank;
 mod loader;
@@ -252,6 +253,9 @@ pub struct EditorState<B: BufferTrait> {
     /// Calls that background jobs have asked for and the command thread has
     /// not made yet. See [`background`].
     owed: Arc<RwLock<Vec<background::OwedCallback<B>>>>,
+
+    /// The current wait for input and the Lisp calls due during it.
+    idle_timers: Arc<std::sync::Mutex<idle::IdleTimers<B>>>,
 
     /// The buffers closed and not yet freed, and how much text those freed
     /// since the allocator last gave back what it held free. See

@@ -184,6 +184,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// meets a key it does not bind: a question refuses it, and returns false,
     /// an offer goes away, a filter lets it through.
     pub fn run_named_command(&self, name: &str, env: &Arc<Env<EditorState<B>>>) -> bool {
+        self.note_input_activity();
         let unbound = self.modes(|modes| modes.transient().map(|map| map.on_unbound));
         match unbound {
             Some(OnUnbound::Refuse) => return false,

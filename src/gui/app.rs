@@ -523,6 +523,10 @@ impl<K: Backend> eframe::App for EditorApp<K> {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
         if accept_input {
+            // End the idle interval before ticking if there is input to dispatch.
+            if ctx.input(|i| !i.events.is_empty() || !i.raw.dropped_files.is_empty()) {
+                self.core.note_input_activity();
+            }
             self.core.tick();
         }
         if !self.core.is_running() {

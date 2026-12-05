@@ -315,6 +315,7 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
                     if key_event.kind == KeyEventKind::Press {
                         match menus.as_mut().map(|open| open.key(&event, screen)) {
                             Some(outcome) => {
+                                editor.note_input_activity();
                                 if outcome != Outcome::Stay {
                                     menus = None;
                                 }
@@ -363,6 +364,7 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
                         }
                         _ => continue,
                     };
+                    editor.note_input_activity();
                     if outcome != Outcome::Stay {
                         menus = None;
                     }
@@ -376,6 +378,7 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
                     if mouse_event.kind == CrossMouseKind::Down(CrossMouseButton::Left)
                         && let Some(index) = bar_label_at(&frame.menu_bar, x)
                     {
+                        editor.note_input_activity();
                         let open = OpenMenus::bar(editor.menu_bar(), index, screen, false);
                         match open.bar_action() {
                             // A label that is an action of its own runs it.

@@ -195,6 +195,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// run as a key's is: one undo step, one `post-command-hook`, a name that
     /// `M-x` and the log know, and a binding Lisp can replace.
     pub fn handle_mouse_event(&self, event: MouseEvent, env: &Arc<Env<EditorState<B>>>) -> bool {
+        self.note_input_activity();
         // Asked here and not only where the terminal turns the mouse on, so
         // that the setting means the same to every host: a GUI that always
         // delivers the mouse obeys it too.

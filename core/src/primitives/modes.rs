@@ -103,15 +103,21 @@ primitive!(remove_hook, args, _env, ctx, {
     })))
 });
 
-pub const ADD_AUTO_MODE_DOC: &str = "(add-auto-mode PATTERN MODE): Open in major mode MODE a file \
+pub const ADD_AUTO_MODE_DOC: &str = "(add-auto-mode PATTERN MODE &optional FEATURE): Open in major mode MODE a file \
          whose whole path the regular expression PATTERN matches. Of the patterns that match a \
-         file, the one added first is used. Return t, or nil when PATTERN is wrong, which the log \
-         says.\n\n\
+         file, the one added first is used. If FEATURE is given, load it when this rule wins, \
+         before setting MODE and running its hooks. A failed load leaves the buffer in its \
+         previous mode. Return t, or nil when PATTERN is wrong, which the log says.\n\n\
          Example:\n\
-         (add-auto-mode \"\\\\.ino$\" 'cpp-mode)";
+         (add-auto-mode \"\\\\.ino$\" 'cpp-mode 'cc-mode)";
 
 primitive!(add_auto_mode, args, _env, ctx, {
-    exact_arity(args, 2)?;
+    if !(2..=3).contains(&args.len()) {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 2,
+            got: args.len(),
+        });
+    }
     let ELispExp::String(pattern) = &args[0] else {
         return Err(EvalError::WrongArgumentType {
             expected: "String".into(),
@@ -127,10 +133,11 @@ primitive!(add_auto_mode, args, _env, ctx, {
             });
         }
     };
+    let feature = args::optional_name(args.get(2), "Name of a feature or nil")?;
     let Some(pattern) = compile(ctx, pattern) else {
         return Ok(ELispExp::nil());
     };
-    ctx.add_auto_mode(pattern, &mode);
+    ctx.add_auto_mode(pattern, mode, feature);
     Ok(ELispExp::t())
 });
 

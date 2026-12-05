@@ -307,6 +307,428 @@ mod tests {
         assert_eq!(run("waited", &env, &ctx), LispExp::symbol("done".into()));
     }
 
+    fn use_package_editor(sandbox: &Sandbox) -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor();
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("lisp/base");
+        set_path("lisp-path", &[&sandbox.0, &base], &env);
+        run("(require 'use-package)", &env, &ctx);
+        (ctx, env)
+    }
+
+    #[test]
+    fn use_package_runs_preface_init_load_and_config_in_order() {
+        let sandbox = Sandbox::new("use-package-order");
+        let extra = sandbox.file(
+            "extra/probe.lisp",
+            "(defvar probe-setting 0) (setq trace (cons probe-setting trace)) (provide 'probe)",
+        );
+        let (ctx, env) = use_package_editor(&sandbox);
+        let declaration = format!(
+            "(setq trace nil)\n\
+             (use-package probe\n\
+               :config (setq trace (cons 'configured trace))\n\
+               :init (setq trace (cons 'initialized trace))\n\
+               :preface (setq trace (cons 'prefaced trace))\n\
+               :custom (probe-setting 7)\n\
+               :load-path {:?})\n\
+             (reverse trace)",
+            extra.to_str().unwrap(),
+        );
+        assert_eq!(
+            run(&declaration, &env, &ctx),
+            run("'(prefaced initialized 7 configured)", &env, &ctx)
+        );
+    }
+
+    #[test]
+    fn use_package_after_waits_for_nested_dependencies_and_runs_once() {
+        let sandbox = Sandbox::new("use-package-after");
+        sandbox.file("probe.lisp", "(provide 'probe)");
+        let (ctx, env) = use_package_editor(&sandbox);
+        run(
+            "(setq configurations 0)\n\
+             (use-package probe\n\
+               :after (:all base (:any first second))\n\
+               :config (setq configurations (+ configurations 1)))\n\
+             (provide 'second)",
+            &env,
+            &ctx,
+        );
+        assert!(run("(featurep 'probe)", &env, &ctx).is_nil());
+        run("(provide 'base) (provide 'first)", &env, &ctx);
+        assert_eq!(run("(featurep 'probe)", &env, &ctx), LispExp::t());
+        assert_eq!(number(&run("configurations", &env, &ctx)), 1.0);
+    }
+
+    #[test]
+    fn use_package_defer_t_waits_for_an_explicit_load_even_with_demand() {
+        let sandbox = Sandbox::new("use-package-defer");
+        sandbox.file("probe.lisp", "(provide 'probe)");
+        let (ctx, env) = use_package_editor(&sandbox);
+        run(
+            "(setq trace nil)\n\
+             (let ((value 'configured))\n\
+               (use-package probe :defer t :demand t\n\
+                 :init (setq trace '(initialized))\n\
+                 :config (setq trace (cons value trace))))",
+            &env,
+            &ctx,
+        );
+        assert!(run("(featurep 'probe)", &env, &ctx).is_nil());
+        assert_eq!(run("trace", &env, &ctx), run("'(initialized)", &env, &ctx));
+        run("(require 'probe) (require 'probe)", &env, &ctx);
+        assert_eq!(
+            run("trace", &env, &ctx),
+            run("'(configured initialized)", &env, &ctx)
+        );
+    }
+
+    #[test]
+    fn use_package_numeric_defer_counts_idle_time_after_a_prefix_key() {
+        use crate::input::parse_key_sequence;
+        use std::time::Duration;
+
+        let sandbox = Sandbox::new("use-package-idle");
+        sandbox.file("probe.lisp", "(provide 'probe)");
+        let (ctx, env) = use_package_editor(&sandbox);
+        run(
+            r#"(setq echo-message-timeout nil trace nil)
+               (define-key nil "C-x a" 'ignore)
+               (use-package probe :defer 5
+                 :init (setq trace '(initialized))
+                 :config (setq trace (cons 'configured trace)))"#,
+            &env,
+            &ctx,
+        );
+        ctx.work().advance(Duration::from_secs(30));
+        ctx.tick(&env);
+        assert!(run("(featurep 'probe)", &env, &ctx).is_nil());
+        assert_eq!(run("trace", &env, &ctx), run("'(initialized)", &env, &ctx));
+        let frame = ctx.snapshot(&env, 80, 24);
+        assert_eq!(
+            ctx.next_redraw_in(&env, &frame),
+            Some(Duration::from_secs(5))
+        );
+
+        ctx.work().advance(Duration::from_secs(4));
+        let prefix = parse_key_sequence("C-x").unwrap().remove(0);
+        ctx.handle_key_event(prefix, &env);
+        let frame = ctx.snapshot(&env, 80, 24);
+        assert_eq!(frame.pending_input, "C-x-");
+        assert_eq!(
+            ctx.next_redraw_in(&env, &frame),
+            Some(Duration::from_secs(5))
+        );
+        ctx.work().advance(Duration::from_millis(4999));
+        ctx.tick(&env);
+        assert!(run("(featurep 'probe)", &env, &ctx).is_nil());
+        ctx.work().advance(Duration::from_millis(1));
+        ctx.tick(&env);
+        assert_eq!(run("(featurep 'probe)", &env, &ctx), LispExp::t());
+        assert_eq!(
+            run("trace", &env, &ctx),
+            run("'(configured initialized)", &env, &ctx)
+        );
+    }
+
+    #[test]
+    fn use_package_command_can_load_before_the_idle_timer_without_reconfiguring() {
+        use std::time::Duration;
+
+        let sandbox = Sandbox::new("use-package-idle-command");
+        sandbox.file(
+            "probe.lisp",
+            "(defcommand probe-command () nil 'ran) (provide 'probe)",
+        );
+        let (ctx, env) = use_package_editor(&sandbox);
+        run(
+            "(setq configurations 0)\n\
+             (use-package probe :defer 5 :demand t :commands probe-command\n\
+               :config (setq configurations (+ configurations 1)))",
+            &env,
+            &ctx,
+        );
+        assert!(run("(featurep 'probe)", &env, &ctx).is_nil());
+        let frame = ctx.snapshot(&env, 80, 24);
+        ctx.next_redraw_in(&env, &frame);
+        ctx.work().advance(Duration::from_secs(1));
+        assert_eq!(
+            run(r#"(execute-extended-command "probe-command")"#, &env, &ctx),
+            LispExp::symbol("ran".into())
+        );
+        assert_eq!(number(&run("configurations", &env, &ctx)), 1.0);
+        ctx.work().advance(Duration::from_secs(5));
+        ctx.tick(&env);
+        assert_eq!(number(&run("configurations", &env, &ctx)), 1.0);
+    }
+
+    #[test]
+    fn use_package_prompts_on_first_use_from_a_key_or_m_x() {
+        use crate::input::{KeyCode, KeyEvent, parse_key_sequence};
+
+        for from_key in [true, false] {
+            let sandbox = Sandbox::new("use-package-command");
+            sandbox.file(
+                "probe.lisp",
+                "(defcommand probe-command (text) (\"sSay: \") (setq answer text))\n\
+                 (provide 'probe)",
+            );
+            let (ctx, env) = use_package_editor(&sandbox);
+            run("(setq answer nil)", &env, &ctx);
+            if from_key {
+                run(
+                    r#"(use-package probe :bind ("C-t" . probe-command))"#,
+                    &env,
+                    &ctx,
+                );
+            } else {
+                run("(use-package probe :commands probe-command)", &env, &ctx);
+            }
+            assert!(run("(featurep 'probe)", &env, &ctx).is_nil());
+            assert_eq!(run("(commandp 'probe-command)", &env, &ctx), LispExp::t());
+            if from_key {
+                for key in parse_key_sequence("C-t").unwrap() {
+                    ctx.handle_key_event(key, &env);
+                }
+            } else {
+                run(r#"(execute-extended-command "probe-command")"#, &env, &ctx);
+            }
+            assert!(ctx.minibuffer_is_open());
+            for code in [KeyCode::Char('x'), KeyCode::Enter] {
+                ctx.handle_key_event(
+                    KeyEvent {
+                        code,
+                        modifiers: Default::default(),
+                    },
+                    &env,
+                );
+            }
+            assert_eq!(
+                run("answer", &env, &ctx),
+                LispExp::string("x".into()),
+                "from key: {from_key}, log: {:?}",
+                ctx.get_logs()
+            );
+        }
+    }
+
+    #[test]
+    fn use_package_autoload_passes_lisp_arguments_without_prompting() {
+        let sandbox = Sandbox::new("use-package-autoload");
+        sandbox.file("probe.lisp", "(defun twice (n) (* n 2)) (provide 'probe)");
+        let (ctx, env) = use_package_editor(&sandbox);
+        run(
+            "(use-package probe :after gate :autoload twice) (provide 'gate)",
+            &env,
+            &ctx,
+        );
+        assert!(run("(featurep 'probe)", &env, &ctx).is_nil());
+        assert_eq!(number(&run("(twice 9)", &env, &ctx)), 18.0);
+        assert!(run("(commandp 'twice)", &env, &ctx).is_nil());
+        assert!(!ctx.minibuffer_is_open());
+    }
+
+    #[test]
+    fn use_package_autoload_can_retry_a_missing_file_and_reports_an_undefined_command() {
+        let sandbox = Sandbox::new("use-package-missing-command");
+        let (ctx, env) = use_package_editor(&sandbox);
+        run("(use-package probe :commands probe-command)", &env, &ctx);
+        let call = "(call-interactively 'probe-command)";
+        let why = message_of(try_run(call, &env, &ctx).unwrap_err());
+        assert!(why.contains("cannot load probe for probe-command"), "{why}");
+        sandbox.file("probe.lisp", "(provide 'probe)");
+        let why = message_of(try_run(call, &env, &ctx).unwrap_err());
+        assert!(why.contains("probe did not define probe-command"), "{why}");
+    }
+
+    #[test]
+    fn use_package_hook_loads_when_entering_a_mode_defined_later() {
+        let sandbox = Sandbox::new("use-package-hook");
+        sandbox.file(
+            "probe.lisp",
+            "(defun note-mode () (setq noted (major-mode))) (provide 'probe)",
+        );
+        let (ctx, env) = use_package_editor(&sandbox);
+        run(
+            "(use-package probe :hook ((foo-mode bar-mode) . note-mode))\n\
+             (make-mode 'bar-mode)",
+            &env,
+            &ctx,
+        );
+        assert!(run("(featurep 'probe)", &env, &ctx).is_nil());
+        run("(set-major-mode 'bar-mode)", &env, &ctx);
+        assert_eq!(text(&run("noted", &env, &ctx)), "bar-mode");
+    }
+
+    #[test]
+    fn use_package_mode_loads_before_the_first_file_buffers_hooks() {
+        for opener in ["find-file", "find-file-async"] {
+            let sandbox = Sandbox::new("use-package-mode-open");
+            sandbox.file(
+                "probe-mode.lisp",
+                r#"(make-mode 'probe-mode)
+                   (defun note-created () (setq trace (cons 'created trace)))
+                   (defun note-mode () (setq trace (cons 'major trace)))
+                   (add-hook 'probe-mode "buffer-created-hook" 'note-created)
+                   (add-hook 'probe-mode "major-mode-hook" 'note-mode)
+                   (setq trace (cons 'loaded trace))
+                   (provide 'probe-mode)"#,
+            );
+            for existing in [true, false] {
+                let path = if existing {
+                    sandbox.file("first.probe", "first").join("first.probe")
+                } else {
+                    sandbox.0.join("new.alt")
+                };
+                let (ctx, env) = use_package_editor(&sandbox);
+                run(
+                    r#"(setq trace nil reopened nil)
+                       (use-package probe-mode
+                         :mode ("\\.probe$" "\\.alt$")
+                         :config (setq trace (cons 'configured trace)
+                                       reopened (find-file (buffer-file-name))))"#,
+                    &env,
+                    &ctx,
+                );
+                assert!(run("(featurep 'probe-mode)", &env, &ctx).is_nil());
+                run(&format!("({opener} {path:?})"), &env, &ctx);
+                crate::tests::file_io_tests::settle(&ctx, &env);
+                assert_eq!(text(&run("(major-mode)", &env, &ctx)), "probe-mode");
+                assert_eq!(
+                    run("reopened", &env, &ctx),
+                    run("(current-buffer)", &env, &ctx)
+                );
+                assert_eq!(
+                    run("(reverse trace)", &env, &ctx),
+                    run("'(loaded configured created major)", &env, &ctx),
+                    "{opener}, existing={existing}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn use_package_mode_loads_before_the_first_save_as_runs_mode_hooks() {
+        for writer in ["write-file", "write-file-async"] {
+            let sandbox = Sandbox::new("use-package-mode-save-as");
+            let source = sandbox.file("source.txt", "saved text").join("source.txt");
+            let destination = sandbox.0.join("destination.probe");
+            sandbox.file(
+                "probe.lisp",
+                r#"(make-mode 'probe-mode)
+                   (defun note-mode () (setq entered (list (buffer-file-name) (major-mode))))
+                   (add-hook 'probe-mode "major-mode-hook" 'note-mode)
+                   (provide 'probe)"#,
+            );
+            let (ctx, env) = use_package_editor(&sandbox);
+            run(
+                &format!(
+                    r#"(setq entered nil)
+                       (use-package probe :mode ("\\.probe$" . probe-mode))
+                       (find-file {source:?})"#,
+                ),
+                &env,
+                &ctx,
+            );
+            assert!(run("(featurep 'probe)", &env, &ctx).is_nil());
+            run(&format!("({writer} {destination:?})"), &env, &ctx);
+            crate::tests::file_io_tests::settle(&ctx, &env);
+            assert_eq!(
+                run("entered", &env, &ctx),
+                run(&format!("(list {destination:?} 'probe-mode)"), &env, &ctx),
+                "{writer}"
+            );
+            assert_eq!(std::fs::read_to_string(destination).unwrap(), "saved text");
+        }
+    }
+
+    #[test]
+    fn use_package_mode_only_loads_the_winning_pattern() {
+        let sandbox = Sandbox::new("use-package-mode-priority");
+        let first = sandbox.file("first.claimed", "first").join("first.claimed");
+        let second = sandbox.file("second.probe", "second").join("second.probe");
+        sandbox.file("probe.lisp", "(make-mode 'probe-mode) (provide 'probe)");
+        let (ctx, env) = use_package_editor(&sandbox);
+        run(
+            &format!(
+                r#"(make-mode 'first-mode)
+                   (add-auto-mode "\\.claimed$" 'first-mode)
+                   (use-package probe
+                     :mode (("\\.claimed$" . probe-mode) ("\\.probe$" . probe-mode)))
+                   (find-file {first:?})"#,
+            ),
+            &env,
+            &ctx,
+        );
+        assert_eq!(text(&run("(major-mode)", &env, &ctx)), "first-mode");
+        assert!(run("(featurep 'probe)", &env, &ctx).is_nil());
+        run(&format!("(find-file {second:?})"), &env, &ctx);
+        assert_eq!(text(&run("(major-mode)", &env, &ctx)), "probe-mode");
+        assert_eq!(run("(featurep 'probe)", &env, &ctx), LispExp::t());
+    }
+
+    #[test]
+    fn use_package_demand_loads_eagerly_and_keeps_its_mode_rules_first() {
+        let sandbox = Sandbox::new("use-package-mode-demand");
+        let path = sandbox.file("first.probe", "first").join("first.probe");
+        sandbox.file(
+            "probe.lisp",
+            r#"(make-mode 'default-probe-mode)
+               (make-mode 'chosen-probe-mode)
+               (add-auto-mode "\\.probe$" 'default-probe-mode)
+               (provide 'probe)"#,
+        );
+        let (ctx, env) = use_package_editor(&sandbox);
+        run(
+            r#"(use-package probe :demand t :mode ("\\.probe$" . chosen-probe-mode))"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(run("(featurep 'probe)", &env, &ctx), LispExp::t());
+        run(&format!("(find-file {path:?})"), &env, &ctx);
+        assert_eq!(text(&run("(major-mode)", &env, &ctx)), "chosen-probe-mode");
+    }
+
+    #[test]
+    fn an_auto_mode_feature_that_fails_leaves_the_buffer_usable_and_can_be_retried() {
+        let sandbox = Sandbox::new("auto-mode-failure");
+        let first = sandbox.file("first.probe", "first").join("first.probe");
+        let second = sandbox.file("second.probe", "second").join("second.probe");
+        sandbox.file(
+            "broken.lisp",
+            "(make-mode 'probe-mode) (signal 'probe-failure nil)",
+        );
+        let (ctx, env) = use_package_editor(&sandbox);
+        run(
+            &format!(
+                r#"(add-auto-mode "\\.probe$" 'probe-mode 'broken)
+                   (add-auto-mode "\\.probe$" 'shadowed-mode)
+                   (find-file {first:?})"#,
+            ),
+            &env,
+            &ctx,
+        );
+        assert_eq!(text(&run("(major-mode)", &env, &ctx)), "fundamental-mode");
+        assert_eq!(text(&run("(buffer-string)", &env, &ctx)), "first");
+        assert!(logged(&ctx, "auto mode probe-mode from broken"));
+
+        let destination = sandbox.0.join("saved.probe");
+        run(
+            &format!(
+                "(make-mode 'kept-mode) (set-major-mode 'kept-mode) (write-file {destination:?})"
+            ),
+            &env,
+            &ctx,
+        );
+        assert_eq!(text(&run("(major-mode)", &env, &ctx)), "kept-mode");
+        assert_eq!(std::fs::read_to_string(destination).unwrap(), "first");
+
+        sandbox.file("broken.lisp", "(make-mode 'probe-mode) (provide 'broken)");
+        run(&format!("(find-file {second:?})"), &env, &ctx);
+        assert_eq!(text(&run("(major-mode)", &env, &ctx)), "probe-mode");
+        assert_eq!(text(&run("(buffer-string)", &env, &ctx)), "second");
+    }
+
     #[test]
     fn a_failure_in_what_waited_is_logged_and_the_rest_still_run() {
         let (ctx, env) = editor();
@@ -476,8 +898,7 @@ mod tests {
 
     // -- the shipped modules ---------------------------------------------------
 
-    #[test]
-    fn the_default_init_loads_every_shipped_module_each_from_its_own_file() {
+    fn default_init_editor() -> (Ctx, Arc<Env<Ctx>>) {
         let (ctx, env) = editor();
         let shipped = crate::paths::shipped_data_dir()
             .expect("the suite's data directory")
@@ -485,7 +906,22 @@ mod tests {
         let dirs: Vec<PathBuf> = MODULE_KINDS.iter().map(|kind| shipped.join(kind)).collect();
         let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
         set_path("lisp-path", &dirs, &env);
+        (ctx, env)
+    }
+
+    #[test]
+    fn the_default_init_loads_every_shipped_module_each_from_its_own_file() {
+        let (ctx, env) = default_init_editor();
         run(DEFAULT_INIT_LISP, &env, &ctx);
+        let declared: Vec<String> = run("default-configuration-modules", &env, &ctx)
+            .iter()
+            .map(|name| text(&name))
+            .collect();
+        let expected: Vec<String> = default_modules()
+            .into_iter()
+            .filter(|name| name != "default-configuration")
+            .collect();
+        assert_eq!(declared, expected);
         for (kind, name) in shipped_modules() {
             let file = run(&format!("(feature-file '{name})"), &env, &ctx);
             let LispExp::String(file) = &file else {
@@ -495,6 +931,30 @@ mod tests {
                 Path::new(file.as_str()).ends_with(Path::new(&kind).join(format!("{name}.lisp"))),
                 "{name} came from {file}"
             );
+        }
+    }
+
+    #[test]
+    fn the_default_init_honors_skipped_features_with_or_without_use_package() {
+        for (skipped, macro_loaded) in [
+            ("(vim cmake-mode)", true),
+            ("(use-package vim cmake-mode)", false),
+        ] {
+            let (ctx, env) = default_init_editor();
+            run(
+                &format!("(setq default-configuration-skip '{skipped})\n{DEFAULT_INIT_LISP}"),
+                &env,
+                &ctx,
+            );
+            assert_eq!(
+                run("(featurep 'use-package)", &env, &ctx).is_truthy(),
+                macro_loaded
+            );
+            assert!(run("(featurep 'vim)", &env, &ctx).is_nil());
+            assert!(run("(featurep 'cmake-mode)", &env, &ctx).is_nil());
+            assert!(run("(featurep 'dired)", &env, &ctx).is_truthy());
+            assert_eq!(text(&run("dired-sort", &env, &ctx)), "type");
+            assert!(run("(and mouse-mode menu-bar-mode)", &env, &ctx).is_truthy());
         }
     }
 

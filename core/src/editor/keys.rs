@@ -398,6 +398,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// command. A keyboard macro being recorded gets the key wherever it is
     /// used up, even when it runs nothing.
     pub fn handle_key_event(&self, event: KeyEvent, env: &Arc<Env<EditorState<B>>>) {
+        self.note_input_activity();
         // A password that has expired is overwritten at the next key, rather
         // than kept until the cache is next looked at.
         self.passwords_mut(|cache| {
@@ -551,6 +552,7 @@ impl<B: BufferTrait> EditorState<B> {
         if text.is_empty() {
             return;
         }
+        self.note_input_activity();
         // Into the password, at a password prompt, and not as a command: a
         // command's form, with the text in it, is kept as the last one run.
         if crate::feature::password::is_password_prompt(self) {

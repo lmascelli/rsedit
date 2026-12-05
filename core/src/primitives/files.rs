@@ -595,7 +595,9 @@ primitive!(find_file, args, env, ctx, {
     }
 
     if found.is_none() {
-        let name = ctx.new_file_buffer(&buf_name, &path_str, None, &env);
+        let Some(name) = ctx.new_file_buffer(&buf_name, &path_str, None, &env) else {
+            return Ok(ELispExp::nil());
+        };
         ctx.record_visit(&path_str, &env);
         // Said out loud, because an empty buffer for a file that does not
         // exist looks exactly like an empty buffer for one that does -- and
@@ -641,7 +643,6 @@ primitive!(find_file, args, env, ctx, {
             }
             Ok(ELispExp::string(buf_name))
         }
-        // `new_buffer` has said why.
         None => Ok(ELispExp::nil()),
     }
 });
@@ -1117,7 +1118,7 @@ primitive!(write_file, args, env, ctx, {
     };
 
     // Only now, with the bytes safely down.
-    let mode = ctx.auto_mode_for(&path);
+    let selection = ctx.auto_mode_for(&path);
     let visited_file_changed =
         ctx.with_current_buffer(|buf| buf.file_path.as_deref() != Some(path.as_str()));
     // Whether the buffer is still what was written: an edit that came in
@@ -1131,20 +1132,31 @@ primitive!(write_file, args, env, ctx, {
     });
     let all_of_it = mark_written(ctx, &current, version, stamp);
     if all_of_it && let Ok(copy) = recovery {
-        ctx.queue_recovery_cleanup(handle, copy, version, crate::editor::file_io::timeout(&env));
+        ctx.queue_recovery_cleanup(
+            handle.clone(),
+            copy,
+            version,
+            crate::editor::file_io::timeout(&env),
+        );
     }
     if new_name != current {
         ctx.rename_buffer_running_hook(&current, &new_name, &env);
     }
-    if let Some(mode) = mode {
-        ctx.change_major_mode(&new_name, &mode, &env);
+    if let Some(selection) = selection
+        && let Some((name, mode)) = ctx.prepare_file_mode(&handle, &path, selection, &env)
+    {
+        ctx.change_major_mode(&name, &mode, &env);
     }
     if visited_file_changed {
         ctx.record_visit(&path, &env);
-        ctx.run_buffer_hook(&new_name, "after-set-visited-file-name-hook", &env);
+        if let Some(name) = ctx.file_handle_visiting(&handle, &path) {
+            ctx.run_buffer_hook(&name, "after-set-visited-file-name-hook", &env);
+        }
     }
     say_written(ctx, &env, &path, all_of_it);
-    after_save(ctx, &env, &new_name);
+    if let Some(name) = ctx.file_handle_name(&handle) {
+        after_save(ctx, &env, &name);
+    }
     Ok(ELispExp::string(path))
 });
 

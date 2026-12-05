@@ -1,0 +1,167 @@
+NAME
+    use-package - declare how to load and configure a Lisp module
+
+SYNOPSIS
+    (use-package FEATURE &rest CLAUSES)
+
+DESCRIPTION
+    Load the macro with (require 'use-package). Give FEATURE as an unquoted
+    symbol. A declaration with just the name requires the feature at once.
+    The module comes from `lisp-path' and must provide FEATURE. See `plugins'
+    for where to install modules supplied by other people.
+
+    Each clause starts with a keyword followed by its arguments. The
+    keywords below are the ones this macro accepts. An unknown keyword
+    signals a configuration error. The macro determines the order of the
+    steps, regardless of where a keyword is written.
+
+PREPARATION AND CONDITIONS
+    :disabled accepts t or nil, with t implied when the value is omitted.
+    With t, the declaration has no effect, including its :load-path.
+
+    :load-path takes directory strings or a list of them. It expands them
+    with `expand-file-name' and prepends them to `lisp-path' in the order
+    given, before the dependency and condition checks.
+
+    :requires takes feature names or a list of them. Every feature must
+    already be provided when the declaration is evaluated. If any is
+    missing, the rest of the declaration is skipped.
+
+    :preface runs forms after :requires and before evaluating :if, :when
+    and :unless. Use it for definitions needed by those tests.
+
+    :if and :when each take one form that must be true.
+    :unless takes one form that must be false. The tests run in the order
+    written until one fails. All must pass to continue.
+
+    :after waits for features to be provided. A feature name waits for
+    that one. Several names, or a list of names, wait for all of them.
+    Use (:all SELECTOR ...) or (:any SELECTOR ...) to combine nested tests.
+    :and and :or are aliases for :all and :any. The rest of the declaration
+    runs once when the selector is satisfied. The features in :after must
+    be loaded elsewhere. Until then, the declaration installs no triggers
+    and schedules no idle timer.
+
+SETTINGS AND FORMS
+    :custom takes entries (VARIABLE VALUE) or (VARIABLE VALUE "DOC"), each
+    directly after the keyword. The declaration evaluates each VALUE and
+    sets its VARIABLE with `setq'. The optional string annotates the entry.
+
+    :init runs one or more forms after the :custom assignments and the
+    setup of deferred function entries. It runs before the declaration
+    registers :mode rules or attempts to load the feature. Both :custom
+    and :init run when the feature is already loaded.
+
+    :config runs forms after the feature is provided. If it is already
+    loaded, the forms run during the declaration. With deferred loading,
+    the forms wait through `eval-after-load'. Evaluating a declaration
+    again applies its settings and configuration again.
+
+LOADING POLICY
+    :defer t delays loading until a trigger or another `require' asks for
+    the feature. A bare :defer means t. :defer N also schedules one load
+    after N consecutive idle seconds, where N is a nonnegative number.
+    Another trigger can load it sooner. See `background' for idle timers.
+
+    :commands, :autoload, :bind, :mode and :hook imply deferred loading.
+    :demand t, or a bare :demand, makes those declarations eager. With
+    :demand nil, the other clauses determine the policy. An explicit
+    :defer takes precedence over :demand. With :defer nil, the declaration
+    loads eagerly.
+
+    An eager declaration adds :mode rules, requires the feature, runs
+    :config on success, then installs :bind and :hook entries. A deferred
+    declaration adds the rules and registers :config, bindings and hooks
+    immediately after :init, then schedules any idle timer. It takes only
+    one successful `require' to load a feature, even with several triggers.
+
+COMMANDS AND KEYS
+    :commands takes a command name, several names or a list of names. In a
+    deferred declaration, it makes the commands available in M-x. On first
+    use, the feature loads before the command asks for its own arguments.
+
+    :autoload takes function names in the same forms. It sets up calls from
+    Lisp that load the feature and pass on the arguments. Use :commands for
+    a function that should also be offered in M-x. An existing function
+    keeps its definition.
+
+    :bind takes a pair (KEY . COMMAND) or a list of pairs. KEY is a key
+    sequence string. The binding is global and the command is treated as
+    if listed in :commands. Use (KEY . nil) to remove a global binding.
+
+FILE PATTERNS
+    :mode takes a regular expression string, a pair (PATTERN . MODE), or
+    a list of either form. With a string alone, FEATURE is the mode name.
+    A pattern is matched against the whole file path, as in `add-auto-mode'.
+    The first registered matching pattern wins. Put your rules before
+    loading modules whose patterns should come after them.
+
+    When the rule wins on a file visit or Save As, the feature loads
+    before the mode's hooks. The file's buffer is current during loading.
+    If loading fails or the feature leaves the major mode undefined,
+    rsedit logs the problem and keeps the buffer's current mode. New file
+    buffers start in fundamental-mode.
+
+HOOKS
+    :hook takes a target, a pair (TARGET . FUNCTION), or a list of those
+    entries. In a pair the target can also be a list of targets. A major
+    mode symbol runs FUNCTION when the buffer enters that mode, after its
+    major-mode hook. An event string such as "find-file-hook" adds FUNCTION
+    to the global hook for that event. Hook functions take no arguments.
+
+    A bare target uses FEATURE-mode as the function name, or FEATURE
+    itself if its name already ends in -mode. Deferred hook functions
+    load their feature the first time a hook calls them.
+
+DIAGNOSTICS
+    Use `featurep' to see whether a feature has loaded. `feature-file'
+    reports the file that provided it, and `feature-status' reports a load
+    failure. The log names missing modules and errors. If a lazy command
+    or function is still missing after its feature loads, the call reports
+    the missing definition.
+
+EXAMPLES
+    Set the Dired sort order before loading it.
+
+        (require 'use-package)
+        (use-package dired
+          :custom (dired-sort 'type))
+
+    Open Arduino sketches in C++ mode. In the standard configuration,
+    reserve cc-mode for this declaration and let it load on the first
+    matching file.
+
+        (setq default-configuration-skip '(cc-mode))
+        (require 'use-package)
+        (use-package cc-mode
+          :mode ("\\.ino$" . cpp-mode))
+        (require 'default-configuration)
+
+    Open the REPL with C-c e or M-x risp-repl. In an init.lisp that names
+    its own modules, load it after five idle seconds if still unused.
+
+        (require 'use-package)
+        (use-package risp-repl
+          :bind ("C-c e" . risp-repl)
+          :defer 5)
+
+    Number the lines of Rust buffers relative to point. The line number
+    module loads when a buffer first enters Rust mode.
+
+        (require 'use-package)
+        (require 'rust-mode)
+        (use-package display-line-numbers
+          :custom (display-line-numbers-type 'relative)
+          :hook rust-mode)
+
+    Load cc-mode once either Rust or Python support has been loaded. In
+    this example the final line provides the first dependency.
+
+        (require 'use-package)
+        (use-package cc-mode
+          :after (:any rust-mode python-mode))
+        (require 'rust-mode)
+
+SEE ALSO
+    configuration, plugins, modes, regexps, keymaps, background,
+    diagnostics, (require), (eval-after-load), (add-auto-mode)

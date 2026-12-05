@@ -2,7 +2,7 @@ NAME
     modes - what a buffer is being edited as, and what is on in it
 
 SYNOPSIS
-    (add-auto-mode PATTERN MODE)
+    (add-auto-mode PATTERN MODE &optional FEATURE)
     (add-hook MODE HOOK FUNCTION)
     (remove-hook MODE HOOK FUNCTION)
     (define-minor-mode NAME LIGHTER DOC &rest BODY)
@@ -301,7 +301,14 @@ WHICH MODE A FILE GETS
     well as an extension. The first pattern declared that matches is the
     one that counts, and the modules declare theirs as they load: a pattern
     of yours that takes a name from one of them goes at the top of
-    init.lisp, before the modules. MODE need not exist yet.
+    init.lisp, before the modules. A rule may be registered before its
+    mode is defined.
+
+    Give FEATURE to load a module when the pattern wins. The buffer is
+    current during loading. The feature must provide itself and define
+    MODE before rsedit sets the mode and runs its hooks. If loading fails
+    or the major mode is missing, the log says why. A new buffer starts
+    in fundamental-mode and an existing buffer keeps its mode.
 
     The mode is chosen when the file is opened, and again when C-x C-w
     writes the buffer under a name that another pattern claims. A name no
@@ -310,7 +317,7 @@ WHICH MODE A FILE GETS
     A .h file is C. To open headers as C++, put this at the top of
     init.lisp, before the modules, since the first pattern declared wins:
 
-        (add-auto-mode "\\.h$" 'cpp-mode)
+        (add-auto-mode "\\.h$" 'cpp-mode 'cc-mode)
 
     A script without a recognized extension can be switched explicitly:
 
@@ -595,4 +602,5 @@ EXAMPLES
         (length rust-keywords)
 
 SEE ALSO
-    writing-modes, buffers, keymaps, indentation, completion, themes, vim
+    writing-modes, buffers, keymaps, indentation, completion, use-package,
+    themes, vim

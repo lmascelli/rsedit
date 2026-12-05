@@ -724,11 +724,10 @@ Le decisioni:
 === Il file `init.lisp` predefinito
 
 Il file `init.lisp` predefinito chiede un modulo solo, `default-configuration`
-(@mod-default-configuration), che chiede con `require` tutti gli altri, i
-moduli di base e poi i facoltativi, e imposta `dired-sort` a `'type` e
-`mouse-mode` a `t`; l'utente scrive le sue impostazioni dopo quella riga.
-L'ordine dei moduli non conta: ognuno chiede quelli che gli servono
-(@moduli-lisp).
+(@mod-default-configuration), che dichiara i moduli distribuiti con
+`use-package`. Imposta `dired-sort` a `'type` e accende `mouse-mode` e
+`menu-bar-mode`. L'utente scrive le sue impostazioni dopo quella riga.
+Ogni modulo carica le proprie dipendenze (@moduli-lisp).
 
 Il file viene scritto solo se manca, e da allora è dell'utente. Ciò che
 l'editor distribuisce sta in `default-configuration`, che arriva con ogni
@@ -1014,6 +1013,7 @@ che li condivide.
   [`echo_message`], [`RwLock<EchoMessage>`], [Testo dell'area messaggi con l'istante in cui è stato scritto.],
   [`pending_keys`], [`RwLock<Vec<KeyEvent>>`], [Tasti di una sequenza non ancora completa.],
   [`owed`], [`RwLock<Vec<`\ `OwedCallback>>`], [Callback chieste dai lavori di sfondo e non ancora eseguite (@callback-dovute).],
+  [`idle_timers`], [`Mutex<IdleTimers<B>>`], [Inizio dell'attesa di input e timer ordinati per durata (@callback-dovute).],
   [`current_results`], [`RwLock<Option<String>>`], [Il buffer di risultati che `next-error` percorre.],
   [`grammar_epoch`], [`AtomicU64`], [Quante volte è cambiata una grammatica: il timbro di una colorazione.],
   [`syntax_changed`], [`Topic`], [L'argomento `syntax-changed`, risolto una volta (@argomenti).],
@@ -2689,6 +2689,12 @@ espressioni regolari di `add-auto-mode`. Il file si legge attraverso
 `decode` riconosce la codifica (@codifiche) e non fallisce per ciò che
 contiene; un file che non si può leggere affatto lo dice nell'area messaggi e
 nel log.
+Il buffer visita già il file quando `prepare_file_mode` carica l'eventuale
+feature della prima regola corrispondente. Una seconda apertura durante il
+caricamento ritrova quel buffer. L'apertura imposta il modo prima di
+`buffer-created-hook`. Un salvataggio con nome carica la feature dopo aver
+aggiornato il percorso, prima di cambiare il modo. La stessa scelta vale
+quando la lettura o la scrittura è conclusa sul thread dei comandi.
 Le primitive sono in `primitives/files.rs`, e `save-some-buffers` e l'uscita,
 che salvano con lo stesso `write_buffer`, in `primitives/quit.rs` (@uscire).
 Salvare scrive l'intero testo, nella codifica del buffer, con
@@ -3958,11 +3964,12 @@ Un buffer ha un solo modo maggiore, nominato in `current_mode`. Il modo è un
   [`lighter`], [Per un modo minore, ciò che la riga di stato mostra mentre è acceso; `None` per un modo maggiore (@modi-minori).],
 )
 
-`Modes` contiene inoltre la keymap globale, i completamenti globali, la lista
-`auto_modes` (espressione regolare sul nome del file → modo, da
-`add-auto-mode`), la keymap transitoria, i tasti di ripetizione, gli hook
-globali, che valgono per ogni modo e si concatenano a quelli del modo, e le
-regole dei modi minori.
+`Modes` contiene inoltre la keymap globale, le fonti di completamento globali,
+la keymap transitoria, i tasti di ripetizione e le regole dei modi minori. Gli
+hook globali valgono per ogni modo e si concatenano a quelli del modo. La lista
+`auto_modes` associa ogni espressione regolare di `add-auto-mode` al modo e alla
+feature facoltativa. La scelta è copiata fuori dal registro prima che il
+caricatore possa eseguire Lisp.
 
 `make-mode` registra un `MajorMode` nuovo sotto il nome dato. Se il nome
 esiste già (`EditorState::make_mode`), il modo resta con i suoi tasti, i suoi
@@ -5513,6 +5520,13 @@ scarta. Le altre girano con un budget di carburante proprio
 l'altro: possono aprire buffer, scrivere messaggi o cambiare finestra come un
 comando, ma non sono comandi, e non cambiano `last-command`.
 
+I timer di `run-with-idle-timer` misurano il tempo trascorso da quando il
+front-end chiede la prossima scadenza con `next_redraw_in`. L'input azzera
+l'intervallo, anche quando il tasto è soltanto l'inizio di una sequenza.
+`tick` preleva i timer scaduti e rilascia il lock prima di chiamare il Lisp.
+La GUI segnala l'input già in coda prima di chiamare `tick`.
+Nei test il timer legge lo stesso `ManualClock` del WorkManager.
+
 === Quando ridisegnare
 
 Quasi tutto ciò che è sullo schermo cambia perché l'utente ha fatto qualcosa;
@@ -5529,7 +5543,8 @@ nell'area messaggi (`echo-message-timeout`, 5 s; `nil` non scade mai);
 sia passato un `TURN_INTERVAL` dall'ultima fotografia, se un lavoro ha cambiato
 qualcosa da allora (`BackgroundChange::due_in`), così un lavoro che fa un passo
 al millisecondo non ridisegna il terminale a ogni passo; zero se ci sono
-callback dovute o uscite di processi da consegnare. `None` vuol dire che nulla è in sospeso e il front-end può
+callback dovute o uscite di processi da consegnare. Conta anche la prima
+scadenza fra i timer di inattività. `None` vuol dire che nulla è in sospeso e il front-end può
 bloccarsi sull'input. `drag_scroll_in()` aggiunge i 60 ms dello scorrimento
 automatico mentre si trascina una selezione oltre il bordo di una finestra.
 
@@ -10133,14 +10148,15 @@ dei dati (@dati-distribuiti): un modulo nuovo arriva da solo. `MODULE_KINDS`, in
 è l'elenco dei generi che `lisp-path` nomina; `loading_tests` controlla che
 coincida con le cartelle e che ogni modulo distribuito sia caricato
 dall'`init.lisp` predefinito, attraverso `default-configuration`.
-`tests::shipped::default_modules` legge quell'elenco dove sta: le righe
-`require` dell'init e, al posto di `default-configuration`, la lista
-`default-configuration-modules` del suo sorgente, seguita dal modulo stesso.
+`tests::shipped::default_modules` legge le righe `require` dell'init. Per
+`default-configuration` legge le dichiarazioni `use-package` del suo sorgente
+e aggiunge il nome del modulo in fondo all'elenco.
 
 #ref-table(
   columns: (2.1cm, 3.4cm, 1fr),
   header: ([Genere], [Modulo], [Che cosa aggiunge]),
   [`base`], [`commands`], [`defcommand`, `save-match-data`, `with-eval-after-load` e altre macro di base.],
+  [`base`], [`use-package`], [Dichiarazioni per caricare e configurare le feature (@mod-use-package).],
   [`base`], [`debug`], [`message`, `report-error`, il buffer `*Backtrace*`, `debug-on-error`.],
   [`base`], [`common-keymaps`], [Le associazioni di Emacs: movimento, kill, file, buffer, finestre, `C-g`.],
   [`base`], [`indent`], [Tab, `indent-region`, `newline-and-indent`, `electric-indent-mode`.],
@@ -10339,6 +10355,20 @@ Il registro dei comandi, la raccolta degli argomenti e `M-x` sono in Rust
   Un buffer rifatto con lo stesso nome non ha il marker: `marker-position`
   lì dice `nil` e non si tocca niente. Un buffer rinominato dal corpo non si
   ritrova, e il punto resta dove il corpo l'ha lasciato.  
+
+=== `use-package` <mod-use-package>
+
+La macro espande una dichiarazione in forme Risp. Le condizioni e le
+impostazioni precedono il caricamento. `:after` registra una funzione che
+attende le dipendenze, mentre `:config` usa `eval-after-load` quando il
+caricamento è differito (@require). `:defer N` programma `require` con il
+timer di inattività (@sfondo). La pagina `use-package` del manuale utente
+descrive la sintassi e gli esempi.
+
+Le funzioni provvisorie di `:autoload` e `:commands` chiedono la feature al
+primo uso. Per `:mode`, l'espansione registra invece la feature insieme al
+pattern e al nome del modo. Quando quel pattern vince, l'editor può caricare
+il modo prima degli hook del buffer (@modi).
 
 === `debug` <mod-debug>
 
@@ -10585,10 +10615,10 @@ i candidati nel prompt.
 
 === `default-configuration` <mod-default-configuration>
 
-L'editor come arriva: chiede con `require` ogni modulo distribuito,
-nell'ordine di `default-configuration-modules`, tranne quelli nominati in
-`default-configuration-skip`, e imposta `dired-sort` e `mouse-mode`. È la sola
-riga dell'`init.lisp` predefinito (`DEFAULT_INIT_LISP`, in `editor/boot.rs`).
+L'`init.lisp` predefinito (`DEFAULT_INIT_LISP`, in `editor/boot.rs`) carica
+questo modulo. Le sue dichiarazioni `use-package` sono eager e conservano
+l'ordine di `default-configuration-modules`. Alla fine il modulo imposta
+`dired-sort`, `mouse-mode` e `menu-bar-mode`.
 
 + *Un modulo e non un elenco nell'`init.lisp`.* L'`init.lisp` si scrive una
   volta sola e poi è dell'utente: un modulo aggiunto da una versione successiva
@@ -10597,10 +10627,12 @@ riga dell'`init.lisp` predefinito (`DEFAULT_INIT_LISP`, in `editor/boot.rs`).
 + *Togliere per nome, prima del `require`.* `default-configuration-skip` è un
   `defvar`, quindi un valore impostato prima che il modulo si carichi resta. Un
   modulo tolto che un altro chiede si carica lo stesso.
-+ *Niente macro.* In un editor dei test, senza i moduli in `lisp-path`, ogni
-  `require` risponde nil, e una forma scritta con una macro di un modulo
-  sarebbe una chiamata qualunque, che fallisce: il modulo deve caricarsi anche
-  così, come l'`init.lisp` predefinito.
++ *Un elenco ricavato dalle dichiarazioni.* `default-configuration--load`
+  ricava `default-configuration-modules` dai nomi delle feature e applica
+  `default-configuration-skip` prima di ogni dichiarazione.
++ *Il bootstrap passa da `require`.* Finché la feature `use-package` manca,
+  `default-configuration--load` usa `require` per i moduli. Lo stesso percorso
+  funziona se l'utente salta `use-package` o se `lisp-path` è vuoto nei test.
 
 === `dired` <mod-dired>
 
@@ -12272,11 +12304,10 @@ In Rust:
 Scrivi `core/lisp/<genere>/nome.lisp` come dice @scrivere-moduli:
 l'intestazione con la pagina e il rimando a una sottosezione nuova di
 @moduli-distribuiti, i `require` di ciò che usa in cima e `(provide 'nome)` in
-fondo; aggiungi il suo nome a `default-configuration-modules`, in
-`core/lisp/features/default-configuration.lisp`, la riga del modulo nella
-sezione MODULES della pagina `rsedit`, nello stesso ordine, e un test che lo
-carichi. `build.rs` lo
-copia da solo.
+fondo. Aggiungi una dichiarazione `(use-package nome)` a
+`core/lisp/features/default-configuration.lisp` e la riga del modulo nella
+sezione MODULES della pagina `rsedit`, nello stesso ordine. Aggiungi un test
+che lo carichi. `build.rs` lo copia da solo.
 
 == Un nuovo front-end
 

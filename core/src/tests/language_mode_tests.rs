@@ -113,7 +113,7 @@ fn filenames_select_the_specific_languages_and_do_not_claim_unrelated_files() {
         ("build.zig.zon", "zig-mode"),
         ("solver.m", "matlab-mode"),
     ] {
-        assert_eq!(ctx.auto_mode_for(path).as_deref(), Some(mode), "{path}");
+        assert_eq!(ctx.auto_mode_for(path).unwrap().mode, mode, "{path}");
     }
     for path in [
         "test.py.bak",
@@ -128,7 +128,7 @@ fn filenames_select_the_specific_languages_and_do_not_claim_unrelated_files() {
         "solver.mat",
         "build.zig.old",
     ] {
-        assert_eq!(ctx.auto_mode_for(path), None, "{path}");
+        assert!(ctx.auto_mode_for(path).is_none(), "{path}");
     }
 }
 

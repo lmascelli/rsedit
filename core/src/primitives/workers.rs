@@ -221,6 +221,48 @@ pub(crate) fn is_callable<B: BufferTrait>(value: &ELispExp<B>) -> bool {
     ) && value.is_truthy()
 }
 
+pub const RUN_WITH_IDLE_TIMER_DOC: &str = "(run-with-idle-timer SECONDS REPEAT FUNCTION &rest ARGS): \
+         Call FUNCTION with ARGS once the editor has waited for input for SECONDS, and return t. \
+         SECONDS is non-negative and may be fractional. REPEAT is nil. The call runs between \
+         commands in the directory scope in which the timer was set.";
+
+primitive!(run_with_idle_timer, args, _env, ctx, {
+    if args.len() < 3 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 3,
+            got: args.len(),
+        });
+    }
+    let ELispExp::Number(seconds) = &args[0] else {
+        return Err(EvalError::WrongArgumentType {
+            expected: "Number of seconds".into(),
+            got: args[0].clone(),
+        });
+    };
+    let delay = Duration::try_from_secs_f64(*seconds)
+        .ok()
+        .filter(|delay| ctx.work().now().checked_add(*delay).is_some())
+        .ok_or_else(|| {
+            EvalError::RuntimeMessage(
+                "run-with-idle-timer: seconds must be non-negative and within the clock's range"
+                    .into(),
+            )
+        })?;
+    if !args[1].is_nil() {
+        return Err(EvalError::RuntimeMessage(
+            "run-with-idle-timer: REPEAT must be nil".into(),
+        ));
+    }
+    if !is_callable(&args[2]) {
+        return Err(EvalError::WrongArgumentType {
+            expected: "Function to call when idle".into(),
+            got: args[2].clone(),
+        });
+    }
+    ctx.schedule_idle_timer(delay, args[2].clone(), args[3..].to_vec());
+    Ok(ELispExp::t())
+});
+
 /// Reads a callback argument: nothing, or something callable.
 fn optional_callback<B: BufferTrait>(
     value: Option<&ELispExp<B>>,
@@ -397,4 +439,9 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("set-work-option", set_work_option, SET_WORK_OPTION_DOC);
     into.function("work-options", work_options, WORK_OPTIONS_DOC);
     into.function("work-list", work_list, WORK_LIST_DOC);
+    into.function(
+        "run-with-idle-timer",
+        run_with_idle_timer,
+        RUN_WITH_IDLE_TIMER_DOC,
+    );
 }

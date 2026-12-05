@@ -429,7 +429,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// Returns how long the host may wait for input before FRAME, the frame it
     /// has just drawn, wants drawing again, or `None` when it may wait for
     /// ever: the soonest of the echo message expiring, the colouring going on,
-    /// a change made in the background, and a callback owed.
+    /// a change made in the background, a callback owed, and the next idle timer.
     ///
     /// The editor knows which of these are pending and how soon each matters,
     /// so the host asks rather than knowing them; an idle editor answers
@@ -457,6 +457,7 @@ impl<B: BufferTrait> EditorState<B> {
             stepped,
             owed,
             self.file_io_due_in(),
+            self.idle_timer_due_in(),
         ]
         .into_iter()
         .flatten()

@@ -148,8 +148,9 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// Does what the editor owes when the host's wait has run out: scrolls a
-    /// drag that has left its window, makes the calls owed, and delivers some
-    /// of the processes' output. Returns whether the screen is now behind.
+    /// drag that has left its window, makes the calls owed, delivers some of
+    /// the processes' output, and runs due idle timers. Returns whether the
+    /// screen is now behind.
     ///
     /// One call, so that a host need not know what the editor was waiting
     /// for, as [`Self::next_redraw_in`] answers with one duration.
@@ -160,9 +161,10 @@ impl<B: BufferTrait> EditorState<B> {
         let ran = self.run_owed_callbacks(env);
         let files = self.run_file_io(env);
         let output = self.run_process_output(env);
+        let timers = self.run_idle_timers(env);
         // After the file operations: the last to hold a buffer closed.
         self.give_back_memory();
-        scrolled || ran || files || output
+        scrolled || ran || files || output || timers
     }
 
     /// Records that the buffer NAME is closing. Its memory is freed once the

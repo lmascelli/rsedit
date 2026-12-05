@@ -33,6 +33,8 @@ pub trait Backend {
     fn drag_scroll_in(&self) -> Option<Duration>;
     /// Calls WAKE when something changed that the loop is not waiting for.
     fn on_background_change(&self, wake: impl Fn() + Send + Sync + 'static);
+    /// Ends the local editor's wait for input when the front end sees activity.
+    fn note_input_activity(&self) {}
     fn handle_key_event(&self, event: KeyEvent);
     fn handle_paste(&self, text: String);
     /// Returns whether a frame is owed now for EVENT.
@@ -124,6 +126,10 @@ impl<B: BufferTrait> Backend for Local<'_, B> {
 
     fn on_background_change(&self, wake: impl Fn() + Send + Sync + 'static) {
         self.state.on_background_change(wake);
+    }
+
+    fn note_input_activity(&self) {
+        self.state.note_input_activity();
     }
 
     fn handle_key_event(&self, event: KeyEvent) {

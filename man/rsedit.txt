@@ -12,14 +12,15 @@ DESCRIPTION
     Lisp.
 
 MODULES
-    Loaded, in this order, by default-configuration, the one module your
-    init.lisp requires; each after the modules it needs. Name one in
-    `default-configuration-skip' and the editor comes up without it,
-    missing exactly that feature, unless a module still loaded needs it.
+    The default init.lisp requires default-configuration, which declares
+    these modules with `use-package' and loads them in this order. Name
+    a module in `default-configuration-skip' to leave it out. A module
+    still loads if another one needs it.
     Plugins, modules written by others, are loaded with `require' in
     init.lisp: see `plugins'.
 
     commands             defcommand, and the command registry's Lisp side
+    use-package          declare how to load and configure a module
     debug                message, and the *Messages* buffer
     common-keymaps       the default bindings
     indent               what Tab does; a mode plugs its own rule in

@@ -241,6 +241,18 @@ impl<B: BufferTrait> EditorState<B> {
             .map(|_| name)
     }
 
+    /// Returns the live name of HANDLE if it still visits PATH.
+    pub(crate) fn file_handle_visiting(&self, handle: &Handle<B>, path: &str) -> Option<String> {
+        let name = self.file_handle_name(handle)?;
+        let matches = handle
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .file_path
+            .as_deref()
+            == Some(path);
+        matches.then_some(name)
+    }
+
     pub(crate) fn file_io_busy(&self, key: &str) -> bool {
         self.file_io
             .pending

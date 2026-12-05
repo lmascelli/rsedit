@@ -11,8 +11,8 @@ impl<B: BufferTrait> EditorState<B> {
     /// Makes a buffer NAME in START_MODE: empty, or holding the text of the
     /// file at PATH, with point where it was last left in that file, and then
     /// shown in the focused window, in the mode its name picks unless
-    /// START_MODE says. Returns NAME, or `None` when the file could not be
-    /// read.
+    /// START_MODE says. Returns the buffer's name if the file could be read
+    /// and the buffer still exists after the mode's feature loads.
     pub(crate) fn new_buffer(
         &self,
         name: &str,
@@ -41,11 +41,6 @@ impl<B: BufferTrait> EditorState<B> {
                     let mut new_buf = Buffer::from_text(name, &content).with_role(role);
                     new_buf.coding = coding;
                     new_buf.eol = eol;
-                    // A mode asked for wins; otherwise the file's name decides,
-                    // which is how a language's mode is ever chosen.
-                    new_buf.current_mode = start_mode
-                        .or_else(|| self.auto_mode_for(file_path))
-                        .unwrap_or_else(|| "fundamental-mode".into());
                     new_buf.file_path = Some(file_path.to_string());
                     // Before the hooks, which see point where the file was
                     // left, and may move it.
@@ -59,9 +54,7 @@ impl<B: BufferTrait> EditorState<B> {
                     self.buffers_mut(|buffers| buffers.insert(name, new_buf));
                     self.place_findings(name);
                     self.show_in_focused_window(name);
-                    self.initialize_buffer(name, true, env);
-
-                    Some(name.to_string())
+                    self.initialize_file_buffer(name, file_path, start_mode, env)
                 }
                 // Only a file that cannot be read at all, since what is in
                 // one always decodes: said where it is seen.
@@ -90,7 +83,8 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// Makes an empty buffer NAME that saves to PATH, for a file that does not
-    /// exist yet, shows it in the focused window, and returns NAME.
+    /// exist yet and shows it in the focused window. Returns the buffer's name
+    /// if it still exists after the mode's feature loads.
     ///
     /// Not modified: nothing has been written, so leaving it loses nothing and
     /// asks nothing, and `C-x C-s` creates the file, since saving writes
@@ -101,11 +95,8 @@ impl<B: BufferTrait> EditorState<B> {
         path: &str,
         start_mode: Option<String>,
         env: &Arc<Env<EditorState<B>>>,
-    ) -> String {
+    ) -> Option<String> {
         let mut new_buf = Buffer::new(name);
-        new_buf.current_mode = start_mode
-            .or_else(|| self.auto_mode_for(path))
-            .unwrap_or_else(|| "fundamental-mode".into());
         new_buf.file_path = Some(path.to_string());
         new_buf.put_data(
             super::file_io::ERROR,
@@ -116,8 +107,29 @@ impl<B: BufferTrait> EditorState<B> {
         self.buffers_mut(|buffers| buffers.insert(name, new_buf));
         self.place_findings(name);
         self.show_in_focused_window(name);
-        self.initialize_buffer(name, true, env);
-        name.to_string()
+        self.initialize_file_buffer(name, path, start_mode, env)
+    }
+
+    /// Picks the mode of a newly registered file buffer before any of its
+    /// hooks run. A feature that opens the same file finds the existing buffer.
+    pub(crate) fn initialize_file_buffer(
+        &self,
+        name: &str,
+        path: &str,
+        start_mode: Option<String>,
+        env: &Arc<Env<Self>>,
+    ) -> Option<String> {
+        let handle = self.file_handle(name)?;
+        if let Some(mode) = start_mode {
+            self.set_buffer_major_mode(name, &mode);
+        } else if let Some(selection) = self.auto_mode_for(path)
+            && let Some((name, mode)) = self.prepare_file_mode(&handle, path, selection, env)
+        {
+            self.set_buffer_major_mode(&name, &mode);
+        }
+        let name = self.file_handle_visiting(&handle, path)?;
+        self.initialize_buffer(&name, true, env);
+        Some(name)
     }
 
     /// Runs the hooks of the buffer NAME, just made, in its mode and with it

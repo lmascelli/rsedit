@@ -36,30 +36,38 @@ pub(crate) fn default_modules() -> Vec<String> {
     modules
 }
 
-/// Returns the modules `default-configuration` loads, in its order: the
-/// quoted list of `default-configuration-modules`, read from its source.
+/// Returns the features in `default-configuration`'s `use-package` declarations.
 fn configuration_modules() -> Vec<String> {
     let source = module_source(DEFAULT_CONFIGURATION);
-    let start = source
-        .find("(defconst default-configuration-modules")
-        .expect("default-configuration.lisp defines its list of modules");
-    let list = &source[start..];
-    let list = &list[list.find("'(").expect("the list is quoted") + 2..];
-    let mut names = Vec::new();
-    for line in list.lines() {
-        // What follows `;` is a comment, and a `)` outside one ends the list.
-        let code = line.split(';').next().unwrap_or("");
-        let (code, ended) = match code.find(')') {
-            Some(end) => (&code[..end], true),
-            None => (code, false),
-        };
-        names.extend(code.split_whitespace().map(str::to_string));
-        if ended {
-            break;
+    let mut parser = Parser::new(&source);
+    let declarations = loop {
+        let form: LispExp<Ctx> = parser
+            .next()
+            .expect("default-configuration declares its modules");
+        if let LispExp::Form(items) = form
+            && matches!(items.first(), Some(LispExp::Symbol(name)) if name.as_str() == "default-configuration--load")
+        {
+            break items;
         }
-    }
-    assert!(!names.is_empty(), "default-configuration loads no module");
-    names
+    };
+    assert!(
+        declarations.len() > 1,
+        "default-configuration loads no module"
+    );
+    declarations[1..]
+        .iter()
+        .map(|form| match form {
+            LispExp::Form(items) => match &items[..] {
+                [LispExp::Symbol(keyword), LispExp::Symbol(name), ..]
+                    if keyword.as_str() == "use-package" =>
+                {
+                    name.to_string()
+                }
+                _ => panic!("expected a use-package declaration, got {form:?}"),
+            },
+            _ => panic!("expected a use-package declaration, got {form:?}"),
+        })
+        .collect()
 }
 
 /// Returns every module the editor ships, as (kind, name), sorted: the

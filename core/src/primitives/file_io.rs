@@ -245,9 +245,6 @@ fn open<B: BufferTrait>(
                             }
                         };
                         buf.file_path = Some(path.clone());
-                        buf.current_mode = state
-                            .auto_mode_for(&path)
-                            .unwrap_or_else(|| "fundamental-mode".into());
                         if let Some(place) = state.place_for(&path, env) {
                             super::movement::goto_offset(&mut buf.text, place);
                         }
@@ -260,9 +257,15 @@ fn open<B: BufferTrait>(
                     state.select_window(window);
                     state.switch_to_buffer(&name);
                 }
-                if created {
-                    state.initialize_buffer(&name, true, env);
-                }
+                let name = if created {
+                    let Some(name) = state.initialize_file_buffer(&name, &path, None, env) else {
+                        after(state, env, &callback, &[ELispExp::nil()]);
+                        return;
+                    };
+                    name
+                } else {
+                    name
+                };
                 state.record_visit(&path, env);
                 let (coding, at) = state
                     .with_buffer(&name, |buf| {
@@ -401,14 +404,23 @@ fn start_save<B: BufferTrait>(
                     if all && let Ok(Some(copy)) = recovery { state.queue_recovery_cleanup(handle.clone(), copy, save.version, file_io::timeout(env)); }
                     if new_name != name { state.rename_buffer_running_hook(&name, &new_name, env); }
                     if changed_path {
-                        if let Some(mode) = state.auto_mode_for(&save.path) { state.change_major_mode(&new_name, &mode, env); }
+                        if let Some(selection) = state.auto_mode_for(&save.path)
+                            && let Some((name, mode)) =
+                                state.prepare_file_mode(&handle, &save.path, selection, env)
+                        {
+                            state.change_major_mode(&name, &mode, env);
+                        }
                         state.record_visit(&save.path, env);
-                        state.run_buffer_hook(&new_name, "after-set-visited-file-name-hook", env);
+                        if let Some(name) = state.file_handle_visiting(&handle, &save.path) {
+                            state.run_buffer_hook(&name, "after-set-visited-file-name-hook", env);
+                        }
                     }
                     let rest = if all { "" } else { "; newer edits remain unsaved" };
                     state.set_echo_message(&super::files::with_short_path(state, env, &save.path, |path| format!("Wrote {path}{rest}")));
                     state.log_diagnostic(&format!("Wrote {}{rest}", save.path));
-                    super::files::after_save(state, env, &new_name);
+                    if let Some(name) = state.file_handle_name(&handle) {
+                        super::files::after_save(state, env, &name);
+                    }
                     after(state, env, &callback, &[ELispExp::t()]);
                 }
                 Err(WriteFailure::Conflict(found)) => {

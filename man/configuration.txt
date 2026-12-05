@@ -115,13 +115,11 @@ MODULES
         (require 'completion)      ; Tab shows every candidate at once
         (require 'dired)           ; a directory in a buffer
 
-    The module default-configuration requires every module the editor
-    ships, in the order of `default-configuration-modules', and sets
-    what the editor starts with: directories first in a listing, the
-    mouse on, and the spaces at the ends of lines drawn. It is the
-    shortest description of what the editor is made of; the `rsedit' page
-    lists the modules too. To leave some out, name them before the line
-    that loads it:
+    The module default-configuration declares each shipped module with
+    `use-package' and loads them in the order of
+    `default-configuration-modules'. It sorts directories first in Dired
+    and enables the mouse and menu bar. The `rsedit' page lists the modules.
+    To leave some out, name them before loading default-configuration.
 
         (setq default-configuration-skip '(vim cmake-mode))
         (require 'default-configuration)
@@ -168,6 +166,12 @@ SETTINGS FOR A MODULE
     It runs now if the module is loaded already. `eval-after-load' is the
     same with a function, and is what `with-eval-after-load' is written
     with; the macro needs `commands', and the function nothing.
+
+DECLARING A MODULE
+    `use-package' gathers a module's settings, dependencies and loading
+    conditions in one declaration. Read its manual page with C-h m for the
+    keywords and examples, including how to defer a module from the
+    standard configuration.
 
 FILES OF YOUR OWN
     `require' looks for FEATURE.lisp in each directory of `lisp-path' in
@@ -274,5 +278,5 @@ EXAMPLES
         (define-key nil "C-c i" 'insert-date)
 
 SEE ALSO
-    rsedit, plugins, keymaps, modes, themes, writing-commands, diagnostics,
-    guide, session
+    rsedit, use-package, plugins, keymaps, modes, themes, writing-commands,
+    diagnostics, guide, session
