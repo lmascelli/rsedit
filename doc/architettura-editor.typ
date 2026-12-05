@@ -2834,7 +2834,9 @@ la proprietà Lisp `interactive-function` cambia solo `call-interactively`,
 lasciando sincrone le funzioni pubbliche esistenti. `editor/file_io.rs`
 riserva una chiave per percorso, prima
 di avviare un lavoro dedicato: due letture, quattro scritture, due controlli
-del watcher e un lavoro di recupero. Nessuna coda illimitata. Il timeout
+del watcher e un lavoro di recupero, contati per macchina: questa, e ogni
+host remoto per il prefisso della sua chiave `file:NOME` (@remoto-file), così
+che un host lento fermi solo i suoi file. Nessuna coda illimitata. Il timeout
 `file-io-timeout` (10 secondi) segnala, senza cancellare la syscall o liberare
 la riserva. `tick` applica gli esiti sul thread dei comandi; confronta identità
 del buffer, percorso e versione. La risposta tardiva non pulisce nuove
@@ -9322,6 +9324,110 @@ Una decisione:
   argomento; `BatchMode` e basta, con cui chi usa una password non potrebbe
   connettersi; il programma askpass del sistema, una finestra che non c'è in
   un terminale né su una macchina senza grafica.
+
+== I file <remoto-file>
+
+Un file remoto si apre, si rilegge e si legge con le primitive di sempre,
+attraverso `host_of` e `Host` (@smistamento). Cambia ciò che succede quando
+l'host non ha ancora risposto, che cosa vuol dire `~`, e quando due nomi sono
+lo stesso file.
+
+*Aprire.* `find-file-async` (`primitives/file_io.rs`) chiede a `host_of`
+l'host del nome, che apre la connessione se non c'è. Se la connessione non ha
+ancora il saluto, il thread dei comandi non la aspetta:
+`EditorState::after_connection` (`editor/file_io.rs`) avvia un thread
+`remote-connect-file-N` che aspetta il saluto a fette di 100 ms guardando il
+suo `Stop`, come quello di `remote-connect` (@remoto-connessione), e mette fra
+gli esiti dei file una chiusura che `tick` esegue sul thread dei comandi, con
+il saluto o con l'errore. L'attesa non tiene una corsia. Nel seguito `open` fa
+ciò che `find-file-async` fa per un file locale: la `Read` in una corsia, e il
+buffer creato quando la lettura è finita. Chi ha chiesto (`Asked`: la finestra
+che aveva il fuoco, il buffer che mostrava e la sua versione) è preso alla
+richiesta, e il buffer letto si mostra solo se niente è cambiato da allora,
+anche dopo una password. Una connessione che non si apre dice `Cannot open`,
+con il motivo, e chiama AFTER con nil. `revert-buffer-async` (`start_revert`)
+aspetta allo stesso modo e rilegge nel seguito, dove la versione del buffer
+si ricontrolla come per ogni lettura.
+
+*Le primitive sincrone non aspettano.* `find-file`, `revert-buffer` e
+`read-file-to-string` chiedono l'host a `files::connected_host`, che risponde
+l'host e il percorso quando la connessione ha il saluto, e altrimenti un
+errore che dice che il prefisso si sta connettendo: la connessione intanto si
+apre, e la primitiva fallisce subito.
+
+*La home.* `~`, e un percorso remoto non assoluto, si leggono dalla home del
+saluto, `Hello::home`: `files::at_home` fa di `/ssh:dev:~/x` e di
+`/ssh:dev:x` `/ssh:dev:/home/leo/x`, e di `/ssh:dev:` `/ssh:dev:/home/leo`.
+Lo chiama `connected_host`, prima che il nome diventi quello di un buffer o
+entri nel controllo «già visitato», che vedono così sempre la forma assoluta.
+Prima del saluto il nome resta com'è: `expand_path_in` non conosce la home di
+un altro host. `with_short_path` scrive nei messaggi la home remota come `~`
+dopo il prefisso, `/ssh:dev:~/x`, mai con la home locale, e confronta i nomi
+remoti con le regole POSIX (`remote_short_path`).
+
+*Già visitato.* `files::same_file` dice se due nomi sono lo stesso file:
+uguali, o remoti con lo stesso percorso e prefissi le cui connessioni hanno
+la stessa terna di `ssh -G` (`Connection::machine`). La usano
+`buffer_name_for`, per `find-file`, e `visiting`, per `find-file-async`: lo
+stesso file sotto due alias è un buffer solo, quello aperto per primo, che
+tiene il suo nome. Un prefisso senza connessione, o senza terna, si confronta
+solo per nome.
+
+*Le corsie per host.* Ogni prenotazione di `editor/file_io.rs` (`Pending`)
+tiene la macchina del suo lavoro, `host_of_key`: il prefisso, per una chiave
+`file:NOME` di un nome remoto, e nessuna per le altre, che sono di questa
+macchina. Il limite di una corsia (@file-su-disco) conta ogni macchina per sé,
+in `start_file_io` come in `reserve_file_write`.
+
+`remote_file_tests` usa un falso ssh come quello di `remote_tests`, che a
+`-G` stampa la stessa terna per ogni nome, e l'agente vero, già tenuto
+dall'altra parte. `find-file-async "/ssh:dev:~/notes.txt"` dice che si
+connette, poi apre `notes.txt`, che visita `/ssh:dev:HOME/notes.txt` e si
+annuncia come `/ssh:dev:~/notes.txt`; `read-file-to-string` legge lo stesso
+file, e `find-file` su un host appena chiesto fallisce dicendo che si
+connette. `revert-buffer-async` rilegge; dopo `remote-disconnect`,
+`revert-buffer` fallisce dicendo che si connette, e `revert-buffer-async`
+rilegge a connessione riaperta. `/ssh:alias:~/notes.txt` torna al buffer
+aperto da `/ssh:dev:`. Due letture tenute ferme su `dev` riempiono la sua
+corsia, una terza è rifiutata, e un file locale si apre lo stesso.
+
+Quattro decisioni:
+
++ *Aspettare fuori dalle corsie.* Aprire una connessione può costare secondi e
+  una password, e una `Read` mandata prima del saluto aspetterebbe in coda la
+  scadenza di due secondi per cornice, e fallirebbe. `find-file-async` aspetta
+  quindi il saluto in un thread suo, come `remote-connect`, e chiede la
+  lettura nel seguito, quando l'host risponde e la sua home è nota. Il costo è
+  un thread per apertura in attesa, che nessuna corsia limita, e un seguito
+  che rifà i controlli della richiesta: la finestra, il buffer, il già
+  visitato. Scartato: aspettare dentro il lavoro della lettura, che terrebbe
+  una corsia per tutta la password, e il controllo «già visitato» fino alla
+  fine della lettura; una lambda Lisp passata a `remote-connect`, che
+  dovrebbe portare con sé AFTER e la richiesta.
++ *Le sincrone falliscono.* La password si chiede sul thread dei comandi, e
+  una primitiva sincrona che aspettasse lì la connessione aspetterebbe sé
+  stessa. `connected_host` risponde quindi subito che l'host si sta
+  connettendo, e la connessione si apre intanto. Il costo è che un `find-file`
+  da Lisp su un host mai aperto fallisce la prima volta: chi lo scrive usa
+  `find-file-async` o `remote-connect`. Scartato: aspettare con una scadenza,
+  che con una password è uno stallo fino alla scadenza.
++ *La terna, non il prefisso.* Due buffer dello stesso file, aperti da due
+  alias, si salverebbero l'uno sopra l'altro. Il controllo «già visitato»
+  confronta quindi la terna di `ssh -G` e il percorso, e il buffer resta
+  quello aperto per primo. Il costo è una ricerca fra le connessioni per ogni
+  buffer confrontato, e una macchina che si riconosce solo dopo che la sua
+  connessione ha chiesto `ssh -G`. Scartato: riscrivere il nome con un
+  prefisso canonico, che cambierebbe il nome che l'utente ha scritto; unire le
+  connessioni di due alias, che costano un processo ssh e non valgono la
+  complicazione.
++ *Contare per host.* Le corsie sono nate per un disco di rete che non
+  risponde: due letture ferme rifiutano ogni altra apertura. Con gli host
+  remoti un host lento fermerebbe anche i file di questa macchina. Il limite
+  si conta quindi per macchina, dal prefisso della chiave, che nomina già il
+  file. Il costo è un thread per lavoro in volo su ogni host lento, fino al
+  limite di ciascuno. Scartato: una corsia unica per tutti gli host remoti,
+  che farebbe aspettare un host per un altro; un argomento in più a
+  `start_file_io`, che ogni chiamante dovrebbe passare.
 
 == Gli agenti nell'eseguibile <remoto-distribuzione>
 

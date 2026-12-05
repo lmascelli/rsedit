@@ -98,6 +98,15 @@ OPENING
     handed to the function in `*open-directory-callback*', which dired sets;
     without one, C-x C-f says the path is a directory.
 
+    A name such as /ssh:dev:~/notes.txt is a file on another machine: see
+    the `remote' page. C-x C-f connects to it first when it is not
+    connected, saying "Connecting to /ssh:dev:...", and opens the file once
+    the connection is open; you can go on working meanwhile. Its ~ is the
+    home over there, and the buffer visits the name with the home written
+    out. The functions that answer at once -- find-file, revert-buffer,
+    read-file-to-string -- do not wait for a machine that is connecting:
+    they fail, saying so, and the connection goes on opening.
+
 SAVING
     C-x C-s writes the buffer to its file. C-x C-w writes it to another
     path and visits that from then on: the buffer takes the new file's
@@ -256,8 +265,10 @@ SLOW OR DISCONNECTED MOUNTS
     least 0.1), or nil to disable warnings. A warning is not cancellation:
     the operating system may still finish a write later. A pending write
     retains its file reservation. There are at most four saves, two opens
-    or reverts, two watcher checks and one recovery job in progress. Busy
-    requests are refused; no growing queue of blocked threads is created.
+    or reverts, two watcher checks and one recovery job in progress on each
+    machine: this one, and each other machine reached through a connection,
+    so that a slow machine holds up its own files only. Busy requests are
+    refused; no growing queue of blocked threads is created.
     Save As to a different local destination remains available while a
     remote write is pending, subject to the save limit. A late result for
     the old path cannot repoint the buffer back to it.
@@ -588,6 +599,12 @@ EXAMPLES
 
         (find-file (expand-file-name "~/notes.txt"))
 
+    Open a file in the home on the machine dev, connecting first, and say
+    when it is open:
+
+        (find-file-async "/ssh:dev:~/notes.txt"
+          (lambda (name) (if name (message "%s is open" name))))
+
     Every file under the current directory but those in target and .git,
     and the lock files:
 
@@ -659,4 +676,4 @@ KEYS
     C-x C-c                 quit
 
 SEE ALSO
-    buffers, dired, windows, completion, configuration, session
+    buffers, dired, windows, completion, configuration, session, remote

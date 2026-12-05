@@ -9,6 +9,8 @@ use std::sync::{Mutex, Weak};
 use crate::buffer::disk::IoMark as Mark;
 pub(crate) use crate::buffer::disk::{IO_ERROR as ERROR, IO_MARK as MARK};
 use crate::buffer::io_status::{FileIssue, IoCause};
+use crate::host::remote::connection::{Connection, RemoteError};
+use crate::wire::Hello;
 pub(crate) const TIMEOUT: &str = "file-io-timeout";
 pub(crate) type Handle<B> = Arc<RwLock<Buffer<B>>>;
 pub(crate) type Completion<B> = Box<dyn FnOnce(&EditorState<B>, &Arc<Env<EditorState<B>>>) + Send>;
@@ -33,6 +35,9 @@ impl Lane {
 
 struct Pending<B: BufferTrait> {
     lane: Lane,
+    /// The prefix of the machine the operation is on, `None` for this one:
+    /// a lane's limit counts each machine's apart.
+    host: Option<String>,
     key: String,
     label: String,
     origin: Option<Weak<RwLock<Buffer<B>>>>,
@@ -76,6 +81,17 @@ impl<B: BufferTrait> Drop for FileWriteGuard<B> {
         self.state.finish_file_io(self.id);
     }
 }
+
+/// The machine the operation KEY is on, by its prefix: a key `file:NAME` of
+/// a remote NAME is on its host; any other is on this machine.
+fn host_of_key(key: &str) -> Option<String> {
+    let name = key.strip_prefix("file:")?;
+    crate::paths::split_remote(name).map(|(prefix, _)| prefix.to_string())
+}
+
+/// How long a wait for a connection lasts before it looks whether it was
+/// stopped.
+const SLICE: Duration = Duration::from_millis(100);
 
 pub(crate) fn timeout<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> Option<Duration> {
     match env.get_variable(TIMEOUT) {
@@ -266,13 +282,18 @@ impl<B: BufferTrait> EditorState<B> {
     ) -> Option<FileWriteGuard<B>> {
         let id = self.file_io.next.fetch_add(1, Ordering::Relaxed);
         let key = format!("file:{path}");
+        let host = host_of_key(&key);
         let mut pending = self
             .file_io
             .pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if pending.values().any(|p| p.key == key)
-            || pending.values().filter(|p| p.lane == Lane::Write).count() >= Lane::Write.limit()
+            || pending
+                .values()
+                .filter(|p| p.lane == Lane::Write && p.host == host)
+                .count()
+                >= Lane::Write.limit()
         {
             return None;
         }
@@ -280,6 +301,7 @@ impl<B: BufferTrait> EditorState<B> {
             id,
             Pending {
                 lane: Lane::Write,
+                host,
                 key,
                 label: "Saving".into(),
                 origin: Some(Arc::downgrade(&handle)),
@@ -295,7 +317,9 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// Reserves before starting a thread. No queue or unbounded collection
-    /// of blocked threads grows when a mount stops answering.
+    /// of blocked threads grows when a mount stops answering. A lane's limit
+    /// counts each machine apart, so that a slow host does not hold up the
+    /// files of this one, or of another.
     pub(crate) fn start_file_io<R: Send + 'static>(
         &self,
         lane: Lane,
@@ -307,6 +331,7 @@ impl<B: BufferTrait> EditorState<B> {
         done: impl FnOnce(&EditorState<B>, &Arc<Env<EditorState<B>>>, R) + Send + 'static,
     ) -> Option<u64> {
         let id = self.file_io.next.fetch_add(1, Ordering::Relaxed);
+        let host = host_of_key(&key);
         {
             let mut pending = self
                 .file_io
@@ -314,7 +339,11 @@ impl<B: BufferTrait> EditorState<B> {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if pending.values().any(|p| p.key == key)
-                || pending.values().filter(|p| p.lane == lane).count() >= lane.limit()
+                || pending
+                    .values()
+                    .filter(|p| p.lane == lane && p.host == host)
+                    .count()
+                    >= lane.limit()
             {
                 return None;
             }
@@ -322,6 +351,7 @@ impl<B: BufferTrait> EditorState<B> {
                 id,
                 Pending {
                     lane,
+                    host,
                     key,
                     label: label.to_string(),
                     origin: origin.as_ref().map(Arc::downgrade),
@@ -389,6 +419,42 @@ impl<B: BufferTrait> EditorState<B> {
             return None;
         }
         Some(id)
+    }
+
+    /// Runs DONE on the command thread once CONNECTION has said hello, with
+    /// the hello, or with why it never will: what a file operation on a host
+    /// still connecting goes on in, as `remote-connect` goes on in its
+    /// callback. The wait holds no lane; its thread looks at its `Stop` every
+    /// `SLICE`. False when the thread could not be started.
+    pub(crate) fn after_connection(
+        &self,
+        connection: Arc<Connection>,
+        done: impl FnOnce(&EditorState<B>, &Arc<Env<EditorState<B>>>, Result<Hello, RemoteError>)
+        + Send
+        + 'static,
+    ) -> bool {
+        let id = self.file_io.next.fetch_add(1, Ordering::Relaxed);
+        self.spawn_work(
+            &format!("remote-connect-file-{id}"),
+            move |state, stop, _| {
+                let hello = loop {
+                    match connection.ready(SLICE) {
+                        Err(RemoteError::TimedOut) if !stop.is_cancelled() => {}
+                        answer => break answer,
+                    }
+                };
+                state
+                    .file_io
+                    .finished
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(Finished {
+                        id,
+                        action: Box::new(move |state, env| done(state, env, hello)),
+                    });
+            },
+        )
+        .is_some()
     }
 
     fn finish_file_io(&self, id: u64) {

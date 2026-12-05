@@ -244,14 +244,20 @@ primitive!(directory_files_recursive, args, _env, ctx, {
 });
 
 pub const READ_FILE_TO_STRING_DOC: &str = "(read-file-to-string PATH): Return the contents of the \
-         file at PATH as a string, without making a buffer for it, or nil when it cannot be read. \
-         A file that is not UTF-8 is read as windows-1252. A leading ~ is expanded.\n\n\
+         file at PATH as a string, without making a buffer for it, or nil when it cannot be read \
+         or its host is still connecting. A file that is not UTF-8 is read as windows-1252. A leading ~ is expanded.\n\n\
          Example:\n\
          (read-file-to-string \"~/.gitignore\")";
 
 primitive!(read_file_to_string, args, _env, ctx, {
     let path = path_arg(ctx, args.first())?;
-    let (host, there) = ctx.host_of(&path);
+    let (host, there) = match super::files::connected_host(ctx, &path) {
+        Ok((_, host, there)) => (host, there),
+        Err(why) => {
+            ctx.log_diagnostic(&format!("Cannot read {path}: {why}"));
+            return Ok(ELispExp::nil());
+        }
+    };
     match host.read_to_string(&there) {
         Ok(contents) => Ok(ELispExp::string(contents)),
         Err(why) => {

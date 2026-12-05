@@ -107,6 +107,7 @@ mod quit_safety_tests;
 mod raw_string_tests;
 mod rectangle_tests;
 mod region_tests;
+mod remote_file_tests;
 mod remote_tests;
 mod repeat_key_tests;
 mod repeat_tests;

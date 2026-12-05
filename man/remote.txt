@@ -33,6 +33,31 @@ DESCRIPTION
     again by the next operation that asks for it. One that nothing has used
     for ten minutes is closed: see LISTING CONNECTIONS.
 
+FILES
+    C-x C-f opens a remote name as any other. When its machine is not
+    connected yet, it connects first, as remote-connect does, and opens the
+    file once the connection is open; revert-buffer-async, from a buffer
+    whose connection has ended, connects again and then rereads. A ~ in a
+    remote name, or a path that is not absolute, is read from the home of
+    the user over there, as the agent says it once connected:
+    /ssh:dev:~/notes.txt and /ssh:dev:notes.txt are
+    /ssh:dev:/home/leo/notes.txt, the name the buffer visits. The messages
+    write that home as ~ after the prefix, never as the home here.
+
+    find-file, revert-buffer and read-file-to-string answer at once, and
+    do not wait for a machine that is connecting: they fail, saying so,
+    and the connection goes on opening. Try again once it is open, or use
+    find-file-async.
+
+    Two names that ssh -G says are one machine -- the same user, real name
+    and port: an alias and its address, or two aliases -- visit one buffer
+    for one file: opening the other name goes back to the buffer opened
+    first. They still have a connection each.
+
+    The opens, saves and checks of each machine have their own limits, as
+    the `files' page says under SLOW OR DISCONNECTED MOUNTS: a machine that
+    is slow to answer holds up its own files, not those of this machine.
+
 CONNECTING
     ssh runs in a session of its own, with no terminal:
 
@@ -150,6 +175,10 @@ KEYS IN REMOTE LIST MODE
     q                       close-buffer
 
 EXAMPLES
+    A file in the home on dev, the connection opened first when needed:
+
+        (find-file-async "/ssh:dev:~/notes.txt")
+
     The connection to dev opened before working there, with a word when it
     is open:
 

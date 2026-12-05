@@ -6,6 +6,7 @@
 use super::*;
 use crate::buffer::coding::{self, Coding, Eol};
 use crate::buffer::io_status::{FileIssue, IoCause};
+use crate::host::Host;
 use crate::jobs::autosave::{auto_save_directory, auto_save_path};
 use crate::primitives::args;
 use risp::eval;
@@ -295,6 +296,8 @@ fn say_written<B: BufferTrait>(
 /// Returns MESSAGE said of PATH, short: PATH relative to the working
 /// directory when it is under it, `~/...` when it is under the home, and its
 /// name alone when the message would still not fit on one row of the frame.
+/// The home of a remote PATH is the one its host's agent said, never this
+/// machine's: `/ssh:dev:~/x`.
 ///
 /// A routine message is one row: a long path wrapped it onto rows taken from
 /// the windows.
@@ -304,7 +307,18 @@ pub(crate) fn with_short_path<B: BufferTrait>(
     path: &str,
     message: impl Fn(&str) -> String,
 ) -> String {
-    let said = message(&short_path(&ctx.working_directory(), path));
+    let directory = ctx.working_directory();
+    let short = match crate::paths::split_remote(path) {
+        Some((prefix, there)) => {
+            let home = ctx
+                .connections(|connections| connections.get(prefix))
+                .and_then(|connection| connection.hello())
+                .map(|hello| hello.home.to_string_lossy().into_owned());
+            remote_short_path(&directory, prefix, there, home.as_deref())
+        }
+        None => short_path(&directory, path),
+    };
+    let said = message(&short);
     let width = match env.get_variable("frame-width") {
         Some(ELispExp::Number(n)) => (n as usize).max(1),
         _ => 80,
@@ -345,6 +359,90 @@ fn short_path(directory: &str, path: &str) -> String {
     path.to_string()
 }
 
+/// Returns PATH, THERE on the host PREFIX names, relative to DIRECTORY when it
+/// is under it, then with HOME, that host's, written `~`, then as it is: by
+/// POSIX rules, whatever this machine's are.
+fn remote_short_path(directory: &str, prefix: &str, there: &str, home: Option<&str>) -> String {
+    let under = |base: &str, path: &str| {
+        let base = base.trim_end_matches('/');
+        path.strip_prefix(base)
+            .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+            .map(|rest| rest.trim_start_matches('/').to_string())
+    };
+    if let Some((_, base)) =
+        crate::paths::split_remote(directory).filter(|(host, _)| *host == prefix)
+        && !base.trim_end_matches('/').is_empty()
+        && let Some(rest) = under(base, there).filter(|rest| !rest.is_empty())
+    {
+        return rest;
+    }
+    match home.and_then(|home| under(home, there)) {
+        Some(rest) if rest.is_empty() => format!("{prefix}~"),
+        Some(rest) => format!("{prefix}~/{rest}"),
+        None => format!("{prefix}{there}"),
+    }
+}
+
+/// Returns NAME, a remote one, with `~`, or a path that is not absolute, read
+/// from HOME, the home its host's agent said: `/ssh:dev:~/x` and `/ssh:dev:x`
+/// are `/ssh:dev:/home/leo/x`, and `/ssh:dev:` is the home itself. Any other
+/// comes back as it is.
+pub(crate) fn at_home(name: &str, home: &std::path::Path) -> String {
+    match crate::paths::split_remote(name) {
+        Some((prefix, there)) if !there.starts_with('/') => {
+            let rest = there
+                .strip_prefix('~')
+                .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+                .unwrap_or(there);
+            let joined = format!("{prefix}{}/{rest}", home.to_string_lossy());
+            crate::paths::expand_path_in(&joined, std::path::Path::new("/"))
+        }
+        _ => name.to_string(),
+    }
+}
+
+/// Returns NAME, a remote one with its `~` read from its host's home
+/// ([`at_home`]), the host it is on and its path there: what a synchronous
+/// primitive reads. A host whose connection has not said hello yet is not
+/// waited for: it is being opened, and the error says so.
+pub(crate) fn connected_host<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    name: &str,
+) -> Result<(String, Host, String), String> {
+    let (host, there) = ctx.host_of(name);
+    let Host::Remote(connection) = &host else {
+        return Ok((name.to_string(), host, there));
+    };
+    let Some(hello) = connection.hello() else {
+        let prefix = crate::paths::split_remote(name).map_or(name, |(prefix, _)| prefix);
+        return Err(format!("{prefix} is connecting; try again once it is open"));
+    };
+    let name = at_home(name, &hello.home);
+    let there = crate::paths::split_remote(&name).map_or(there, |(_, there)| there.to_string());
+    Ok((name, host, there))
+}
+
+/// Whether the names ONE and OTHER are of the same file: the same name, or
+/// two remote ones with the same path whose prefixes reach the same machine,
+/// as `ssh -G` named it to their connections. Two aliases of a host visit one
+/// buffer.
+pub(crate) fn same_file<B: BufferTrait>(ctx: &EditorState<B>, one: &str, other: &str) -> bool {
+    if one == other {
+        return true;
+    }
+    let (Some((a, path)), Some((b, other_path))) = (
+        crate::paths::split_remote(one),
+        crate::paths::split_remote(other),
+    ) else {
+        return false;
+    };
+    let machine = |prefix: &str| {
+        ctx.connections(|connections| connections.get(prefix))
+            .and_then(|connection| connection.machine())
+    };
+    path == other_path && machine(a).is_some_and(|machine_a| machine(b) == Some(machine_a))
+}
+
 /// Returns CONTENT as CODING writes it to PATH, its lines ending in EOL, or
 /// `None`, saying why, when CODING has no bytes for one of its characters: the
 /// file is left as it was, since a character written as something else would
@@ -376,8 +474,9 @@ pub const FIND_FILE_DOC: &str = "(find-file PATH): Open the file at PATH in a bu
          another file's buffer has gets a suffix, as in name<2>. A PATH that does not exist gives \
          an empty buffer, which saving creates. A directory is handed to \
          `*open-directory-callback*', and its answer returned. A file that is not UTF-8 is read \
-         as windows-1252, and saved in it; one that cannot be read gives nil. Point goes where \
-         the file was last left, unless `save-place' is nil.\n\n\
+         as windows-1252, and saved in it; one that cannot be read, or whose host is still \
+         connecting, gives nil. Point goes where the file was last left, unless `save-place' is \
+         nil.\n\n\
          Example:\n\
          (find-file \"~/notes.txt\")";
 
@@ -401,13 +500,15 @@ pub(super) fn buffer_name_for<B: BufferTrait>(
     } else {
         file_name
     };
-    let visiting = |name: &str| -> Option<String> {
-        ctx.with_buffer(name, |buf| buf.file_path.clone()).flatten()
+    let visiting = |name: &str| -> bool {
+        ctx.with_buffer(name, |buf| buf.file_path.clone())
+            .flatten()
+            .is_some_and(|file| same_file(ctx, &file, path))
     };
     if !ctx.has_buffer(&base) {
         return Ok(base);
     }
-    if visiting(&base).as_deref() == Some(path) {
+    if visiting(&base) {
         return Err(base);
     }
     for n in 2.. {
@@ -415,7 +516,7 @@ pub(super) fn buffer_name_for<B: BufferTrait>(
         if !ctx.has_buffer(&candidate) {
             return Ok(candidate);
         }
-        if visiting(&candidate).as_deref() == Some(path) {
+        if visiting(&candidate) {
             return Err(candidate);
         }
     }
@@ -432,6 +533,13 @@ primitive!(find_file, args, env, ctx, {
     // Expanded before anything else looks at it, so that the `~/...` a
     // completion candidate offers is a path that can actually be opened.
     let path_str = ctx.expand_path(path_str);
+    let (path_str, host, there) = match connected_host(ctx, &path_str) {
+        Ok(found) => found,
+        Err(why) => {
+            ctx.set_echo_message(&format!("Cannot read {path_str}: {why}"));
+            return Ok(ELispExp::nil());
+        }
+    };
     let buf_name = match buffer_name_for(ctx, &path_str) {
         // Already open. Going back to it is what was meant, and reading the
         // file again would throw away whatever had been typed into it.
@@ -446,7 +554,6 @@ primitive!(find_file, args, env, ctx, {
     // A directory is somebody else's job. The editor knows only that there is
     // a variable to ask; what answers it -- `dired', or something else
     // entirely -- it never learns.
-    let (host, there) = ctx.host_of(&path_str);
     let found = match host.stat(&there) {
         Ok(found) => found,
         Err(why) => {
@@ -755,13 +862,17 @@ fn reread<B: BufferTrait>(
     let name = ctx.get_current_buffer_name();
     // Read with no lock held, for the reason every other file operation here
     // does it: a slow disk must not stop the threads walking the buffer.
-    let (host, there) = ctx.host_of(path);
-    let (bytes, stamp) = match host.read_stable_bytes(&there) {
-        Ok(read) => read,
-        Err(why) => {
+    let read = connected_host(ctx, path).and_then(|(_, host, there)| {
+        host.read_stable_bytes(&there).map_err(|why| {
             ctx.with_current_buffer_mut(|buf| {
                 buf.put_data(crate::editor::file_io::ERROR, FileIssue::from_io(&why))
             });
+            why.to_string()
+        })
+    });
+    let (bytes, stamp) = match read {
+        Ok(read) => read,
+        Err(why) => {
             ctx.set_echo_message(&format!("Cannot read {path}: {why}"));
             return false;
         }

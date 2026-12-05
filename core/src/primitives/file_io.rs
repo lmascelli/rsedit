@@ -7,6 +7,7 @@ use crate::buffer::{Buffer, FileStamp, coding};
 use crate::editor::file_io::{self, Completion, ERROR, Handle, Lane};
 use crate::host::{Host, WriteFailure};
 use crate::jobs::autosave::{auto_save_directory, auto_save_path};
+use crate::ui::WindowId;
 use std::sync::Arc;
 
 enum Read {
@@ -29,8 +30,50 @@ fn read(host: &Host, path: &str) -> std::io::Result<Read> {
 
 fn visiting<B: BufferTrait>(ctx: &EditorState<B>, path: &str) -> Option<String> {
     ctx.buffer_names().into_iter().find(|name| {
-        ctx.with_buffer(name, |buf| buf.file_path.as_deref() == Some(path)) == Some(true)
+        ctx.with_buffer(name, |buf| buf.file_path.clone())
+            .flatten()
+            .is_some_and(|file| super::files::same_file(ctx, &file, path))
     })
+}
+
+/// Where an opening was asked: the window focused then, the buffer it showed
+/// and that buffer's version. What is opened is shown only while all three
+/// are still so.
+struct Asked<B: BufferTrait> {
+    window: WindowId,
+    name: String,
+    handle: Handle<B>,
+    version: u64,
+}
+
+impl<B: BufferTrait> Asked<B> {
+    fn now(ctx: &EditorState<B>) -> Asked<B> {
+        let name = ctx.get_current_buffer_name();
+        let handle = ctx.file_handle(&name).expect("current buffer");
+        let version = handle
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .version;
+        Asked {
+            window: ctx.get_focused_window_id(),
+            name,
+            handle,
+            version,
+        }
+    }
+
+    /// Whether the window is still focused, showing the buffer, unchanged.
+    fn still(&self, state: &EditorState<B>) -> bool {
+        state.get_focused_window_id() == self.window
+            && state.windows(|windows| windows.buffer_of(self.window)) == Some(self.name.clone())
+            && state.file_handle_name(&self.handle).is_some()
+            && self
+                .handle
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .version
+                == self.version
+    }
 }
 
 fn after<B: BufferTrait>(
@@ -48,9 +91,12 @@ fn after<B: BufferTrait>(
 
 pub const FIND_ASYNC_DOC: &str = "(find-file-async PATH &optional AFTER): Start opening PATH \
     without blocking the command thread. Return t when accepted, nil when refused. AFTER is \
-    called with the buffer name on success, nil on failure or a directory. The ordinary find-file remains synchronous.\n\n\
+    called with the buffer name on success, nil on failure or a directory. A remote PATH whose \
+    host is not connected yet is opened once its connection is, as `remote-connect' does, and \
+    its ~ is that host's home. The ordinary find-file remains synchronous.\n\n\
     Example:\n\
-    (find-file-async \"/mnt/share/notes.txt\")";
+    (find-file-async \"/mnt/share/notes.txt\")\n\
+    (find-file-async \"/ssh:dev:~/notes.txt\")";
 primitive!(find_file_async, args, env, ctx, {
     let Some(ELispExp::String(path)) = args.first() else {
         return Err(EvalError::RuntimeMessage(
@@ -64,36 +110,81 @@ primitive!(find_file_async, args, env, ctx, {
         after(ctx, &env, &callback, &[ELispExp::string(name)]);
         return Ok(ELispExp::t());
     }
-    let window = ctx.get_focused_window_id();
-    let origin_name = ctx.get_current_buffer_name();
-    let origin = ctx.file_handle(&origin_name).expect("current buffer");
-    let origin_version = origin
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .version;
-    let (host, target) = ctx.host_of(&path);
-    let recovery = auto_save_directory(&env)
+    let asked = Asked::now(ctx);
+    // A host still connecting is waited for off the command thread, and the
+    // file opened in the callback: its `~` is known only then.
+    if let (Host::Remote(connection), _) = ctx.host_of(&path)
+        && connection.hello().is_none()
+    {
+        let waiting = path.clone();
+        let accepted = ctx.after_connection(connection, move |state, env, hello| {
+            let opened = match hello {
+                Ok(_) => open(state, env, path.clone(), callback.clone(), asked),
+                Err(why) => {
+                    let message = format!("Cannot open {path}: {why}");
+                    state.set_echo_message(&message);
+                    state.log_diagnostic(&message);
+                    false
+                }
+            };
+            if !opened {
+                after(state, env, &callback, &[ELispExp::nil()]);
+            }
+        });
+        if accepted {
+            let host = crate::paths::split_remote(&waiting).map_or("", |(prefix, _)| prefix);
+            ctx.set_echo_message(&format!("Connecting to {host}..."));
+        }
+        return Ok(ELispExp::boolean(accepted));
+    }
+    Ok(ELispExp::boolean(open(ctx, &env, path, callback, asked)))
+});
+
+/// Opens PATH, on this machine or on a host that has said hello, as
+/// `find-file-async` was asked to from ASKED, and returns whether the read
+/// was started or the file is visited already. A remote `~` is read from
+/// the host's home first, so that the buffer's name and the check for a
+/// buffer visiting the file see the absolute name.
+fn open<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    env: &Arc<Env<EditorState<B>>>,
+    path: String,
+    callback: ELispExp<B>,
+    asked: Asked<B>,
+) -> bool {
+    let (path, host, target) = match super::files::connected_host(ctx, &path) {
+        Ok(found) => found,
+        Err(why) => {
+            let message = format!("Cannot open {path}: {why}");
+            ctx.set_echo_message(&message);
+            ctx.log_diagnostic(&message);
+            return false;
+        }
+    };
+    if let Some(name) = visiting(ctx, &path) {
+        if asked.still(ctx) {
+            ctx.select_window(asked.window);
+            ctx.switch_to_buffer(&name);
+        }
+        after(ctx, env, &callback, &[ELispExp::string(name)]);
+        return true;
+    }
+    let recovery = auto_save_directory(env)
         .ok()
         .map(|directory| auto_save_path(&path, directory.as_deref()));
-    let marker = origin.clone();
+    let marker = asked.handle.clone();
     let accepted = ctx
         .start_file_io(
             Lane::Read,
             format!("file:{path}"),
             "Opening",
             Some(marker),
-            file_io::timeout(&env),
+            file_io::timeout(env),
             move || read(&host, &target).map(|read| (read, recovery.is_some_and(|copy| copy.exists()))),
             move |state, env, result| {
-                let may_show = state.get_focused_window_id() == window
-                    && state.windows(|windows| windows.buffer_of(window))
-                        == Some(origin_name.clone())
-                    && state.file_handle_name(&origin).is_some()
-                    && origin
-                        .read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .version
-                        == origin_version;
+                let may_show = asked.still(state);
+                let window = asked.window;
+                let origin = asked.handle;
                 let (result, recovery_exists) = match result {
                     Ok(result) => result,
                     Err(why) => {
@@ -205,8 +296,8 @@ primitive!(find_file_async, args, env, ctx, {
     } else {
         ctx.set_echo_message("File I/O busy: an operation is pending or the read limit is reached");
     }
-    Ok(ELispExp::boolean(accepted))
-});
+    accepted
+}
 
 #[derive(Clone)]
 struct Save {
@@ -480,6 +571,22 @@ fn start_revert<B: BufferTrait>(
     version: u64,
 ) -> bool {
     let (host, target) = ctx.host_of(&path);
+    // A host still connecting is waited for, and the file read in the
+    // callback, as `find-file-async` does.
+    if let Host::Remote(connection) = &host
+        && connection.hello().is_none()
+    {
+        return ctx.after_connection(connection.clone(), move |state, env, hello| match hello {
+            Ok(_) => {
+                if !start_revert(state, env, handle, path, version) {
+                    state.set_echo_message("File operation already pending; revert refused");
+                }
+            }
+            Err(why) => {
+                state.set_echo_message(&format!("Cannot revert {path}: {why}; buffer preserved"))
+            }
+        });
+    }
     ctx.start_file_io(
         Lane::Read,
         format!("file:{path}"),
