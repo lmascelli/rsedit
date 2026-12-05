@@ -11231,6 +11231,25 @@ e i documenti si riaprono presso il nuovo come versione 1, al più
 `lsp-restart-limit` volte in tre minuti; oltre, resta `dead` finché
 `lsp-restart` non lo riavvia.
 
+*Su un'altra macchina.* `lsp--start` dà al server il prefisso della sua
+radice, `(file-remote-p root)` in `prefix`, nil su questa macchina; il nome
+del server contiene la radice, e quindi il prefisso: due server della stessa
+voce su due macchine non si confondono. `with-directory` sulla radice lo fa
+partire là, e il programma si cerca nel `PATH` di login di quella macchina.
+`lsp--uri` toglie il prefisso, perché il server vede i nomi del suo disco:
+`/ssh:dev:/home/leo/a.rs` è `file:///home/leo/a.rs`. `lsp--file` lo rimette
+ai nomi che arrivano: dal server, quando chi chiama lo ha --- `lsp--apply-edit`
+lo passa a `lsp--workspace-files` e `lsp--text-edits`, perché un'azione scelta
+nel minibuffer si applica a consegna finita ---, altrimenti da `lsp--prefix`,
+che `lsp--deliver` lega mentre consegna con `setq` e `unwind-protect`, come
+`project-with-root`: lo scope è lessicale, e un `let` non arriverebbe alle
+funzioni chiamate. Una consegna `exit` con lo stato `lost` lascia il server
+`dead` e `unused`, senza contare una caduta: il prossimo documento alla sua
+radice lo fa ripartire, come dopo un arresto per inutilizzo, e `lsp-restart`
+pure. `lsp--start` toglie `unused` a ogni avvio: rimasto dopo un
+`lsp-restart`, farebbe chiedere al documento seguente il riavvio di un server
+che va.
+
 + *Lo stato del protocollo nel modulo, non nel nucleo.* Le richieste in
   corso, le versioni, le segnalazioni grezze, le capacità sono di LSP; il
   nucleo ne avrebbe bisogno solo se un altro modulo le volesse uguali, e
@@ -11323,6 +11342,17 @@ e i documenti si riaprono presso il nuovo come versione 1, al più
 + *La caduta ricomincia da capo.* Il server nuovo non sa niente: le
   segnalazioni del vecchio si tolgono, e i documenti si riaprono come versione
   1 con il testo di adesso.
++ *Una connessione caduta non è una caduta.* Una rete che va e viene dà al
+  server remoto una consegna `exit` a ogni interruzione: contarle esaurirebbe
+  `lsp-restart-limit` di un server che non ha nessun difetto, e ripartire
+  subito troverebbe la macchina ancora da ricollegare. Lo stato `lost` lascia
+  il server `dead` senza contare, con un messaggio; lo fa ripartire il
+  prossimo documento del progetto, che per aprirsi ha già ritrovato la
+  connessione, o `lsp-restart`. Il costo: finché nessuno apre un file del
+  progetto o chiede il riavvio, i suoi buffer restano senza segnalazioni,
+  anche a connessione tornata. Scartato: ripartire da sé con un'attesa che
+  cresce, che terrebbe acceso l'orologio e tenterebbe connessioni che
+  nessuno ha chiesto.
 + *Chiudere l'ultimo buffer non ferma il server.* Riaprire un file del
   progetto costerebbe di nuovo l'indicizzazione. All'uscita dell'editor non
   c'è un hook: i processi ancora vivi si fermano con il loro gruppo

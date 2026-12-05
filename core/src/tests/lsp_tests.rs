@@ -1586,4 +1586,168 @@ BEGIN {
         assert!(!log.contains(r#""method":"textDocument/rangeFormatting""#));
         assert_eq!(contents(&name, &env, &ctx), "one\ntwo\nthree\n");
     }
+
+    /// The same server on another machine, `/ssh:dev:`: an agent served in
+    /// the test's own process runs it, and this machine's names are the
+    /// server's own.
+    mod remote {
+        use super::*;
+        use crate::host::remote::connection::{Body, Connection};
+        use crate::serve_agent;
+        use crate::wire::Op;
+        use crate::work::Stop;
+        use std::io::{PipeWriter, Read, Write};
+        use std::sync::Mutex;
+
+        /// How long the agent may take to say hello, and to answer, at most.
+        const DEADLINE: Duration = Duration::from_secs(60);
+
+        /// The connection to an agent served in a thread, through a relay
+        /// that can be cut, as a network gone away.
+        struct Link {
+            connection: Arc<Connection>,
+            back: Arc<Mutex<Option<PipeWriter>>>,
+        }
+
+        impl Link {
+            /// Ends what comes from the agent: the connection reads its end.
+            fn cut(&self) {
+                self.back.lock().unwrap().take();
+            }
+        }
+
+        impl Drop for Link {
+            fn drop(&mut self) {
+                self.connection.close();
+            }
+        }
+
+        /// Starts BODY on a thread of its own, with a stop no one raises.
+        fn spawn(name: &str, body: Body) -> bool {
+            std::thread::Builder::new()
+                .name(name.to_string())
+                .spawn(move || body(&Stop::default()))
+                .is_ok()
+        }
+
+        /// Serves an agent in a thread and connects CTX's `/ssh:dev:` to it,
+        /// in place of any connection before, once it has said hello and
+        /// found its login environment.
+        fn connect(ctx: &Ctx) -> Link {
+            let (agent_in, editor_out) = std::io::pipe().expect("a pipe");
+            let (mut from_agent, agent_out) = std::io::pipe().expect("a pipe");
+            let (editor_in, back) = std::io::pipe().expect("a pipe");
+            std::thread::spawn(move || serve_agent(agent_in, agent_out));
+            let back = Arc::new(Mutex::new(Some(back)));
+            let relay = back.clone();
+            std::thread::spawn(move || {
+                let mut bytes = vec![0; 64 * 1024];
+                while let Ok(read @ 1..) = from_agent.read(&mut bytes) {
+                    let mut relay = relay.lock().unwrap();
+                    let Some(back) = relay.as_mut() else {
+                        break;
+                    };
+                    if back.write_all(&bytes[..read]).is_err() {
+                        break;
+                    }
+                }
+            });
+            let connection = Connection::over(
+                "agent",
+                editor_in,
+                editor_out,
+                std::io::empty(),
+                || {},
+                &spawn,
+                |_| {},
+            )
+            .expect("a connection");
+            connection.ready(DEADLINE).expect("a hello");
+            connection
+                .call(Op::Env, |_| {}, DEADLINE)
+                .expect("the login environment");
+            let connection = Arc::new(connection);
+            ctx.connected("/ssh:dev:", connection.clone());
+            Link { connection, back }
+        }
+
+        /// The editor of `editor`, with SANDBOX as the root on `/ssh:dev:`,
+        /// and the name of the server there, as a Lisp string.
+        fn editor_there(sandbox: &Sandbox) -> (Ctx, Arc<Env<Ctx>>, String) {
+            let (ctx, env) = editor(sandbox, "utf-32");
+            run(
+                &format!(r#"(defun test-root (file) "/ssh:dev:{}")"#, sandbox.root()),
+                &env,
+                &ctx,
+            );
+            let server = format!("\"lsp fake /ssh:dev:{}\"", sandbox.root());
+            (ctx, env, server)
+        }
+
+        #[test]
+        fn the_server_there_is_sent_names_without_the_prefix_and_its_names_get_it_back() {
+            let sandbox = Sandbox::new("remote-names");
+            let a = sandbox.file("a.fake", "one\ntwo\n");
+            let b = sandbox.file("b.fake", "three\n");
+            let (ctx, env, server) = editor_there(&sandbox);
+            let _link = connect(&ctx);
+            let there = format!("/ssh:dev:{a}");
+            let name = open(&there, &env, &ctx);
+            let initialize = logged(&sandbox, &[r#""method":"initialize""#], &env, &ctx);
+            let root = format!(r#""rootUri":"file://{}""#, sandbox.0.display());
+            assert!(initialize.contains(&root), "{root} not in {initialize}");
+            logged(
+                &sandbox,
+                &[
+                    r#""method":"textDocument/didOpen""#,
+                    &format!(r#""uri":"file://{a}""#),
+                ],
+                &env,
+                &ctx,
+            );
+            finding_says(&there, "version 1", &env, &ctx);
+            assert!(run(&format!(r#"(findings-for-file "{a}")"#), &env, &ctx).is_nil());
+            tick_until(&format!("(eq (get {server} 'state) 'ready)"), &env, &ctx);
+            // Chosen at the prompt, after the answer has been delivered.
+            take_action("Comment", &env, &ctx);
+            holds(&name, "// one\n// two\n", &env, &ctx);
+            holds("b.fake", "// three\n", &env, &ctx);
+            let visited = run(
+                r#"(with-current-buffer "b.fake" (lambda () (buffer-file-name)))"#,
+                &env,
+                &ctx,
+            );
+            assert_eq!(text(&visited), format!("/ssh:dev:{b}"));
+            assert!(!sandbox.log().contains("/ssh:"), "{}", sandbox.log());
+        }
+
+        #[test]
+        fn a_connection_that_drops_is_not_a_fall_and_the_next_file_starts_the_server_again() {
+            let sandbox = Sandbox::new("remote-lost");
+            let a = format!("/ssh:dev:{}", sandbox.file("a.fake", "one\n"));
+            let b = format!("/ssh:dev:{}", sandbox.file("b.fake", "two\n"));
+            let (ctx, env, server) = editor_there(&sandbox);
+            // A fall would keep it down.
+            run("(setq lsp-restart-limit 0)", &env, &ctx);
+            let link = connect(&ctx);
+            open(&a, &env, &ctx);
+            finding_says(&a, "version 1", &env, &ctx);
+            link.cut();
+            tick_until(&format!("(eq (get {server} 'state) 'dead)"), &env, &ctx);
+            assert!(run(&format!("(get {server} 'crashes)"), &env, &ctx).is_nil());
+            assert!(run(&format!(r#"(findings-for-file "{a}")"#), &env, &ctx).is_nil());
+            let log = run(
+                &format!("(with-current-buffer (lsp--log-buffer {server}) (lambda () (buffer-string)))"),
+                &env,
+                &ctx,
+            );
+            assert!(text(&log).contains("lost its connection"), "{log:?}");
+            let _back = connect(&ctx);
+            open(&b, &env, &ctx);
+            tick_until(&format!("(eq (get {server} 'state) 'ready)"), &env, &ctx);
+            assert_eq!(sandbox.log().matches(r#""method":"initialize""#).count(), 2);
+            finding_says(&a, "version 1", &env, &ctx);
+            finding_says(&b, "version 1", &env, &ctx);
+        }
+    }
 }

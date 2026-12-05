@@ -158,9 +158,15 @@ one that no longer reads, and stopped.")
     ("}" . "%7D") ("|" . "%7C") ("^" . "%5E") ("`" . "%60") ("\\" . "%5C"))
   "The characters of a file name a URI writes escaped, with their escapes.")
 
+(defvar lsp--prefix nil
+  "The prefix of the machine of the server whose delivery is being handled; nil
+on this one, and outside a delivery.")
+
 (defun lsp--uri (file)
-  "The file URI of the absolute FILE."
-  (let* ((pieces nil) (i 0) (count (length file))
+  "The file URI of the absolute FILE, as its machine names it: a remote name
+without its prefix."
+  (let* ((file (if (file-remote-p file) (file-local-name file) file))
+         (pieces nil) (i 0) (count (length file))
          ;; C:\x is file:///C:/x.
          (drive (and (> count 1) (string= (substring file 1 2) ":"))))
     (while (< i count)
@@ -217,8 +223,10 @@ one that no longer reads, and stopped.")
     ;; The interpreter has no function from a code to a character; JSON does.
     (json-parse-string (concat "\"" (apply 'concat (reverse escapes)) "\""))))
 
-(defun lsp--file (uri)
-  "The file the file URI names, its escapes read; nil for another URI."
+(defun lsp--file (uri &optional server)
+  "The file the file URI names, its escapes read; nil for another URI. The name
+is on the machine of SERVER or, without it, of the server delivering: its
+prefix put back."
   (when (and (stringp uri) (string-prefix-p "file://" uri))
     (let* ((path (substring uri 7)) (count (length path)) (i 0)
            (pieces nil) (bytes nil))
@@ -236,12 +244,13 @@ one that no longer reads, and stopped.")
                      (setq pieces (cons char pieces))
                      (setq i (+ i 1))))))
       (if bytes (setq pieces (cons (lsp--utf-8 (reverse bytes)) pieces)))
-      (let ((file (apply 'concat (reverse pieces))))
+      (let ((file (apply 'concat (reverse pieces)))
+            (prefix (if server (get server 'prefix) lsp--prefix)))
         ;; file:///C:/x names C:/x, not /C:/x.
         (if (and (> (length file) 2) (string= (substring file 2 3) ":")
                  (string-prefix-p "/" file))
-            (substring file 1)
-            file)))))
+            (setq file (substring file 1)))
+        (if prefix (concat prefix file) file)))))
 
 ;; ---------------------------------------------------------------------------
 ;; The log of a server
@@ -409,8 +418,10 @@ with SERVER down, when it could not start."
                          (process-start server (car command) (cdr command)
                                         'lsp--deliver 'messages)))
                     (error (lsp--say server (format "cannot start: %s" why)) nil))))
+    (put server 'prefix (file-remote-p (get server 'root)))
     (put server 'queue nil)
     (put server 'requests nil)
+    (put server 'unused nil)
     (if (null started)
         (progn (put server 'state 'dead) nil)
         (progn
@@ -499,7 +510,8 @@ raw diagnostics and queue. Its documents wait for the next process."
 
 (defun lsp--exited (server status)
   "nil, after SERVER's process has ended as STATUS says: started again when
-that was asked, or when it fell and has not fallen too often."
+that was asked, or when it fell and has not fallen too often; left for the next
+document, without counting a fall, when its connection was lost."
   (let ((asked (get server 'asked-stop)) (again (get server 'restart)))
     (lsp--forget server)
     (put server 'asked-stop nil)
@@ -510,6 +522,9 @@ that was asked, or when it fell and has not fallen too often."
            (lsp--start server))
           (asked
            (lsp--log server (format "stopped: %s" status)))
+          ((eq status 'lost)
+           (put server 'unused t)
+           (lsp--say server "lost its connection: the next file of its project starts it again, or M-x lsp-restart"))
           (t
            (let ((crashes (cons lsp--now (lsp--recent (get server 'crashes)))))
              (put server 'crashes crashes)
@@ -581,14 +596,18 @@ changes of a document quiet for `lsp-send-delay' sent."
 (defun lsp--deliver (server kind value)
   "nil, after handling what SERVER's process gave as KIND: a message, a line of
 its standard error, or its exit."
-  (let ((server (if (symbolp server) (symbol-name server) server)))
-    (cond ((eq kind 'output)
-           ;; A callback of another module may have written in a document
-           ;; since the last command.
-           (lsp--changes-noted)
-           (lsp--handle server value))
-          ((eq kind 'error) (lsp--log server value))
-          (t (lsp--exited server value))))
+  (let* ((server (if (symbolp server) (symbol-name server) server))
+         (previous lsp--prefix))
+    (setq lsp--prefix (get server 'prefix))
+    (unwind-protect
+        (cond ((eq kind 'output)
+               ;; A callback of another module may have written in a document
+               ;; since the last command.
+               (lsp--changes-noted)
+               (lsp--handle server value))
+              ((eq kind 'error) (lsp--log server value))
+              (t (lsp--exited server value)))
+      (setq lsp--prefix previous)))
   nil)
 
 (defun lsp--handle (server body)
@@ -1243,30 +1262,30 @@ one; nil when it cannot be opened."
           (if (member here (all-buffer-names)) (switch-to-buffer here))
           opened))))
 
-(defun lsp--text-edits (document)
-  "(FILE VERSION EDITS) for DOCUMENT, an entry of documentChanges, or a string
-saying why it cannot be made."
+(defun lsp--text-edits (document server)
+  "(FILE VERSION EDITS) for DOCUMENT, an entry of documentChanges of SERVER's,
+or a string saying why it cannot be made."
   (let ((target (map-elt document "textDocument")))
     (if (or (stringp (map-elt document "kind")) (not (mapp target)))
         "it creates, renames or deletes files"
-        (list (lsp--file (map-elt target "uri"))
+        (list (lsp--file (map-elt target "uri") server)
               (map-elt target "version")
               (lsp--list (map-elt document "edits"))))))
 
-(defun lsp--workspace-files (edit)
-  "(FILE VERSION EDITS) for each file the WorkspaceEdit EDIT changes, or a
-string saying why it cannot be made."
+(defun lsp--workspace-files (edit server)
+  "(FILE VERSION EDITS) for each file the WorkspaceEdit EDIT of SERVER's
+changes, or a string saying why it cannot be made."
   (let ((changes (map-elt edit "documentChanges"))
         (files nil)
         (why nil))
     (if (vectorp changes)
         (dolist (document (lsp--list changes))
           (unless why
-            (let ((made (lsp--text-edits document)))
+            (let ((made (lsp--text-edits document server)))
               (if (stringp made) (setq why made) (setq files (cons made files))))))
         (when (mapp (map-elt edit "changes"))
           (dolist (pair (map-pairs (map-elt edit "changes")))
-            (setq files (cons (list (lsp--file (car pair)) 'null (lsp--list (cdr pair)))
+            (setq files (cons (list (lsp--file (car pair) server) 'null (lsp--list (cdr pair)))
                               files)))))
     (or why
         (let ((unknown nil))
@@ -1308,7 +1327,7 @@ buffer, sorted by start; a string when two overlap."
   "nil, after making in their buffers the changes of EDIT, a WorkspaceEdit of
 SERVER's, all or none; a string saying why none was made."
   (lsp--flush server)
-  (let ((files (if (mapp edit) (lsp--workspace-files edit) "it is not an edit"))
+  (let ((files (if (mapp edit) (lsp--workspace-files edit server) "it is not an edit"))
         (buffers nil)
         (why nil))
     (if (stringp files) (setq why files))

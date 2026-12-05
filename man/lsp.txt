@@ -243,6 +243,23 @@ THE LOG
     standard error, its messages, and when it started, fell and stopped.
     It keeps the last `lsp-log-limit' characters. C-x b goes to it.
 
+REMOTE PROJECTS
+    A file of another machine, /ssh:dev:/home/leo/app/src/main.rs, has its
+    server over there: started in the project's root on that machine, it
+    reads the project at the speed of that disk, and only its messages
+    cross the network. Its program is looked for in the PATH of a login
+    there. Two projects at the same path on two machines have two servers.
+
+    The server knows the names of its own machine: the editor takes the
+    prefix off the names it sends, file:///home/leo/app/src/main.rs, and
+    puts it back on those that come, so the findings, the definitions and
+    the code actions are on the files over there.
+
+    A connection that drops is not a server that falls: the server is
+    down and its findings go, but it does not count against
+    `lsp-restart-limit'. Once the connection is back, the next file of the
+    project opened, or `lsp-restart', starts it again.
+
 LIMITS
     Completion is only asked for: there is none as you type. The
     candidates are offered by their text alone, without the server's
@@ -254,7 +271,7 @@ LIMITS
     save.
 
     A code action that creates, renames or deletes files is refused
-    whole, and so is one that changes a file not on this machine.
+    whole, and so is one that changes something other than a file.
 
     In the list of places, the column in a file that was not open when
     the list was made is the server's: with a server that counts in
@@ -308,6 +325,12 @@ EXAMPLES
 
         (setq lsp-send-delay nil)
 
+    A Rust file on dev, whose server runs over there, with its log in
+    *lsp rust-analyzer /ssh:dev:/home/leo/app/*:
+
+        (minor-mode-enable 'lsp-mode 'rust-mode)
+        (find-file "/ssh:dev:/home/leo/app/src/main.rs")
+
     Start the server of this buffer again after updating it:
 
         (lsp-restart)
@@ -340,5 +363,5 @@ KEYS IN LSP LOCATIONS MODE
     q                       results-quit
 
 SEE ALSO
-    searching, findings, completion, project, processes, modes,
+    searching, findings, completion, project, processes, remote, modes,
     configuration
