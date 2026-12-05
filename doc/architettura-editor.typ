@@ -8426,9 +8426,54 @@ dell'utente li descrive.
 
 Un file può stare su un'altra macchina, e il suo nome lo dice:
 `/ssh:[UTENTE@]HOST[#PORTA]:PERCORSO` (@nomi-file). Questo capitolo descrive
-come l'editor arriva a un file partendo dal nome. Per ora la macchina è una
-sola, questa: i nomi remoti si riconoscono e si smontano, ma ogni operazione
-va al disco locale.
+come l'editor arriva a un file partendo dal nome, e come lavora su un'altra
+macchina attraverso SSH: ne apre e salva i file, ne elenca le directory con
+dired, vi fa girare una shell con eshell, vi compila e cerca, e parla con un
+server di un linguaggio che gira là, accanto ai file.
+
+L'editor si taglia in due in due punti. Il taglio al disco tiene qui il testo,
+i buffer e il Lisp, e un agente sull'altra macchina fa ciò che tocca i suoi
+file e i suoi processi (dallo smistamento fino a @remoto-piattaforme). Il
+taglio allo schermo (@remoto-schermo) fa girare là un rsedit con tutto
+dentro, e quello di qui manda i tasti e disegna. I due condividono ssh, le
+cornici di `wire/` e le regole dei socket, e si completano: il primo serve
+sulle reti lente e quando si lavora su file locali e remoti insieme, il
+secondo sulle reti vicine e per riprendere una sessione.
+
+#key[
+  *Le regole, in sei righe.*
+  + *Un nome dice dove.* `/ssh:HOST:/percorso` è un file di un'altra macchina,
+    e la directory di un buffer remoto fa partire là anche i processi.
+  + *Una connessione per macchina, tenuta.* La apre OpenSSH; file, shell e
+    server dei linguaggi passano tutti di lì, senza un'altra autenticazione.
+  + *Dall'altra parte, lo stesso codice.* `rsedit-agent` esegue le operazioni
+    con le funzioni che l'editor usa sul disco di qui.
+  + *Una domanda, un giro.* Ciò che chiederebbe molti giri --- una risalita,
+    una visita, una ricerca --- si fa dall'altra parte, e torna una risposta.
+  + *Il thread dei comandi non aspetta la rete.* Ciò che può durare usa le
+    varianti asincrone; ciò che è sincrono ha una scadenza e una memoria breve.
+  + *Nessun crate nuovo.* La crittografia e l'autenticazione sono di OpenSSH;
+    il protocollo è scritto a mano.
+]
+
+Chi usa l'editor vede questo:
+
+```text
+C-x C-f /ssh:dev:/home/leo/proj/src/main.rs    il file, su dev
+C-x d   /ssh:leo@10.0.0.7#2222:/etc/            dired su un altro host
+M-x eshell        (in un buffer di dev)          una shell su dev
+M-x compile, C-x p ...                           compilano e cercano su dev
+M-x lsp-mode      (in un file di dev)            il server gira su dev
+M-x remote-list                                  le connessioni, il loro stato
+rsedit --attach dev:lavoro                       la sessione «lavoro» su dev,
+                                                 ripresa dov'era
+```
+
+`dev` è un nome di `~/.ssh/config`: chiavi, utente, porta, `ProxyJump` e
+cifrari sono quelli che l'utente ha già scritto per ssh. Le misure, la
+sicurezza e le scelte di fondo, comuni ai due tagli, sono in fondo al
+capitolo (@remoto-misure, @remoto-sicurezza, @remoto-scelte); ciò che resta
+da decidere o da provare in @remoto-aperto.
 
 == Lo smistamento <smistamento>
 
@@ -8440,9 +8485,9 @@ raggiunta attraverso la connessione al suo agente (@remoto-connessione).
 `host_of` risponde `Remote`, con il percorso dopo il prefisso, quando il
 prefisso del nome (`split_remote`) ha una connessione nel compartimento
 `connections` (`managers/connections.rs`, con la sua metà della facciata in
-`editor/connections.rs`); altrimenti `Local` con il nome intero, anche quando
-il nome è remoto. Non apre mai una connessione: per ora la registrano solo i
-test, con `EditorState::connected`. Le operazioni sono metodi di `Host`
+`editor/connections.rs`), che `EditorState::connection` apre, senza
+aspettarla, se manca (@remoto-connessione); altrimenti, per un prefisso che
+non nomina una macchina, `Local` con il nome intero. Le operazioni sono metodi di `Host`
 (`host/mod.rs`), e `Local` le fa con le funzioni di `host/local.rs` e, per i
 file visitati, di `host/disk.rs` (@file-su-disco):
 
@@ -9134,11 +9179,20 @@ suoi `Window` --- e altrimenti aspetta; `close`, o lasciarlo, manda l'`Eof`.
 Ciò che si dice a ssh è in `wire/ssh.rs`, che non conosce l'editor e serve
 alla connessione verso un agente come al ponte dello schermo
 (@remoto-schermo). `ssh_arguments` compone la riga: `-T`, `-e none`,
-`ControlMaster=no`, `ClearAllForwardings=yes` e il battito di
+`ControlMaster=no`, `ClearAllForwardings=yes`, `ForwardX11=no`, `ForwardAgent=no` e il battito di
 `ServerAliveInterval`, poi `BatchMode=yes` dove nessuno può rispondere,
 l'utente e la porta di `SshHost` --- `[UTENTE@]HOST[#PORTA]`, che rifiuta un
 nome che comincia con `-`, perché ssh lo leggerebbe come un'opzione --- le
-opzioni dell'utente, l'host e il comando. `script` scrive lo script POSIX, su
+opzioni dell'utente, l'host e il comando. Ognuna ha un perché: con `-T` il
+canale è un tubo di byte (un MiB casuale e i 256 valori di un byte tornano
+identici); con `-e none` un `~.` nei dati non chiude la connessione;
+`ControlMaster=no` usa il master che l'utente ha già aperto, 11 ms invece di
+200 per aprire una sessione, e non ne diventa uno, così chiudere l'editor non
+chiude le sessioni dell'utente; `ClearAllForwardings=yes` lascia gli inoltri
+di `~/.ssh/config` alla sessione di chi lavora, dove qui fallirebbero con le
+porte già prese; `ForwardX11=no` e `ForwardAgent=no` non portano di là né
+lo schermo né l'agente delle chiavi (@remoto-sicurezza); e il battito chiude una connessione muta dopo 45 s invece
+che dopo le due ore di TCP. `script` scrive lo script POSIX, su
 una riga, che `sh_c` mette tra apici per una shell di login che può non essere
 `sh`: esegue il primo dei programmi che gli si nominano che sia un eseguibile,
 o la copia nella directory della versione; se non c'è scrive
@@ -9313,7 +9367,9 @@ Sette decisioni:
   aspettano le pipe di ssh su un canale. Scartato: `scp` dell'agente prima,
   che è la seconda connessione; aprire ssh sul thread dei comandi, che
   aspetterebbe la rete; insegnare a chi legge le cornici un'installazione
-  che succede una volta per versione.
+  che succede una volta per versione; `head -c` al posto di `dd bs=1`, che
+  non è POSIX e, dove legge con lo stdio, come sui BSD, può prendere dalla
+  pipe più di quanto scrive, e portare via l'inizio del protocollo.
 
 == Le domande di ssh <remoto-askpass>
 
@@ -9827,7 +9883,10 @@ Tre decisioni:
   aarch64 e per Windows, 3,9 l'universale per macOS. Scartato, per ora:
   scaricarli dalla release sulla macchina remota, come fa VS Code dal suo
   CDN, che chiede internet di là; resta la strada se l'eseguibile
-  diventasse troppo grande.
+  diventasse troppo grande, con lo SHA-256 che lo script controlla preso da
+  `SHA256SUMS` nell'editor e non dal posto da cui scarica. L'altra, senza
+  rete: comprimerli in CI con `gzip` e decomprimerli di là con `gzip -dc`
+  dopo `dd`, circa la metà, tranne su Windows, che `gzip` non ha.
 + *Una feature, e una compilazione che fallisce senza agenti.* Con la sola
   variabile `RSEDIT_AGENTS_DIR` un percorso sbagliato darebbe in silenzio un
   editor senza agenti. La feature dice l'intenzione, e chi la chiede senza
@@ -10134,7 +10193,64 @@ una sessione di un altro protocollo è nominata; il testo prima del saluto si
 scarta; ciò che l'altra parte dice al posto del saluto si dice. `tui_tests`,
 `tui_menu_tests` e i test della finestra passano con `Local`.
 
-Otto decisioni:
+*Le misure.* Prese con rsedit release nel terminale, in uno
+pseudoterminale, su un file di 1 154 righe: i byte che la TUI scrive per
+ogni azione, e il tempo dal tasto al primo byte. Il terminale manda già solo
+ciò che cambia, e una fotografia con le differenze per riga è dello stesso
+ordine.
+
+#ref-table(
+  columns: (6.4cm, 2.6cm, 2.6cm, 1fr),
+  header: ([Azione], [120 × 40], [200 × 60], [Note]),
+  [un carattere scritto], [0,7 KB], [0,9 KB], [la riga, la riga di stato],
+  [una riga in giù (`C-n`)], [0,2 KB], [0,3 KB], [],
+  [una schermata (`C-v`)], [7,0 KB], [15,4 KB], [],
+  [una ricerca (`C-s`), con le corrispondenze evidenziate], [8,3 KB], [12,8 KB], [],
+  [lo schermo intero, all'avvio], [17,6 KB], [37,9 KB], [],
+  [tempo dell'editor per tasto], [1,2--1,4 ms], [1,4--1,9 ms], [dal tasto al primo byte],
+)
+
+La banda non è il problema: a 1 Mbit/s un carattere passa in meno di 10 ms, e
+uno schermo intero di 200 × 60 in un terzo di secondo. Il problema è il
+ritardo: l'eco di un tasto costa un giro di rete più circa 1,5 ms. Su una rete
+locale, una VM, WSL o un container non si sente; a 30--50 ms si nota; oltre i
+100 ms disturba. Nel taglio al disco un tasto non aspetta mai la rete.
+
+L'eseguibile che fa da server è l'editor intero: 5,7 MB senza finestra né
+terminale (nucleo, interprete, dati), 11,4 MB completo. Il completo fa da
+server anche su una macchina senza grafica: al caricamento chiede solo libc,
+libm e libgcc_s, e le librerie della finestra le apre quando apre una finestra
+(verificato con `ldd`). Conta però la versione della glibc, come per la copia
+di sé: la variante musl della release, senza finestra, è il server che gira
+dappertutto. La configurazione di una sessione è quella della macchina
+remota: `init.lisp`, plugin, temi, storia e file recenti di là.
+
+#ref-table(
+  columns: (4.6cm, 1fr, 1fr),
+  header: ([], [Al disco], [Allo schermo]),
+  [un tasto], [nessun giro di rete], [un giro, più circa 1,5 ms],
+  [aprire, salvare, cercare], [un giro, più i byte del file], [nessuna rete: passa solo lo schermo],
+  [il nucleo e i moduli], [primitive, nomi, eshell e lsp toccati], [un front-end nuovo, nessun modulo toccato],
+  [una rete che cade], [la connessione si riapre; shell e server LSP ripartono], [la sessione resta: buffer, shell, server LSP, compilazioni],
+  [file locali e remoti insieme], [sì, nella stessa sessione], [no: due sessioni],
+  [configurazione e storia], [quelle di qui], [quelle della macchina remota],
+  [sull'altra macchina], [l'agente, installato dall'editor], [rsedit, installato, o copiato dal client per lo stesso sistema],
+  [versioni diverse], [l'agente si sostituisce], [il protocollo dello schermo resta compatibile],
+)
+
+Dieci decisioni:
+
++ *Fotografie strutturate, non i byte di un terminale.* Una sessione remota
+  deve poter apparire nel terminale e nella finestra. Mandare l'output della
+  TUI è ciò che `ssh dev rsedit` fa già; la fotografia porta anche i menu, le
+  facce e gli appunti, e la finestra grafica la sa disegnare. Il costo è un
+  formato in più da tenere, `screen/`. Scartato: il flusso del terminale, che
+  solo un terminale sa leggere, con le sessioni affidate a tmux.
++ *Niente eco predetta.* Su una rete lenta l'eco di un tasto si sente. mosh
+  mostra subito il carattere scritto e lo corregge dopo; qui ogni tasto è un
+  comando Lisp --- vim in Normal, electric-pair, overwrite --- e una
+  predizione sbagliata sarebbe frequente. Il costo è un giro per tasto.
+  Scartato: predire l'eco; sulle reti lente c'è il taglio al disco.
 
 + *Il server è un front-end.* Una sessione remota deve tenere l'editor intero
   sull'altra macchina, ma il nucleo non deve sapere di essere remoto.
@@ -10194,6 +10310,205 @@ Otto decisioni:
   quella del client. Scartato: portare server per tutti i sistemi; farli
   scaricare dalla release, che chiede all'altra macchina la rete verso
   l'esterno.
+
+== Le misure <remoto-misure>
+
+Prese su un `sshd` locale, OpenSSH 9.6, chiavi ed25519. Il loopback toglie la
+rete: ciò che resta è il costo di ssh. Su una rete vera si aggiunge un ritardo
+per ogni giro, e tre o quattro per aprire una sessione.
+
+#ref-table(
+  columns: (7.2cm, 2.2cm, 1fr),
+  header: ([Misura], [Valore], [Note]),
+  [aprire una sessione, con l'autenticazione], [0,20 s], [processo `ssh` nuovo, handshake, chiave],
+  [aprirla attraverso il master dell'utente], [0,011 s], [`ControlMaster=no` lo usa],
+  [un messaggio piccolo, andata e ritorno, su una sessione aperta], [0,11 ms], [la media di 2 000],
+  [un messaggio, in fila con altri 2 000], [0,5 µs], [ciò che costa senza aspettare la risposta],
+  [ricevere 1,5 MB con `dd bs=1`], [0,7 s], [contro 0,2 con `cat`; una volta per versione],
+  [`ssh -G`, la terna della connessione], [6 ms], [senza rete],
+  [la fine del client vista dall'agente], [2 ms], [`KILL` a ssh],
+)
+
+Un messaggio su una sessione aperta costa mille volte meno che aprirne una, e
+cento volte meno che passare da un master. Per questo la connessione si
+tiene, le richieste vanno una dietro l'altra, e ciò che chiederebbe molti
+giri si fa dall'altra parte. Il confronto, in giri di rete:
+
+#ref-table(
+  columns: (5.0cm, 2.4cm, 3.6cm, 1fr),
+  header: ([Operazione], [Qui], [Un comando per operazione], [SFTP]),
+  [aprire un file], [1], [1, più la sessione], [3 o più: apri, leggi, chiudi],
+  [salvarlo, con il controllo del timbro], [1], [2 o 3], [5 o più, e il controllo con la rete in mezzo],
+  [risalire sei livelli cercando tre nomi], [1], [1 con uno script, o 18], [18],
+  [elencare 50 000 file di un progetto], [1, a blocchi], [1, con `find`], [uno per directory],
+  [cercare in un progetto], [1, solo le righe trovate], [1, con `grep`, che legge le regex a modo suo], [ogni file attraversa la rete],
+  [il tasto dopo il primo nel completamento], [0], [1], [1],
+)
+
+Le contromisure, in breve: una connessione sola; le richieste in fila; le
+operazioni fatte dall'altra parte; una memoria breve per ciò che è sincrono
+(@remoto-file); nessun ricodificare, perché il protocollo è binario e i
+messaggi LSP passano come byte e si tagliano una volta sola, nell'editor; la
+precedenza delle cornici piccole e una finestra del grosso pari al prodotto
+di banda e ritardo (@remoto-agente); nessun thread in più, nell'editor, per
+un processo remoto. Resta lenta una domanda sincrona senza memoria: costa un
+giro sul thread dei comandi, e un ciclo che ne fa cento su una rete da 50 ms
+ferma l'editor cinque secondi. Le domande per molti file, come `list-dir`
+che dà già i generi, esistono per questo. Il taglio allo schermo rovescia i
+conti: nessuna operazione attraversa la rete, e ogni tasto ne paga un giro
+(@remoto-schermo).
+
+== La sicurezza <remoto-sicurezza>
+
+- *Nessuna porta aperta.* L'agente parla solo sullo stdin e sullo stdout di
+  una sessione che ssh ha già autenticato, e le sessioni dello schermo su un
+  socket Unix in una directory `0700`: sull'altra macchina non c'è un server
+  in ascolto, né un gettone da proteggere.
+- *Le chiavi degli host sono di OpenSSH.* L'editor non passa mai
+  `StrictHostKeyChecking`: la domanda della prima volta si mostra intera, con
+  l'impronta (@remoto-askpass), e una chiave cambiata fa fallire ssh, con il
+  suo avviso nel log.
+- *Le password* vanno dal prompt al socket del ponte come byte di un
+  `Secret`, senza diventare stringhe Lisp; la cache scade come per ogni altra
+  password.
+- *Niente inoltri.* Né le porte di `~/.ssh/config` (`ClearAllForwardings`),
+  né X11 (`ForwardX11=no`), né l'agente delle chiavi (`ForwardAgent=no`):
+  un processo sull'altra macchina non usa le chiavi di qui, anche se la
+  configurazione di ssh lo concede alle sessioni dell'utente.
+- *L'agente installato* sta in una directory `0700` che porta la versione, si
+  scrive con un temporaneo e un `mv`, e il saluto ne dice l'hash: un agente
+  diverso da quello dell'editor, rovinato o di un'altra compilazione, si
+  sostituisce prima di ogni richiesta. Gira con l'utente della sessione, come
+  qualunque comando che quell'utente potrebbe dare.
+- *Niente orfani.* Alla fine dello stdin, o dopo `SILENCE` senza cornici,
+  l'agente ferma tutti i suoi processi ed esce.
+- *Gli agenti vengono dall'eseguibile.* Nessun download: ciò che arriva
+  sull'altra macchina è ciò che l'utente ha installato qui.
+
+== Le scelte di fondo <remoto-scelte>
+
+Le decisioni delle sezioni precedenti dicono come è fatta ogni parte; queste
+dicono perché il lavoro remoto è fatto così.
+
++ *Due tagli, non uno.* Il problema è che le reti su cui si lavora sono
+  diverse: lontane e lente, o vicine come una VM, WSL o un container. Il
+  taglio al disco tiene il testo qui, e un tasto non aspetta mai la rete; il
+  taglio allo schermo tiene tutto di là, e le operazioni pesanti non
+  attraversano la rete e la sessione sopravvive al client. Il costo sono due
+  strade da tenere, che condividono ssh, le cornici e le regole dei socket.
+  Scartati: sceglierne uno solo, che lascerebbe scoperto l'altro caso; il
+  solo `ssh dev rsedit`, che è già un taglio allo schermo, ma senza la
+  finestra e con le sessioni affidate a tmux.
++ *Non un disco montato.* Con sshfs i file remoti sarebbero, per l'editor,
+  file di qui, e non ci sarebbe niente da scrivere. Ma ogni `stat` e ogni
+  lettura sarebbe un giro, un server LSP che indicizza un progetto lo
+  leggerebbe tutto attraverso la rete, e la shell e il server girerebbero
+  qui, lontano dal progetto; e sshfs chiede FUSE, che macOS e Windows non
+  hanno da sé. Il costo è tutto questo capitolo. Scartato: sshfs.
++ *OpenSSH del sistema, non SSH in Rust.* Oltre a ciò che dice la decisione
+  della connessione (@remoto-connessione): i difetti di sicurezza di ssh li
+  corregge chi aggiorna il sistema, e ssh sa già usare una chiave FIDO o
+  Kerberos. Scartati: `russh`, che porta un runtime asincrono e una pila
+  crittografica, decine di crate da seguire; `ssh2`, che porta libssh2 e
+  OpenSSL in C, e un eseguibile che non è più tutto ciò che c'è da copiare.
++ *Un agente, non comandi di shell.* Mandare a una shell remota un comando
+  per operazione e leggerne l'output, come TRAMP, non chiede di installare
+  nulla; ma ogni operazione è un giro e un testo da interpretare, i file
+  binari passano in base64, e le regole sono quelle di `find`, `grep` e
+  `stat` di quella macchina, diverse da una all'altra. L'agente fa ogni
+  operazione in un giro, con le regole dell'editor. Il costo è un eseguibile
+  da costruire per ogni sistema e da installare la prima volta. Scartato
+  anche SFTP da solo: non avvia processi, e una risalita o una visita
+  restano un giro per directory; è il candidato per un modo senza agente
+  (@remoto-aperto).
++ *Un eseguibile piccolo e statico, non l'editor.* Il problema è che cosa
+  mandare all'altra macchina perché esegua le operazioni. `current_exe()`
+  dell'editor costerebbe molte volte di più, con la finestra dentro,
+  servirebbe solo lo stesso sistema, e collegato alla glibc di oggi non
+  partirebbe su una macchina più vecchia. `rsedit-agent` collega del nucleo
+  solo ciò che `serve_agent` chiama, statico con musl su Linux. Il costo è un
+  eseguibile in più per ogni sistema, che costruisce il job `agents` della CI
+  (@remoto-distribuzione). Scartato: l'editor intero, che resta il server del
+  taglio allo schermo.
++ *Canali nostri, non un ssh per processo.* Con il master di `ControlMaster`
+  ogni processo potrebbe essere un `ssh` a sé, 11 ms per aprirlo; ma il
+  master c'è solo su Unix, ogni processo avrebbe un client ssh in più, e una
+  risalita resterebbe un comando. I canali del protocollo vanno ovunque vada
+  ssh. Il costo sono le finestre e le code nostre (@remoto-agente). Scartato:
+  un ssh per processo; creare un master dell'editor.
++ *Il nome alla TRAMP.* `/ssh:HOST:/percorso` è un nome di file come gli
+  altri: si scrive in `C-x C-f`, si completa, si salva nella storia e tra i
+  file recenti, e ogni primitiva lo accetta senza argomenti nuovi. Il costo
+  sono le funzioni dei nomi con un ramo remoto (@nomi-file). Scartati: un URI
+  `ssh://HOST/percorso`, che nessuno scrive in un prompt di file; un tipo
+  nuovo per i nomi, che cambierebbe ogni firma che oggi prende una stringa.
++ *Le copie di recupero restano qui.* Servono proprio quando la rete non c'è,
+  e non devono costare un giro a ogni salvataggio automatico. Il costo è che
+  la copia di un file remoto non è sulla sua macchina. Scartato: scriverle
+  accanto al file, di là.
++ *Nel nucleo, non in un plugin.* Il lavoro remoto cambia il significato
+  delle primitive del nucleo --- dove si legge un file, dove parte un
+  processo --- e un plugin, una cartella di moduli Lisp, non può
+  intercettarle; un plugin in Rust caricato a run time chiederebbe
+  un'interfaccia binaria stabile che Rust non ha. L'interprete non cambia:
+  `risp` non sa nulla del remoto. La parte che si può sostituire --- i
+  comandi, l'elenco, gli host della configurazione --- sta in `remote.lisp`.
+  Il costo è un nucleo più grande. Scartato: un plugin nativo.
++ *Le sessioni che sopravvivono sono del taglio allo schermo.* Un agente che
+  restasse vivo dopo una caduta dovrebbe ritrovare canali, processi e
+  richieste a metà, e l'editor non saprebbe che cosa è successo nel
+  frattempo. Il server di @remoto-schermo tiene l'editor intero, e
+  riattaccarsi è il suo modo normale di lavorare; l'agente resta senza stato,
+  e finisce con la connessione. Il costo è che una caduta, nel taglio al
+  disco, ferma shell e server LSP. Scartato: un agente che sopravvive alla
+  connessione.
+
+== Ciò che resta aperto <remoto-aperto>
+
+Ciò che non è ancora provato, o non è ancora deciso. I difetti noti hanno la
+loro scheda: gli agenti vecchi che restano sull'altra macchina
+#rapporto("REM-1"), e una home `noexec`, dove l'agente non parte
+#rapporto("REM-2").
+
+- *Il client su Windows.* Le domande di ssh passano dal socket Unix del
+  ponte, che su Windows la libreria standard non ha: un socket TCP su
+  `127.0.0.1` con un gettone casuale nell'ambiente dell'helper. Da provare
+  che `SSH_ASKPASS` e `SSH_ASKPASS_REQUIRE` valgano in Win32-OpenSSH. Le
+  sessioni dello schermo su Windows chiederebbero lo stesso socket.
+- *Il Mac.* Che un agente scritto da `dd` in una sessione ssh non abbia
+  l'attributo di quarantena, e che Gatekeeper non lo fermi.
+- *Windows remoto.* Quale shell risponda con `DefaultShell` impostato a
+  PowerShell, e come si scrive lì il comando; un agente per Windows su ARM.
+- *Le versioni di Zig.* cargo-zigbuild segue Zig da vicino: ogni quanto
+  aggiornare la coppia di `scripts/agents-requirements.txt`.
+- *I nomi che non sono UTF-8* sull'altra macchina: il protocollo li porta
+  come byte, ma un nome dell'editor è una stringa UTF-8. Come mostrarli e
+  come aprirli va deciso insieme per i file di qui.
+- *I testi delle domande di ssh.* La domanda sulla chiave di un host si
+  riconosce dal testo, provato con OpenSSH 9.6; i testi delle altre versioni
+  vanno raccolti nei test del ponte.
+- *Un `.bashrc` lento* allunga ogni connessione e la lettura dell'ambiente di
+  login: quanto aspettare prima di arrendersi, e se dirlo all'utente.
+- *L'eco su reti vere.* L'eco di un tasto nel taglio allo schermo va misurata
+  su una rete locale, sul Wi-Fi di casa e su una rete mobile.
+- *La password nella finestra.* Il client grafico usa `BatchMode=yes`: chiavi
+  e agente delle chiavi, l'askpass del sistema, o una finestra di dialogo del
+  client.
+- *La configurazione di qui in una sessione remota.* Portare il proprio
+  `init.lisp` sul server all'avvio, e che cosa fare quando la macchina remota
+  ne ha uno suo.
+- *Due client di dimensioni diverse.* La regola dell'ultimo che scrive va
+  vista nell'uso, con il portatile e il fisso attaccati insieme.
+- *L'editor per le glibc vecchie.* Con cargo-zigbuild il target
+  `x86_64-unknown-linux-gnu.2.17` ha dato un eseguibile che chiede al più la
+  glibc 2.16. Se la finestra si collegasse così, la variante musl della
+  release potrebbe sparire. Non è provato.
+- *Dopo, e solo se servirà:* un modo senza agente sopra SFTP, per le macchine
+  senza un agente (FreeBSD, ARM a 32 bit) o su cui non si può eseguire nulla;
+  `inotify` per la sorveglianza; altri metodi che portano a una shell POSIX
+  con stdin e stdout puliti --- `docker exec -i`, `podman`, `sudo`, `wsl` ---
+  che si aggiungerebbero come dati, una riga di comando per metodo, con lo
+  stesso agente.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>
@@ -12249,7 +12564,8 @@ tempi reali ed è esclusa dalla suite ordinaria: si esegue da sola, come dice
 Una parte dei test controlla ciò che l'editor dice di sé contro l'editor che
 gira: `guide_tests` le pagine del manuale utente, `doc_faithfulness_tests` le
 docstring e i legami, `doc_pointer_tests` i rimandi dal codice a questo
-manuale e le intestazioni dei moduli Lisp, `shipped_lisp_tests` i moduli
+manuale, le intestazioni dei moduli Lisp e che nessuno rimandi più a un
+progetto passato nel manuale, `shipped_lisp_tests` i moduli
 distribuiti. `shipped.rs` dice a tutti che cosa è distribuito, letto da dove è
 definito: i moduli che l'`init.lisp` predefinito carica, le pagine di `man/`,
 i nomi che l'editor aggiunge al suo Lisp. L'unica eccezione è

@@ -117,6 +117,7 @@
   (sigla: "SHL", nome: [Comandi di shell]),
   (sigla: "TUI", nome: [Disegno e terminale]),
   (sigla: "GUI", nome: [La finestra grafica]),
+  (sigla: "REM", nome: [Lavoro remoto]),
   (sigla: "DOC", nome: [Documentazione, commenti, codice morto, build e test]),
 )
 
@@ -718,6 +719,33 @@
     stato: "risolto",
     commit: "b5046e0",
     titolo: [La finestra grafica si aggiorna ogni 250 ms anche quando nulla cambia],
+  ),
+  // ------------------------------------------------------------------ REM
+  (
+    id: "REM-1",
+    gravita: "bassa",
+    verificato: false,
+    stato: "aperto",
+    titolo: [Gli agenti delle versioni vecchie restano sulla macchina remota],
+    breve: [Agenti vecchi: mai tolti dalla cache remota],
+    dove: [`wire/ssh.rs` (`agent_script`, la directory `rsedit/agent/VERSIONE`), `agent/mod.rs` (`serve_agent`, che all'avvio non guarda le altre versioni)],
+    verifica: [Dalla lettura del codice: né lo script né l'agente tolgono una directory di `${XDG_CACHE_HOME:-$HOME/.cache}/rsedit/agent/`.],
+    cosa: [Ogni versione dell'editor installa il suo agente in una directory che porta la versione, perché lo script la sa prima di ogni saluto. Il progetto voleva che l'agente, all'avvio, togliesse le versioni oltre le due più recenti; non lo fa nessuno.],
+    effetto: [Sulla macchina remota resta un agente, circa 2 MB, per ogni versione con cui ci si è collegati; su Windows anche `rsedit-agent.old`.],
+    correzione: [All'avvio l'agente elenca le directory sorelle della sua e toglie quelle oltre le due più recenti, senza toccare la propria; un errore va nel log e non ferma il saluto.],
+  ),
+  (
+    id: "REM-2",
+    gravita: "bassa",
+    verificato: false,
+    stato: "aperto",
+    titolo: [Su una macchina con la home `noexec` l'agente non parte, e non c'è un altro posto in cui metterlo],
+    breve: [Home `noexec`: l'agente non si può installare altrove],
+    dove: [`wire/ssh.rs` (`agent_script`, `windows_agent_command`), `editor/settings.rs` (nessuna impostazione per la directory remota)],
+    verifica: [Dalla lettura del codice: la directory dell'agente è sempre sotto `XDG_CACHE_HOME` o la home, o sotto `%LOCALAPPDATA%` su Windows; `remote-agent-directory` dice dove l'editor cerca gli agenti qui, non dove li mette di là.],
+    cosa: [Lo script copia l'agente con `dd` e lo esegue con `exec` dalla cache della home. Se la home è montata `noexec`, la copia riesce e l'`exec` fallisce: la shell esce, e la connessione finisce `lost`.],
+    effetto: [Su quelle macchine il lavoro remoto non funziona, e il messaggio dice solo che la connessione è finita, con l'errore della shell nel log.],
+    correzione: [Un'impostazione per host, accanto a `remote-host-systems`, con la directory in cui installare l'agente, che lo script riceve al posto di quella della cache.],
   ),
   // ------------------------------------------------------------------ DOC
   (

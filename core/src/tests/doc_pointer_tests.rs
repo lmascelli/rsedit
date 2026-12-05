@@ -153,6 +153,42 @@ mod tests {
         );
     }
 
+    /// The remote work design passed into the manual and was taken away:
+    /// neither it nor a pointer to it is left in the code, the pages, the
+    /// documents or the README.
+    #[test]
+    fn nothing_points_at_the_remote_design() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        // Written in two pieces, so that this file does not name it.
+        let design = ["progetto", "remoto"].join("-");
+        assert!(
+            !root.join("doc").join(format!("{design}.typ")).exists(),
+            "the design is still in doc/"
+        );
+        let mut files = vec![root.join("README.md")];
+        sources(&root.join("core").join("src"), "rs", &mut files);
+        sources(&root.join("src"), "rs", &mut files);
+        sources(&root.join("agent"), "rs", &mut files);
+        sources(&root.join("core").join("lisp"), "lisp", &mut files);
+        sources(&root.join("man"), "txt", &mut files);
+        sources(&root.join("doc"), "typ", &mut files);
+        assert!(files.len() > 100, "the files are not being found");
+        let naming: Vec<String> = files
+            .iter()
+            .filter(|file| {
+                std::fs::read_to_string(file)
+                    .unwrap_or_else(|why| panic!("{}: {why}", file.display()))
+                    .contains(&design)
+            })
+            .map(|file| file.display().to_string())
+            .collect();
+        assert!(
+            naming.is_empty(),
+            "these still point at the remote design:\n  {}",
+            naming.join("\n  ")
+        );
+    }
+
     /// Every `#estratto("PATH")` in the manual comes from a file that exists,
     /// PATH relative to `core/src/`.
     #[test]

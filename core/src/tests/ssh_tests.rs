@@ -65,6 +65,8 @@ mod tests {
                 "-o",
                 "ForwardX11=no",
                 "-o",
+                "ForwardAgent=no",
+                "-o",
                 "ServerAliveInterval=15",
                 "-o",
                 "ServerAliveCountMax=3",
@@ -80,8 +82,8 @@ mod tests {
             ]
         );
         let plain = ssh_arguments(&SshHost::parse("dev").unwrap(), false, &[], "true");
-        assert_eq!(plain.len(), 15);
-        assert_eq!(plain[13..], ["dev", "true"]);
+        assert_eq!(plain.len(), 17);
+        assert_eq!(plain[15..], ["dev", "true"]);
     }
 
     /// Returns a directory of the test's own, empty, with `tools/`: the
