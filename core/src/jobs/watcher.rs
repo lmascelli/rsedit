@@ -2,11 +2,15 @@
 //! what was last read or written, in the buffers with `auto-revert-mode` on.
 //! A buffer without unsaved edits is reloaded;
 //! one with them, or one that changed while its file was being read, is only
-//! marked stale, and the next save asks.
+//! marked stale, and the next save asks. A file on another machine is looked
+//! at by its agent, and a turn reads what the last `Event` of its watch said.
 //!
 //! Design: `doc/architettura-editor.typ, <lavori-editor>`.
 use crate::buffer::io_status::{FileIssue, IoCause};
-use crate::editor::file_io::{ERROR, Lane};
+use crate::editor::file_io::{ERROR, Handle, Lane};
+use crate::host::Host;
+use crate::host::remote::connection::Connection;
+use crate::host::remote::watch::Watch;
 use crate::{
     BufferTrait, EditorState,
     buffer::{FileStamp, OnDisk, disk::compare},
@@ -29,6 +33,10 @@ pub const FILES_PER_TURN: usize = 8;
 /// The name of the minor mode a buffer has on for the watcher to look at its
 /// file.
 pub(crate) const AUTO_REVERT_MODE: &str = "auto-revert-mode";
+
+/// The key of the data under which a buffer keeps the watch of its file,
+/// when the file is on another machine.
+const WATCH: &str = "remote-watch";
 
 /// The name of the Lisp variable holding how often it looks, in seconds.
 /// Read at every step, as the sleep that follows it, so that a change counts
@@ -74,9 +82,11 @@ impl<B: BufferTrait> FileWatcher<B> {
 
 impl<B: BufferTrait> Job<EditorState<B>> for FileWatcher<B> {
     fn step(&mut self, cx: &mut StepContext<'_, EditorState<B>>) -> Result<Step, JobError> {
-        let (next, looked_at) = cx
-            .state
-            .watch_files_async_turn(self.next, crate::editor::file_io::timeout(&self.env));
+        let (next, looked_at) = cx.state.watch_files_async_turn(
+            self.next,
+            crate::editor::file_io::timeout(&self.env),
+            watch_interval(&self.env),
+        );
         self.next = next;
         cx.worked(looked_at as u64, "open buffers");
         // The interval too: `(setq watch-file-interval 10)` counts from the
@@ -124,11 +134,27 @@ pub(crate) struct FileCheck {
     verdict: Verdict,
 }
 
+/// Has the watch of HANDLE's file, if it has one, say again at the next
+/// turn what it last heard.
+fn hear_again<B: BufferTrait>(handle: &Handle<B>) {
+    let buf = handle
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(watch) = buf.data::<Watch>(WATCH) {
+        watch.again();
+    }
+}
+
 impl<B: BufferTrait> EditorState<B> {
+    /// Starts the checks of up to two buffers, starting at FROM, each in a
+    /// file lane waiting at most TIMEOUT; a file on another machine only
+    /// when its watch, which looks every EVERY, has heard something. Returns
+    /// where the next turn starts and how many checks it started.
     pub(crate) fn watch_files_async_turn(
         &self,
         from: usize,
         timeout: Option<Duration>,
+        every: Duration,
     ) -> (usize, usize) {
         let names = self.buffer_names();
         if names.is_empty() {
@@ -154,6 +180,17 @@ impl<B: BufferTrait> EditorState<B> {
             }) else {
                 continue;
             };
+            // Nothing is asked of another machine here: its agent looks.
+            let heard = match self.host_of(&path) {
+                (Host::Remote(connection), there) => {
+                    match self.heard(&handle, &connection, &there, every) {
+                        Some(found) => Some(found),
+                        None => continue,
+                    }
+                }
+                (Host::Local, _) => None,
+            };
+            let refused = heard.is_some().then(|| handle.clone());
             let worker = self.clone();
             let origin = handle.clone();
             if self
@@ -163,8 +200,16 @@ impl<B: BufferTrait> EditorState<B> {
                     "Checking file",
                     Some(origin),
                     timeout,
-                    move || worker.file_check_for(&name),
+                    move || worker.file_check_from(&name, heard),
                     move |state, env, check| {
+                        // An unavailable file is looked at again next turn,
+                        // as one on this machine is.
+                        if check
+                            .as_ref()
+                            .is_some_and(|check| matches!(check.verdict, Verdict::Unavailable(_)))
+                        {
+                            hear_again(&handle);
+                        }
                         if let Some(name) = state.file_handle_name(&handle)
                             && let Some(check) = check
                             && state.store_file_check(check)
@@ -180,6 +225,9 @@ impl<B: BufferTrait> EditorState<B> {
                 .is_some()
             {
                 submitted += 1;
+            } else if let Some(handle) = refused {
+                // What the watch heard is not lost with the check.
+                hear_again(&handle);
             }
         }
         ((start + count) % names.len(), submitted)
@@ -208,7 +256,54 @@ impl<B: BufferTrait> EditorState<B> {
     /// `None` when there is nothing to do, [`AUTO_REVERT_MODE`] off in the
     /// buffer, no file, nothing recorded to compare with, or the file as it
     /// was left.
+    #[cfg(test)]
     pub(crate) fn file_check_for(&self, name: &str) -> Option<FileCheck> {
+        self.file_check_from(name, None)
+    }
+
+    /// What the watch of HANDLE's file, PATH on CONNECTION's machine, has
+    /// heard since the last turn: `None` while nothing changes there. A turn
+    /// that finds no watch for that connection, path and interval EVERY
+    /// starts one from the stamp the buffer recorded -- from no file, when
+    /// the file was found unavailable, so that the agent's first look says
+    /// what is there -- and one that cannot start it hears why.
+    fn heard(
+        &self,
+        handle: &Handle<B>,
+        connection: &Arc<Connection>,
+        path: &str,
+        every: Duration,
+    ) -> Option<std::io::Result<Option<FileStamp>>> {
+        let mut buf = handle
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !buf
+            .data::<Watch>(WATCH)
+            .is_some_and(|watch| watch.watches(connection, path, every))
+        {
+            let stamp = if buf.data::<FileIssue>(ERROR).is_some() {
+                None
+            } else {
+                buf.file_stamp
+            };
+            match Watch::start(connection, path, stamp, every) {
+                Ok(watch) => buf.put_data(WATCH, watch),
+                Err(why) => {
+                    buf.forget_data(WATCH);
+                    return Some(Err(why.into()));
+                }
+            }
+        }
+        buf.data::<Watch>(WATCH)?.news()
+    }
+
+    /// As [`EditorState::file_check_for`], with HEARD, when given, for what
+    /// is at the file: what its watch heard, instead of a `stat`.
+    fn file_check_from(
+        &self,
+        name: &str,
+        heard: Option<std::io::Result<Option<FileStamp>>>,
+    ) -> Option<FileCheck> {
         // Only what the question needs, under the lock: the lock is not held
         // across a `stat`, let alone a read.
         let (path, recorded, modified, version, unavailable) =
@@ -228,7 +323,7 @@ impl<B: BufferTrait> EditorState<B> {
             })??;
 
         let (host, there) = self.host_of(&path);
-        let found = host.try_stamp(&there);
+        let found = heard.unwrap_or_else(|| host.try_stamp(&there));
         let verdict = match found {
             Err(why) => Verdict::Unavailable(FileIssue::from_io(&why)),
             Ok(found) => match compare(recorded, found) {

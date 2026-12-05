@@ -65,6 +65,7 @@ mod tests {
             "host/remote/connection.rs",
             include_str!("../host/remote/connection.rs"),
         ),
+        ("host/remote/watch.rs", include_str!("../host/remote/watch.rs")),
     ];
 
     /// The crate's root, whose documentation is the map.

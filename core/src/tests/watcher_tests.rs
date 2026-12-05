@@ -2,16 +2,23 @@
 //! is never touched, only marked, even when it changes while the file is being
 //! read. Most drive one turn at a call; the last drive the job through the
 //! WorkManager, on a clock moved by hand. Timestamps are set, not waited for.
+//! On another machine, an agent served in the test's own process: a file
+//! changed there is reloaded once its watch hears it, one that does not
+//! change costs no request, and its buffer closed ends its watch.
 //!
 //! Design: `doc/architettura-editor.typ, <lavori-editor>`.
 #[cfg(test)]
 mod tests {
     use crate::buffer::{BufferTrait, FileStamp, OnDisk, disk::compare, gap_buffer::GapBuffer};
     use crate::editor::{EditorState, create_global_env};
+    use crate::host::remote::connection::{Body, Connection};
+    use crate::jobs::watcher::DEFAULT_WATCH_INTERVAL;
+    use crate::serve_agent;
+    use crate::work::Stop;
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::time::{Duration, SystemTime};
+    use std::time::{Duration, Instant, SystemTime};
 
     type Ctx = EditorState<GapBuffer>;
 
@@ -517,7 +524,7 @@ mod tests {
 
         // Every buffer in turn, two a turn: *scratch* has no file to check.
         for from in 0..2 {
-            ctx.watch_files_async_turn(from, None);
+            ctx.watch_files_async_turn(from, None, DEFAULT_WATCH_INTERVAL);
             crate::tests::file_io_tests::settle(&ctx, &env);
         }
         assert_eq!(text(&ctx, &name), "after");
@@ -540,7 +547,7 @@ mod tests {
         sandbox.rewrite("a.txt", "after");
 
         for from in 0..2 {
-            ctx.watch_files_async_turn(from, None);
+            ctx.watch_files_async_turn(from, None, DEFAULT_WATCH_INTERVAL);
             crate::tests::file_io_tests::settle(&ctx, &env);
         }
         assert_eq!(run("reverts", &env, &ctx), LispExp::number(0.0));
@@ -974,5 +981,117 @@ mod tests {
             "{:?}",
             ctx.get_logs()
         );
+    }
+
+    // ----------------------------------------------------------------
+    // On another machine
+    // ----------------------------------------------------------------
+
+    /// How long the agent may take to say hello, and anything to come, at
+    /// most: the first of the run waits for the hash of this test's
+    /// executable.
+    const DEADLINE: Duration = Duration::from_secs(120);
+
+    /// How often the agent looks at a file watched.
+    const EVERY: Duration = Duration::from_millis(10);
+
+    /// Starts BODY on a thread of its own, with a stop no one raises.
+    fn spawn(name: &str, body: Body) -> bool {
+        std::thread::Builder::new()
+            .name(name.to_string())
+            .spawn(move || body(&Stop::default()))
+            .is_ok()
+    }
+
+    /// Serves an agent in a thread, on two pipes, and connects CTX's
+    /// `/ssh:dev:` to it, once it has said hello: a machine whose files are
+    /// this one's.
+    fn connect(ctx: &Ctx) -> Arc<Connection> {
+        let (agent_in, output) = std::io::pipe().expect("a pipe");
+        let (input, agent_out) = std::io::pipe().expect("a pipe");
+        std::thread::spawn(move || serve_agent(agent_in, agent_out));
+        let connection = Connection::over(
+            "agent",
+            input,
+            output,
+            std::io::empty(),
+            || {},
+            &spawn,
+            |_| {},
+        )
+        .expect("a connection");
+        connection.ready(DEADLINE).expect("a hello");
+        let connection = Arc::new(connection);
+        ctx.connected("/ssh:dev:", connection.clone());
+        connection
+    }
+
+    /// Runs a turn of the watcher from each buffer, the agent looking every
+    /// `EVERY`, and settles what it started.
+    fn turn(ctx: &Ctx, env: &Arc<Env<Ctx>>) {
+        for from in 0..ctx.buffer_names().len() {
+            ctx.watch_files_async_turn(from, None, EVERY);
+        }
+        crate::tests::file_io_tests::settle(ctx, env);
+    }
+
+    /// Ticks the editor until DONE says so, at most `DEADLINE`.
+    fn until(ctx: &Ctx, env: &Arc<Env<Ctx>>, what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + DEADLINE;
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}: never");
+            ctx.tick(env);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_remote_file_changed_over_there_is_reloaded_when_its_watch_hears_it() {
+        let sandbox = Sandbox::new("remote-reload");
+        let path = sandbox.file("a.txt", "before");
+        let (ctx, env) = editor();
+        let connection = connect(&ctx);
+        let name = open(&format!("/ssh:dev:{path}"), &env, &ctx);
+        // The first turn starts the watch, and has nothing to act on.
+        turn(&ctx, &env);
+        assert_eq!(text(&ctx, &name), "before");
+
+        sandbox.rewrite("a.txt", "after");
+        until(&ctx, &env, "the reload", || {
+            turn(&ctx, &env);
+            text(&ctx, &name) == "after"
+        });
+        assert!(!is_stale(&ctx, &name));
+        assert!(!is_modified(&ctx, &name));
+        connection.close();
+    }
+
+    #[test]
+    fn a_remote_file_that_does_not_change_is_asked_nothing_and_unwatched_with_its_buffer() {
+        let sandbox = Sandbox::new("remote-quiet");
+        let path = sandbox.file("a.txt", "still");
+        let (ctx, env) = editor();
+        let connection = connect(&ctx);
+        let sent = || connection.bytes().1;
+        let name = open(&format!("/ssh:dev:{path}"), &env, &ctx);
+        let before = sent();
+        turn(&ctx, &env);
+        until(&ctx, &env, "the watch", || sent() > before);
+
+        // The agent looks a score of times; each turn forgets what the
+        // connection keeps, so that a `stat` would be a request.
+        let watching = sent();
+        let quiet = Instant::now() + EVERY * 20;
+        while Instant::now() < quiet {
+            connection.cache.forget_all();
+            turn(&ctx, &env);
+        }
+        assert_eq!(sent(), watching, "a turn asks nothing");
+        assert_eq!(text(&ctx, &name), "still");
+
+        // The buffer goes, and its watch with it.
+        assert!(ctx.close_buffer(&name, &env));
+        until(&ctx, &env, "the unwatch", || sent() > watching);
+        connection.close();
     }
 }

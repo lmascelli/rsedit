@@ -5170,7 +5170,7 @@ altre a chi scrive in Lisp.
   header: ([Lavoro], [Classe, unità], [Quando gira], [Che cosa fa a ogni passo]),
   [`highlighter`], [alta, righe], [a `buffer-changed` e `syntax-changed`: `Continue` finché un buffer è indietro, poi `Wait`], [colora fino a 500 righe del primo buffer indietro, partendo da quello con il focus],
   [`prescanner`], [alta, righe], [come l'evidenziatore], [porta avanti di fino a 500 righe la `ScanCache` di un buffer, con una fotografia ogni 64 (@modi)],
-  [`file-watcher`], [normale, buffer], [`watch-file-interval` (3 s) dopo l'avvio e dopo ogni passo], [confronta con il disco al più 8 buffer; ricarica o segna],
+  [`file-watcher`], [normale, buffer], [`watch-file-interval` (3 s) dopo l'avvio e dopo ogni passo], [confronta con il disco al più 8 buffer, un file remoto con l'ultimo `Event` della sua `Watch`; ricarica o segna],
   [`auto-saver`], [normale, file], [`auto-save-interval` (30 s) dopo l'avvio e dopo ogni passo], [scrive la copia di al più 4 buffer modificati],
   [`session-saver`], [normale, scritture], [`session-save-interval` (60 s) dopo l'avvio e dopo ogni passo; lo avvia l'host], [scrive il file della sessione, se è cambiata (@memoria)],
 )
@@ -5227,7 +5227,9 @@ Il controllo dei file confronta il timbro del file su disco (`FileStamp`,
 l'istante della modifica e la lunghezza) con quello registrato quando l'editor
 lo ha letto o scritto l'ultima volta. Un buffer senza modifiche si ricarica;
 uno con modifiche, o che cambia mentre il file si legge, si segna come superato
-(`stale`), e il salvataggio successivo chiede. Il salvataggio automatico scrive
+(`stale`), e il salvataggio successivo chiede. Per un file remoto il timbro
+trovato è quello che dice l'ultimo `Event` della sua `Watch`, e il turno non
+chiede niente alla rete (@remoto-file). Il salvataggio automatico scrive
 una copia del buffer, `#nome#` accanto al file o in `auto-save-directory` con il
 percorso appiattito nel nome, quando la versione è cambiata dall'ultima copia;
 la scrive con `write_atomically`, come un salvataggio (@file-su-disco), e un
@@ -9429,6 +9431,33 @@ che ciò che una domanda ha tenuto nel frattempo non resti.
 con la home come le domande lo chiedono, o tutto. Il completamento fa così
 un giro al primo tasto e nessuno ai seguenti; dired un giro per elenco.
 
+*La sorveglianza* (`host/remote/watch.rs`). Il turno del watcher
+(@lavori-editor) guarda un file di un'altra macchina senza la rete. Per un buffer con
+`auto-revert-mode` il cui file è remoto, `EditorState::heard`
+(`jobs/watcher.rs`) tiene fra i dati del buffer, sotto `remote-watch`, una
+`Watch`: la connessione, per riferimento debole, il numero della richiesta, il
+percorso, l'intervallo e il ricevitore degli `Event` che le dà
+`Connection::listen`. Al primo turno, e a uno che la trova di un'altra
+connessione, di un altro percorso, di un altro `watch-file-interval` o di una
+connessione finita, `Watch::start` manda la richiesta `Watch` --- il
+percorso, il timbro registrato dal buffer, l'intervallo in millisecondi --- e
+non ne aspetta la risposta (`Pending::forget`); su una connessione che si
+apre, la richiesta parte con il saluto. L'agente guarda il file a ogni
+intervallo e manda un `Event` quando ciò che trova non è ciò che ha trovato
+l'ultima volta. Un file detto indisponibile si sorveglia dal timbro «nessun
+file», perché il primo sguardo dica che cosa c'è. A ogni turno `Watch::news`
+prende senza attendere gli `Event` arrivati e risponde ciò che dice l'ultimo,
+se ne è arrivato uno dopo la domanda precedente; altrimenti il turno passa al
+buffer seguente, senza un thread e senza una richiesta. Ciò che l'`Event` dice
+prende il posto della `stat` in `file_check_from`, e la decisione resta quella
+di `store_file_check`: un file cambiato si legge con una `Read` nella corsia
+`Watch`. Un controllo che la corsia rifiuta, o che trova il file
+indisponibile, fa ripetere la notizia al turno dopo (`Watch::again`), come un
+file locale si riguarda. Il buffer chiuso, quando se ne va, porta via i suoi
+dati, e il `Drop` della `Watch` toglie l'ascolto (`Connection::unlisten`) e
+manda `Unwatch` senza aspettarlo: la connessione, non più usata, può di nuovo
+chiudersi da sé.
+
 *dired e gli host.* `dired` (`dired.lisp`) espande il nome e chiede la
 connessione con `remote-connect`, che richiama subito per un nome locale o
 una connessione aperta, e altrimenti quando si apre: il seguito fa
@@ -9482,8 +9511,12 @@ da `make-directory` si vede subito. Con `remote-timeout` a 0,2 s,
 `file-directory-p` fallisce dopo la scadenza e prima della risposta, e su
 `/ssh:other:`, mai aperto, fallisce subito e apre la connessione. Un
 `remote-hosts` del test dà gli host dopo `/ssh:`, senza aprire niente.
+`watcher_tests` serve l'agente nel processo del test: un file riscritto di là
+si ricarica quando la sua `Watch` lo sente; uno che non cambia non costa una
+richiesta in una ventina di sguardi dell'agente, con la memoria breve
+dimenticata a ogni turno, e il suo buffer chiuso manda l'`Unwatch`.
 
-Otto decisioni:
+Nove decisioni:
 
 + *Aspettare fuori dalle corsie.* Aprire una connessione può costare secondi e
   una password, e una `Read` mandata prima del saluto aspetterebbe in coda la
@@ -9559,6 +9592,18 @@ Otto decisioni:
   che ferma l'editor per tutta la scadenza ogni volta che serve una
   password; una scadenza per cornice anche per le domande, che con un
   elenco lungo a pezzi aspetterebbe più di `remote-timeout`.
++ *Sorvegliare di là.* Un watcher che a ogni turno chiedesse una `Stat` per
+  ogni file remoto aperto farebbe un giro ogni tre secondi per file anche
+  quando niente cambia, e la memoria breve lo eviterebbe solo in parte. Ogni
+  file remoto ha quindi una `Watch`, mandata una volta, e il turno legge
+  l'ultimo `Event` arrivato, agendo solo su uno nuovo. Il costo è un thread di
+  sguardi nell'agente, una notizia che arriva fino a due intervalli dopo il
+  cambiamento, e una `Watch` rifatta quando cambiano l'intervallo o la
+  connessione. Scartato: la `Stat` a ogni turno, con o senza memoria;
+  confrontare a ogni turno l'ultimo `Event` con il timbro del buffer, che dopo
+  un salvataggio dell'editor, finché l'agente non ha guardato, vedrebbe un
+  cambiamento che non c'è; mandare `Unwatch` da `close_buffer`, che non
+  coprirebbe un buffer che cambia file o connessione.
 
 == Gli agenti nell'eseguibile <remoto-distribuzione>
 

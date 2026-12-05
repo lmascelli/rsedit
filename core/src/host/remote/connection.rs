@@ -547,6 +547,12 @@ impl Pending {
         }
     }
 
+    /// Lets the answer go, without cancelling the request: what comes of it
+    /// is dropped. A `Watch` and an `Unwatch` are not waited for.
+    pub(crate) fn forget(mut self) {
+        self.done = true;
+    }
+
     /// Waits for the whole answer, until DEADLINE.
     pub(crate) fn wait(mut self, deadline: Instant) -> Result<Answer, RemoteError> {
         let mut answer = Answer::default();
@@ -873,6 +879,12 @@ impl Connection {
             inner.notices.insert((kind, number), Notice::Sent(listener));
         }
         notices
+    }
+
+    /// Stops listening for what comes for NUMBER of KIND: the `Event`s of a
+    /// `Watch` the editor ends, after which the connection may go unused.
+    pub(crate) fn unlisten(&self, kind: Kind, number: u32) {
+        self.shared.lock().notices.remove(&(kind, number));
     }
 
     /// Closes the connection: whoever waits is told `Closed`, and the

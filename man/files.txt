@@ -234,6 +234,13 @@ WHEN THE FILE CHANGES UNDER YOU
     unavailable; the buffer is preserved. Checks resume when the mount
     answers.
 
+    A file on another machine is looked at over there: the first look
+    asks the machine's agent to watch it every `watch-file-interval'
+    seconds, and the agent says when it changes. While nothing changes,
+    nothing goes over the network; a change is read back as for a file of
+    this machine, and closing the buffer ends the watch. A new
+    `watch-file-interval' reaches the agent at the next look.
+
 AUTO SAVING
     Every half minute, each file buffer with changes not yet copied is
         copied into the cache autosave directory, four at most each time and
@@ -622,6 +629,13 @@ EXAMPLES
     Lisp:
 
         (minor-mode-off 'auto-revert-mode "build.log")
+
+    Follow a log on the machine dev, its agent looking at it every second
+    and the buffer read again when it grows:
+
+        (setq watch-file-interval 1)
+        (find-file-async "/ssh:dev:/var/log/app.log"
+          (lambda (name) (if name (message "Following %s" name))))
 
     Open a file from Lisp, in the home directory:
 
