@@ -8,7 +8,6 @@
 
 --------------------------------------------------
 * Macro todo
-- [ ] use-package
 - [ ] Tab bar mode
 - [ ] Integrated terminal emulation
 - [ ] Macros are not listed in describe-function and not documented. (risp)
