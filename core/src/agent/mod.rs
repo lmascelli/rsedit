@@ -23,11 +23,14 @@ use ops::Pool;
 use processes::Processes;
 use std::collections::HashMap;
 use std::io::{self, ErrorKind, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::thread::JoinHandle;
 use std::time::Duration;
+#[cfg(windows)]
+use std::time::Instant;
 use watch::Watches;
 use writer::Queues;
 
@@ -47,10 +50,11 @@ type Incoming = Result<Option<Frame<Kind>>, WireError>;
 /// writes the hello, then answers each request read from INPUT, until INPUT
 /// ends or nothing comes from it for `SILENCE`; then ends the processes it
 /// started, `TERM` and then `KILL`. After an `Install` it ends the same way,
-/// and then runs the new agent in its place, on Unix with `exec`: INPUT and
-/// OUTPUT must be the process's stdin and stdout. An error is the input's --
-/// a frame cut short, too long or of a type the protocol does not have -- or
-/// the output's, or why the new agent did not run.
+/// and then runs the new agent in its place, on Unix with `exec`, on Windows
+/// started and waited for: INPUT and OUTPUT must be the process's stdin and
+/// stdout. An error is the input's -- a frame cut short, too long or of a
+/// type the protocol does not have -- or the output's, or why the new agent
+/// did not run.
 pub fn serve_agent(
     input: impl Read + Send + 'static,
     output: impl Write + Send + 'static,
@@ -58,7 +62,7 @@ pub fn serve_agent(
     let pool = Pool::start()?;
     let (queues, writer) = writer::start(output)?;
     let watches = Watches::start(Arc::clone(&queues))?;
-    let frames = reading(input)?;
+    let (frames, reader) = reading(input)?;
     queues.send(Frame {
         kind: Kind::Hello,
         number: 0,
@@ -99,30 +103,66 @@ pub fn serve_agent(
     })?;
     written?;
     match installed {
-        Some(agent) => run_again(&agent),
+        Some(agent) => run_again(&agent, reader),
         None => Ok(()),
     }
 }
 
 /// Runs AGENT, the executable an `Install` has just written over this one's,
 /// with the same arguments, stdin and stdout: in place of this process, with
-/// `exec`, which returns only if it fails. Unix only, as `Install` is.
+/// `exec`, which returns only if it fails.
 #[cfg(unix)]
-fn run_again(agent: &std::path::Path) -> io::Result<()> {
+fn run_again(agent: &Path, _reader: JoinHandle<()>) -> io::Result<()> {
     Err(local::exec(agent, std::env::args_os().skip(1)))
 }
 
-#[cfg(not(unix))]
-fn run_again(_agent: &std::path::Path) -> io::Result<()> {
+/// Runs AGENT as [`run_again`] does on Unix, where there is no `exec`: once
+/// READER, the thread that reads the input, has stopped, with its read
+/// cancelled, since the editor sends nothing before the new hello; then AGENT
+/// is started on the same handles, and waited for.
+#[cfg(windows)]
+fn run_again(agent: &Path, reader: JoinHandle<()>) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    unsafe extern "system" {
+        fn CancelSynchronousIo(thread: *mut std::ffi::c_void) -> i32;
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !reader.is_finished() {
+        if Instant::now() > deadline {
+            return Err(io::Error::other("the old agent still reads its input"));
+        }
+        // SAFETY: the handle is the reading thread's, open while READER is.
+        // Until it waits on its input there is no read to cancel, and the
+        // call fails: it is made again.
+        unsafe { CancelSynchronousIo(reader.as_raw_handle()) };
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let status = std::process::Command::new(agent)
+        .args(std::env::args_os().skip(1))
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "the agent installed ended: {status}"
+        )))
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn run_again(_agent: &Path, _reader: JoinHandle<()>) -> io::Result<()> {
     Err(ErrorKind::Unsupported.into())
 }
 
 /// Starts the thread that reads the frames of INPUT, and returns what it
-/// reads, up to the end of INPUT or the first error. A thread of its own, so
-/// that whoever hands the frames out can stop waiting for them.
-fn reading(mut input: impl Read + Send + 'static) -> io::Result<Receiver<Incoming>> {
+/// reads, up to the end of INPUT or the first error, and the thread. A
+/// thread of its own, so that whoever hands the frames out can stop waiting
+/// for them.
+fn reading(
+    mut input: impl Read + Send + 'static,
+) -> io::Result<(Receiver<Incoming>, JoinHandle<()>)> {
     let (sender, frames) = mpsc::sync_channel(64);
-    std::thread::Builder::new()
+    let reader = std::thread::Builder::new()
         .name("agent-input".into())
         .spawn(move || {
             loop {
@@ -133,7 +173,7 @@ fn reading(mut input: impl Read + Send + 'static) -> io::Result<Receiver<Incomin
                 }
             }
         })?;
-    Ok(frames)
+    Ok((frames, reader))
 }
 
 /// A `Write` waiting for its bytes: where, the stamp expected there, how
@@ -354,12 +394,32 @@ fn install(number: u32, upload: &Upload, queues: &Queues) -> Option<PathBuf> {
         // The path before the write: on Linux, after it, the running
         // executable is a file that has no name.
         std::env::current_exe()
-            .and_then(|agent| disk::write_atomically(&agent, &upload.bytes).map(|()| agent))
+            .and_then(|agent| write_agent(&agent, &upload.bytes).map(|()| agent))
             .map_err(|why| Failure::from(&why))
     };
     written
         .inspect_err(|why| queues.send(ops::failed(number, why)))
         .ok()
+}
+
+/// Writes BYTES over AGENT, the running executable, with a temporary and a
+/// rename.
+#[cfg(not(windows))]
+fn write_agent(agent: &Path, bytes: &[u8]) -> io::Result<()> {
+    disk::write_atomically(agent, bytes)
+}
+
+/// Writes BYTES where AGENT, the running executable, is. Windows does not
+/// let it be written over, but lets it be renamed: to `.old` beside it, in
+/// place of the one an earlier `Install` left, and back if the write fails.
+#[cfg(windows)]
+fn write_agent(agent: &Path, bytes: &[u8]) -> io::Result<()> {
+    let old = agent.with_extension("old");
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(agent, &old)?;
+    disk::write_atomically(agent, bytes).inspect_err(|_| {
+        let _ = std::fs::rename(&old, agent);
+    })
 }
 
 /// Reads the request in BODY: the operation, a `u8`, and its arguments. One
@@ -417,8 +477,8 @@ fn request(body: &[u8]) -> Result<Asked, Failure> {
 /// - `Watch`: a path; the stamp there, a `bool` and the stamp if there is a
 ///   file; how often to look, in milliseconds, a `u32`. `Unwatch`: the
 ///   number of the `Watch`, a `u32`.
-/// - `Install`, on Unix only: how many bytes follow, a `u64`, in `Part`s of
-///   the request's number, and the hash they have, a text.
+/// - `Install`, on Unix and Windows: how many bytes follow, a `u64`, in
+///   `Part`s of the request's number, and the hash they have, a text.
 fn arguments(op: Op, r: &mut Reader) -> Result<Option<Asked>, WireError> {
     Ok(Some(match op {
         Op::Stat => Asked::Stat(r.path()?),
@@ -491,7 +551,7 @@ fn arguments(op: Op, r: &mut Reader) -> Result<Option<Asked>, WireError> {
             Duration::from_millis(u64::from(r.u32()?)),
         ),
         Op::Unwatch => Asked::Unwatch(r.u32()?),
-        Op::Install if cfg!(unix) => {
+        Op::Install if cfg!(any(unix, windows)) => {
             let install = Install::read(r)?;
             Asked::Install(Upload {
                 path: PathBuf::new(),

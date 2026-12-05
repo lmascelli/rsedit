@@ -5,7 +5,8 @@
 //! under a .gitignore, a search that finds what the local one finds, a walk
 //! stopped by its `Cancel`; on Unix, a process that prints and reads, one
 //! held by its window, `Signal`, `Stop`, and the end of the input that ends
-//! a process started before; the environment written for the login shell
+//! a process started before; on Windows, `cmd /C`, and `Stop` that kills
+//! where `Signal` does not reach; the environment written for the login shell
 //! and read back, the programs of a `PATH`, and files watched.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-agente>`.
@@ -834,7 +835,6 @@ mod tests {
     /// Starts PROGRAM with ARGUMENTS in DIRECTORY through the agent, given
     /// `RSEDIT_AGENT_TEST`, its errors apart, in a group or a SESSION of its
     /// own; returns its number.
-    #[cfg(unix)]
     fn spawn(
         client: &mut Client,
         directory: &Path,
@@ -866,7 +866,6 @@ mod tests {
     /// What the process of a number says: the bytes of its output and of its
     /// errors, the channels it ended, what it granted on its input, and its
     /// `Exit`, as a `u8` and an `i32`.
-    #[cfg(unix)]
     #[derive(Default)]
     struct Said {
         process: u32,
@@ -877,7 +876,6 @@ mod tests {
         exit: Option<(u8, i32)>,
     }
 
-    #[cfg(unix)]
     impl Said {
         fn of(process: u32) -> Said {
             Said {
@@ -1009,6 +1007,52 @@ mod tests {
             w.u32(process).u8(0);
         });
         assert_eq!(client.reply(number), [0], "nothing to send it to");
+        client.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_shell_command_on_windows_runs_under_cmd_c_and_exits_with_its_code() {
+        let mut client = Client::start();
+        let process = spawn(
+            &mut client,
+            &std::env::temp_dir(),
+            "cmd",
+            &["/C", "echo %RSEDIT_AGENT_TEST%& exit 3"],
+            false,
+        );
+        let mut said = Said::of(process);
+        said.until(&mut client, |said| said.exit.is_some());
+        assert_eq!(said.output, b"given\r\n");
+        assert_eq!(said.exit, Some((0, 3)));
+        client.close().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_an_interrupt_is_not_sent_and_stop_kills_at_once() {
+        let mut client = Client::start();
+        // Held by `set /p`, which waits for a line of its input.
+        let process = spawn(
+            &mut client,
+            &std::env::temp_dir(),
+            "cmd",
+            &["/C", "echo ready& set /p line="],
+            false,
+        );
+        let mut said = Said::of(process);
+        said.until(&mut client, |said| said.output.ends_with(b"\n"));
+
+        let number = client.request(Op::Signal, |w| {
+            w.u32(process).u8(0);
+        });
+        assert_eq!(said.reply(&mut client, number), [0], "no INT on Windows");
+        let number = client.request(Op::Stop, |w| {
+            w.u32(process);
+        });
+        assert_eq!(said.reply(&mut client, number), b"");
+        said.until(&mut client, |said| said.exit.is_some());
+        assert_eq!(said.exit, Some((0, 1)), "killed, with the code 1");
         client.close().unwrap();
     }
 

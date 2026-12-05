@@ -8755,7 +8755,7 @@ numero di ogni cornice è quello della richiesta:
   [`Executables`], [niente], [Dal pool: `Reply` con i nomi dei programmi nelle directory del `PATH` di login, quanti e i testi, ordinati e ognuno una volta: `local::executables`.],
   [`Watch`], [un percorso; il timbro che ha, `bool` e timbro se c'è un file; ogni quanto guardarlo, in millisecondi, `u32`, almeno 10], [`Reply` vuota. Poi, con il numero del `Watch`, un `Event` ogni volta che il file non è più come l'ultima volta: un `u8`, 0 nessun file, 1 e il timbro, 2 e il `Failure` che lo nasconde.],
   [`Unwatch`], [il numero del `Watch`, `u32`], [`Reply` vuota; da lì nessun `Event` di quel `Watch`.],
-  [`Install`], [solo su Unix: quanti byte, `u64`, e il loro hash, testo; poi i byte, in `Part` dello stesso numero], [Nessuna risposta: il saluto dell'agente nuovo. Un `Fail` se i byte non hanno l'hash detto o non si scrivono, e l'agente vecchio continua.],
+  [`Install`], [su Unix e su Windows: quanti byte, `u64`, e il loro hash, testo; poi i byte, in `Part` dello stesso numero], [Nessuna risposta: il saluto dell'agente nuovo. Un `Fail` se i byte non hanno l'hash detto o non si scrivono, e l'agente vecchio continua.],
 )
 
 Lo stato, `Status` di `wire/agent.rs`, è il genere in un `u8` (`FileKind`:
@@ -8863,8 +8863,8 @@ percorso si prende prima di scrivere, perché su Linux, dopo, l'eseguibile che
 gira non ha più un nome. Poi l'agente finisce come alla fine dell'input ---
 scrittore svuotato, processi fermati --- ed esegue il nuovo con
 `local::exec`, gli stessi argomenti, lo stesso stdin e lo stesso stdout:
-`serve_agent` deve averli avuti come input e output. Su Windows `Install` non
-è servito, per ora.
+`serve_agent` deve averli avuti come input e output. Su Windows, che non ha
+`exec`, `run_again` lo avvia e lo aspetta (@remoto-piattaforme).
 
 *L'eseguibile.* `rsedit-agent` è il crate `agent/` del workspace, con
 `rsedit_core` come sola dipendenza: un `main` che, con `--print-env`, chiama
@@ -8977,8 +8977,8 @@ Otto decisioni:
   lo scrittore e fermato i suoi processi. L'editor non manda nulla tra
   `Install` e il saluto nuovo, così niente di ciò che il vecchio ha letto va
   perso. Il costo è che `serve_agent` deve servire lo stdin e lo stdout del
-  suo processo, che i thread ancora in volo spariscono a metà, e che
-  `Install` è solo di Unix, per ora; un hash sbagliato, o un file che non si
+  suo processo, che i thread ancora in volo spariscono a metà, e che su
+  Windows il vecchio resta ad aspettare il nuovo; un hash sbagliato, o un file che non si
   scrive, è un `Fail`, e l'agente vecchio resta. Scartato: uscire e farsi
   riavviare dall'editor, che chiede un'altra connessione ssh e un'altra
   password dove non c'è un master; scrivere sopra il file che gira, che
@@ -9702,9 +9702,9 @@ dopo (@remoto-agente). Una connessione che non ha ancora salutato non si
 aspetta: `connected_host` lo dice, e il processo non parte.
 
 - *Che cosa parte.* `process-start` manda programma e argomenti come sono, in
-  una sessione sua; un comando di shell è `/bin/sh -c COMANDO`, in un gruppo
-  suo e con stdout e stderr in un canale solo, qualunque sia il sistema di
-  qui. `shell-command-to-string` lascia andare il canale degli errori: un
+  una sessione sua; un comando di shell è `/bin/sh -c COMANDO`, o
+  `cmd /C COMANDO` se il saluto dice `windows`, in un gruppo suo e con stdout
+  e stderr in un canale solo, qualunque sia il sistema di qui. `shell-command-to-string` lascia andare il canale degli errori: un
   `ChannelReader` lasciato restituisce la finestra di ciò che arriva, e il
   programma non si ferma per loro.
 - *I canali al posto delle pipe.* `Pipes` tiene un `Write` e dei `Read`: le
@@ -9891,6 +9891,17 @@ login. Windows ha un avvio suo.
   `remote-host-systems` e poi il valore della sessione, fa partire da lì.
   `Later` legge gli errori di un ssh dopo l'altro: finiti quelli di uno,
   aspetta il successivo, finché l'apertura non ne ha più.
+- *L'agente Windows.* È il codice dell'editor su Windows: i processi senza
+  gruppi né `TERM`, che `Stop` uccide subito, da soli, e a cui di `Signal`
+  arrivano solo `TERM` e `KILL`, che li uccidono, mentre gli altri rispondono
+  falso; l'ambiente della sessione, senza una shell di login. Un comando di
+  shell è `cmd /C`, perché `shell_invocation` guarda il sistema del saluto e
+  non quello di qui. Con `Install`, `write_agent` rinomina l'eseguibile che
+  gira in `rsedit-agent.old`, togliendo quello di un `Install` precedente, e
+  scrive il nuovo al suo posto; `run_again` ferma il thread che legge
+  l'input, annullandone la lettura con `CancelSynchronousIo` finché non è
+  finito, poi avvia il nuovo con gli stessi argomenti e gli stessi handle e
+  ne aspetta la fine.
 - *La shell di login.* Su macOS è zsh, che `eshell-shells` non ha:
   `eshell--default-shell` dà `sh`, come per ogni shell di login senza un
   profilo (@mod-eshell).
@@ -9917,8 +9928,12 @@ l'agente dove `%LOCALAPPDATA%` lo mette o dice `RSEDIT-NEED windows AMD64`, e
 un falso `sftp` accanto, che fa ciò che i comandi chiedono nella home: la
 prima connessione avvia lo script, il comando, sftp e il comando; la seconda,
 con i valori della sessione che la prima ha scritto, solo il comando.
+`agent_tests` ha, solo per Windows, un `cmd /C` che stampa ed esce con il suo
+codice, e un processo fermo su `set /p` a cui `INT` non arriva e che `Stop`
+uccide; li compila `cargo check --tests --target x86_64-pc-windows-gnu`, e li
+eseguirebbe un runner Windows.
 
-Quattro decisioni:
+Cinque decisioni:
 
 + *Un nome per tutti i Mac.* Il problema è che un Mac dice la sua
   architettura, e l'editor ha un agente solo per le due. `agent_name` lo
@@ -9956,6 +9971,16 @@ Quattro decisioni:
   il tempo dei due runner macOS a ogni release. Scartato: tutti i test del
   workspace anche lì, che proverebbero il terminale e la finestra, non la
   macchina remota, e allungherebbero la CI.
++ *Su Windows il vecchio agente aspetta il nuovo.* Il problema è che Windows
+  non ha `exec` e non lascia scrivere sopra un eseguibile che gira. Il
+  vecchio si rinomina, che Windows permette, mette il nuovo al suo posto, lo
+  avvia sugli stessi handle e aspetta: il thread che leggeva l'input, fermo
+  su una lettura, la vede annullata, e nessun byte del nuovo finisce a lui.
+  Il costo è un processo in più finché la connessione dura, un
+  `rsedit-agent.old` lasciato accanto, e una chiamata di Windows nel codice.
+  Scartati: far passare l'input dal vecchio al nuovo, una copia in più di
+  ogni cornice; uscire e farsi riavviare dall'editor, che chiede un'altra
+  connessione e un'altra password.
 
 == Il taglio allo schermo <remoto-schermo>
 

@@ -36,6 +36,7 @@ mod tests {
         ("jobs/autosave.rs", "makes the directory of the recovery copies"),
         ("primitives/files.rs", "asks whether a file has a recovery copy"),
         ("primitives/file_io.rs", "asks whether a file being opened has a recovery copy"),
+        ("agent/mod.rs", "on Windows, renames the agent's own executable and runs the new one"),
     ];
 
     /// Returns the source files under `core/src` but those of `host/` and of

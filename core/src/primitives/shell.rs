@@ -23,8 +23,9 @@ const OUTPUT_BUFFER: &str = "*Shell Output*";
 /// starts in DIRECTORY, there, and stays there whatever the editor does next:
 /// the process's own directory is never what it is given. Here it is the
 /// platform's shell, with the environment of CTX and what `setenv` changed;
-/// on another machine, `/bin/sh` whatever this one is, with the login
-/// environment there. Nothing types at it.
+/// on another machine, that machine's, whatever this one is -- `cmd /C` on
+/// Windows, `/bin/sh` elsewhere -- with the login environment there. Nothing
+/// types at it.
 fn shell_invocation<B: BufferTrait>(
     ctx: &EditorState<B>,
     host: &Host,
@@ -37,7 +38,17 @@ fn shell_invocation<B: BufferTrait>(
     let here = ("/bin/sh", "-c");
     let ((program, flag), variables) = match host {
         Host::Local => (here, ctx.apply_environment()),
-        Host::Remote(_) => (("/bin/sh", "-c"), Vec::new()),
+        Host::Remote(connection) => {
+            let windows = connection
+                .hello()
+                .is_some_and(|hello| hello.os == "windows");
+            let there = if windows {
+                ("cmd", "/C")
+            } else {
+                ("/bin/sh", "-c")
+            };
+            (there, Vec::new())
+        }
     };
     Spec {
         program: program.to_string(),

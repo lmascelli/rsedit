@@ -282,6 +282,21 @@ WINDOWS NAMES
     for among the buffers: /ssh:winbox:C:/Users/Leo/x.txt opened after
     /ssh:winbox:C:/users/leo/X.TXT goes back to the buffer of the first.
 
+WINDOWS PROCESSES
+    The agent on a Windows machine runs programs as the editor does on
+    Windows. A shell command, M-! or `shell-command-to-string' in a
+    directory of the machine, goes to cmd /C, whatever this machine runs.
+    Windows has no process groups and no terminate signal: `process-stop'
+    kills the program at once, alone, and of `process-signal' only
+    terminate and kill reach it, killing it; the others return nil (see
+    the processes page). Its environment is the one of the ssh session,
+    with no login shell to ask.
+
+    When the editor sends another build of the agent, the one running
+    renames its own file to rsedit-agent.old -- Windows lets a running
+    program be renamed, not written over -- puts the new one in its
+    place, starts it on the same connection and waits for it to end.
+
 LISTING CONNECTIONS
     M-x remote-list shows the connections in the *Remote Connections*
     buffer, one per line under a heading: the prefix of the names each one
@@ -390,6 +405,12 @@ EXAMPLES
             => "/ssh:winbox:C:/Users/b.txt"
         (file-name-directory "/ssh:winbox:C:\\src\\a.rs")
             => "/ssh:winbox:C:\\src\\"
+
+    A shell command in a directory of a Windows machine, through cmd:
+
+        (with-directory "/ssh:winbox:C:/src/"
+          (shell-command-to-string "echo %OS%"))
+            => "Windows_NT\r\n"
 
     A Windows machine started for cmd at once; and one the session keeps
     as Windows, given back to the script:

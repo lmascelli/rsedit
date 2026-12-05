@@ -40,9 +40,10 @@ DESCRIPTION
 
     It runs on the machine of that directory: M-! in a buffer of
     /ssh:dev: runs the command on dev (see the remote page), under
-    /bin/sh -c whatever this machine is, with the environment a login
-    there gives; what `setenv' changed stays here. The directory of
-    `with-directory' wins over the buffer's, and keeps a command here.
+    /bin/sh -c, or cmd /C when dev runs Windows, whatever this machine
+    is, with the environment a login there gives; what `setenv' changed
+    stays here. The directory of `with-directory' wins over the buffer's,
+    and keeps a command here.
 
 THE OUTPUT
     The output goes to *Shell Output*, and the next command takes that

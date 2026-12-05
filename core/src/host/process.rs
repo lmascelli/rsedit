@@ -319,7 +319,11 @@ pub(crate) fn stop_process(process: &Process) {
         }
     }
     #[cfg(not(unix))]
-    kill(process);
+    {
+        // No group and no `TERM`: the process alone, killed at once.
+        let _ = local;
+        kill(process);
+    }
 }
 
 /// A signal [`signal`] sends, by what it is for rather than its number.
