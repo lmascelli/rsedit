@@ -297,7 +297,7 @@ impl<B: BufferTrait> EditorState<B> {
         buf.data::<Watch>(WATCH)?.news()
     }
 
-    /// As [`EditorState::file_check_for`], with HEARD, when given, for what
+    /// As `file_check_for`, with HEARD, when given, for what
     /// is at the file: what its watch heard, instead of a `stat`.
     fn file_check_from(
         &self,

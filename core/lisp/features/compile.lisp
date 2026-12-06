@@ -63,6 +63,17 @@ matches a line decides.")
 MESSAGE-GROUP CODE-GROUP), SEVERITY one of `error', `warning', `info', `hint',
 the groups nil when the format has none. The first that matches decides.")
 
+(defvar compile-run-function nil
+  "A function that `compile', called without BUFFER as C-c c calls it, calls
+first with the command: when it answers the name of an output it has run
+the command itself, and `compile' answers that name; nil, or an answer of
+nil, runs it in *Shell Output* as usual. A module sets it, as one that gives
+each tab a build of its own would. A call with BUFFER does not ask it.
+
+Example:
+  (setq compile-run-function
+        (lambda (command) (compile command \"*my-build*\")))")
+
 (defvar compilation-default-severity 'error
   "The severity of a place that no line before it, nor its own, says.")
 
@@ -348,10 +359,18 @@ names none."
 it names, and they replace the findings of `compile'. BUFFER names the
 output, *Shell Output* unless given; a build is shown again in the buffer of
 the same name, as `project-compile' shows each project's in *NAME-compile*.
-Return the name of the output, or nil when the command could not start.
+Without BUFFER, `compile-run-function' is asked first. Return the name of the
+output, or nil when the command could not start.
 
 Example:
   (compile \"make -k\" \"*app-compile*\")"
+  (or (and (null buffer) compile-run-function
+           (funcall compile-run-function command))
+      (compilation--run command buffer)))
+
+(defun compilation--run (command buffer)
+  "The name of the output COMMAND runs in, BUFFER or *Shell Output*, as
+`compile' runs it; nil when it could not start."
   (let ((name (shell-command-start command 'compilation-mode 'compile buffer)))
     (if (null name)
         nil
@@ -371,10 +390,10 @@ Example:
           name))))
 
 (defcommand compilation-recompile () nil
-  "Run this output's command again."
+  "Run this output's command again, in this output."
   (let ((command (compilation--command-here)))
     (if command
-        (compile command (buffer-get 'compilation-buffer-name))
+        (compile command (or (buffer-get 'compilation-buffer-name) (current-buffer)))
         (message "This buffer does not say what command it ran"))))
 
 (defun compile-buffer-file (program)

@@ -79,6 +79,11 @@ THE FACES
         menu  menu-selected  menu-disabled
                              the menu bar and the menus in the terminal,
                              the entry the keys are on, one greyed out
+        tab-bar  tab-bar-tab  tab-bar-tab-inactive
+                             the tab bar, the selected tab's label, the
+                             other labels; a theme that gives one no style
+                             draws it as mode-line-inactive, mode-line and
+                             mode-line-inactive (see tabs)
 
     `list-faces' names every face there is. A face is made by being named,
     so a misspelt name is a new face that nothing draws -- and shows up

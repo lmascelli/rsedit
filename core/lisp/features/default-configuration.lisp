@@ -61,6 +61,7 @@ loaded anyway.")
   (use-package visual-line)               ; M-x visual-line-mode wraps words on screen only
   (use-package tables)                    ; C-c | aligns a table, M-x table-mode for Org's keys
   (use-package buffer-list)               ; C-x b to switch, C-x C-b for the whole list
+  (use-package tabs)                      ; C-x t: layouts of windows, one in view at a time
   (use-package recent-files)              ; M-g r to open a file opened before
   (use-package shell)                     ; M-! runs a command and shows what it said
   (use-package eshell)                    ; M-x eshell, a shell in a buffer, and Lisp at its prompt

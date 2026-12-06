@@ -2,13 +2,13 @@
 //! given when the buffer is made, before any of its hooks runs, and stays the
 //! same for as long as the buffer lives, whatever its major mode becomes. It
 //! decides which minor modes the buffer admits: see
-//! [`crate::managers::modes::MinorPolicies`].
+//! `MinorPolicies`, in `managers/minor_policies.rs`.
 //!
 //! The five roles the editor ships are variants; one a configuration defines
 //! with `define-buffer-role` is a [`BufferRole::Defined`], which carries its
 //! name and its parent, so that the lineage of any role is read off the role
 //! itself, with no registry to ask and no lock to take. Which names an editor
-//! knows is the registry's: [`crate::managers::modes::Modes::role_named`].
+//! knows is the registry's: [`crate::managers::Modes::role_named`].
 //!
 //! Design: `doc/architettura-editor.typ, <ruoli>`.
 use std::collections::HashSet;

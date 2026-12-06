@@ -125,11 +125,18 @@ impl Face {
     /// `visual-line-mode`.
     pub const TRUNCATION_INDICATOR: Face = Face(29);
 
+    /// The row of the tab bar, where no label is.
+    pub const TAB_BAR: Face = Face(30);
+    /// The label of the selected tab.
+    pub const TAB_BAR_TAB: Face = Face(31);
+    /// The labels of the other tabs.
+    pub const TAB_BAR_TAB_INACTIVE: Face = Face(32);
+
     /// The faces the editor names itself, with their ids: the first entries
     /// of the registry, so that Rust names them as constants. The order and
     /// the constants above agree, as
     /// `built_in_faces_are_interned_at_their_own_ids` checks.
-    pub const BUILT_IN: [(Face, &'static str); 30] = [
+    pub const BUILT_IN: [(Face, &'static str); 33] = [
         (Face::DEFAULT, "default"),
         (Face::REGION, "region"),
         (Face::MODE_LINE, "mode-line"),
@@ -160,6 +167,9 @@ impl Face {
         (Face::FINDING_INFO_SIGN, "finding-info-sign"),
         (Face::FINDING_HINT_SIGN, "finding-hint-sign"),
         (Face::TRUNCATION_INDICATOR, "truncation-indicator"),
+        (Face::TAB_BAR, "tab-bar"),
+        (Face::TAB_BAR_TAB, "tab-bar-tab"),
+        (Face::TAB_BAR_TAB_INACTIVE, "tab-bar-tab-inactive"),
     ];
 
     /// Returns the face called NAME, defining it if nothing has named it yet.

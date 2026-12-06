@@ -274,6 +274,13 @@ EX COMMANDS
     :split, :vsplit     Split the window, below or right; with a PATH,
                         open it in the new window.
     :only, :close       Keep only this window; close it.
+    :tabnew, :tabnew PATH
+                        A new tab, as C-x t 2; with PATH, open it there.
+    :tabclose           Close the tab.
+    :tabnext, :tabprevious
+                        The next tab, the one before, round the ends;
+                        :tabnext N goes to tab N, :tabprevious N goes N
+                        tabs back.
     :cd, :cd DIR        Go to DIR, or home: the editor and this buffer.
     :lcd DIR            The same for this buffer alone.
     :pwd                Say the working directory.
@@ -293,7 +300,8 @@ EX COMMANDS
 
     A name can be shortened, as in Vim, down to as many letters as tell it
     from the others: :e for :edit, :vs for :vsplit, :clo for :close, :fin
-    for :find, :se for :set. :set takes several settings at once, :set
+    for :find, :se for :set, :tabn, :tabp and :tabc for :tabnext,
+    :tabprevious and :tabclose. :set takes several settings at once, :set
     number ignorecase. A command that takes no argument says so when it
     is given one, and one that is none says Unsupported Ex command.
 
@@ -348,6 +356,9 @@ WINDOWS AND THE REST
     C-w s, C-w v        Split below or right.
     C-w w               The next window.
     C-w o, C-w c        Keep only this window; close it.
+    gt, gT              The next tab, the one before, round the ends;
+                        COUNT gt goes to tab COUNT, COUNT gT goes COUNT
+                        tabs back. The `tabs' page has the tabs.
     z KEY               Recenter.
     K                   The manual page named by the word at point.
 
@@ -476,4 +487,4 @@ KEYS IN VIM INSERT MAP
 
 SEE ALSO
     editing, killing, searching, regexps, macros, rectangles, windows,
-    keymaps, modes
+    tabs, keymaps, modes

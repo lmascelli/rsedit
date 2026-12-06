@@ -113,6 +113,17 @@ impl<B: BufferTrait> EditorState<B> {
         })
     }
 
+    /// Returns the tab STEP places from the selected one along the bar, round
+    /// its ends, or `None` when there is no other.
+    fn tab_beside(&self, step: isize) -> Option<crate::ui::TabId> {
+        self.tabs(|tabs| {
+            let ids = tabs.ids();
+            let count = ids.len() as isize;
+            let at = tabs.position(tabs.selected())? as isize;
+            (count > 1).then(|| ids[(at + step).rem_euclid(count) as usize])
+        })
+    }
+
     /// Scrolls a drag that has left its window by one line, and moves the
     /// selection with it; false when there was nothing to do.
     ///
@@ -309,6 +320,20 @@ impl<B: BufferTrait> EditorState<B> {
             (MouseKind::ScrollDown, Hit::Text { window, .. }) => {
                 Some(mouse_form("mouse-scroll", &[window.0 as f64, 1.0]))
             }
+            // On the tab bar: a click selects the tab under the pointer, the
+            // middle button closes it, and the wheel goes along the tabs.
+            (MouseKind::Down(MouseButton::Left), Hit::TabBar { tab: Some(tab) }) => {
+                Some(mouse_form("tab-select", &[tab.0 as f64]))
+            }
+            (MouseKind::Down(MouseButton::Middle), Hit::TabBar { tab: Some(tab) }) => {
+                Some(mouse_form("tab-close", &[tab.0 as f64]))
+            }
+            (MouseKind::ScrollUp, Hit::TabBar { .. }) => self
+                .tab_beside(-1)
+                .map(|tab| mouse_form("tab-select", &[tab.0 as f64])),
+            (MouseKind::ScrollDown, Hit::TabBar { .. }) => self
+                .tab_beside(1)
+                .map(|tab| mouse_form("tab-select", &[tab.0 as f64])),
             // Everything else is swallowed on purpose: every click on a float,
             // a right click off the text, and the middle button.
             _ => None,

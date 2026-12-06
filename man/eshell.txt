@@ -34,6 +34,7 @@ SYNOPSIS
     eshell-password-prompt-regexp
     eshell-completers
     eshell-completion-wrappers
+    eshell-open-function
 
 DESCRIPTION
     M-x eshell opens *eshell*, a buffer with a shell running in it: bash
@@ -334,6 +335,12 @@ FROM LISP
     or nil once that shell has said how it ended. M-x eshell returns the
     handle too.
 
+    `eshell-open-function', nil unless a module sets it, is a function of
+    no arguments that M-x eshell, without C-u, calls first: when it
+    answers something other than nil it has opened a shell of its own,
+    and M-x eshell answers that and does nothing more; nil opens *eshell*
+    as usual. A module that gives each tab a shell of its own sets it.
+
 LIMITS
     A shell buffer is not a terminal. A program that draws on the screen
     -- vim, less, top, a menu -- cannot run in it, and one that asks for
@@ -442,6 +449,17 @@ EXAMPLES
               '("build" "check" "clippy" "doc" "run" "test")
               (eshell-complete-files (car (reverse words)))))
         (add-to-list 'eshell-completers '("cargo" . my-cargo-words))
+
+    M-x eshell to a shell of each tab, *eshell-NAME*, started the first
+    time:
+
+        (setq eshell-open-function
+              (lambda ()
+                (let ((name (format "*eshell-%s*" (tab-name))))
+                  (or (eshell-process name)
+                      (eshell-start nil name))
+                  (switch-to-buffer name)
+                  (eshell-process name))))
 
 KEYS IN ESHELL MODE
     <ret>                   eshell-send-input

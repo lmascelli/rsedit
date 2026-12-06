@@ -7,7 +7,7 @@ use super::Core;
 use crate::backend::Backend;
 use super::keys::{character, character_shortcut, mods, special_key};
 use super::menus::{PopupMenu, beside_in_bar, entries};
-use super::paint::{Grid, colors, paint_view, row};
+use super::paint::{Grid, colors, paint_tab_bar, paint_view, row};
 use eframe::egui::{self, FontId, Rect, Stroke, Vec2};
 use rsedit_core::{
     Face, FrameSnapshot, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest,
@@ -427,6 +427,17 @@ impl<K: Backend> EditorApp<K> {
                         );
                     }
                 }
+                // The middle button, which closes a tab on the tab bar.
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Middle,
+                    pressed: true,
+                    modifiers,
+                } if area.contains(*pos) => {
+                    self.core.handle_mouse_event(
+                        grid.mouse(*pos, MouseKind::Down(MouseButton::Middle), *modifiers),
+                    );
+                }
                 // The menu opens on the release, as egui's own do: opened on
                 // the press, the release that ends the same click is a click
                 // outside it, which closes it the frame after.
@@ -589,6 +600,8 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                 let (_, background) = colors(default, default);
                 let painter = ui.painter().with_clip_rect(area);
                 painter.rect_filled(area, 0., background);
+                // The tab bar before the windows, so that a float covers it.
+                paint_tab_bar(&painter, grid, &snapshot, &font, default);
                 for separator in &snapshot.separators {
                     let style = snapshot.theme.style(separator.face);
                     let rect = separator.rect;

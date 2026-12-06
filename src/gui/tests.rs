@@ -1088,3 +1088,38 @@ fn ctrl_and_the_wheel_size_the_text_rather_than_scroll() {
     app.zoom(-100.);
     assert_eq!(app.font_size, 8., "never too small to read");
 }
+
+#[test]
+fn a_click_on_the_tab_bar_selects_a_tab_and_the_middle_button_closes_one() {
+    let mut app = app();
+    expression(&app.core, r#"(progn (setq mouse-mode t) (tab-new "b") (tab-new "c"))"#);
+    let bar = frame(&app.core).tab_bar.expect("three tabs, and a bar");
+    assert_eq!(bar.labels.len(), 3);
+    assert_eq!(bar.labels[0].column, 0);
+    // Cells of 8 by 20: " 1 " is x 0 to 24 on the first row, " b " 24 to 48.
+    let button = |x: f32, button, pressed| egui::Event::PointerButton {
+        pos: Pos2::new(x, 10.),
+        button,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    input(
+        &mut app,
+        vec![
+            button(12., egui::PointerButton::Primary, true),
+            button(12., egui::PointerButton::Primary, false),
+        ],
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(expression(&app.core, "(tab-name)"), ELispExp::string("1".into()));
+    frame(&app.core);
+    input(
+        &mut app,
+        vec![button(36., egui::PointerButton::Middle, true)],
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        expression(&app.core, "(mapcar 'tab-name (tab-list))"),
+        expression(&app.core, r#"'("1" "c")"#)
+    );
+}

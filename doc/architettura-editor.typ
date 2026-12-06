@@ -190,10 +190,10 @@ lì e nella mappa di `lib.rs`.
   [`feature/`], [Le due funzionalità che non possono dipendere da un file Lisp: il minibuffer e la ricerca incrementale (@minibuffer).],
   [`wire/`], [Le cornici (`frame.rs`) e i campi scritti a mano, `Writer` e `Reader` (`fields.rs`); i tipi, le operazioni, il saluto e `Install` dell'agente, lo stato di un percorso, `Status` (`agent.rs`) (@remoto-protocollo).],
   [`work/`], [Il WorkManager: il nucleo dello scheduler, l'esecutore, il registro, i thread dedicati, il watchdog, gli argomenti e le opzioni (@sfondo).],
-  [`ui/`], [La descrizione dello schermo: l'albero delle finestre e le flottanti (`windows.rs`), il numero di una tab, `TabId` (`tab_bar.rs`, @le-tab), la composizione di una finestra (`compose.rs`), le righe e le loro colonne (`layout.rs`), il margine dei numeri (`gutter.rs`), le segnalazioni sullo schermo (`findings.rs`), la riga di stato (`mode_line.rs`), facce e temi (`faces.rs`), `FrameSnapshot` (`frame.rs`) (@frame).],
+  [`ui/`], [La descrizione dello schermo: l'albero delle finestre e le flottanti (`windows.rs`), il numero di una tab, `TabId`, e la barra delle tab (`tab_bar.rs`, @le-tab), la composizione di una finestra (`compose.rs`), le righe e le loro colonne (`layout.rs`), il margine dei numeri (`gutter.rs`), le segnalazioni sullo schermo (`findings.rs`), la riga di stato (`mode_line.rs`), facce e temi (`faces.rs`), `FrameSnapshot` (`frame.rs`) (@frame).],
   [`screen/`], [La fotografia sul filo, intera o per righe, con il tema solo quando cambia (`snapshot.rs`); gli eventi del front-end, `Input` (`events.rs`); i tipi dei messaggi e il saluto dello schermo (`mod.rs`) (@remoto-protocollo).],
   [`tests/`], [Circa cento file di test dell'editor, più `perf/` (@test).],
-  [`../lisp/`], [I venticinque moduli Lisp distribuiti con l'editor, in tre cartelle: `base/`, `features/`, `languages/` (@moduli-lisp).],
+  [`../lisp/`], [I moduli Lisp distribuiti con l'editor, in tre cartelle: `base/`, `features/`, `languages/` (@moduli-lisp).],
   [`../build.rs`], [Scrive in `OUT_DIR/shipped_data.rs` la tabella dei moduli, dei temi e delle pagine del manuale, presi con `include_bytes!`, e il timbro che dice quali dati sono (@dati-distribuiti).],
   [`../../src/`], [I front-end: `main.rs` (la riga di comando e l'avvio); `tui/`, il terminale, con il ciclo in `mod.rs`, i tasti e il mouse in `input.rs`, i colori in `colour.rs` e il disegno in `render.rs` (@ciclo-tui, @tui); `gui/`, una finestra grafica con egui, con `Core` in `mod.rs`, il ciclo in `app.rs`, i tasti in `keys.rs` e il disegno in `paint.rs` (@gui).],
   [`../../agent/`], [Il crate `rsedit-agent`, con `rsedit_core` come sola dipendenza: `main.rs`, che con `--print-env` chiama `print_env` e altrimenti `serve_agent` sul suo stdin e sul suo stdout; `tests/`, che avvia l'eseguibile (@remoto-agente).],
@@ -4407,14 +4407,15 @@ con `electric-pair`, e `scan_cache_tests` prova le fotografie.
 
 == Facce e temi <facce>
 
-Una faccia è un `Face(u32)`: un indice in un registro globale. Le prime 29 sono
+Una faccia è un `Face(u32)`: un indice in un registro globale. Le prime 33 sono
 predefinite, nell'ordine di `Face::BUILT_IN` (`default`, `region`, `mode-line`,
 `mode-line-inactive`, `window-separator`, `keyword`, `type`, `string`,
 `comment`, `function`, `builtin`, `line-number`, `line-number-current`,
 `replace-match`, `lazy-highlight`, `show-paren-match`, `show-paren-mismatch`,
 `trailing-whitespace`, `minibuffer-prompt`, `hl-line`,
-`fill-column-indicator`, e le otto delle segnalazioni, da `finding-error` a
-`finding-hint-sign`); un modulo
+`fill-column-indicator`, le otto delle segnalazioni, da `finding-error` a
+`finding-hint-sign`, `truncation-indicator`, e le tre della barra delle tab,
+`tab-bar`, `tab-bar-tab` e `tab-bar-tab-inactive`); un modulo
 crea una faccia nuova semplicemente nominandola (`'doc-comment` in
 `rust-mode.lisp`) e le dà un aspetto con `set-face`. Il `Theme` in `Runtime`
 associa a ogni faccia uno `Style` (colori di primo piano e sfondo, grassetto,
@@ -4430,7 +4431,9 @@ numeri di riga attenuati e una riga di stato inattiva grigia; le
 corrispondenze di una ricerca su fondo ciano, le parentesi su fondo blu, o
 magenta quando non corrispondono, gli spazi a fine riga su fondo rosso
 (@evidenziazioni), le segnalazioni sottolineate, in rosso, giallo e ciano, con
-i segni in grassetto (@segnalazioni-schermo). Tutto questo sta
+i segni in grassetto (@segnalazioni-schermo). Le tre facce della barra delle
+tab non hanno stile nel tema predefinito: una che nessun tema nomina si
+disegna come quella della riga di stato (@barra-tab). Tutto questo sta
 in `ui/faces.rs`; le primitive sono in `primitives/theme.rs`.
 
 == Le decisioni <decisioni-modi>
@@ -5901,8 +5904,11 @@ Una tab è una disposizione di finestre con un nome e dei dati. L'editor ne ha
 sempre almeno una, `"1"`, quella con cui parte, e una sola è #emph[scelta]:
 quella le cui finestre sono sullo schermo. Una tab non ha buffer suoi: ogni
 buffer è di tutte le tab, come è di tutte le finestre. Il nucleo dà le tab, i
-loro dati, tre hook e le primitive di `primitives/tabs.rs`; che cosa una tab
-voglia dire --- un progetto, per esempio --- lo decide un modulo, con quelli.
+loro dati, tre hook, le primitive di `primitives/tabs.rs` e la barra, la prima
+riga del frame (@barra-tab); che cosa una tab voglia dire --- un progetto, per esempio --- lo decide un modulo, con quelli.
+I comandi e i tasti sono il modulo `tabs` (@mod-tabs); tre agganci, `nil`
+finché un modulo non li imposta, gli lasciano decidere quali buffer offrire,
+quale shell aprire e dove compilare (@agganci-tab).
 
 === La struttura
 
@@ -5968,7 +5974,8 @@ due compartimenti, uno dopo l'altro e mai insieme. Tra i due `Windows` mostra
 la tab nuova e `Tabs` nomina ancora la vecchia, come il buffer corrente, in
 `Buffers`, e quello della finestra con il focus, in `Windows`, finché
 `follow_focus` non li rimette d'accordo: tutto avviene sul thread dei comandi,
-e la fotografia legge solo le finestre.
+e la fotografia prende da `Tabs` solo i nomi, prima delle finestre, e la tab
+in vista da `Windows`.
 
 === Il cambio di tab
 
@@ -6046,6 +6053,107 @@ dà i nomi dei buffer nell'ordine della lista `recency` di `Buffers`, quelli mai
 stati correnti in fondo, e `set-results-buffer` sceglie la lista che `M-g n`
 percorre, o nessuna, sicché un modulo può tenerne una per tab (@risultati).
 
+=== La barra <barra-tab>
+
+La barra è la prima riga del frame, quando si vede. `tab-bar-show` dice quando:
+un numero N con più di N tab, e quindi 1, il valore iniziale, solo con una
+seconda tab; t sempre; nil mai. Un frame di due righe non ha barra: le tiene
+per una finestra e per l'area messaggi. Quando la barra c'è, le finestre si
+compongono nel frame meno la sua riga e meno le righe dell'area messaggi;
+quando compare o sparisce, si ricompongono come per un frame che cambia
+altezza.
+
+La compone `snapshot` (@snapshot). I nomi e l'ordine vengono da `Tabs`, letti
+prima delle finestre come gli altri campi piccoli, con `tab-bar-show` e
+`tab-bar-label-format`; la tab in vista e il buffer di `%b` di ogni tab da
+`Windows` (`tab`, `tab_buffers`), sotto il lock con cui si compongono le
+finestre, così che la barra evidenzi sempre la tab di cui si disegnano le
+finestre anche a metà di un cambio. `expand_tab_label` scrive l'etichetta di
+ogni tab: `%n` il nome, `%i` il posto da 1, `%b` il buffer della finestra con
+il focus della tab (in vista, la prima affiancata quando il focus è in un
+prompt o in una flottante), `%%`; un'altra sequenza resta com'è scritta, come
+nella riga di stato, e un formato che non è una stringa ricade su `" %n "`.
+`TabBar::compose` fa dalle etichette e dalla larghezza una `TabBar`: per ogni
+etichetta che si vede la tab, il testo, la colonna, la larghezza, se è la
+scelta e la faccia; la faccia della riga; e se a sinistra o a destra restano
+fuori delle tab.
+
+#estratto("ui/tab_bar.rs")[
+```rust
+pub struct TabBar {
+    pub labels: Vec<TabLabel>,  // quelle che si vedono, in ordine
+    pub more_before: bool,      // `<` nella prima cella
+    pub more_after: bool,       // `>` nell'ultima
+    pub face: Face,             // la riga
+}
+```
+]
+
+Quando le etichette non stanno nella riga, la barra ne mostra una serie che
+contiene la scelta: dalla prima tab finché la scelta ci sta, altrimenti dal
+punto più a sinistra che le lascia finire con la scelta; poi quante ne stanno
+dopo. Una cella a ogni estremo cede il posto a `<` o a `>` quando da quella
+parte restano fuori delle tab, e un'etichetta più larga della riga si taglia.
+
+Le facce sono quelle di Emacs: `tab-bar` per la riga, `tab-bar-tab` per la
+scelta, `tab-bar-tab-inactive` per le altre. `TabBarFaces::of` le sceglie dal
+tema della fotografia: una faccia senza stile, che nessun tema nomina, cede a
+quella della riga di stato, `mode-line` per la scelta e `mode-line-inactive`
+per le altre due (@facce). Le facce viaggiano già scelte, e i front-end
+disegnano ciò che la fotografia porta.
+
+`snapshot` lascia in `Windows` le colonne della barra composta, la tab e le
+celle di ogni etichetta (`set_tab_bar`), o nulla senza barra, come ogni
+finestra ricorda il rettangolo dell'ultima composizione: si clicca su ciò che
+si è visto. `Windows::hit_test` risponde `Hit::TabBar` sulla riga 0 quando
+c'è una barra, dopo le flottanti, che la coprono dove la incontrano, e prima
+delle finestre, che stanno sotto. `handle_mouse_event` ne fa un comando
+(@mouse): il clic su un'etichetta `(tab-select N)`, il tasto centrale
+`(tab-close N)`, la rotella `tab-select` della tab dopo o di quella prima,
+facendo il giro; sulle frecce e oltre le etichette non fa nulla.
+
+I front-end disegnano la riga prima delle finestre, così che una flottante la
+copra come copre i separatori: la TUI con `draw_tab_bar`, nelle coordinate del
+frame, sotto la barra dei menu che disegna sopra il frame (@tui); la finestra
+con `paint_tab_bar` (@gui). Sul filo la barra viaggia come il tema: intera in
+una fotografia intera, e in una differenza solo quando è cambiata
+(@remoto-protocollo); un client che non la conosce parla un altro
+`SCREEN_PROTOCOL`, ed è rifiutato al saluto.
+
+`tab_bar_tests` prova la barra: con una tab la fotografia non ne ha, con due
+sì, e le finestre cominciano sotto; t e nil; le etichette con `%n`, `%i` e
+`%b`; lo scorrimento con le frecce; le facce e il loro ripiego; il clic, il
+tasto centrale e la rotella; la barra sul filo, intera e come differenza.
+
+=== I comandi e gli agganci <agganci-tab>
+
+I comandi sono in `features/tabs.lisp` (@mod-tabs), sopra le primitive:
+`C-x t` come in Emacs, `C-<tab>` e `C-S-<tab>`. `tab-new`, `tab-close`,
+`tab-rename` e `tab-move` sono già comandi in Rust, che il modulo lega e
+basta. Vim (@mod-vim) ha `gt`, `gT`, `:tabnew`, `:tabclose`, `:tabnext` e
+`:tabprevious`, scritti con le sole primitive.
+
+Tre variabili sono gli agganci per un modulo che lega buffer, shell e
+compilazioni alle tab. Valgono `nil`, e allora tutto va come senza tab; una
+funzione che risponde `nil` fa lo stesso, per una tab che non ha nulla di suo.
+
+#ref-table(
+  columns: (4.6cm, 3.0cm, 1fr),
+  header: ([Variabile], [Modulo], [Che cosa decide]),
+  [`listed-buffers-function`], [`commands`], [Una funzione senza argomenti che dà i nomi dei buffer da offrire. `listed-buffer-names` la chiama, o dà tutti i buffer; `listed-other-buffer` è il più recente di quelli, non il corrente. La usano `C-x b` (con `C-u` tutti), `C-x C-b`, il menu Buffers, `capf-buffer-names` e `capf-buffer-words`.],
+  [`eshell-open-function`], [`eshell`], [Chiamata da `M-x eshell` senza `C-u`: una risposta non `nil` è una shell che ha aperto lei, e `eshell` la rende senza aprire `*eshell*`.],
+  [`compile-run-function`], [`compile`], [Chiamata da `compile` senza BUFFER, come da `C-c c`, con il comando: risponde il nome dell'uscita dove l'ha eseguito, o `nil`.],
+)
+
+Il prompt di `C-x b` chiede l'elenco una volta, quando si apre, e lo filtra a
+ogni tasto. `g` in un'uscita di compilazione riesegue nello stesso buffer,
+senza chiedere a `compile-run-function`.
+
+`tab_commands_tests` prova i comandi e i tasti, `gt`, `gT` e `:tabnext`, e
+gli agganci con una funzione e senza: i candidati di `C-x b` e di `C-u C-x b`,
+la funzione chiesta una volta, l'elenco di `C-x C-b`, il menu, le due fonti
+del completamento, `eshell` e `compile`.
+
 === Le decisioni <decisioni-tab>
 
 + *Tab normali nel nucleo, il loro senso nei moduli.* Il nucleo dà tab, dati e
@@ -6105,6 +6213,43 @@ percorre, o nessuna, sicché un modulo può tenerne una per tab (@risultati).
 + *Chiudere una tab non chiude i buffer.* Un buffer può avere modifiche, un
   processo, una copia di recupero; un modulo può chiederlo, se vuole.
   Scartato: chiuderli sempre, che perderebbe una shell al primo `tab-close`.
++ *La barra solo con più di una tab.* Con una tab sola non dice nulla e
+  prende una riga a tutti; `tab-bar-show` la dà sempre o mai a chi la vuole
+  così. Scartato: la barra sempre, come in un browser, che cambia l'editor
+  anche a chi le tab non le usa.
++ *La barra nella fotografia, composta dal nucleo.* Le etichette, le colonne
+  e le facce sono le stesse per la TUI, la finestra e il client remoto, e il
+  clic si risolve sulle colonne disegnate. Scartato: la barra disegnata da
+  ogni front-end dai nomi delle tab, tre copie dello stesso calcolo, e il
+  clic risolto dove non si sa quale tab sia in vista.
++ *Le facce cedono a quelle della riga di stato.* I temi che ci sono non
+  nominano le facce nuove, e una barra senza colori non si distinguerebbe dal
+  testo. Scartato: aggiungere le tre facce a ogni tema, che lascerebbe senza
+  barra visibile ogni tema dell'utente.
++ *I comandi in un modulo.* Sono poche righe sopra `tab-list` e
+  `tab-select`: in Lisp si leggono e si cambiano, e un utente li toglie con
+  `default-configuration-skip`. Scartato: scriverli in Rust accanto alle
+  primitive, che li avrebbe resi l'unico modo di avere le tab.
++ *Vim con le sole primitive.* `gt` deve andare anche senza il modulo `tabs`,
+  che si può togliere. Scartato: chiamare `tab-next`, che legherebbe `vim` a
+  un modulo che non chiede.
++ *`C-<tab>` legato anche se molti terminali non lo mandano.* La finestra
+  grafica lo distingue da Tab; nei terminali che non lo fanno resta
+  `C-x t o`. Scartato: un altro tasto, lontano da quello che chi viene da un
+  browser o da Emacs si aspetta.
++ *Gli agganci sono variabili, non hook.* Uno solo decide, e la sua risposta
+  conta: chi offre i buffer, chi apre la shell. `nil` e una risposta `nil`
+  lasciano il comportamento di prima. Scartati: hook con `add-hook`, che
+  chiamano tutti e non rispondono; e i buffer di una tab nel nucleo, che le
+  tab normali non vogliono.
++ *L'elenco una volta per prompt.* La funzione può costare --- leggere i dati
+  della tab, un progetto --- e il filtro gira a ogni tasto. Scartato: chiederlo
+  a ogni tasto, per vedere anche un buffer nato mentre si scrive.
++ *`C-u C-x b` dà tutti i buffer.* Con un elenco ristretto un buffer di fuori
+  resta a un tasto, senza togliere la funzione. Scartato: un comando a parte.
++ *`g` riesegue dove ha eseguito.* `compilation-recompile` passa il buffer
+  d'uscita, e `compile-run-function` non è chiesto: la build resta nel buffer
+  che si sta guardando.
 + *Le tab non si salvano, per ora.* L'editor non riapre i buffer a un nuovo
   avvio, e riaprire le tab vorrebbe dire riaprire i loro file: è una funzione a
   sé.
@@ -6125,6 +6270,8 @@ lock in un ordine fisso e non fa I/O; il disegno avviene dopo, senza lock.
   sintattica della finestra con il focus, se il suo buffer ha
   `show-paren-mode` acceso, e il modello della ricerca o della sostituzione
   in corso, se `highlight-all-matches` lo chiede (@evidenziazioni).
++ Legge da `Tabs` i nomi delle tab nell'ordine della barra e, se la barra si
+  vede, `tab-bar-label-format`; le facce della barra dal tema (@barra-tab).
 + Copia fuori dal deposito le segnalazioni dei file che le finestre mostrano
   (`finding_marks`), un lock alla volta (@segnalazioni-schermo).
 + Copia da `menus` le etichette della barra, se `menu-bar-mode` è acceso,
@@ -6138,9 +6285,11 @@ lock in un ordine fisso e non fa I/O; il disegno avviene dopo, senza lock.
   con il focus. Poi taglia in righe ciò che l'area messaggi mostra --- il
   messaggio della keymap transitoria, se c'è, altrimenti il messaggio ---
   con `echo_rows` (`ui/echo_area.rs`), fino a quante ne concede
-  `max-echo-area-height` (@area-messaggi); compone ogni foglia dell'albero
-  nel rettangolo del frame meno quelle righe, raccogliendo i separatori, e
-  poi le flottanti.
+  `max-echo-area-height` (@area-messaggi); compone la barra delle tab, con
+  la tab in vista e il buffer di ogni tab, e ne lascia le colonne a
+  `Windows`; compone ogni foglia dell'albero nel rettangolo del frame meno
+  quelle righe e meno la riga della barra, raccogliendo i separatori, e poi
+  le flottanti.
 + Consuma il testo destinato agli appunti (`take_pending_clipboard`).
 
 Ogni foglia si compone come dice @composizione. Le finestre flottanti si
@@ -6185,6 +6334,7 @@ segnalazione (@segnalazioni-schermo), e quindi non allarga mai l'area.
   [`clipboard`], [Testo che il front-end deve mettere negli appunti di sistema, se presente.],
   [`menu_bar`], [Le etichette dei menu della barra, mentre `menu-bar-mode` è acceso, un separatore tra due gruppi come `--`; vuoto altrimenti.],
   [`menu`], [Un `MenuRequest`: il menu che il front-end deve aprire, su un frame solo (@menu).],
+  [`tab_bar`], [La barra delle tab, sulla prima riga, mentre `tab-bar-show` la mostra: le etichette che si vedono, con colonna, larghezza, scelta e faccia, e le frecce; `None` altrimenti, e le finestre cominciano dalla prima riga (@barra-tab).],
 )
 
 == La composizione di una finestra <composizione>
@@ -6670,7 +6820,8 @@ riga 0, se ha la riga o se un suo menu è aperto, e i menu aperti sopra tutto,
 e infine (`finish`) il cursore, nascosto mentre un menu è aperto, e gli
 appunti. `render_to`, per i test, è lo stesso senza barra né menu. Il frame si
 disegna in quest'ordine: nasconde il cursore, mette in vigore i colori della pagina e
-pulisce lo schermo; disegna i separatori (prima delle finestre, perché una flottante
+pulisce lo schermo; disegna la barra delle tab sulla prima riga del frame, se c'è
+(@barra-tab), e i separatori (prima delle finestre, perché una flottante
 deve poterli coprire); per ogni vista disegna bordo e titolo, ogni riga del
 rettangolo riempita fino alla larghezza, contata in celle (così una flottante è opaca), il
 margine cella per cella, le evidenziazioni sopra il testo, la riga di stato
@@ -6715,7 +6866,8 @@ hook vedono ciò che si fa nella finestra come ciò che si fa nel terminale.
 A ogni aggiornamento (`EditorApp::update`, in `src/gui/app.rs`) la finestra
 legge gli eventi una volta per frame, chiama `tick`, disegna la barra dei
 comandi, adatta la griglia alla finestra e chiama `resize` se è cambiata,
-compone la fotografia con `snapshot` e la disegna (`src/gui/paint.rs`); poi
+compone la fotografia con `snapshot` e la disegna (`src/gui/paint.rs`), la
+barra delle tab prima delle finestre (@barra-tab); poi
 chiede il prossimo aggiornamento solo quando `next_redraw_in` o
 `drag_scroll_in` danno una durata. Il lavoro di sfondo la sveglia come
 sveglia il ciclo della TUI: la callback registrata con `on_background_change`
@@ -6759,11 +6911,14 @@ del metodo di input.
 
 Con `mouse-mode` attivo la TUI chiede al terminale di riportare il mouse.
 `handle_mouse_event` traduce l'evento in un `Hit` (testo di una finestra, riga
-di stato, separatore, flottante, niente), e da lì in un comando: clic per
+di stato, separatore, flottante, barra delle tab, niente), e da lì in un
+comando: clic per
 spostare il punto e il focus, doppio clic, trascinamento per selezionare (con
 scorrimento automatico ogni 60 ms oltre il bordo), trascinamento di un
 separatore o di una riga di stato per ridimensionare, rotella per scorrere la
-finestra sotto il puntatore, clic destro per il menu contestuale (@menu).
+finestra sotto il puntatore, clic destro per il menu contestuale (@menu); sulla
+barra delle tab il clic sceglie, il tasto centrale chiude e la rotella scorre
+le tab (@barra-tab).
 Risponde `true` solo se ha cambiato qualcosa. Il secondo clic di un doppio
 clic chiede ai modi del buffer, i minori prima, la proprietà
 `double-click-command`: se uno la ha, esegue quel comando, come `<ret>` in un
@@ -8918,7 +9073,8 @@ saluto, `Hello`, e gli argomenti di `Install`.
 `read_snapshot`, intera o come differenza da una fotografia che l'altra parte
 ha, nominata dal suo numero. Una differenza scrive per intero ciò che è
 piccolo --- la riga dell'eco, il menu, i separatori, la testata di ogni vista
---- e di ogni vista allo stesso indice dice se è uguale, nuova, o quali righe
+---, la barra delle tab e il tema solo quando sono cambiati, e di ogni vista
+allo stesso indice dice se è uguale, nuova, o quali righe
 sono cambiate: il testo, la cella del margine e le evidenziazioni di ogni riga
 diversa. Le facce viaggiano come id: le disegna il tema della stessa
 fotografia, che viene dallo stesso processo (`Face::from_id`,
@@ -10817,6 +10973,7 @@ e aggiunge il nome del modulo in fondo all'elenco.
   [`features`], [`clipboard`], [Copia le uccisioni negli appunti di sistema.],
   [`features`], [`electric-pair`], [Chiusura automatica di parentesi e virgolette.],
   [`features`], [`buffer-list`], [`C-x b` e `C-x C-b`.],
+  [`features`], [`tabs`], [`C-x t`, `C-<tab>`: i comandi delle tab (@mod-tabs).],
   [`features`], [`shell`], [`M-!`.],
   [`features`], [`manpage`], [Pagine di manuale.],
   [`features`], [`help`], [`C-h f`, `C-h k`, `C-h b`, `describe-prefix-keys`.],
@@ -10970,7 +11127,9 @@ Il registro dei comandi, la raccolta degli argomenti e `M-x` sono in Rust
 (@comandi); il modulo aggiunge `defcommand`, `define-minor-mode` con
 `minor-mode-wanted-p` e `define-globalized-minor-mode` (@modi-minori),
 `string-prefix-p`, `string-suffix-p`, `save-match-data` e
-`with-eval-after-load`.
+`with-eval-after-load`; e `listed-buffer-names` con `listed-other-buffer`,
+i buffer da offrire secondo `listed-buffers-function` (@agganci-tab), qui
+perché li usano moduli che non si chiedono l'un l'altro.
 
 + *Il necessario in Rust, lo zucchero qui.* Un comando che non sa raccogliere
   i suoi argomenti non è un comando, e un file di configurazione che non si
@@ -11133,7 +11292,8 @@ risponde che non c'è nulla da fare.
 
 `C-x b` sceglie un buffer con il completamento (`fuzzy-filter`), `C-x C-b`
 li elenca in `*Buffer List*`, uno per riga, con i tasti per passarvi e
-ucciderli.
+ucciderli. Entrambi offrono `listed-buffer-names` (@agganci-tab); `C-u C-x b`
+tutti i buffer.
 
 + *Il buffer è lo stato, come in dired.* Ogni comando rilegge il nome dalla
   riga, per colonna e non dividendo sugli spazi, che un nome può contenere. Un
@@ -11164,7 +11324,9 @@ Il modulo è una variabile, `clipboard-sync`, e un comando che la inverte.
 `M-g p` percorrono i posti che nomina, e ogni posto diventa una segnalazione
 del produttore `compile` nel deposito (@segnalazioni). L'esecuzione è
 `shell-command-start` (@comandi-shell); il modulo è il modo del buffer
-d'uscita, la navigazione e il resoconto.
+d'uscita, la navigazione e il resoconto. Senza BUFFER, `compile` chiede
+prima a `compile-run-function` (@agganci-tab); l'esecuzione di prima è
+`compilation--run`.
 
 + *Lo stato nel buffer.* La prima riga, `$ cargo build`, è il comando che `g`
   riesegue. Fuori dal buffer c'è solo quale buffer `M-g n` percorre, perché
@@ -11219,6 +11381,7 @@ parole del linguaggio, nomi dell'interprete, buffer, parole dei buffer --- e il
 loro ordine. `capf-file-candidates`, i percorsi a cui completa un testo, è
 il pezzo di `capf-file-name` che usano anche le fonti di altri moduli, come
 quella di eshell (@completamento-eshell): una regola sola per elencare i file.
+Le fonti dei buffer leggono `listed-buffer-names` (@agganci-tab).
 
 + *Una fonte di nomi prende i limiti da `bounds-of-thing-at-point`.* Così
   rivendica lo stesso testo delle altre, e i candidati si uniscono; solo
@@ -12221,9 +12384,10 @@ buffer con Undo, Redo, Cut, Copy, Paste e Select All, lega `<f10>` a `menu-bar-o
 e `S-<f10>` a `context-menu-open`, e definisce le facce `menu`,
 `menu-selected` e `menu-disabled` con cui la TUI disegna (@menu).
 
-+ *Buffers è una voce generata.* `menus--buffer-entries` elenca i buffer ogni
-  volta che il menu si apre, il corrente segnato, il prompt escluso; ogni voce
-  è la forma `(switch-to-buffer NOME)`.
++ *Buffers è una voce generata.* `menus--buffer-entries` elenca i buffer di
+  `listed-buffer-names` (@agganci-tab) ogni volta che il menu si apre, il
+  corrente segnato, il prompt escluso; ogni voce è la forma
+  `(switch-to-buffer NOME)`.
 + *Edit non ripete i commenti.* Commentare dipende dal linguaggio: le voci
   stanno nel menu di ogni modo di un linguaggio, che sa come si commenta.
 + *Le voci dei modi stanno nei loro moduli.* `lsp` aggiunge le sue al menu di
@@ -12561,6 +12725,26 @@ e scrive solo le righe che cambiano.
   stesso numero di caratteri non bianchi della sua cella, e dopo gli spazi
   se ne aveva uno davanti.
 
+=== `tabs` <mod-tabs>
+
+I comandi delle tab (@le-tab) e i loro tasti, `C-x t`, `C-<tab>` e
+`C-S-<tab>`, come in Emacs. Il nucleo fa, sceglie, rinomina, sposta e chiude
+una tab, e disegna la barra; il modulo aggiunge `tab-next` e
+`tab-previous`, che girano intorno agli estremi, `tab-close-other`,
+`tab-switch`, che sceglie per nome dalla più recente, e
+`switch-to-buffer-other-tab`, `find-file-other-tab` e `dired-other-tab`,
+che fanno in una tab nuova ciò che i loro tasti senza `t` fanno nella
+finestra. Gli agganci per i moduli sono altrove (@agganci-tab).
+
++ *Un nome che non c'è fa una tab.* Come `C-x b` con un buffer: `tab-switch`
+  scrive un nome e lo trova o lo fa, senza un secondo comando.
++ *La tab nuova solo se `tab-new` riesce.* Con un prompt aperto la tab non
+  cambia (@decisioni-tab); aprire il file nella tab di prima la
+  confonderebbe con quella che si voleva.
++ *`C-x t b` offre ciò che offre `C-x b`.* La stessa `listed-buffer-names`,
+  e con `C-u` tutti: due comandi che scelgono un buffer non devono offrirne di
+  diversi.
+
 === `theme` <mod-theme>
 
 `C-c t` elenca i temi installati in `*Themes*`, e Return ne applica uno;
@@ -12676,6 +12860,9 @@ cursore a blocco.
   lavoro, senza `.git` e ciò che dice `.gitignore`. I nomi si leggono nel
   buffer da cui si è scritto `:` (`vim--origin-call`), non in quello del
   prompt.
++ *Le tab con le primitive.* `gt`, `gT` e i comandi `:tab` usano
+  `tab-list`, `tab-select`, `tab-new` e `tab-close` del nucleo, non il
+  modulo `tabs`, che si può togliere (@agganci-tab).
 + *Un file solo.* Una funzionalità, una pagina, una feature: divisa in più
   moduli darebbe feature che nessuno chiede da sole.
 

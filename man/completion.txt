@@ -118,7 +118,7 @@ IN A BUFFER
                             variables, where Lisp is written
         capf-buffer-names   the names of the buffers
         capf-buffer-words   the words, three letters or more, written in
-                            any buffer
+                            any of them
 
     The first source with something to offer decides which text is being
     completed, and the later ones that agree add their candidates: a path
@@ -128,10 +128,11 @@ IN A BUFFER
     as the candidates all begin with is put in, and the echo area says how
     many there are.
 
-    The words of every buffer are offered in any buffer, the Lisp names
-    only in the modes of `capf-symbols-modes': risp-mode, which the REPL is
-    in too, and eshell's lines of Lisp. `set-completion-functions' takes a
-    source out.
+    The buffers are those C-x b offers, every one unless a module sets
+    `listed-buffers-function', as the `buffers' page says. Their words are
+    offered in any buffer, the Lisp names only in the modes of
+    `capf-symbols-modes': risp-mode, which the REPL is in too, and eshell's
+    lines of Lisp. `set-completion-functions' takes a source out.
 
     A slow source does not hold the keys: C-M-i asks its sources itself
     for `completion-at-point-wait' milliseconds, 30 by default, and leaves

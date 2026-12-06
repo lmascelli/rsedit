@@ -2,12 +2,15 @@ NAME
     buffers - where text lives
 
 SYNOPSIS
-    (switch-to-buffer-prompt)
+    (switch-to-buffer-prompt &optional ARG)
     (switch-to-buffer BUFFER-NAME)
     (current-buffer)
     (all-buffer-names)
     (other-buffer &optional BUFFER)
     (recent-buffer-names)
+    (listed-buffer-names)
+    (listed-other-buffer &optional LISTED)
+    listed-buffers-function
     (buffer-create NAME &optional MODE &key :mode :role)
     (kill-buffer &optional BUFFER-OR-NAME)
     (kill-buffer-without-saving &optional BUFFER-OR-NAME)
@@ -42,7 +45,7 @@ SYNOPSIS
     (buffer-list-kill)
     (buffer-list-save)
     (buffer-list-refresh)
-    (switch-to-buffer-candidates INPUT)
+    (switch-to-buffer-candidates INPUT &optional NAMES)
     buffer-list-buffer-name
     buffer-list-name-column
     buffer-list-name-width
@@ -62,9 +65,10 @@ SWITCHING
     name. Return with nothing typed goes back to the buffer you were in
     before, which the question shows, as Switch to buffer (default
     notes.txt):, and a name no buffer has makes a new, empty buffer called
-    so. `other-buffer' says which buffer was current before, from Lisp,
-    and `recent-buffer-names' gives them all in that order, the most
-    recent first and those never current last.
+    so. C-u C-x b offers every buffer, whatever a module says below.
+    `other-buffer' says which buffer was current before, from Lisp, and
+    `recent-buffer-names' gives them all in that order, the most recent
+    first and those never current last.
     C-x C-b lists every buffer, one per line:
 
           * notes.txt        fundamental-mode  /home/me/notes.txt
@@ -137,6 +141,22 @@ READ ONLY
     and off from Lisp without running its minor-mode-hook, which is what
     a module does around drawing its listing again.
 
+THE BUFFERS OFFERED
+    C-x b, C-x C-b, the Buffers menu and the completion of buffer names
+    and of words (see completion) offer every buffer, unless a module
+    says otherwise: `listed-buffers-function' holds a function of no
+    arguments that gives the names to offer, or nil for all of them.
+    `listed-buffer-names' calls it, or gives `all-buffer-names', and
+    `listed-other-buffer' gives the most recently current of those names,
+    or of LISTED when given, but the current buffer: what C-x b goes to
+    with nothing typed. C-x b asks for the names once, as it opens, and
+    each key filters them.
+
+    It is for a module that gives each tab buffers of its own, as the
+    projects can (see tabs): a function that answers fast, since C-x b
+    and the menu ask it as they open. What the buffers are, whether one
+    is still there, is asked of `all-buffer-names' all the same.
+
 BUFFERS FROM LISP
     `buffer-create' makes a buffer without showing it, in a mode of its
     own if it is given one, after NAME or after :mode; a buffer that exists
@@ -191,6 +211,17 @@ EXAMPLES
                       (length (split-string (buffer-string))))
                 (setq word-count--tick (buffer-modified-tick))))
           word-count--value)
+
+    Offer only the buffers that visit a file, and the one you are in:
+
+        (defun my-file-buffers ()
+          (let ((kept nil))
+            (dolist (name (all-buffer-names))
+              (if (or (buffer-file-name name)
+                      (string= name (current-buffer)))
+                  (setq kept (cons name kept))))
+            (reverse kept)))
+        (setq listed-buffers-function 'my-file-buffers)
 
     Write a report into a buffer of its own, and show it:
 

@@ -90,11 +90,11 @@ force marked."
 ;; ---------------------------------------------------------------------------
 
 (defun menus--buffer-entries ()
-  "The entries of the Buffers menu: one for each buffer but the prompt's,
-the current one marked."
+  "The entries of the Buffers menu: one for each buffer `listed-buffer-names'
+gives but the prompt's, the current one marked."
   (let ((here (current-buffer))
         (entries nil))
-    (dolist (name (all-buffer-names))
+    (dolist (name (listed-buffer-names))
       (unless (string= name "*Minibuffer*")
         (setq entries
               (cons (list (if (string= name here) (concat name "  <") name)

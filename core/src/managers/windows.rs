@@ -59,6 +59,9 @@ pub enum Hit {
     /// click on it is swallowed rather than falling through to the window
     /// drawn under it.
     Floating { window: WindowId },
+    /// The tab bar's row, and the tab whose label is under the pointer, or
+    /// `None` past the labels and on the arrows at its ends.
+    TabBar { tab: Option<TabId> },
 }
 
 /// What a held mouse button is in the middle of doing: where a drag started
@@ -137,6 +140,9 @@ pub struct Windows {
     /// Cleared once a pair is complete, so that three presses are a pair and
     /// then a single.
     last_click: Option<(Instant, isize, isize)>,
+    /// The tab and the cells of each label of the last tab bar composed, or
+    /// `None` when the last frame had no bar: a click is on what was drawn.
+    tab_bar: Option<Vec<(TabId, usize, usize)>>,
 }
 
 impl Default for Windows {
@@ -150,6 +156,7 @@ impl Default for Windows {
             next_id: 1,
             drag: None,
             last_click: None,
+            tab_bar: None,
         }
     }
 }
@@ -346,6 +353,34 @@ impl Windows {
         self.focused
     }
 
+    /// Returns the buffer of the window with focus in each tab, the one in
+    /// view and the hidden ones, for the labels of the tab bar. In view, a
+    /// prompt or a float with focus gives way to the first tiled window.
+    pub fn tab_buffers(&self) -> HashMap<TabId, String> {
+        let in_view = self.focused_buffer().or_else(|| {
+            let first = *self.root.window_ids().first()?;
+            self.root.window(first).map(|window| window.buffer_name.clone())
+        });
+        let mut buffers: HashMap<TabId, String> = self
+            .hidden
+            .iter()
+            .filter_map(|(tab, tree)| {
+                let window = tree.root.window(tree.focused)?;
+                Some((*tab, window.buffer_name.clone()))
+            })
+            .collect();
+        if let Some(buffer) = in_view {
+            buffers.insert(self.tab, buffer);
+        }
+        buffers
+    }
+
+    /// Records the tabs and the cells of the labels of the tab bar just
+    /// composed, or that the frame has none.
+    pub fn set_tab_bar(&mut self, columns: Option<Vec<(TabId, usize, usize)>>) {
+        self.tab_bar = columns;
+    }
+
     /// Throws away the tree of TAB, a tab closed, and returns the buffer and
     /// the point's marker of each of its windows that has one, for the caller
     /// to take out of the buffers; `None` for the tab in view, whose tree
@@ -504,6 +539,17 @@ impl Windows {
             return Some(Hit::Floating {
                 window: float.window.id,
             });
+        }
+        // The bar's row is above every tiled window, which were composed
+        // below it.
+        if let Some(columns) = &self.tab_bar
+            && y == 0
+        {
+            let tab = columns
+                .iter()
+                .find(|(_, column, width)| x >= *column as isize && x < (column + width) as isize)
+                .map(|(tab, _, _)| *tab);
+            return Some(Hit::TabBar { tab });
         }
         // A rule occupies a column no window claims, so this can be asked
         // before them without stealing anything.
@@ -832,7 +878,7 @@ impl Windows {
     /// ORIENTATION is `Vertical`, smaller for a negative DELTA, and returns
     /// false when it could not change. The space comes from the other side of
     /// the nearest split that divides that way, and only as far as a drag
-    /// goes: [`LayoutNode::resize_split`] keeps the floors. The minibuffer's
+    /// goes: `LayoutNode::resize_split` keeps the floors. The minibuffer's
     /// split is passed over, since its height is its prompt's.
     pub fn resize_window(&mut self, id: WindowId, orientation: Orientation, delta: isize) -> bool {
         if delta == 0 || self.is_prompt(id) {

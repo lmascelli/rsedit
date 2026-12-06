@@ -2,8 +2,10 @@
 ;;;
 ;;; `defcommand', `define-minor-mode', `define-globalized-minor-mode',
 ;;; `string-prefix-p', `string-suffix-p', `save-match-data' and
-;;; `with-eval-after-load'. User manual: the `writing-commands' page, and the
-;;; `modes' page for the minor modes.
+;;; `with-eval-after-load'; and which buffers are offered to a person,
+;;; `listed-buffer-names'. User manual: the `writing-commands' page, the
+;;; `modes' page for the minor modes, and the `buffers' page for the buffers
+;;; offered.
 ;;; Design: `doc/architettura-editor.typ, <mod-commands>`.
 
 (defmacro defcommand (name params specs &rest body)
@@ -234,6 +236,50 @@ Example:
   ;; Not `(lambda () ...)': the empty list a backquote builds is nil, which
   ;; `lambda' does not take for a parameter list. It is called with none.
   `(eval-after-load ,feature (lambda (&rest with-eval-after-load--none) ,@body)))
+
+;; ---------------------------------------------------------------------------
+;; The buffers offered to a person
+;; ---------------------------------------------------------------------------
+;;
+;; Here, in the base, loaded first, because buffer-list, completion-at-point
+;; and menus ask it and none of them depends on another.
+
+(defvar listed-buffers-function nil
+  "A function of no arguments giving the names of the buffers to offer a
+person -- C-x b, C-x C-b, the Buffers menu, the completion of buffer names
+and words -- or nil, for all of them. A module sets it, as one that gives
+each tab buffers of its own would; `listed-buffer-names' calls it.
+
+Example:
+  (setq listed-buffers-function (lambda () (list \"*scratch*\" \"notes\")))")
+
+(defun listed-buffer-names ()
+  "The names of the buffers to offer a person: what `listed-buffers-function'
+gives, or `all-buffer-names' when it is nil.
+
+Example:
+  (member \"*scratch*\" (listed-buffer-names))"
+  (if listed-buffers-function
+      (funcall listed-buffers-function)
+      (all-buffer-names)))
+
+(defun listed-other-buffer (&optional listed)
+  "The name of the buffer most recently current among `listed-buffer-names',
+or among LISTED when given, but the current one and the minibuffer's; nil
+when there is none. What C-x b offers when nothing is typed, as
+`other-buffer' is without `listed-buffers-function'.
+
+Example:
+  (switch-to-buffer (listed-other-buffer))"
+  (if (null listed-buffers-function)
+      (other-buffer)
+      (let ((listed (or listed (listed-buffer-names)))
+            (here (current-buffer))
+            (found nil))
+        (dolist (name (recent-buffer-names))
+          (when (and (null found) (not (string= name here)) (member name listed))
+            (setq found name)))
+        found)))
 
 (log "End of the commands.lisp")
 (provide 'commands)

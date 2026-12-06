@@ -68,13 +68,14 @@ each described as which of the three it is, in a mode of
 ;; ---------------------------------------------------------------------------
 
 (defun capf-buffer-names ()
-  "Complete the name of a buffer."
+  "Complete the name of a buffer, among those `listed-buffer-names' gives."
   (capf--offer (mapcar (lambda (name) (cons name "buffer"))
-                       (all-buffer-names))))
+                       (listed-buffer-names))))
 
 (defun capf-buffer-words ()
-  "Complete a word written in a buffer, this one's first, each described by
-where it was found. The word being typed is not offered."
+  "Complete a word written in a buffer, this one's first and then those
+`listed-buffer-names' gives, each described by where it was found. The word
+being typed is not offered."
   ;; Offered back, the half-typed word would be every candidate's common
   ;; start, and with no strip the key would seem to do nothing.
   (let ((bounds (bounds-of-thing-at-point 'symbol)))
@@ -86,15 +87,15 @@ where it was found. The word being typed is not offered."
           (if candidates (list start end candidates))))))
 
 (defun capf--words-except (typed)
-  "Every word in every buffer but TYPED, as (WORD . WHERE), this buffer's
-first."
+  "Every word but TYPED in this buffer and those `listed-buffer-names'
+gives, as (WORD . WHERE), this buffer's first."
   ;; Consed and reversed: appending would copy the list for every word.
   (let ((here (current-buffer))
         (found nil))
     (dolist (word (buffer-words))
       (if (not (string= word typed))
           (setq found (cons (cons word "word") found))))
-    (dolist (name (all-buffer-names))
+    (dolist (name (listed-buffer-names))
       (if (not (string= name here))
           (dolist (word (buffer-words name))
             (if (not (string= word typed))

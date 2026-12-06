@@ -1,8 +1,9 @@
 ;;; buffer-list --- the buffers you have, in a buffer.
 ;;;
-;;; C-x b switches to a buffer chosen by completion, and C-x C-b lists them all,
+;;; C-x b switches to a buffer chosen by completion, and C-x C-b lists them,
 ;;; one per line, with keys to switch to them, and to mark them, as Emacs'
-;;; Buffer Menu does, to be saved and killed together. User manual: the
+;;; Buffer Menu does, to be saved and killed together. Both offer the buffers
+;;; `listed-buffer-names' gives. User manual: the
 ;;; `buffers' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-buffer-list>`.
 
@@ -95,7 +96,8 @@ along rather than being cut.")
   (set-buffer-read-only t))
 
 (defun buffer-list--draw ()
-  "Fill the listing buffer with one line per buffer."
+  "Fill the listing buffer with one line per buffer `listed-buffer-names'
+gives."
   ;; Marks on buffers that have gone are forgotten with them.
   (let ((live (all-buffer-names)))
     (mapc (lambda (pair) (unless (member (car pair) live) (buffer-list--forget (car pair))))
@@ -104,7 +106,7 @@ along rather than being cut.")
           buffer-list--saves))
   ;; The lines worked out before the listing is written: written, it would
   ;; look modified to itself.
-  (let ((lines (mapcar 'buffer-list--line (all-buffer-names))))
+  (let ((lines (mapcar 'buffer-list--line (listed-buffer-names))))
     (set-buffer-read-only nil)
     (clear-buffer)
     (mapc (lambda (line) (insert line "\n")) lines))
@@ -137,7 +139,8 @@ along rather than being cut.")
 ;; ---------------------------------------------------------------------------
 
 (defcommand buffer-list () nil
-  "Show every buffer in a listing where keys switch to them and kill them."
+  "Show the buffers `listed-buffer-names' gives, every one unless a module
+says otherwise, in a listing where keys switch to them and kill them."
   (buffer-create buffer-list-buffer-name :mode 'buffer-list-mode :role 'view)
   (switch-to-buffer buffer-list-buffer-name)
   (buffer-list--draw)
@@ -321,23 +324,28 @@ once first when some of those have unsaved changes."
 ;; C-x b
 ;; ---------------------------------------------------------------------------
 
-(defun switch-to-buffer-candidates (input)
-  "Buffer names matching INPUT, best first."
-  (fuzzy-filter input (all-buffer-names)))
+(defun switch-to-buffer-candidates (input &optional names)
+  "The names among NAMES, or those `listed-buffer-names' gives, that match
+INPUT, best first."
+  (fuzzy-filter input (or names (listed-buffer-names))))
 
-(defcommand switch-to-buffer-prompt () nil
-  "Ask for a buffer by name, completing over those there are, and switch to it:
-the one used before this, with nothing typed, and a new one, made, for a name
-no buffer has."
-  (minibuffer-read "Switch to buffer:"
-                   (lambda (name)
-                     (cond ((string= name "") nil)
-                           ((member name (all-buffer-names)) (switch-to-buffer name))
-                           (t (buffer-create name)
-                              (switch-to-buffer name))))
-                   'switch-to-buffer-candidates
-                   nil
-                   :default (other-buffer)))
+(defcommand switch-to-buffer-prompt (&optional arg) ("P")
+  "Ask for a buffer by name, completing over those `listed-buffer-names'
+gives, or with a prefix argument over every buffer, and switch to it: the one
+used before this among them, with nothing typed, and a new one, made, for a
+name no buffer has."
+  ;; The names asked for once, as the prompt opens, and each key filters
+  ;; them: a module's function may cost more than a key should.
+  (let ((names (if arg (all-buffer-names) (listed-buffer-names))))
+    (minibuffer-read "Switch to buffer:"
+                     (lambda (name)
+                       (cond ((string= name "") nil)
+                             ((member name (all-buffer-names)) (switch-to-buffer name))
+                             (t (buffer-create name)
+                                (switch-to-buffer name))))
+                     (lambda (input) (switch-to-buffer-candidates input names))
+                     nil
+                     :default (if arg (other-buffer) (listed-other-buffer names)))))
 
 (define-key nil "C-x b" 'switch-to-buffer-prompt)
 (define-key nil "C-x C-b" 'buffer-list)

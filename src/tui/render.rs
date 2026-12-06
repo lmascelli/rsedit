@@ -1,6 +1,6 @@
-//! Drawing a frame on the terminal: the rules, the windows with their text,
-//! gutter, highlights and status line, the echo area, the cursor last, and
-//! the clipboard's escape.
+//! Drawing a frame on the terminal: the tab bar, the rules, the windows with
+//! their text, gutter, highlights and status line, the echo area, the cursor
+//! last, and the clipboard's escape.
 //!
 //! Design: `doc/architettura-editor.typ, <tui>`.
 use super::colour::{ColorDepth, resolve};
@@ -11,7 +11,10 @@ use crossterm::{
     terminal,
 };
 use rsedit_core::width::{cells, cut, fit};
-use rsedit_core::{Face, FrameSnapshot, Highlight, Rect, RenderableWindowView, Style, Theme};
+use rsedit_core::{
+    Face, FrameSnapshot, Highlight, MORE_AFTER, MORE_BEFORE, Rect, RenderableWindowView, Style,
+    TabBar, Theme,
+};
 use std::io::{Write, stdout};
 
 /// Draws FRAME on the terminal, for DEPTH colours, below the menu bar when
@@ -280,6 +283,12 @@ pub(crate) fn draw_frame<W: Write>(
     // Where the cursor should end up, remembered rather than applied.
     let mut cursor_at: Option<(u16, u16)> = None;
 
+    // The tab bar on the frame's first row, before the windows, so that a
+    // floating window covers it as it covers the rules.
+    if let Some(bar) = &frame.tab_bar {
+        draw_tab_bar(out, bar, &frame.theme, &base, depth, clip)?;
+    }
+
     // The rules before the windows, so that a floating window covers them.
     for separator in &frame.separators {
         let style = frame.theme.style(separator.face);
@@ -399,6 +408,37 @@ pub(crate) fn draw_frame<W: Write>(
     }
 
     Ok(cursor_at.map(|(x, y)| (x, y + top)))
+}
+
+/// Draws BAR on the frame's first row, for DEPTH colours: the row in its
+/// face, each label in its own, and an arrow at an end where tabs are left
+/// out, as a status line is drawn.
+fn draw_tab_bar<W: Write>(
+    out: &mut W,
+    bar: &TabBar,
+    theme: &Theme,
+    base: &Style,
+    depth: ColorDepth,
+    clip: Clip,
+) -> std::io::Result<()> {
+    let width = clip.width.max(0) as usize;
+    apply_style(out, &theme.style(bar.face), depth)?;
+    draw_clipped_row(out, 0, 0, &fit("", width), clip)?;
+    if bar.more_before {
+        draw_clipped_row(out, 0, 0, &MORE_BEFORE.to_string(), clip)?;
+    }
+    if bar.more_after {
+        let last = width.saturating_sub(1) as isize;
+        draw_clipped_row(out, last, 0, &MORE_AFTER.to_string(), clip)?;
+    }
+    reset(out, base, depth)?;
+    for label in &bar.labels {
+        apply_style(out, &theme.style(label.face), depth)?;
+        let text = fit(&label.text, label.width);
+        draw_clipped_row(out, label.column as isize, 0, &text, clip)?;
+        reset(out, base, depth)?;
+    }
+    Ok(())
 }
 
 /// Returns the OSC 52 escape that asks the terminal to put TEXT in the system

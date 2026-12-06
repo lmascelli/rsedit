@@ -2,7 +2,7 @@ NAME
     compile - run a build and jump to what it complained about
 
 SYNOPSIS
-    (compile COMMAND)
+    (compile COMMAND &optional BUFFER)
     (compile-buffer-file PROGRAM)
     (compilation-recompile)
     (compilation-goto)
@@ -12,6 +12,7 @@ SYNOPSIS
     compilation-severity-patterns
     compilation-default-severity
     compilation-window-height
+    compile-run-function
 
 DESCRIPTION
     C-c c asks for a command, runs it, and shows what it prints in a strip
@@ -50,6 +51,15 @@ RUNNING A BUILD
     a command: (compile-buffer-file "python3") runs the script you are
     editing. The Run File entries of the Python and Bash menus call it;
     the `menus' page has the menus of the languages.
+
+    From Lisp, (compile COMMAND BUFFER) runs it with BUFFER as the output,
+    and answers the output's name, or nil when the command could not
+    start. Without BUFFER, as C-c c runs it, `compile-run-function' is
+    asked first, when a module has set it: a function given the command,
+    which answers the name of an output where it has run the command
+    itself, or nil to leave it to *Shell Output*. A module that gives
+    each tab a build of its own sets it. g in an output runs the command
+    again in the same output, without asking.
 
 GOING TO THE PLACES
         M-g n           open the next place, in the window you are in

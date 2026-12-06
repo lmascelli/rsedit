@@ -71,6 +71,25 @@ pub const SETTINGS: &[Setting] = &[
               \x20 (setq mode-line-format \" %b  L%l C%c \")",
     },
     Setting {
+        name: TAB_BAR_SHOW,
+        doc: "When the tab bar is shown, on the first row of the frame: a number N while there \
+              are more than N tabs, so 1 only with a second tab; t always; nil never. The \
+              windows give the row up while the bar has it.\n\n\
+              Example:\n\
+              \x20 (setq tab-bar-show t)",
+    },
+    Setting {
+        name: TAB_BAR_LABEL_FORMAT,
+        doc: "What each tab's label on the tab bar says: this text, with each escape replaced.\n\n\
+              \x20 %n  the tab's name        %i  its place on the bar, from 1\n\
+              \x20 %b  the buffer of the tab's window with focus\n\
+              \x20 %%  a per cent sign\n\n\
+              An unknown escape is shown as written; anything but a string shows the \
+              default.\n\n\
+              Example:\n\
+              \x20 (setq tab-bar-label-format \" %i:%n \")",
+    },
+    Setting {
         name: MODE_LINE_DIRECTORY_STYLE,
         doc: "How `%d' in `mode-line-format' writes the buffer's directory: 'abbreviated, the \
               default, for the whole path with the home directory as ~; 'full for the whole \
@@ -657,6 +676,12 @@ pub const COMMAND_ARG_COMPLETION_FUNCTION: &str = "*command-arg-completion-funct
 /// The name of the Lisp variable holding the mode-line format.
 pub const MODE_LINE_FORMAT: &str = "mode-line-format";
 
+/// The name of the Lisp variable saying when the tab bar is shown.
+pub const TAB_BAR_SHOW: &str = "tab-bar-show";
+
+/// The name of the Lisp variable holding the format of a tab's label.
+pub const TAB_BAR_LABEL_FORMAT: &str = "tab-bar-label-format";
+
 /// The name of the Lisp variable saying how `%d` writes a directory.
 pub const MODE_LINE_DIRECTORY_STYLE: &str = "mode-line-directory-style";
 
@@ -827,6 +852,26 @@ pub(super) fn mode_line_format<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -
     match env.get_variable(MODE_LINE_FORMAT) {
         Some(ELispExp::String(format)) => format.to_string(),
         _ => DEFAULT_MODE_LINE_FORMAT.to_string(),
+    }
+}
+
+/// Returns whether the tab bar is shown with COUNT tabs, as
+/// `tab-bar-show` says: a number N with more than N, nil never, anything
+/// else always.
+pub(super) fn tab_bar_shown<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>, count: usize) -> bool {
+    match env.get_variable(TAB_BAR_SHOW) {
+        None => count > 1,
+        Some(ELispExp::Number(n)) => (count as f64) > n,
+        Some(value) => !value.is_nil(),
+    }
+}
+
+/// Returns the format of a tab's label, as Lisp defines it now; anything but
+/// a string falls back to the default, as [`mode_line_format`] does.
+pub(super) fn tab_bar_label_format<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> String {
+    match env.get_variable(TAB_BAR_LABEL_FORMAT) {
+        Some(ELispExp::String(format)) => format.to_string(),
+        _ => crate::ui::DEFAULT_TAB_BAR_LABEL_FORMAT.to_string(),
     }
 }
 

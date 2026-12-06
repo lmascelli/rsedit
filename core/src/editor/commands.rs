@@ -178,7 +178,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// Runs command NAME as a key bound to it would, for a host that has the
     /// name and no key: a shortcut of the platform, a menu of its own.
     ///
-    /// Through [`Self::run_command_form`], with its hooks, its undo group and
+    /// Through `run_command_form`, with its hooks, its undo group and
     /// `last-command`; a keyboard macro being recorded keeps it as the
     /// `M-x NAME RET` that runs it again. A transient keymap up meets it as it
     /// meets a key it does not bind: a question refuses it, and returns false,

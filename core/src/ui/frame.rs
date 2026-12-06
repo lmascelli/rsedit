@@ -2,7 +2,7 @@
 //! editor's locks and drawn without them.
 //!
 //! Design: `doc/architettura-editor.typ, <snapshot>`.
-use super::{RenderableWindowView, Separator, Theme, WindowId};
+use super::{RenderableWindowView, Separator, TabBar, Theme, WindowId};
 
 /// Everything a front end needs to draw one frame, owned outright: no lock,
 /// no `Arc` into the editor's state and no borrow, so it can be drawn on
@@ -38,7 +38,7 @@ pub struct FrameSnapshot {
     /// at the bottom of the frame: the lines of [`Self::prompt`] when there
     /// is one, else those of [`Self::echo_message`], as many as
     /// `max-echo-area-height` lets them take, cut by
-    /// [`echo_rows`](super::echo_rows). The windows were composed in the rows
+    /// `echo_rows`. The windows were composed in the rows
     /// above them. One empty row when there is nothing to say.
     pub echo_area: Vec<String>,
 
@@ -80,6 +80,11 @@ pub struct FrameSnapshot {
     /// or `menu-bar-open` -- or `None`. Taken from the editor by the capture,
     /// as [`Self::clipboard`] is, so it is on one frame only.
     pub menu: Option<super::MenuRequest>,
+
+    /// The tab bar, on the first row of the frame, or `None` when
+    /// `tab-bar-show` hides it: the windows were then composed from the
+    /// first row, and with it from the second.
+    pub tab_bar: Option<TabBar>,
 }
 
 impl FrameSnapshot {

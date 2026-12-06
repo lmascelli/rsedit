@@ -132,6 +132,8 @@ mod shipped_data_tests;
 mod shipped_lisp_tests;
 mod ssh_tests;
 mod syntax_tests;
+mod tab_bar_tests;
+mod tab_commands_tests;
 mod tab_tests;
 mod tables_tests;
 mod theme_system_tests;

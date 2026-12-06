@@ -1,12 +1,15 @@
 //! Drawing a frame in the window: a grid of cells as the terminal has, the
-//! faces' styles as egui draws them, and a view with its border, rows,
-//! gutter, status line and cursor.
+//! faces' styles as egui draws them, the tab bar, and a view with its
+//! border, rows, gutter, status line and cursor.
 //!
 //! Design: `doc/architettura-editor.typ, <gui>`.
 use super::keys::mods;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use rsedit_core::width::{cells, char_cells, cut};
-use rsedit_core::{Face, FrameSnapshot, MouseEvent, MouseKind, RenderableWindowView, Style};
+use rsedit_core::{
+    Face, FrameSnapshot, MORE_AFTER, MORE_BEFORE, MouseEvent, MouseKind, RenderableWindowView,
+    Style,
+};
 
 /// The cells the window is drawn in: where the first is, how big one is, and
 /// how many fit.
@@ -178,6 +181,46 @@ pub(super) fn row(
                 default,
             );
         }
+    }
+}
+
+/// Draws the tab bar of FRAME, if it has one, on the grid's first row: the
+/// row in its face, each label in its own, and an arrow at an end where tabs
+/// are left out, as a status line is drawn.
+pub(super) fn paint_tab_bar(
+    painter: &egui::Painter,
+    grid: Grid,
+    frame: &FrameSnapshot,
+    font: &FontId,
+    default: Style,
+) {
+    let Some(bar) = &frame.tab_bar else {
+        return;
+    };
+    let width = frame.width;
+    let bar_style = frame.theme.style(bar.face);
+    let mut ends = String::new();
+    for column in 0..width {
+        ends.push(match column {
+            0 if bar.more_before => MORE_BEFORE,
+            _ if bar.more_after && column + 1 == width => MORE_AFTER,
+            _ => ' ',
+        });
+    }
+    row(painter, grid, 0, 0, width, &ends, &vec![bar_style; width], font, default);
+    for tab in &bar.labels {
+        let style = frame.theme.style(tab.face);
+        row(
+            painter,
+            grid,
+            tab.column as isize,
+            0,
+            tab.width,
+            &tab.text,
+            &vec![style; tab.width],
+            font,
+            default,
+        );
     }
 }
 

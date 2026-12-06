@@ -12,8 +12,17 @@ SYNOPSIS
     (tab-move N)
     (tab-put KEY VALUE &optional TAB)
     (tab-get KEY &optional TAB)
+    (tab-next &optional COUNT)
+    (tab-previous &optional COUNT)
+    (tab-close-other)
+    (tab-switch)
+    (switch-to-buffer-other-tab &optional ARG)
+    (find-file-other-tab FILE)
+    (dired-other-tab DIRECTORY)
     previous-tab
     closing-tab
+    tab-bar-show
+    tab-bar-label-format
 
 DESCRIPTION
     A tab is a layout of windows with a name. The editor has one tab at
@@ -27,8 +36,11 @@ DESCRIPTION
     showed it back to the buffer it showed before, in every tab; renaming
     one renames it everywhere. Closing a tab keeps its buffers.
 
-    For now the tabs are reached from Lisp, with M-: or in init.lisp; the
-    functions below are those a module builds on.
+    While there is more than one tab, the first row of the frame is the tab
+    bar, with a label for each tab; a click on one selects it. C-x t 2
+    makes a tab, C-x t 0 closes it, and C-<tab> and C-S-<tab> go along
+    them; the other keys are under C-x t too, as in Emacs. The functions
+    below are those the commands, and a module, are made of.
 
 NAMING A TAB
     Where a function takes TAB, it is a tab's number or its name; nil, or
@@ -56,6 +68,62 @@ MAKING AND CLOSING TABS
 
     `tab-rename' gives a tab a new name, which no other tab may have, and
     `tab-move' moves the selected tab along the others, round the end.
+
+THE COMMANDS
+    C-x t 2 makes a tab, as `tab-new' does, and C-x t 0 closes the
+    selected one; C-x t 1, `tab-close-other', closes every other.
+    `tab-next', C-x t o or C-<tab>, selects the tab after the selected
+    one, and `tab-previous', C-x t O or C-S-<tab>, the one before, round
+    the ends; with a prefix argument, the one that many places along.
+    C-x t r renames the selected tab, and C-x t m moves it a place to the
+    right, or as many as the prefix argument says, left when negative.
+
+    C-x t <ret>, `tab-switch', asks for a tab by name, completing over the
+    others, the most recently selected first: Return with nothing typed
+    goes back to the tab selected before, and a name no tab has makes a
+    tab of that name.
+
+    Three commands do in a new tab what their keys without t do in the
+    window: C-x t b, `switch-to-buffer-other-tab', asks for a buffer as
+    C-x b does, any buffer with C-u; C-x t f, `find-file-other-tab',
+    visits a file; C-x t d, `dired-other-tab', lists a directory.
+
+    Most terminals send C-<tab> as a plain Tab and C-S-<tab> as S-<tab>,
+    which are other keys: there C-x t o and C-x t O do the same. In Vim's
+    Normal state gt and gT go along the tabs, and :tabnew, :tabclose,
+    :tabnext and :tabprevious are there as in Vim; the `vim' page has
+    them.
+
+THE TAB BAR
+    The bar is the first row of the frame while it is shown, and the
+    windows are drawn in the rows below it. `tab-bar-show' says when: a
+    number N while there are more than N tabs, so with 1, as it starts,
+    only once there is a second tab; t always; nil never. A frame of two
+    rows has no bar.
+
+    Each tab has a label, in the order of the tabs, the selected tab's
+    drawn apart. `tab-bar-label-format' says what a label shows, the
+    escapes replaced:
+
+        %n   the tab's name
+        %i   its place on the bar, from 1
+        %b   the buffer of the tab's window with the cursor
+        %%   a per cent sign
+
+    It starts as " %n "; an unknown escape stays as written, and anything
+    but a string gives the default. When the labels do not fit in the
+    row, the bar shows those around the selected tab, with < at the left
+    end when tabs are left out before them and > at the right end when
+    tabs are left out after.
+
+    With the mouse on, a click on a label selects its tab, the middle
+    button closes it, and the wheel on the bar goes to the next tab, or
+    to the one before, round the ends.
+
+    The faces are tab-bar for the row, tab-bar-tab for the selected tab's
+    label and tab-bar-tab-inactive for the others. A face no theme gives a
+    style to is drawn as the status line's: tab-bar-tab as mode-line, the
+    other two as mode-line-inactive.
 
 DATA OF A TAB
     `tab-put' keeps a Lisp value with a tab under a key, and `tab-get'
@@ -96,9 +164,42 @@ EXAMPLES
           (message "closing %s" (tab-name closing-tab)))
         (add-hook nil "before-close-tab-hook" 'my-closing)
 
+    A key to the tab called "notes", made the first time:
+
+        (defcommand my-notes-tab () nil
+          "Select the tab called notes, made the first time."
+          (if (member "notes" (mapcar 'tab-name (tab-list)))
+              (tab-select "notes")
+              (tab-new "notes")))
+        (define-key nil "C-x t n" 'my-notes-tab)
+
     The names of the tabs, the most recently selected first:
 
         (mapcar 'tab-name (tab-list t))
 
+    The bar always, each label with its place and the buffer it shows:
+
+        (setq tab-bar-show t)
+        (setq tab-bar-label-format " %i %b ")
+
+    The selected tab's label in a colour of its own:
+
+        (set-face 'tab-bar-tab "#ffffff" "#005f87" '("bold"))
+
+KEYS
+    C-x t 2                 tab-new
+    C-x t 0                 tab-close
+    C-x t 1                 tab-close-other
+    C-x t o                 tab-next
+    C-x t O                 tab-previous
+    C-<tab>                 tab-next
+    C-S-<tab>               tab-previous
+    C-x t <ret>             tab-switch
+    C-x t r                 tab-rename
+    C-x t m                 tab-move
+    C-x t b                 switch-to-buffer-other-tab
+    C-x t f                 find-file-other-tab
+    C-x t d                 dired-other-tab
+
 SEE ALSO
-    windows, buffers, modes
+    windows, buffers, modes, mouse, themes, vim

@@ -86,7 +86,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// in MODE: the newest listing of the same producer and mode when
     /// `results-reuse-buffer` says so, stopping the work that wrote into it,
     /// and otherwise a new buffer named after STEM, of role view. Only a
-    /// buffer named STEM, or STEM<N> as [`Self::free_name_for_work`] names
+    /// buffer named STEM, or `STEM<N>` as [`Self::free_name_for_work`] names
     /// them, is used again: two projects' builds keep their own. PROTECTED, the buffer the
     /// run reads, is never the one taken. `None` when the buffer could not
     /// be had.
@@ -351,7 +351,7 @@ impl<B: BufferTrait> EditorState<B> {
     }
 }
 
-/// Whether NAME is STEM, or STEM<N> as a name taken already makes it.
+/// Whether NAME is STEM, or `STEM<N>` as a name taken already makes it.
 fn named_after(name: &str, stem: &str) -> bool {
     match name.strip_prefix(stem) {
         Some("") => true,

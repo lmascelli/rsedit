@@ -139,7 +139,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// Logged first, in full, COMMAND, the error and the suffix
     /// [`Self::take_backtrace_suffix`] gives. Then, when Lisp defines
     /// `report-error`, as `debug.lisp` does, it is called with the error as a
-    /// reader would put it, [`error_text`], the backtrace, innermost call
+    /// reader would put it, `error_text`, the backtrace, innermost call
     /// first, and the error as logged, and decides how to show them: the one
     /// shipped echoes the first, and opens a `*Backtrace*` window with the
     /// others when `debug-on-error` is set. A `report-error` of two

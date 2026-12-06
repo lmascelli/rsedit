@@ -53,6 +53,7 @@ MODULES
     visual-line          M-x visual-line-mode, words wrapped on screen
     tables               C-c |, and Org's keys in tables
     buffer-list          C-x b, and C-x C-b
+    tabs                 C-x t, layouts of windows, one in view at a time
     recent-files         M-g r, a file opened before
     shell                M-! and its output buffer
     eshell               M-x eshell, a shell in a buffer, Lisp at its prompt

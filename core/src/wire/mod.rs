@@ -36,7 +36,7 @@ pub enum WireError {
     Io(std::io::Error),
     /// The stream, or a frame's content, ended inside something.
     Truncated,
-    /// A content longer than [`MAX_FRAME`], by the length it has or declares.
+    /// A content longer than `MAX_FRAME`, by the length it has or declares.
     TooLong(usize),
     /// A type of frame the protocol does not have, by its byte.
     UnknownKind(u8),

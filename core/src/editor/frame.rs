@@ -121,10 +121,24 @@ impl<B: BufferTrait> EditorState<B> {
         // its own, and taking one under an editor's lock would add an edge to
         // the order that nothing else keeps.
         let echo_timeout = echo_timeout(env);
-        let echo_limit = echo_area_limit(env, screen_height);
+        // The tabs' names in the order of the bar, from their compartment, a
+        // leaf, before the windows; whether the bar is shown, and what its
+        // labels say. A frame of two rows keeps them for a window and the
+        // echo area.
+        let tab_names = self.tabs(|tabs| {
+            tabs.ids()
+                .into_iter()
+                .map(|id| (id, tabs.name(id).unwrap_or_default()))
+                .collect::<Vec<_>>()
+        });
+        let bar_shown = screen_height > 2 && tab_bar_shown(env, tab_names.len());
+        let bar_rows = usize::from(bar_shown);
+        let label_format = bar_shown.then(|| tab_bar_label_format(env));
+        let echo_limit = echo_area_limit(env, screen_height - bar_rows);
         // Before the windows and never with them: an `Arc`, cloned out, and the
         // lock given straight back.
         let theme = self.theme();
+        let bar_faces = crate::ui::TabBarFaces::of(&theme);
         let pending_input = self.pending_input();
         let prompt = self.transient_message();
         let mode_line_format = mode_line_format(env);
@@ -177,9 +191,27 @@ impl<B: BufferTrait> EditorState<B> {
 
         // The tiled tree, the floats and the focus in one acquisition, with
         // the buffers they show.
-        let (views, separators, focused_window_id, echo_message, echo_area) = self
+        let (views, separators, focused_window_id, echo_message, echo_area, tab_bar) = self
             .windows_mut_with_buffers(|windows, buffers| {
                 let focused_window_id = windows.focused();
+                // The bar under the windows' lock, so that the tab it shows
+                // selected is the one whose windows are composed below.
+                let tab_bar = label_format.map(|format| {
+                    let in_view = windows.tab();
+                    let mut tab_buffers = windows.tab_buffers();
+                    let labels = tab_names
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (id, name))| {
+                            let buffer = tab_buffers.remove(&id).unwrap_or_default();
+                            let label =
+                                crate::ui::expand_tab_label(&format, &name, index + 1, &buffer);
+                            (id, label)
+                        })
+                        .collect();
+                    crate::ui::TabBar::compose(labels, in_view, screen_width, bar_faces)
+                });
+                windows.set_tab_bar(tab_bar.as_ref().map(crate::ui::TabBar::columns));
                 let mut views = Vec::new();
                 let mut separator_rects = Vec::new();
                 let focus = Focus {
@@ -234,13 +266,16 @@ impl<B: BufferTrait> EditorState<B> {
                 windows.root_mut().compute_tiled_views(
                     Rect {
                         x: 0,
-                        y: 0,
+                        // Below the tab bar, when it has the first row.
+                        y: bar_rows as isize,
                         width: screen_width,
                         // The bottom rows are the echo area's, one for each
                         // line it shows, drawn over what is under them: a
                         // window's status line there would share a row with a
                         // message.
-                        height: screen_height.saturating_sub(echo_area.len().max(1)),
+                        height: screen_height
+                            .saturating_sub(echo_area.len().max(1))
+                            .saturating_sub(bar_rows),
                     },
                     focus,
                     buffers,
@@ -333,6 +368,7 @@ impl<B: BufferTrait> EditorState<B> {
                     focused_window_id,
                     echo_message,
                     echo_area,
+                    tab_bar,
                 )
             });
 
@@ -351,6 +387,7 @@ impl<B: BufferTrait> EditorState<B> {
             clipboard: self.take_pending_clipboard(),
             menu_bar,
             menu,
+            tab_bar,
         }
     }
 

@@ -1378,6 +1378,52 @@ with no arguments, and Tab after :set completes over the names.")
 (vim-define-ex "cd" 2 'vim--ex-cd 'vim-complete-directory)
 (vim-define-ex "lcd" 2 'vim--ex-lcd 'vim-complete-directory)
 (vim-define-ex "pwd" 2 (lambda (argument bang) (pwd)))
+(vim-define-ex "tabnew" 6 'vim--ex-tabnew 'vim-complete-file)
+(vim-define-ex "tabclose" 4 (lambda (argument bang) (tab-close)))
+(vim-define-ex "tabnext" 4 (lambda (argument bang) (vim--ex-tab argument 1)) t)
+(vim-define-ex "tabprevious" 4 (lambda (argument bang) (vim--ex-tab argument -1)) t)
+
+;; ---------------------------------------------------------------------------
+;; Tabs
+;; ---------------------------------------------------------------------------
+;;
+;; With the tabs of the core, so that gt and :tabnext work whether or not the
+;; tabs module, with its own commands, is loaded.
+
+(defun vim--tab-place ()
+  "The place of the selected tab on the bar, from 0."
+  (let ((place 0) (found 0) (here (selected-tab)))
+    (dolist (tab (tab-list))
+      (when (equal tab here) (setq found place))
+      (setq place (+ place 1)))
+    found))
+
+(defun vim--tab-step (count)
+  "Select the tab COUNT places after the selected one, round the ends of the
+bar, or before it when COUNT is negative; the tab, or nil."
+  (let ((tabs (tab-list)))
+    (tab-select (nth (mod (+ (vim--tab-place) count) (length tabs)) tabs))))
+
+(defun vim--tab-number (number)
+  "Select the tab at place NUMBER on the bar, from 1, as {count}gt does;
+nil, saying so, when there is none."
+  (let ((tab (and (> number 0) (nth (- number 1) (tab-list)))))
+    (if tab
+        (tab-select tab)
+        (set-echo-message (concat "No tab " (number-to-string number))))))
+
+(defun vim--ex-tab (argument direction)
+  "Go DIRECTION, 1 or -1, along the tabs: one tab, or as many as ARGUMENT
+says; :tabnext with a number goes to the tab of that number, as in Vim."
+  (let ((number (if (string= argument "") nil (string-to-number argument))))
+    (cond ((null number) (vim--tab-step direction))
+          ((= direction 1) (vim--tab-number number))
+          (t (vim--tab-step (- 0 number))))))
+
+(defun vim--ex-tabnew (argument bang)
+  "Make a tab, and open the file ARGUMENT in it when there is one: :tabnew."
+  (when (and (tab-new) (not (string= argument "")))
+    (find-file-async argument)))
 
 ;; ---------------------------------------------------------------------------
 ;; Keys
@@ -1429,6 +1475,12 @@ with no arguments, and Tab after :set completes over the names.")
                 (when motion (goto-char (car motion)) (vim--clamp))
                 (vim--reset))))
          ((member key '("U" "u" "~")) (vim--start-operator (concat "g" key)))
+         ;; gt the next tab, or the one a count numbers; gT back as many.
+         ((string= key "t")
+          (let ((typed (buffer-get 'vim-count)))
+            (vim--reset)
+            (if typed (vim--tab-number typed) (vim--tab-step 1))))
+         ((string= key "T") (vim--reset) (vim--tab-step (- 0 count)))
          ((string= key "v")
           (let ((selection (buffer-get 'vim-last-visual)))
             (when selection (buffer-put 'vim-anchor (car selection)) (goto-char (nth 1 selection))

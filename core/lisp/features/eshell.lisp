@@ -115,6 +115,20 @@ on Windows, and elsewhere the one named as $SHELL is, or sh.")
 (defvar eshell-buffer-name "*eshell*"
   "The name of the buffer `eshell' opens.")
 
+(defvar eshell-open-function nil
+  "A function of no arguments that `eshell', with no prefix argument, calls
+first: when it answers non-nil it has opened a shell of its own, and `eshell'
+answers what it did and does nothing more; nil, or an answer of nil, opens
+*eshell* as usual. A module sets it, as one that gives each tab a shell of
+its own would.
+
+Example:
+  (setq eshell-open-function
+        (lambda ()
+          (when (eshell-process \"*notes*\")
+            (switch-to-buffer \"*notes*\")
+            (eshell-process \"*notes*\"))))")
+
 (defvar eshell-lisp-prefix ","
   "What starts a line evaluated as Lisp rather than sent to the shell; nil
 sends every line to the shell.")
@@ -518,12 +532,15 @@ when none is, the one it ran last or the default when SHELL is nil."
 (defcommand eshell (&optional arg) ("P")
   "Switch to *eshell*, and start a shell in it when none is running there:
 the shell it ran last, or `eshell-shell'. With a prefix argument, ask which
-shell, and start it in a buffer of its own. Return the shell's handle."
+shell, and start it in a buffer of its own. Return the shell's handle.
+Without one, `eshell-open-function' is asked first, and opens the shell
+where it wants when it answers non-nil."
   (if arg
       (minibuffer-read "Shell:"
                        (lambda (name) (eshell--open (intern name) nil))
                        'eshell--shell-candidates)
-      (eshell--open nil eshell-buffer-name)))
+      (or (and eshell-open-function (funcall eshell-open-function))
+          (eshell--open nil eshell-buffer-name))))
 
 ;; ---------------------------------------------------------------------------
 ;; History

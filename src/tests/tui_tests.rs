@@ -1707,3 +1707,34 @@ fn a_screen_of_another_size_is_drawn_whole() {
         "down to its last row: {again:?}"
     );
 }
+
+/// The tab bar is the frame's first row, each label at the column the
+/// snapshot gives it, and the windows' text starts on the row below; under
+/// the menu bar it moves down with the frame.
+#[test]
+fn the_tab_bar_is_drawn_on_the_first_row_of_the_frame() {
+    let (state, env) = editor();
+    let ast = rsedit_core::Parser::new(r#"(progn (insert "alpha") (tab-new "notes"))"#)
+        .next()
+        .expect("parse");
+    rsedit_core::eval(&ast, env.clone(), &state).expect("a second tab");
+    let snapshot = state.snapshot(&env, COLS as usize, ROWS as usize);
+    let mut out: Vec<u8> = Vec::new();
+    render_to(&mut out, &snapshot, TrueColor).expect("render");
+    let runs = printed(&String::from_utf8(out).expect("valid UTF-8"));
+    for run in [(0, 0, " 1 "), (3, 0, " notes "), (0, 1, "alpha")] {
+        assert!(
+            runs.iter()
+                .any(|(x, y, text)| (*x, *y) == (run.0, run.1) && text.starts_with(run.2)),
+            "{run:?} in {runs:?}"
+        );
+    }
+
+    let mut out: Vec<u8> = Vec::new();
+    render_screen(&mut out, &snapshot, TrueColor, 1, None, None).expect("render");
+    let runs = printed(&String::from_utf8(out).expect("valid UTF-8"));
+    assert!(
+        runs.iter().any(|(x, y, text)| (*x, *y) == (3, 1) && text.starts_with(" notes ")),
+        "below the menu bar: {runs:?}"
+    );
+}

@@ -1,10 +1,12 @@
 //! A `FrameSnapshot` on the wire: whole, or as its difference by rows from a
-//! snapshot the other side holds, with the theme only when it changed.
+//! snapshot the other side holds, with the theme and the tab bar only when
+//! they changed.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-protocollo>`.
 use crate::ui::{
     Color, Face, FrameSnapshot, GutterCell, Highlight, Menu, MenuItem, MenuItemId, MenuKind,
-    MenuRequest, Rect, RenderableWindowView, Separator, Style, Theme, WindowId,
+    MenuRequest, Rect, RenderableWindowView, Separator, Style, TabBar, TabId, TabLabel, Theme,
+    WindowId,
 };
 use crate::wire::{Reader, WireError, Writer};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -26,7 +28,7 @@ const MAX_MENU_DEPTH: usize = 32;
 
 /// Writes NEW: whole when BASE is `None`, else as its difference from BASE,
 /// the snapshot numbered as BASE says, which the reader must hold. The theme
-/// is written only when it is not BASE's.
+/// and the tab bar are written only when they are not BASE's.
 pub fn write_snapshot(w: &mut Writer, new: &FrameSnapshot, base: Option<(u32, &FrameSnapshot)>) {
     let old = base.map(|(_, old)| old);
     match base {
@@ -40,6 +42,15 @@ pub fn write_snapshot(w: &mut Writer, new: &FrameSnapshot, base: Option<(u32, &F
         _ => {
             w.bool(true);
             write_theme(w, &new.theme);
+        }
+    }
+    match old {
+        Some(old) if old.tab_bar == new.tab_bar => {
+            w.bool(false);
+        }
+        _ => {
+            w.bool(true);
+            write_option(w, new.tab_bar.as_ref(), write_tab_bar);
         }
     }
     write_head(w, new);
@@ -63,7 +74,7 @@ pub fn write_snapshot(w: &mut Writer, new: &FrameSnapshot, base: Option<(u32, &F
 
 /// Reads a snapshot written by [`write_snapshot`]: a difference is applied to
 /// BASE, which must be the snapshot it was taken from, by number. A
-/// difference whose theme is not on the wire keeps BASE's.
+/// difference whose theme or tab bar is not on the wire keeps BASE's.
 pub fn read_snapshot(
     r: &mut Reader,
     base: Option<(u32, &FrameSnapshot)>,
@@ -84,7 +95,13 @@ pub fn read_snapshot(
         (false, Some(old)) => old.theme.clone(),
         (false, None) => return Err(WireError::Invalid("a whole snapshot without its theme")),
     };
+    let tab_bar = match (r.bool()?, old) {
+        (true, _) => read_option(r, read_tab_bar)?,
+        (false, Some(old)) => old.tab_bar.clone(),
+        (false, None) => return Err(WireError::Invalid("a whole snapshot without its tab bar")),
+    };
     let mut frame = read_head(r, theme)?;
+    frame.tab_bar = tab_bar;
     let count = r.count()?;
     let mut views = Vec::with_capacity(count);
     for index in 0..count {
@@ -120,6 +137,7 @@ fn write_head(w: &mut Writer, frame: &FrameSnapshot) {
         clipboard,
         menu_bar,
         menu,
+        tab_bar: _,
     } = frame;
     w.count(separators.len());
     for separator in separators {
@@ -166,6 +184,7 @@ fn read_head(r: &mut Reader, theme: Arc<Theme>) -> Result<FrameSnapshot, WireErr
         clipboard: read_option(r, Reader::text)?,
         menu_bar: read_texts(r)?,
         menu: read_option(r, read_menu_request)?,
+        tab_bar: None,
     })
 }
 
@@ -591,6 +610,56 @@ pub(super) fn read_menu(r: &mut Reader, depth: usize) -> Result<Menu, WireError>
         });
     }
     Ok(Menu { items })
+}
+
+/// Writes BAR: each label, then the arrows and the row's face.
+fn write_tab_bar(w: &mut Writer, bar: &TabBar) {
+    let TabBar {
+        labels,
+        more_before,
+        more_after,
+        face,
+    } = bar;
+    w.count(labels.len());
+    for label in labels {
+        let TabLabel {
+            tab,
+            text,
+            column,
+            width,
+            selected,
+            face,
+        } = label;
+        w.count(tab.0)
+            .text(text)
+            .count(*column)
+            .count(*width)
+            .bool(*selected);
+        write_face(w, *face);
+    }
+    w.bool(*more_before).bool(*more_after);
+    write_face(w, *face);
+}
+
+fn read_tab_bar(r: &mut Reader) -> Result<TabBar, WireError> {
+    let count = r.count()?;
+    let mut labels = Vec::with_capacity(count);
+    for _ in 0..count {
+        labels.push(TabLabel {
+            tab: TabId(read_size(r)?),
+            text: r.text()?,
+            column: read_size(r)?,
+            width: read_size(r)?,
+            selected: r.bool()?,
+            face: read_face(r)?,
+        });
+    }
+    Ok(TabBar {
+        labels,
+        more_before: r.bool()?,
+        more_after: r.bool()?,
+        face: read_face(r)?,
+    })
 }
 
 /// Writes RECT: its corner as two `i32`, its size as two `u32`.

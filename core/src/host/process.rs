@@ -226,7 +226,7 @@ pub(crate) fn in_own_group(command: &mut Command) {
 }
 
 /// Has COMMAND start in a session of its own, which it leads, and so in a
-/// group of its own as [`in_own_group`] does, with no controlling terminal: a
+/// group of its own as `in_own_group` does, with no controlling terminal: a
 /// program that opens `/dev/tty` -- an interactive shell taking the terminal
 /// for its jobs, a password asked for -- is told there is none, rather than
 /// stopped for touching the terminal the editor draws on, or let take it.

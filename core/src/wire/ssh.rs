@@ -106,7 +106,7 @@ impl std::fmt::Display for SshHost {
 }
 
 /// Returns the arguments of ssh that run COMMAND on HOST, the program's name
-/// left out: [`SSH_OPTIONS`], `BatchMode=yes` when BATCH, where nobody can
+/// left out: `SSH_OPTIONS`, `BatchMode=yes` when BATCH, where nobody can
 /// answer a question, the user and the port of HOST, EXTRA, the user's own
 /// options, and the host and COMMAND, which ssh gives to the login shell
 /// over there.
@@ -306,7 +306,7 @@ pub enum Greeting {
     Need(String, String),
     /// `RSEDIT-FAILED`: the program sent could not be kept or run.
     Failed,
-    /// The first [`HEADER`] bytes of the hello's frame: what reads the frame
+    /// The first `HEADER` bytes of the hello's frame: what reads the frame
     /// reads them first.
     Hello([u8; HEADER]),
 }
