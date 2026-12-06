@@ -36,7 +36,7 @@ pub(crate) fn default_modules() -> Vec<String> {
     modules
 }
 
-/// Returns the features in `default-configuration`'s `use-package` declarations.
+/// Returns the bootstrap features followed by the declared packages.
 fn configuration_modules() -> Vec<String> {
     let source = module_source(DEFAULT_CONFIGURATION);
     let mut parser = Parser::new(&source);
@@ -50,24 +50,27 @@ fn configuration_modules() -> Vec<String> {
             break items;
         }
     };
-    assert!(
-        declarations.len() > 1,
-        "default-configuration loads no module"
-    );
-    declarations[1..]
+    let [_, LispExp::Form(bootstrap), packages @ ..] = &declarations[..] else {
+        panic!("expected a bootstrap feature list in default-configuration");
+    };
+    let mut names: Vec<_> = bootstrap
         .iter()
-        .map(|form| match form {
-            LispExp::Form(items) => match &items[..] {
-                [LispExp::Symbol(keyword), LispExp::Symbol(name), ..]
-                    if keyword.as_str() == "use-package" =>
-                {
-                    name.to_string()
-                }
-                _ => panic!("expected a use-package declaration, got {form:?}"),
-            },
-            _ => panic!("expected a use-package declaration, got {form:?}"),
+        .map(|feature| match feature {
+            LispExp::Symbol(name) => name.to_string(),
+            _ => panic!("expected a bootstrap feature, got {feature:?}"),
         })
-        .collect()
+        .collect();
+    for form in packages {
+        let LispExp::Form(items) = form else {
+            panic!("expected a use-package declaration, got {form:?}");
+        };
+        let [LispExp::Symbol(keyword), LispExp::Symbol(name), ..] = &items[..] else {
+            panic!("expected a use-package declaration, got {form:?}");
+        };
+        assert_eq!(keyword.as_str(), "use-package", "unexpected form {form:?}");
+        names.push(name.to_string());
+    }
+    names
 }
 
 /// Returns every module the editor ships, as (kind, name), sorted: the

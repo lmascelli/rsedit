@@ -1602,6 +1602,7 @@ mod tests {
         );
 
         run("(completion-at-point)", &env, &ctx);
+        settle(&ctx, &env);
         assert_eq!(
             contents(&ctx),
             "abx",

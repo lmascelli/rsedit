@@ -829,26 +829,23 @@ mod tests {
     // The configuration the editor writes for itself
     // ----------------------------------------------------------------
 
-    /// What the editor writes for somebody with no configuration loads into an
-    /// editor with nothing else in it, and so does `default-configuration`,
-    /// which it requires, and which turns the mouse on.
-    ///
-    /// `create_global_env` evaluates that file with `?`, so anything it raises
-    /// takes the editor down; and the modules it loads are not always there --
-    /// a test's editor has none in `lisp-path`, and each `require` answers
-    /// nil. Without them `defcommand` is not a macro, and a form written with
-    /// it is an ordinary call, which raises. So nothing is loaded here first.
+    /// The generated init can run in a bare editor. The configuration
+    /// itself needs its bootstrap to turn the mouse on.
     #[test]
-    fn the_default_configuration_loads_into_a_bare_editor() {
+    fn the_default_init_turns_on_the_mouse_when_the_bootstrap_is_available() {
+        use crate::tests::shipped::module_source;
+
         let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
         eval_str(DEFAULT_INIT_LISP, &env, &ctx)
             .expect("the default init.lisp must load with no modules present");
-        eval_str(
-            &crate::tests::shipped::module_source("default-configuration"),
-            &env,
-            &ctx,
-        )
-        .expect("default-configuration must load with no modules present");
+
+        let configuration = module_source("default-configuration");
+        eval_str(&module_source("commands"), &env, &ctx).expect("load commands");
+        let missing = eval_str(&configuration, &env, &ctx).expect_err("use-package is required");
+        assert!(format!("{missing:?}").contains("default-configuration needs use-package"));
+        eval_str(&module_source("use-package"), &env, &ctx).expect("load use-package");
+        eval_str(&configuration, &env, &ctx)
+            .expect("load default-configuration with its bootstrap");
         assert!(
             env.get_variable("mouse-mode")
                 .is_some_and(|value| !value.is_nil()),

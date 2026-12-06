@@ -910,7 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_init_loads_every_shipped_module_each_from_its_own_file() {
+    fn the_default_init_declares_every_module_and_require_finds_its_file() {
         let (ctx, env) = default_init_editor();
         run(DEFAULT_INIT_LISP, &env, &ctx);
         let declared: Vec<String> = run("default-configuration-modules", &env, &ctx)
@@ -923,6 +923,7 @@ mod tests {
             .collect();
         assert_eq!(declared, expected);
         for (kind, name) in shipped_modules() {
+            run(&format!("(require '{name})"), &env, &ctx);
             let file = run(&format!("(feature-file '{name})"), &env, &ctx);
             let LispExp::String(file) = &file else {
                 panic!("{name} is not loaded: {file:?}");
@@ -935,31 +936,47 @@ mod tests {
     }
 
     #[test]
-    fn the_default_init_honors_skipped_features_with_or_without_use_package() {
-        for (skipped, macro_loaded) in [
-            ("(vim cmake-mode)", true),
-            ("(use-package vim cmake-mode)", false),
-        ] {
-            let (ctx, env) = default_init_editor();
-            run(
-                &format!("(setq default-configuration-skip '{skipped})\n{DEFAULT_INIT_LISP}"),
-                &env,
-                &ctx,
-            );
-            assert_eq!(
-                run("(featurep 'use-package)", &env, &ctx).is_truthy(),
-                macro_loaded
-            );
-            assert!(run("(featurep 'vim)", &env, &ctx).is_nil());
-            assert!(run("(featurep 'cmake-mode)", &env, &ctx).is_nil());
-            assert!(run("(featurep 'dired)", &env, &ctx).is_truthy());
-            assert_eq!(text(&run("dired-sort", &env, &ctx)), "type");
-            assert!(run("(and mouse-mode menu-bar-mode)", &env, &ctx).is_truthy());
-        }
+    fn the_default_init_keeps_the_bootstrap_and_skips_optional_declarations() {
+        let (ctx, env) = default_init_editor();
+        run(
+            &format!(
+                "(setq default-configuration-skip '(use-package vim cmake-mode))\n{DEFAULT_INIT_LISP}"
+            ),
+            &env,
+            &ctx,
+        );
+        assert!(run("(featurep 'use-package)", &env, &ctx).is_truthy());
+        assert!(run("(commandp 'vim-mode)", &env, &ctx).is_nil());
+        assert!(run("(featurep 'cmake-mode)", &env, &ctx).is_nil());
+        assert!(run("(featurep 'dired)", &env, &ctx).is_nil());
+        assert!(run("(commandp 'dired)", &env, &ctx).is_truthy());
+        assert_eq!(text(&run("dired-sort", &env, &ctx)), "type");
+        assert!(run("(and mouse-mode menu-bar-mode)", &env, &ctx).is_truthy());
     }
 
     #[test]
-    fn every_shipped_module_is_required_by_the_default_init_and_kept_by_kind() {
+    fn the_default_init_binds_tab_keys_and_loads_tabs_on_demand() {
+        let (ctx, env) = default_init_editor();
+        run(DEFAULT_INIT_LISP, &env, &ctx);
+
+        assert!(run("(featurep 'tabs)", &env, &ctx).is_nil());
+        assert_eq!(
+            text(&run(r#"(car (nth 1 (key-binding "C-x t 2")))"#, &env, &ctx)),
+            "tab-new"
+        );
+        assert!(run("(commandp 'project-tab-mode)", &env, &ctx).is_truthy());
+
+        let first = run("(selected-tab)", &env, &ctx);
+        run(r#"(tab-new "Second")"#, &env, &ctx);
+        assert_ne!(run("(selected-tab)", &env, &ctx), first);
+        assert!(run("(featurep 'tabs)", &env, &ctx).is_nil());
+        run("(call-interactively 'tab-previous)", &env, &ctx);
+        assert_eq!(run("(selected-tab)", &env, &ctx), first);
+        assert!(run("(featurep 'tabs)", &env, &ctx).is_truthy());
+    }
+
+    #[test]
+    fn every_shipped_module_is_declared_by_the_default_init_and_kept_by_kind() {
         let mut required = default_modules();
         required.sort();
         let mut shipped: Vec<String> = shipped_modules()

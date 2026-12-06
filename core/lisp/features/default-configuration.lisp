@@ -142,6 +142,14 @@
             (add-hook 'table-mode "post-command-hook" 'tables--update-keys)))
   (use-package buffer-list
     :bind (("C-x b" . switch-to-buffer-prompt) ("C-x C-b" . buffer-list)))
+  (use-package tabs
+    :bind (("C-x t 2" . tab-new) ("C-x t 0" . tab-close)
+           ("C-x t 1" . tab-close-other) ("C-x t o" . tab-next)
+           ("C-x t O" . tab-previous) ("C-<tab>" . tab-next)
+           ("C-S-<tab>" . tab-previous) ("C-x t <ret>" . tab-switch)
+           ("C-x t r" . tab-rename) ("C-x t m" . tab-move)
+           ("C-x t b" . switch-to-buffer-other-tab)
+           ("C-x t f" . find-file-other-tab) ("C-x t d" . dired-other-tab)))
   (use-package recent-files
     :bind ("M-g r" . find-recent-file))
   (use-package shell
@@ -184,10 +192,10 @@
            ("C-x p !" . project-shell-command) ("C-x p p" . project-switch)
            ("C-x p b" . project-switch-to-buffer) ("C-x p e" . project-eshell)
            ("C-x p d" . project-dired) ("C-x p k" . project-kill-buffers))
-    :commands (project-claim-mode project-declare-root project-forget)
+    :commands (project-claim-mode project-tab-mode project-declare-root project-forget)
     :autoload (project-root project-name project-buffers project-with-root
                project-buffer-p project-claim-buffer project-known-projects
-               project-compile-command))
+               project-compile-command project-tab-root))
   (use-package findings)
   (use-package lsp
     :commands (lsp-mode lsp-shutdown lsp-restart lsp-find-definition
