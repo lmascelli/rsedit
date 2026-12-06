@@ -1,96 +1,221 @@
-;;; default-configuration --- the editor as it comes: its modules and settings.
+;;; default-configuration --- the editor as it comes.
 ;;;
-;;; Loads every module the editor ships, and sets what the editor starts with,
-;;; so that the init.lisp it writes is one line and what you add to it.
+;;; Set up the editor and load optional modules at their first use.
 ;;; User manual: the `configuration' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-default-configuration>`.
 
 (defvar default-configuration-skip nil
-  "The modules `default-configuration' does not load, as a list of their
-names; set it before requiring it. A module that one still loaded needs is
-loaded anyway.")
+  "The module declarations to omit. Set this before requiring
+`default-configuration'. Its bootstrap and dependencies still load as needed.")
 
-(defmacro default-configuration--load (&rest declarations)
-  "Load DECLARATIONS in order, honoring `default-configuration-skip'."
-  (let ((names (mapcar (lambda (declaration) (nth 1 declaration)) declarations)))
+(defmacro default-configuration--load (bootstrap &rest declarations)
+  "Require BOOTSTRAP and set up DECLARATIONS in order."
+  (let ((names (append bootstrap
+                       (mapcar (lambda (declaration) (nth 1 declaration)) declarations))))
     `(progn
        (defconst default-configuration-modules ',names
-         "The modules `default-configuration' loads, in this order.")
+         "The modules set up by `default-configuration', in source order.")
+       ,@(mapcar
+          (lambda (feature)
+            `(unless (require ',feature)
+               (signal 'error (list (format "default-configuration needs %s" ',feature)))))
+          bootstrap)
        ,@(mapcar
           (lambda (declaration)
             (let ((name (nth 1 declaration)))
               `(unless (memq ',name default-configuration-skip)
-                 ;; Bootstrap the macro and keep loading if it was skipped.
-                 (if (featurep 'use-package)
-                     ,declaration
-                   (require ',name)))))
+                 ;; Read the declaration as source to keep its dotted pairs.
+                 (let ((result (eval-string-top-level ,(prin1-to-string declaration))))
+                   (unless (car result) (signal 'error (cdr result)))))))
           declarations))))
 
+(defun default-configuration--load-language ()
+  "Load the language of a buffer that entered its major mode explicitly."
+  (let ((mode (major-mode)))
+    (when (require (get mode 'default-configuration--language))
+      (remove-hook mode "major-mode-hook" 'default-configuration--load-language))))
+
+(defun default-configuration--language (feature &rest modes)
+  "Register MODES so that `set-major-mode' can enter them before FEATURE loads."
+  (unless (featurep feature)
+    (dolist (mode (or modes (list feature)))
+      (make-mode mode)
+      (put mode 'default-configuration--language feature)
+      (add-hook mode "major-mode-hook" 'default-configuration--load-language))))
+
+(defun default-configuration--bind-help (key)
+  "Install the help shortcuts under KEY before the help commands load."
+  (dolist (binding '(("f" . describe-function) ("v" . describe-variable)
+                     ("k" . describe-key) ("w" . where-is-command)
+                     ("b" . describe-bindings) ("M" . describe-mode)
+                     ("a" . apropos) ("e" . switch-to-messages)
+                     ("?" . help-for-help)))
+    (define-key nil (concat key " " (car binding)) (cdr binding)))
+  (define-key nil (concat key " " key) 'help-for-help)
+  key)
+
+(defun default-configuration--vim-policy ()
+  "Load Vim if its global or major-mode setting asks for it."
+  (when (and (not (featurep 'vim))
+             (or (and (boundp 'global-vim-mode) global-vim-mode)
+                 (and (boundp 'vim-mode-modes) (memq (major-mode) vim-mode-modes))))
+    (vim--apply-policy)))
+
 (default-configuration--load
-  (use-package commands)
-  (use-package use-package)               ; declare how to load and configure a module
+  (commands use-package)
   (use-package debug)
   (use-package common-keymaps)
-  (use-package indent)                    ; what Tab does; a mode plugs its own rule in
-  (use-package minibuffer)                ; the prompt in a floating window, for who prefers it
-  (use-package rust-mode)                 ; colouring for Rust source
-  (use-package risp-mode)                 ; colouring and indentation for this editor's own Lisp
-  (use-package cc-mode)                   ; colouring and indentation for C/C++ source
-  (use-package python-mode)               ; colouring and indentation for Python
-  (use-package toml-mode)                 ; colouring and indentation for TOML
-  (use-package bash-mode)                 ; colouring and indentation for Bash
-  (use-package cmake-mode)                ; colouring and indentation for CMake
-  (use-package markdown-mode)             ; headings, links and code in Markdown
-  (use-package json-mode)                 ; colouring and indentation for JSON
-  (use-package yaml-mode)                 ; colouring and indentation for YAML
-  (use-package zig-mode)                  ; colouring and indentation for Zig and ZON
-  (use-package matlab-mode)               ; colouring and indentation for MATLAB
-  (use-package dired)                     ; a directory in a buffer, C-x d
-  (use-package completion)                ; Tab shows every candidate at once, in a strip
-  (use-package preview)                   ; C-x r t shows its replacement before you commit to it
-  (use-package clipboard)                 ; kills also go to the system clipboard
-  (use-package electric-pair)             ; typing an opening bracket gives you the pair
-  (use-package show-paren)                ; the bracket next to the cursor drawn with its partner
-  (use-package hl-line)                   ; highlight the current logical line when enabled
-  (use-package subword)                   ; identifier parts for word motion and killing
-  (use-package whitespace)                ; the blanks at the ends of lines, drawn and cleaned
-  (use-package overwrite)                 ; Insert, and what you type replaces what is there
-  (use-package display-line-numbers)      ; M-x display-line-numbers-mode numbers the lines
-  (use-package auto-revert)               ; a file changed on disk is read again
-  (use-package fill)                      ; M-q fills a paragraph, M-x auto-fill-mode as you type
-  (use-package visual-line)               ; M-x visual-line-mode wraps words on screen only
-  (use-package tables)                    ; C-c | aligns a table, M-x table-mode for Org's keys
-  (use-package buffer-list)               ; C-x b to switch, C-x C-b for the whole list
-  (use-package tabs)                      ; C-x t: layouts of windows, one in view at a time
-  (use-package recent-files)              ; M-g r to open a file opened before
-  (use-package shell)                     ; M-! runs a command and shows what it said
-  (use-package eshell)                    ; M-x eshell, a shell in a buffer, and Lisp at its prompt
-  (use-package remote)                    ; M-x remote-list, the connections to other machines
-  (use-package manpage)                   ; C-h m, and K on a word
-  (use-package help)                      ; C-h f, C-h k, C-h b: the editor describing itself
-  (use-package risp-repl)                 ; M-x risp-repl, a buffer where C-j evaluates Lisp
-  (use-package occur)                     ; M-s o and M-s g, and the lists M-g n walks
-  (use-package compile)                   ; C-c c, and M-g n to walk what it complained about
-  (use-package project)                   ; C-x p: find, search, build and run in a project
-  (use-package findings)                  ; what tools said about a file, drawn, and M-g f
-  (use-package lsp)                       ; language servers, off until lsp-mode is asked for
-  (use-package theme)                     ; C-c t to choose how faces are drawn
-  (use-package menus)                     ; F10 for the menu bar, a right click for a menu
-  (use-package vim)                       ; M-x vim-mode, modal editing in a buffer
-  (use-package completion-at-point))      ; the sources C-M-i asks for completions
+  (use-package indent)
+  (use-package minibuffer
+    :commands toggle-floating-minibuffer
+    :autoload floating-minibuffer-prompt
+    :init (put 'floating-minibuffer-prompt 'minibuffer-reader-role t))
 
-;; Directories first, then files, in a directory listing.
+  ;; Match the same paths when these modules are loaded individually.
+  (use-package rust-mode
+    :mode "\\.rs$"
+    :init (default-configuration--language 'rust-mode))
+  (use-package risp-mode
+    :mode "\\.(lisp|risp)$"
+    :commands risp-refresh-vocabulary
+    :init (default-configuration--language 'risp-mode))
+  (use-package cc-mode
+    :mode (("\\.(c|h)$" . c-mode)
+           ("\\.(cpp|hpp|cc|hh|cxx|hxx|c\\+\\+|h\\+\\+|C|H|ipp|tpp|ixx|cppm)$" . cpp-mode))
+    :autoload cpp-add-raw-string-delimiter
+    :init (default-configuration--language 'cc-mode 'c-mode 'cpp-mode))
+  (use-package python-mode
+    :mode "\\.(py|pyw|pyi)$"
+    :init (default-configuration--language 'python-mode))
+  (use-package toml-mode
+    :mode ("\\.toml$" "(^|[/\\\\])Cargo\\.lock$")
+    :init (default-configuration--language 'toml-mode))
+  (use-package bash-mode
+    :mode ("\\.(sh|bash)$" "(^|[/\\\\])\\.?(bashrc|bash_profile|bash_login|bash_logout|profile)$")
+    :autoload bash-add-heredoc-delimiter
+    :init (default-configuration--language 'bash-mode))
+  (use-package cmake-mode
+    :mode ("(^|[/\\\\])CMakeLists\\.txt$" "\\.cmake$")
+    :init (default-configuration--language 'cmake-mode))
+  (use-package markdown-mode
+    :mode "\\.(md|markdown|mdown|mkd)$"
+    :init (default-configuration--language 'markdown-mode))
+  (use-package json-mode
+    :mode "\\.(json|geojson)$"
+    :init (default-configuration--language 'json-mode))
+  (use-package yaml-mode
+    :mode "\\.ya?ml$"
+    :init (default-configuration--language 'yaml-mode))
+  (use-package zig-mode
+    :mode "\\.(zig|zon)$"
+    :init (default-configuration--language 'zig-mode))
+  (use-package matlab-mode
+    :mode "\\.m$"
+    :init (default-configuration--language 'matlab-mode))
+
+  (use-package dired
+    :bind (("C-x d" . dired) ("C-x C-r" . dired-find-recursive))
+    :init (setq *open-directory-callback* 'dired))
+
+  ;; Install the behaviors the editor applies from the first keystroke.
+  (use-package completion)
+  (use-package preview)
+  (use-package clipboard)
+  (use-package electric-pair)
+  (use-package show-paren)
+  (use-package hl-line)
+  (use-package subword)
+  (use-package whitespace)
+  (use-package overwrite)
+  (use-package display-line-numbers)
+  (use-package auto-revert)
+  (use-package fill)
+  (use-package visual-line)
+
+  (use-package tables
+    :bind ("C-c |" . table-align)
+    :commands (table-mode global-table-mode table-to-org table-next-field
+               table-previous-field table-next-row table-insert-separator)
+    :autoload tables--update-keys
+    :init (unless (featurep 'tables)
+            (make-minor-mode 'table-mode "Tbl")
+            (add-hook 'table-mode "post-command-hook" 'tables--update-keys)))
+  (use-package buffer-list
+    :bind (("C-x b" . switch-to-buffer-prompt) ("C-x C-b" . buffer-list)))
+  (use-package recent-files
+    :bind ("M-g r" . find-recent-file))
+  (use-package shell
+    :bind (("M-!" . shell-command) ("M-|" . shell-command-on-region)
+           ("C-c !" . shell-command-on-region))
+    :commands (shell-execute-region shell-command-kill))
+  (use-package eshell
+    :commands eshell
+    :autoload eshell-start)
+  (use-package remote
+    :commands remote-list
+    :autoload remote-hosts)
+  (use-package manpage
+    :commands (manpage manpage-prompt manpage-at-point manpage-reindex)
+    :autoload (manpage-home manpage-candidates)
+    :init (define-key nil (concat (if (boundp 'help-key) help-key "C-h") " m")
+                      'manpage-prompt))
+  (use-package help
+    :commands (describe-function describe-variable describe-key where-is-command
+               describe-bindings describe-mode apropos help-for-help)
+    :autoload (describe-prefix-keys install-help-keys help-function
+               help-variable help-apropos help-where-is)
+    :init (unless (featurep 'help)
+            (setq help--installed-key
+                  (default-configuration--bind-help
+                   (if (boundp 'help-key) help-key "C-h")))))
+  (use-package risp-repl
+    :commands (risp-repl risp-repl-mode risp-repl-eval-print-block))
+  (use-package occur
+    :bind (("M-s o" . occur) ("M-s g" . grep))
+    :commands (occur-regexp grep-regexp grep-in grep-kill))
+  (use-package compile
+    :bind ("C-c c" . compile)
+    :commands compilation-recompile
+    :autoload compile-buffer-file)
+  (use-package project
+    :bind (("C-x p f" . project-find-file) ("C-x p g" . project-grep)
+           ("C-x p G" . project-grep-regexp) ("C-x p r" . project-find-recent-file)
+           ("C-x p l" . project-findings) ("C-x p c" . project-compile)
+           ("C-x p !" . project-shell-command) ("C-x p p" . project-switch)
+           ("C-x p b" . project-switch-to-buffer) ("C-x p e" . project-eshell)
+           ("C-x p d" . project-dired) ("C-x p k" . project-kill-buffers))
+    :commands (project-claim-mode project-declare-root project-forget)
+    :autoload (project-root project-name project-buffers project-with-root
+               project-buffer-p project-claim-buffer project-known-projects
+               project-compile-command))
+  (use-package findings)
+  (use-package lsp
+    :commands (lsp-mode lsp-shutdown lsp-restart lsp-find-definition
+               lsp-find-references lsp-go-back lsp-code-action lsp-complete
+               lsp-format-buffer lsp-format-region)
+    :autoload lsp--toggled
+    :init (unless (featurep 'lsp)
+            (make-minor-mode 'lsp-mode "LSP")
+            (add-hook 'lsp-mode "minor-mode-hook" 'lsp--toggled)))
+  (use-package theme
+    :bind ("C-c t" . theme-list)
+    :commands reset-theme
+    :autoload (available-themes select-theme))
+  (use-package menus)
+  (use-package vim
+    :commands (vim-mode global-vim-mode vim-mode-enable vim-mode-disable
+               vim-mode-refresh vim-mode-auto vim-normal-state)
+    :autoload (vim--toggled vim--apply-policy)
+    :init (unless (featurep 'vim)
+            (make-minor-mode 'vim-mode)
+            (minor-mode--distributed-policy 'vim-mode 'allow 'view)
+            (add-hook 'vim-mode "minor-mode-hook" 'vim--toggled)
+            (add-hook nil "after-change-major-mode-hook" 'default-configuration--vim-policy)
+            (add-hook nil "after-set-visited-file-name-hook" 'default-configuration--vim-policy)))
+  (use-package completion-at-point))
+
 (setq dired-sort 'type)
-
-;; The mouse: click to put point, wheel to scroll the window under the pointer.
-;;
-;; On here rather than in the editor's own defaults because it costs something.
-;; While the editor is reading the mouse the terminal is not, so selecting text
-;; with the mouse to paste it into another program stops working -- hold Shift
-;; in most terminals to get it back for one drag.
 (setq mouse-mode t)
-
-;; The menu bar: a row above the windows in a terminal, a bar in a window.
 (setq menu-bar-mode t)
 
 (log "default-configuration loaded")
