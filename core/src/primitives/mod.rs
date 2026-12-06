@@ -65,7 +65,7 @@ pub(crate) mod occur;
 mod overlays;
 pub(crate) mod password;
 pub(crate) mod processes;
-mod quit;
+pub(crate) mod quit;
 mod rectangle;
 mod region;
 mod remote;

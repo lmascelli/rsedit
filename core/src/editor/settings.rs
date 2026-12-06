@@ -110,6 +110,15 @@ pub const SETTINGS: &[Setting] = &[
               \x20 (setq display-line-numbers-type 'relative)",
     },
     Setting {
+        name: crate::primitives::quit::CONFIRM_KILL_PROCESSES,
+        doc: "Whether leaving the editor with C-x C-c asks, by typing yes, before stopping the \
+              processes still running -- a shell, a build, a program started with \
+              `process-start' -- but those started with :query nil, as the language servers \
+              are. t unless you set it, as in Emacs.\n\n\
+              Example:\n\
+              \x20 (setq confirm-kill-processes nil)",
+    },
+    Setting {
         name: crate::primitives::ask::USE_SHORT_ANSWERS,
         doc: "Whether a question asked with `yes-or-no' -- quitting with unsaved changes, \
               overwriting a file changed on disk, deleting in dired -- is answered with one \

@@ -1527,10 +1527,16 @@ mod tests {
         settle(&two.ctx);
         // In a tab of no project, nothing is taken over.
         two.select("1");
-        assert!(two.run("(funcall eshell-open-function)").is_nil());
-        assert!(two.run(r#"(funcall compile-run-function "true")"#).is_nil());
         assert!(
-            two.run(r#"(funcall shell-command-run-function "true")"#)
+            two.run(r#"(run-hook-with-args-until-success "eshell-open-functions")"#)
+                .is_nil()
+        );
+        assert!(
+            two.run(r#"(run-hook-with-args-until-success "compile-run-functions" "true")"#)
+                .is_nil()
+        );
+        assert!(
+            two.run(r#"(run-hook-with-args-until-success "shell-command-run-functions" "true")"#)
                 .is_nil()
         );
         assert_eq!(
@@ -1541,9 +1547,12 @@ mod tests {
         // Read at every use.
         two.select("lib");
         two.run("(setq project-tab-shells nil)");
-        assert!(two.run("(funcall eshell-open-function)").is_nil());
         assert!(
-            two.run(r#"(funcall shell-command-run-function "true")"#)
+            two.run(r#"(run-hook-with-args-until-success "eshell-open-functions")"#)
+                .is_nil()
+        );
+        assert!(
+            two.run(r#"(run-hook-with-args-until-success "shell-command-run-functions" "true")"#)
                 .is_nil()
         );
     }
@@ -1645,8 +1654,14 @@ mod tests {
         assert!(two.run("(project-tab-root)").is_nil());
         two.run(r#"(switch-to-buffer "*scratch*")"#);
         assert!(two.run("(project-root)").is_nil());
-        assert!(two.run("(funcall eshell-open-function)").is_nil());
-        assert!(two.run(r#"(funcall compile-run-function "true")"#).is_nil());
+        assert!(
+            two.run(r#"(run-hook-with-args-until-success "eshell-open-functions")"#)
+                .is_nil()
+        );
+        assert!(
+            two.run(r#"(run-hook-with-args-until-success "compile-run-functions" "true")"#)
+                .is_nil()
+        );
         // One list for every tab.
         two.select("lib");
         assert!(two.results().is_nil());

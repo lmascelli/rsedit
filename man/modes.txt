@@ -536,6 +536,18 @@ HOOKS
     refused. The declared arguments say what the functions get: what a
     hook is run with is up to who runs it.
 
+    Where a module asks the others for an answer -- the buffers C-x b
+    offers, where M-x eshell opens a shell, where C-c c and M-! run a
+    command, the directory a language server runs in -- it runs a hook in
+    -functions until a function answers: listed-buffers-functions,
+    eshell-open-functions, compile-run-functions,
+    shell-command-run-functions and lsp-root-functions. A function answers
+    nil where it has nothing to say, and the next is asked, so two modules
+    need not know of each other. The variables of the editor between
+    asterisks, as *minibuffer-read-function* and
+    *completion-read-function*, are not hooks: each replaces a whole piece
+    of the interface, and holds one function.
+
     (add-hook 'rust-mode "find-file-hook" 'my-rust-setup) calls the function
     my-rust-setup, with no arguments, when a Rust file is opened; nil in
     place of the mode calls it whatever the mode. FUNCTION is the name of a

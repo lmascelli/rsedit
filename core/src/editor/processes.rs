@@ -232,6 +232,9 @@ pub(crate) struct Dialogue<B: BufferTrait> {
     directory: Option<String>,
     /// The thread that reads its output, once it has started.
     pub(crate) worker: OnceLock<WorkId>,
+    /// Whether leaving the editor asks about it while it runs: not for one
+    /// started with `:query nil`, as a language server is.
+    query: bool,
 }
 
 /// The processes the editor talks with, by name.
@@ -274,12 +277,14 @@ impl<B: BufferTrait> EditorState<B> {
         name: &str,
         exchange: Arc<Exchange>,
         function: ELispExp<B>,
+        query: bool,
     ) -> Arc<Dialogue<B>> {
         let dialogue = Arc::new(Dialogue {
             exchange,
             function,
             directory: super::scoped_directory(),
             worker: OnceLock::new(),
+            query,
         });
         locked(&self.processes.table).insert(name.to_string(), dialogue.clone());
         dialogue
@@ -288,6 +293,16 @@ impl<B: BufferTrait> EditorState<B> {
     /// Forgets the process called NAME: one whose reading thread never ran.
     pub(crate) fn forget_dialogue(&self, name: &str) {
         locked(&self.processes.table).remove(name);
+    }
+
+    /// Returns the names of the processes the editor talks with that are
+    /// running and that leaving the editor asks about.
+    pub(crate) fn dialogues_to_ask_about(&self) -> Vec<String> {
+        locked(&self.processes.table)
+            .iter()
+            .filter(|(_, dialogue)| dialogue.query && dialogue.exchange.status() == Status::Running)
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// Returns whether a process the editor talks with has had its input

@@ -68,6 +68,73 @@ mod tests {
         }
     }
 
+    // ----------------------------------------------------------------
+    // shell-command-end-functions
+    // ----------------------------------------------------------------
+
+    /// An editor whose shell-command-end-functions records each call in
+    /// `ended`, newest last, with the last line of the output as it was then.
+    fn listening() -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq ended nil)
+               (defun probe-ended (buffer status)
+                 (let ((text (with-current-buffer buffer (lambda () (buffer-string)))))
+                   (setq ended (append ended (list (list buffer status text))))))
+               (add-hook nil "shell-command-end-functions" 'probe-ended)"#,
+            &env,
+            &ctx,
+        );
+        (ctx, env)
+    }
+
+    /// Runs the calls owed until `ended` holds COUNT calls, or fails.
+    fn ended_after(count: usize, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> LispExp<Ctx> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            ctx.run_owed_callbacks(env);
+            let ended = run("ended", env, ctx);
+            if ended.iter().count() >= count {
+                return ended;
+            }
+            assert!(Instant::now() < deadline, "the hook did not run: {ended:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_end_of_a_command_runs_the_hook_with_its_output_and_status() {
+        let (ctx, env) = listening();
+        let name = started(r#"(shell-command-start "echo hi; exit 3")"#, &env, &ctx);
+        settle(&ctx);
+        let ended = ended_after(1, &env, &ctx);
+        assert_eq!(
+            run("(list (car (car ended)) (nth 1 (car ended)))", &env, &ctx),
+            run(&format!(r#"(list "{name}" '(exit 3))"#), &env, &ctx)
+        );
+        // Run once the trailer is in: the buffer is as it stays.
+        let seen = run("(nth 2 (car ended))", &env, &ctx);
+        assert!(
+            matches!(&seen, LispExp::String(text) if text.ends_with("--- exited 3 ---\n")),
+            "{seen:?} in {ended:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_stopped_runs_the_hook_with_killed() {
+        let (ctx, env) = listening();
+        let name = started(r#"(shell-command-start "sleep 30")"#, &env, &ctx);
+        run(&format!(r#"(stop-worker "{name}")"#), &env, &ctx);
+        settle(&ctx);
+        ended_after(1, &env, &ctx);
+        assert_eq!(
+            run("(nth 1 (car ended))", &env, &ctx),
+            LispExp::symbol("killed".into())
+        );
+    }
+
     #[test]
     fn a_commands_output_reaches_its_buffer() {
         let (ctx, env) = editor();

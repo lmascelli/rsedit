@@ -82,15 +82,44 @@ impl<B: BufferTrait> EditorState<B> {
     // Shell commands, and the results being walked
     // ------------------------------------------------------------------
 
-    /// Counts a shell command that has started.
-    pub(crate) fn begin_shell_command(&self) {
+    /// Counts a shell command that has started, writing into OUTPUT; ASKED
+    /// says whether leaving the editor asks about it while it runs.
+    pub(crate) fn begin_shell_command(&self, output: &str, asked: bool) {
         self.shell_commands.fetch_add(1, Ordering::Relaxed);
+        if asked {
+            self.shell_commands_asked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(output.to_string());
+        }
     }
 
-    /// Counts a shell command that has finished: from the command's own
-    /// thread, once the last of its output is in its buffer.
-    pub(crate) fn finish_shell_command(&self) {
+    /// Counts a shell command that has finished, the one writing into
+    /// OUTPUT: from the command's own thread, once the last of its output is
+    /// in its buffer.
+    pub(crate) fn finish_shell_command(&self, output: &str) {
+        self.shell_commands_asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(output);
         finish_one(&self.shell_commands);
+    }
+
+    /// Returns the names of what is running that leaving the editor asks
+    /// about, in order: the processes started with `process-start` and the
+    /// outputs of the shell commands, but those started with `:query nil`.
+    pub(crate) fn running_to_ask_about(&self) -> Vec<String> {
+        let mut names = self.dialogues_to_ask_about();
+        names.extend(
+            self.shell_commands_asked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .cloned(),
+        );
+        names.sort();
+        names.dedup();
+        names
     }
 
     /// Returns the value of the environment variable NAME as the programs the

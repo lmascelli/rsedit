@@ -115,19 +115,13 @@ on Windows, and elsewhere the one named as $SHELL is, or sh.")
 (defvar eshell-buffer-name "*eshell*"
   "The name of the buffer `eshell' opens.")
 
-(defvar eshell-open-function nil
-  "A function of no arguments that `eshell', with no prefix argument, calls
-first: when it answers non-nil it has opened a shell of its own, and `eshell'
-answers what it did and does nothing more; nil, or an answer of nil, opens
-*eshell* as usual. A module sets it, as one that gives each tab a shell of
-its own would.
-
-Example:
-  (setq eshell-open-function
-        (lambda ()
-          (when (eshell-process \"*notes*\")
-            (switch-to-buffer \"*notes*\")
-            (eshell-process \"*notes*\"))))")
+(define-hook "eshell-open-functions"
+  "Asked, with no arguments, by `eshell' with no prefix argument, until a
+function answers: one that answers non-nil has opened a shell of its own,
+and `eshell' returns its answer and does nothing more; when none does,
+*eshell* opens as usual. A module adds one, as one that gives each tab a
+shell of its own does."
+  :scope 'global)
 
 (defvar eshell-lisp-prefix ","
   "What starts a line evaluated as Lisp rather than sent to the shell; nil
@@ -533,13 +527,13 @@ when none is, the one it ran last or the default when SHELL is nil."
   "Switch to *eshell*, and start a shell in it when none is running there:
 the shell it ran last, or `eshell-shell'. With a prefix argument, ask which
 shell, and start it in a buffer of its own. Return the shell's handle.
-Without one, `eshell-open-function' is asked first, and opens the shell
-where it wants when it answers non-nil."
+Without one, the functions on eshell-open-functions are asked first, and the
+one that answers non-nil has opened the shell where it wants."
   (if arg
       (minibuffer-read "Shell:"
                        (lambda (name) (eshell--open (intern name) nil))
                        'eshell--shell-candidates)
-      (or (and eshell-open-function (funcall eshell-open-function))
+      (or (run-hook-with-args-until-success "eshell-open-functions")
           (eshell--open nil eshell-buffer-name))))
 
 ;; ---------------------------------------------------------------------------

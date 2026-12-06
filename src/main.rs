@@ -13,8 +13,8 @@ mod server;
 mod tui;
 use backend::Local;
 use rsedit_core::{
-    AppDir, DirOptions, ELispExp, EditorState, Env, GapBuffer, SshHost, app_dir,
-    create_global_env, eval, restore_data,
+    AppDir, DirOptions, EditorState, Env, GapBuffer, SshHost, app_dir, create_global_env,
+    restore_data,
 };
 use std::io::{self, IsTerminal};
 use std::sync::Arc;
@@ -291,24 +291,13 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         }),
     );
 
-    let mut next_file = ELispExp::nil();
-    for file in options.files.into_iter().rev() {
-        next_file = ELispExp::form(vec![
-            ELispExp::symbol("find-file-async".into()),
-            ELispExp::string(file.display().to_string()),
-            ELispExp::form(vec![
-                ELispExp::symbol("lambda".into()),
-                ELispExp::form(vec![ELispExp::symbol("opened".into())]),
-                next_file,
-            ]),
-        ]);
-    }
-    if let Err(e) = eval(&next_file, env.clone(), &state) {
-        state.set_echo_message(&format!(
-            "Boot Error: {e:?}{}",
-            state.take_backtrace_suffix()
-        ));
-    }
+    // after-init-hook, the files of the command line, editor-startup-hook.
+    let files: Vec<String> = options
+        .files
+        .iter()
+        .map(|file| file.display().to_string())
+        .collect();
+    state.finish_startup(&env, &files);
 
     // Before the standard input is looked at: a server has none of its own,
     // and one that is not a terminal would choose the window.

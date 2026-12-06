@@ -1227,6 +1227,46 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn compilation_finish_functions_run_once_every_place_is_reported() {
+        let sandbox = Sandbox::new("finish");
+        // A script, so that the command line, which the output starts with,
+        // names no place.
+        sandbox.file(
+            "build.sh",
+            "printf 'a.c:1:1: error: one\\na.c:2:1: error: two\\n'\nexit 2\n",
+        );
+        let (ctx, env) = editor();
+        run(&format!(r#"(cd "{}")"#, sandbox.0.display()), &env, &ctx);
+        run(
+            r#"(setq finished nil)
+               (defun probe-finished (buffer status)
+                 (let ((count (length (findings-of-producer 'compile))))
+                   (setq finished (append finished (list (list buffer status count))))))
+               (add-hook nil "compilation-finish-functions" 'probe-finished)
+               (compile "sh build.sh")"#,
+            &env,
+            &ctx,
+        );
+        drive_until("the end of the build", &env, &ctx, |env, ctx| {
+            run("finished", env, ctx).is_truthy()
+        });
+        let build = latest_build(&env, &ctx);
+        assert_eq!(
+            run("finished", &env, &ctx),
+            run(
+                &format!(r#"(list (list "{build}" '(exit 2) 2))"#),
+                &env,
+                &ctx
+            )
+        );
+        assert!(!watching(&env, &ctx), "the watch has stopped");
+        // Once: the job that kept time is gone.
+        drive_until("nothing more", &env, &ctx, |_, _| true);
+        assert_eq!(run("(length finished)", &env, &ctx), LispExp::number(1.0));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_build_still_running_has_already_reported_what_it_printed() {
         let sandbox = Sandbox::new("running");
         let (ctx, env) = editor();

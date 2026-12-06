@@ -484,18 +484,19 @@ fn form<B: BufferTrait>(form: Option<&ELispExp<B>>) -> Result<Form, EvalError<Ed
 }
 
 pub const PROCESS_START_DOC: &str = "(process-start NAME PROGRAM ARGS FUNCTION &optional FORM \
-         &key :errors :environment): Start PROGRAM with ARGS, a list of strings passed as they \
+         &key :errors :environment :query): Start PROGRAM with ARGS, a list of strings passed as they \
          are with no shell, in `working-directory' and on its machine, and return NAME. Between commands FUNCTION \
          is called with NAME, a kind and a value: output and what it printed, cut as FORM says \
          -- lines, chunks or messages --; error and a line of its standard error; last, exit and \
          how it ended. :errors merged sends the standard error with the output, in order. \
-         :environment is a list of \"NAME=VALUE\", or \"NAME\" to unset one. A NAME in use is \
-         an error; nil, saying why, when PROGRAM cannot be started.\n\n\
+         :environment is a list of \"NAME=VALUE\", or \"NAME\" to unset one. :query nil \
+         keeps leaving the editor from asking about it. A NAME in use is an error; nil, saying \
+         why, when PROGRAM cannot be started.\n\n\
          Example:\n\
          (process-start 'echo \"cat\" nil (lambda (name kind value) (message \"%s\" value)))";
 
 /// The keywords `process-start` takes.
-const PROCESS_START_KEYWORDS: &[&str] = &[":errors", ":environment"];
+const PROCESS_START_KEYWORDS: &[&str] = &[":errors", ":environment", ":query"];
 
 /// Returns whether ERRORS, the value of `:errors`, merges the standard error
 /// into the output: `merged`, or `separate`, the default, and nil.
@@ -578,7 +579,8 @@ primitive!(process_start, args, _env, ctx, {
     ctx.remember_child_process(&process);
     let (input, queued) = std::sync::mpsc::sync_channel(INPUT_QUEUE);
     let exchange = Arc::new(Exchange::new(process.clone(), input, form));
-    let dialogue = ctx.add_dialogue(&name, exchange.clone(), function);
+    let query = keywords.get(":query").is_none_or(|query| query.is_truthy());
+    let dialogue = ctx.add_dialogue(&name, exchange.clone(), function, query);
     let thread_name = name.clone();
     let worker = ctx.spawn_work(&name, move |state, stop, _| {
         converse(state, stop, &thread_name, exchange, pipes, queued, form)

@@ -1,14 +1,14 @@
 //! The registry of the hooks: every hook the editor runs is declared and in
-//! the manual, a module declares its own and runs it, with arguments or
-//! until a function answers, and `add-hook` says in the log when a hook is
-//! not declared or a mode is given to a global one.
+//! the manual, a module declares those it runs, and runs them with arguments
+//! or until a function answers, and `add-hook` says in the log when a hook
+//! is not declared or a mode is given to a global one.
 //!
 //! Design: `doc/architettura-editor.typ, <hook>`.
 #[cfg(test)]
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, HOOKS, create_global_env};
-    use crate::tests::shipped::{man_pages, module_source, shipped_modules};
+    use crate::tests::shipped::{load_default_modules, man_pages, module_source, shipped_modules};
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::collections::BTreeSet;
     use std::path::Path;
@@ -58,6 +58,18 @@ mod tests {
         found
     }
 
+    /// The hooks the module SOURCE declares, by the literal after each
+    /// `(define-hook`.
+    fn module_hooks(source: &str) -> Vec<String> {
+        source
+            .match_indices("(define-hook \"")
+            .filter_map(|(start, opening)| {
+                let rest = &source[start + opening.len()..];
+                rest.find('"').map(|end| rest[..end].to_string())
+            })
+            .collect()
+    }
+
     /// The Rust sources of the editor under DIR, the tests left out: they
     /// make hooks of their own up.
     fn rust_sources(dir: &Path, into: &mut Vec<(String, String)>) {
@@ -98,14 +110,18 @@ mod tests {
             );
         }
         // A literal that looks like a hook and names no function or variable
-        // of the editor is a hook something runs or adds to.
+        // of the editor is a hook something runs or adds to: one of the
+        // editor's, or one a module declares where it runs it.
         let mut sources = Vec::new();
         rust_sources(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
             &mut sources,
         );
+        let mut declared = declared;
         for (_, name) in shipped_modules() {
-            sources.push((format!("{name}.lisp"), module_source(&name)));
+            let source = module_source(&name);
+            declared.extend(module_hooks(&source));
+            sources.push((format!("{name}.lisp"), source));
         }
         let named: BTreeSet<String> = env
             .function_names()
@@ -125,6 +141,24 @@ mod tests {
             "these hooks are run or added to and not declared:\n{}",
             missing.join("\n")
         );
+    }
+
+    #[test]
+    fn a_module_loaded_has_declared_the_hooks_it_runs() {
+        let (ctx, env) = editor();
+        load_default_modules(&env, &ctx);
+        let mut checked = 0;
+        for (_, module) in shipped_modules() {
+            if !run(&format!("(featurep '{module})"), &env, &ctx).is_truthy() {
+                continue;
+            }
+            for hook in module_hooks(&module_source(&module)) {
+                let info = run(&format!(r#"(hook-info "{hook}")"#), &env, &ctx);
+                assert!(info.is_truthy(), "{module} does not declare {hook}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "no module loaded declares a hook");
     }
 
     #[test]
@@ -480,6 +514,190 @@ mod tests {
         assert_eq!(
             run("(boundp 'after-resize-hook)", &env, &ctx),
             LispExp::nil()
+        );
+    }
+
+    // ----------------------------------------------------------------
+    // Startup
+    // ----------------------------------------------------------------
+
+    /// Ticks the editor until FORM is true, or panics after ten seconds.
+    fn tick_until(form: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !run(form, env, ctx).is_truthy() {
+            assert!(std::time::Instant::now() < deadline, "never true: {form}");
+            if !ctx.tick(env) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
+
+    #[test]
+    fn startup_runs_after_init_hook_then_opens_the_files_then_editor_startup_hook() {
+        let dir = std::env::temp_dir().join(format!("rsedit-startup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).expect("sandbox");
+        std::fs::write(dir.join("one.txt"), "one\n").expect("one.txt");
+        let one = dir.join("one.txt").display().to_string();
+        let missing = dir.join("new.txt").display().to_string();
+        // A directory opens no buffer: its callback says nil, and the next
+        // file is opened all the same.
+        let sub = dir.join("sub").display().to_string();
+        let (ctx, env) = editor();
+        run(
+            &format!(
+                r#"(setq told nil)
+                   (defun probe-visits (file)
+                     (let ((found nil))
+                       (dolist (name (all-buffer-names))
+                         (if (equal (buffer-file-name name) file) (setq found t)))
+                       found))
+                   (defun probe-init ()
+                     (setq told (append told (list (list 'init (probe-visits "{one}"))))))
+                   (defun probe-startup ()
+                     (setq told (append told (list (list 'startup (probe-visits "{one}")
+                                                         (probe-visits "{missing}"))))))
+                   (add-hook nil "after-init-hook" 'probe-init)
+                   (add-hook nil "editor-startup-hook" 'probe-startup)"#
+            ),
+            &env,
+            &ctx,
+        );
+        ctx.finish_startup(&env, &[one.clone(), sub, missing.clone()]);
+        assert_eq!(run("told", &env, &ctx), run("'((init nil))", &env, &ctx));
+        tick_until("(= (length told) 2)", &env, &ctx);
+        assert_eq!(
+            run("told", &env, &ctx),
+            run("'((init nil) (startup t t))", &env, &ctx)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_with_no_files_runs_both_hooks_at_once() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq told nil)
+               (defun probe-init () (setq told (append told '(init))))
+               (defun probe-startup () (setq told (append told '(startup))))
+               (add-hook nil "editor-startup-hook" 'probe-startup)
+               (add-hook nil "after-init-hook" 'probe-init)"#,
+            &env,
+            &ctx,
+        );
+        ctx.finish_startup(&env, &[]);
+        assert_eq!(run("told", &env, &ctx), run("'(init startup)", &env, &ctx));
+    }
+
+    // ----------------------------------------------------------------
+    // The windows
+    // ----------------------------------------------------------------
+
+    /// An editor whose three window hooks record each call in `told`, oldest
+    /// first, with the windows as numbers.
+    fn watching_windows() -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq told nil)
+               (defun probe-buffer (window) (setq told (append told (list (list 'buffer window)))))
+               (defun probe-selected (window previous)
+                 (setq told (append told (list (list 'selected window previous)))))
+               (defun probe-layout () (setq told (append told (list 'layout))))
+               (add-hook nil "window-buffer-change-functions" 'probe-buffer)
+               (add-hook nil "window-selection-change-functions" 'probe-selected)
+               (add-hook nil "window-configuration-change-hook" 'probe-layout)"#,
+            &env,
+            &ctx,
+        );
+        (ctx, env)
+    }
+
+    #[test]
+    fn nothing_changed_runs_no_window_hook() {
+        let (ctx, env) = watching_windows();
+        ctx.tick(&env);
+        ctx.run_named_command("forward-char", &env);
+        ctx.tick(&env);
+        assert_eq!(run("told", &env, &ctx), LispExp::nil());
+    }
+
+    #[test]
+    fn a_split_is_a_new_window_and_a_new_layout_and_keeps_the_selection() {
+        let (ctx, env) = watching_windows();
+        let first = run("(selected-window)", &env, &ctx);
+        ctx.run_named_command("split-window-below", &env);
+        let second = run("(window-list)", &env, &ctx)
+            .iter()
+            .find(|window| *window != first)
+            .expect("a second window");
+        assert_eq!(run("(selected-window)", &env, &ctx), first);
+        assert_eq!(
+            run("told", &env, &ctx),
+            run(
+                &format!("(list (list 'buffer {second:?}) 'layout)"),
+                &env,
+                &ctx
+            )
+        );
+    }
+
+    #[test]
+    fn another_buffer_in_a_window_is_told_with_that_window_alone() {
+        let (ctx, env) = watching_windows();
+        run(
+            r#"(split-window-below) (buffer-create "other")"#,
+            &env,
+            &ctx,
+        );
+        ctx.tick(&env);
+        run("(setq told nil)", &env, &ctx);
+        let here = run("(selected-window)", &env, &ctx);
+        run(r#"(switch-to-buffer "other")"#, &env, &ctx);
+        ctx.tick(&env);
+        assert_eq!(
+            run("told", &env, &ctx),
+            run(&format!("(list (list 'buffer {here:?}))"), &env, &ctx)
+        );
+    }
+
+    #[test]
+    fn another_window_selected_is_told_with_the_one_before() {
+        let (ctx, env) = watching_windows();
+        run("(split-window-right)", &env, &ctx);
+        ctx.tick(&env);
+        run("(setq told nil)", &env, &ctx);
+        let before = run("(selected-window)", &env, &ctx);
+        ctx.run_named_command("other-window", &env);
+        let after = run("(selected-window)", &env, &ctx);
+        assert_ne!(before, after);
+        assert_eq!(
+            run("told", &env, &ctx),
+            run(
+                &format!("(list (list 'selected {after:?} {before:?}))"),
+                &env,
+                &ctx
+            )
+        );
+    }
+
+    #[test]
+    fn a_prompt_taking_the_focus_is_not_another_window_selected() {
+        let (ctx, env) = watching_windows();
+        run(
+            r#"(minibuffer-read "Name: " (lambda (answer) nil))"#,
+            &env,
+            &ctx,
+        );
+        ctx.tick(&env);
+        run("(minibuffer-cancel)", &env, &ctx);
+        ctx.tick(&env);
+        let told = run("told", &env, &ctx);
+        let selected = LispExp::symbol("selected".into());
+        assert!(
+            !told
+                .iter()
+                .any(|entry| entry.iter().next().is_some_and(|head| head == selected)),
+            "{told:?}"
         );
     }
 

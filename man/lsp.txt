@@ -14,7 +14,6 @@ SYNOPSIS
     (lsp-format-region)
     (lsp-locations-goto)
     lsp-servers
-    lsp-root-function
     lsp-request-timeout
     lsp-send-delay
     lsp-restart-limit
@@ -53,8 +52,10 @@ TURNING IT ON
     says: the directory `project-root' finds above the file, where a .git
     wins over a nearer Cargo.toml, so every crate of a repository has one
     server. A file in no project has a server for its own directory.
-    `lsp-root-function' is the function asked; set it to another to find
-    roots another way.
+    To find roots another way, add a function to the hook
+    lsp-root-functions: it is asked with the file until a function answers
+    a directory, or timeout to be asked again after the next command, and
+    `project-root' only when none does.
 
     The findings come once the server is ready, and a server can take
     long to read a big project the first time: what it is doing goes to
@@ -78,7 +79,7 @@ THE SERVERS
         :settings                a map from sections to settings, for the
                                  server that asks for its settings
         :root                    a function used in place of
-                                 lsp-root-function for this entry
+                                 lsp-root-functions for this entry
 
     The entries that come with the module are rust-analyzer for rust-mode,
     clangd for c-mode and cpp-mode, and pylsp for python-mode. Of two
@@ -313,8 +314,8 @@ EXAMPLES
 
     Every server's root in the file's own directory, whatever the project:
 
-        (defun my-lsp-root (file) nil)
-        (setq lsp-root-function 'my-lsp-root)
+        (defun my-lsp-root (file) (file-name-directory file))
+        (add-hook nil "lsp-root-functions" 'my-lsp-root)
 
     Changes sent once typing has stopped for half a second, rather than
     after every key:

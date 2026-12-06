@@ -951,19 +951,12 @@ list for M-g n; return its number, or nil when none could be made."
     tab))
 
 ;; The buffers offered, the shell and the build: what the hooks of the other
-;; modules ask, and what they had before, which answers in the other tabs.
-(unless (eq listed-buffers-function 'project--listed-buffers)
-  (setq project--listed-before listed-buffers-function)
-  (setq listed-buffers-function 'project--listed-buffers))
-(unless (eq eshell-open-function 'project--tab-eshell)
-  (setq project--eshell-before eshell-open-function)
-  (setq eshell-open-function 'project--tab-eshell))
-(unless (eq compile-run-function 'project--tab-compile)
-  (setq project--compile-before compile-run-function)
-  (setq compile-run-function 'project--tab-compile))
-(unless (eq shell-command-run-function 'project--tab-shell)
-  (setq project--shell-before shell-command-run-function)
-  (setq shell-command-run-function 'project--tab-shell))
+;; modules ask. In a tab of no project these answer nil, and the next
+;; function on the hook, or the module's own way, answers.
+(add-hook nil "listed-buffers-functions" 'project--listed-buffers)
+(add-hook nil "eshell-open-functions" 'project--tab-eshell)
+(add-hook nil "compile-run-functions" 'project--tab-compile)
+(add-hook nil "shell-command-run-functions" 'project--tab-shell)
 
 (defun project--tab-shown ()
   "A map with t for each buffer the windows of the selected tab show, or
@@ -984,39 +977,34 @@ was made from, until it is shown there again."
 (defun project--listed-buffers ()
   "The buffers to offer: in a tab of a project, the project's, then the
 others the tab's windows show or have shown -- *Help*, a file of another
-project -- so that what was seen there can be gone back to."
+project -- so that what was seen there can be gone back to; nil in a tab of
+no project. On listed-buffers-functions."
   (let ((root (and project-tab-buffers (project-tab-root))))
-    (cond (root (project--collect root (project--tab-shown)))
-          (project--listed-before (funcall project--listed-before))
-          (t (all-buffer-names)))))
+    (if root (project--collect root (project--tab-shown)))))
 
 (defun project--tab-eshell ()
-  "In a tab of a project, its shell, as C-x p e opens it; else nil."
+  "In a tab of a project, its shell, as C-x p e opens it; else nil. On
+eshell-open-functions."
   (let ((root (and project-tab-shells (project-tab-root))))
-    (if root
-        (progn (project-with-root root 'project-eshell)
-               (or (eshell-process (project-eshell-buffer-name root)) t))
-        (and project--eshell-before (funcall project--eshell-before)))))
+    (when root
+      (project-with-root root 'project-eshell)
+      (or (eshell-process (project-eshell-buffer-name root)) t))))
 
 (defun project--tab-compile (command)
   "In a tab of a project, run COMMAND as C-x p c runs it, and return the
-output's name; else nil."
+output's name; else nil. On compile-run-functions."
   (let ((root (and project-tab-shells (project-tab-root))))
     (if root
         (project-with-root root
-                           (lambda () (project--compile-at root command)))
-        (and project--compile-before
-             (funcall project--compile-before command)))))
+                           (lambda () (project--compile-at root command))))))
 
 (defun project--tab-shell (command)
   "In a tab of a project, run COMMAND as C-x p ! runs it, and return the
-output's name; else nil."
+output's name; else nil. On shell-command-run-functions."
   (let ((root (and project-tab-shells (project-tab-root))))
     (if root
         (project-with-root root
-                           (lambda () (project--shell-at root command)))
-        (and project--shell-before
-             (funcall project--shell-before command)))))
+                           (lambda () (project--shell-at root command))))))
 
 ;; The list M-g n walks in the tabs of no project, kept while a tab of a
 ;; project is selected; each tab of a project keeps its own in its data.

@@ -1,7 +1,8 @@
 //! `tabs.lisp`, the commands and the keys of the tabs; Vim's `gt`, `gT` and
 //! `:tab` commands; and the hook points a module sets to tie buffers, shells
-//! and builds to its tabs: `listed-buffers-function`, `eshell-open-function`,
-//! `compile-run-function` and `shell-command-run-function`.
+//! and builds to its tabs: the hooks `listed-buffers-functions`,
+//! `eshell-open-functions`, `compile-run-functions` and
+//! `shell-command-run-functions`, asked until a function answers.
 //!
 //! Design: `doc/architettura-editor.typ, <agganci-tab>`.
 #[cfg(test)]
@@ -190,7 +191,7 @@ mod tests {
     }
 
     // ----------------------------------------------------------------
-    // listed-buffers-function
+    // listed-buffers-functions
     // ----------------------------------------------------------------
 
     /// An editor with buffers alpha, beta and gamma, and a function that
@@ -200,8 +201,8 @@ mod tests {
         run(
             r#"(buffer-create "alpha") (buffer-create "beta") (buffer-create "gamma")
                (setq asked 0)
-               (setq listed-buffers-function
-                     (lambda () (setq asked (+ asked 1)) (list "alpha" "beta")))"#,
+               (defun probe-listed () (setq asked (+ asked 1)) (list "alpha" "beta"))
+               (add-hook nil "listed-buffers-functions" 'probe-listed)"#,
             &env,
             &ctx,
         );
@@ -220,6 +221,27 @@ mod tests {
             run("(listed-other-buffer)", &env, &ctx),
             run("(other-buffer)", &env, &ctx)
         );
+    }
+
+    #[test]
+    fn the_first_function_that_answers_decides_what_is_listed() {
+        // Two modules on the hook no longer chain by hand: one that has no
+        // opinion answers nil, and the next is asked.
+        let (ctx, env) = editor();
+        run(
+            r#"(buffer-create "alpha") (buffer-create "beta")
+               (setq asked nil)
+               (defun probe-silent () (setq asked (cons 'silent asked)) nil)
+               (defun probe-alpha () (setq asked (cons 'alpha asked)) (list "alpha"))
+               (defun probe-beta () (setq asked (cons 'beta asked)) (list "beta"))
+               (add-hook nil "listed-buffers-functions" 'probe-silent)
+               (add-hook nil "listed-buffers-functions" 'probe-alpha)
+               (add-hook nil "listed-buffers-functions" 'probe-beta)"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(strings("(listed-buffer-names)", &env, &ctx), ["alpha"]);
+        assert_eq!(run("asked", &env, &ctx), run("'(alpha silent)", &env, &ctx));
     }
 
     #[test]
@@ -280,7 +302,8 @@ mod tests {
                (dotimes (i 300)
                  (let ((name (format "other-%s" i)))
                    (buffer-create name) (switch-to-buffer name)))
-               (setq listed-buffers-function (lambda () listed))"#,
+               (defun probe-listed () listed)
+               (add-hook nil "listed-buffers-functions" 'probe-listed)"#,
             &env,
             &ctx,
         );
@@ -337,7 +360,7 @@ mod tests {
     }
 
     // ----------------------------------------------------------------
-    // eshell-open-function, compile-run-function, shell-command-run-function
+    // eshell-open-functions, compile-run-functions, shell-command-run-functions
     // ----------------------------------------------------------------
 
     fn eshell_editor() -> (Ctx, Arc<Env<Ctx>>) {
@@ -351,8 +374,8 @@ mod tests {
     fn eshell_answers_what_its_function_opened_and_opens_nothing_more() {
         let (ctx, env) = eshell_editor();
         run(
-            r#"(setq eshell-open-function
-                     (lambda () (setq asked (+ asked 1)) "*my-shell*"))"#,
+            r#"(defun probe-open () (setq asked (+ asked 1)) "*my-shell*")
+               (add-hook nil "eshell-open-functions" 'probe-open)"#,
             &env,
             &ctx,
         );
@@ -367,7 +390,8 @@ mod tests {
         let (ctx, env) = eshell_editor();
         run(
             r#"(setq eshell-shell 'sh)
-               (setq eshell-open-function (lambda () (setq asked (+ asked 1)) nil))"#,
+               (defun probe-open () (setq asked (+ asked 1)) nil)
+               (add-hook nil "eshell-open-functions" 'probe-open)"#,
             &env,
             &ctx,
         );
@@ -391,8 +415,8 @@ mod tests {
         load(&["shell", "compile"], &env, &ctx);
         run(
             r#"(setq asked nil)
-               (setq compile-run-function
-                     (lambda (command) (setq asked command) "*elsewhere*"))"#,
+               (defun probe-run (command) (setq asked command) "*elsewhere*")
+               (add-hook nil "compile-run-functions" 'probe-run)"#,
             &env,
             &ctx,
         );
@@ -429,8 +453,8 @@ mod tests {
         load(&["shell"], &env, &ctx);
         run(
             r#"(setq asked nil)
-               (setq shell-command-run-function
-                     (lambda (command) (setq asked command) "*elsewhere*"))"#,
+               (defun probe-run (command) (setq asked command) "*elsewhere*")
+               (add-hook nil "shell-command-run-functions" 'probe-run)"#,
             &env,
             &ctx,
         );

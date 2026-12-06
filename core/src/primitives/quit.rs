@@ -1,5 +1,6 @@
 //! Leaving the editor without losing work: `quit`, `save-some-buffers`, and
-//! what a buffer must be for its loss to be worth a question.
+//! what a buffer must be for its loss to be worth a question; then the
+//! processes still running, and the last word to the modules.
 //!
 //! Design: `doc/architettura-editor.typ, <uscire>`.
 use super::*;
@@ -179,10 +180,17 @@ fn strings_from<B: BufferTrait>(value: Option<&ELispExp<B>>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The name of the setting that makes leaving ask about the processes
+/// still running.
+pub(crate) const CONFIRM_KILL_PROCESSES: &str = "confirm-kill-processes";
+
 pub const QUIT_DOC: &str = "(quit): Leave the editor, first offering to save each buffer with \
          unsaved changes to a file, as `save-some-buffers' does. If any are still unsaved after \
-         that, leaving has to be confirmed by typing yes. C-g or Escape at an offer stops \
-         there, and the editor stays. `quit-without-saving' asks nothing.";
+         that, leaving has to be confirmed by typing yes; so it has when processes are still \
+         running, unless `confirm-kill-processes' is nil. Then the functions on \
+         kill-editor-query-functions are asked, and one that answers nil keeps the editor \
+         open. C-g or Escape at an offer stops there, and the editor stays. \
+         `quit-without-saving' asks nothing.";
 
 primitive!(quit, _args, env, ctx, {
     let names = unsaved_file_buffers(ctx);
@@ -202,8 +210,7 @@ primitive!(quit_confirm, _args, env, ctx, {
     }
     let left = unsaved_file_buffers(ctx);
     if left.is_empty() {
-        ctx.quit();
-        return Ok(ELispExp::nil());
+        return processes_then_quit(env, ctx);
     }
     // Typed in full, because this is the step that loses the work. The
     // per-buffer questions before it are single keys precisely so that the
@@ -216,12 +223,80 @@ primitive!(quit_confirm, _args, env, ctx, {
         &ELispExp::form(vec![
             ELispExp::symbol("yes-or-no".into()),
             ELispExp::string(prompt),
-            args::quoted(ELispExp::symbol("quit-without-saving".into())),
+            args::quoted(ELispExp::symbol("quit--processes".into())),
         ]),
         env,
         ctx,
     )
 });
+
+pub const QUIT_PROCESSES_DOC: &str = "(quit--processes): Quit, or ask first about the processes \
+         still running, unless `confirm-kill-processes' is nil. Not called directly -- `quit' \
+         runs it once the buffers are accounted for.";
+
+primitive!(quit_processes, _args, env, ctx, {
+    processes_then_quit(env, ctx)
+});
+
+/// What `quit--processes` does: asks whether to stop what is still running,
+/// when anything is and `confirm-kill-processes` says to ask, and goes on to
+/// `quit--query`.
+fn processes_then_quit<B: BufferTrait>(
+    env: std::sync::Arc<Env<EditorState<B>>>,
+    ctx: &EditorState<B>,
+) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
+    let ask = env
+        .get_variable(CONFIRM_KILL_PROCESSES)
+        .is_some_and(|value| value.is_truthy());
+    let running = if ask {
+        ctx.running_to_ask_about()
+    } else {
+        Vec::new()
+    };
+    if running.is_empty() {
+        return query_then_quit(env, ctx);
+    }
+    let prompt = match running.as_slice() {
+        [one] => format!("{one} is still running. Stop it and quit?"),
+        many => format!(
+            "{} processes are still running ({}). Stop them and quit?",
+            many.len(),
+            many.join(", ")
+        ),
+    };
+    eval(
+        &ELispExp::form(vec![
+            ELispExp::symbol("yes-or-no".into()),
+            ELispExp::string(prompt),
+            args::quoted(ELispExp::symbol("quit--query".into())),
+        ]),
+        env,
+        ctx,
+    )
+}
+
+pub const QUIT_QUERY_DOC: &str = "(quit--query): Ask the functions on \
+         kill-editor-query-functions, until one answers nil, and quit when none does. Not \
+         called directly -- `quit' runs it last.";
+
+primitive!(quit_query, _args, env, ctx, { query_then_quit(env, ctx) });
+
+/// What `quit--query` does: the modules' last word, then the exit.
+fn query_then_quit<B: BufferTrait>(
+    env: std::sync::Arc<Env<EditorState<B>>>,
+    ctx: &EditorState<B>,
+) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
+    let agreed = ctx.run_hook_with(
+        "kill-editor-query-functions",
+        &[],
+        crate::editor::HookRun::UntilFailure,
+        &env,
+    );
+    if agreed.is_truthy() {
+        ctx.quit();
+    }
+    Ok(ELispExp::nil())
+}
 
 pub const QUIT_WITHOUT_SAVING_DOC: &str = "(quit-without-saving): Leave the editor at once, \
          asking nothing and saving nothing.";
@@ -409,4 +484,6 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         SAVE_SOME_BUFFERS_ANSWER_DOC,
     );
     into.function("quit--confirm", quit_confirm, QUIT_CONFIRM_DOC);
+    into.function("quit--processes", quit_processes, QUIT_PROCESSES_DOC);
+    into.function("quit--query", quit_query, QUIT_QUERY_DOC);
 }

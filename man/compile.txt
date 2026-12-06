@@ -12,7 +12,6 @@ SYNOPSIS
     compilation-severity-patterns
     compilation-default-severity
     compilation-window-height
-    compile-run-function
 
 DESCRIPTION
     C-c c asks for a command, runs it, and shows what it prints in a strip
@@ -54,12 +53,17 @@ RUNNING A BUILD
 
     From Lisp, (compile COMMAND BUFFER) runs it with BUFFER as the output,
     and answers the output's name, or nil when the command could not
-    start. Without BUFFER, as C-c c runs it, `compile-run-function' is
-    asked first, when a module has set it: a function given the command,
-    which answers the name of an output where it has run the command
-    itself, or nil to leave it to *Shell Output*. A module that gives
-    each tab a build of its own sets it. g in an output runs the command
-    again in the same output, without asking.
+    start. Without BUFFER, as C-c c runs it, the hook
+    compile-run-functions is asked first, with the command, until a
+    function answers the name of an output where it has run the command
+    itself; when none does, it runs in *Shell Output*. A module that gives
+    each tab a build of its own adds a function to it. g in an output runs
+    the command again in the same output, without asking.
+
+    When a build has ended and every place it printed has been read, the
+    hook compilation-finish-functions runs, with the output's name and how
+    the command ended, as shell-command-end-functions gives it (see
+    shell): (exit 0) for a build that went well.
 
 GOING TO THE PLACES
         M-g n           open the next place, in the window you are in
@@ -209,6 +213,15 @@ EXAMPLES
     Take a place no line qualifies as a warning rather than an error:
 
         (setq compilation-default-severity 'warning)
+
+    Say when a build has ended, and go to its first place when it failed:
+
+        (defun my-build-done (buffer status)
+          (if (equal status '(exit 0))
+              (message "%s: done" buffer)
+              (progn (message "%s: failed" buffer)
+                     (next-error))))
+        (add-hook nil "compilation-finish-functions" 'my-build-done)
 
     Say how many errors the last build reported:
 

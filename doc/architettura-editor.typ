@@ -295,8 +295,11 @@ il socket della sessione prima di costruirlo (@remoto-schermo) --- e chiama
 `create_global_env::<GapBuffer>()`; poi
 attiva il file di log `rsedit.log` nella directory della cache (@directory)
 con `start_log_file`, legge la sessione lasciata dall'avvio precedente con
-`load_session` (@memoria), apre ogni file della riga di comando valutando
-`(find-file PERCORSO)` ed entra
+`load_session` (@memoria), e chiama `finish_startup` (`editor/boot.rs`):
+esegue `after-init-hook`, apre i file della riga di comando uno dopo l'altro
+con `startup--open-files`, che chiama `find-file-async` e passa al file dopo
+nella sua risposta, o subito se la richiesta è rifiutata, ed esegue
+`editor-startup-hook` dopo l'ultimo (@hook). Poi entra
 nel ciclo di un front-end: con `--server`, scelto prima di guardare lo
 standard input, `Listening::run`, il server delle sessioni, senza terminale né
 finestra; altrimenti `tui_main`, il terminale, se lo standard input è un
@@ -305,7 +308,7 @@ terminale e `--gui` non è chiesto, e `gui_main`, una finestra grafica, se no.
 che le sessioni non ci sono. Il nome di una sessione lo controlla
 `session_name` mentre legge la riga: lettere, cifre, `-`, `_` e `.`, al più
 32, né `.` né `..`. Un errore di avvio dell'interprete viene stampato e il programma
-esce; un errore di `find-file` finisce nell'area dei messaggi. All'uscita
+esce; un errore nell'apertura dei file finisce nell'area dei messaggi. All'uscita
 `ShutDownOnExit` scrive la sessione con `save_session`, se non si sta
 srotolando un panic, e chiama `shutdown`, anche per un panic, che ferma il
 lavoro di sfondo e scrive nel file le ultime righe del log.
@@ -342,7 +345,7 @@ c'è.
   #msg(5.2cm, 11.7cm, 5.25cm, [`FileWatcher`, `AutoSaver`], colour: accent)
   #msg(5.2cm, 1.5cm, 5.75cm, [`(state, env)`], dash: "dashed")
   #msg(1.5cm, 8.9cm, 6.3cm, [`load_session`])
-  #msg(1.5cm, 14.6cm, 6.85cm, [`(find-file F)` per ogni file])
+  #msg(1.5cm, 14.6cm, 6.85cm, [`finish_startup`: hook e file])
   #self-msg(1.5cm, 7.4cm, [`tui_main` o `gui_main`])
   #msg(1.5cm, 8.9cm, 8.6cm, [`save_session`, `shutdown`])
 ]
@@ -4165,6 +4168,27 @@ globale, che la funzione non la chiamerebbe mai.
 + *L'avviso, non il rifiuto.* `add-hook` su un nome non dichiarato aggiunge la
   funzione lo stesso: un modulo può aggiungere a un hook di un altro prima che
   questo sia caricato e lo dichiari.
++ *Gli agganci dei moduli sono hook.* Dove un modulo chiede agli altri una
+  risposta --- i buffer da offrire, la shell, l'esecuzione di `compile` e
+  `M-!`, la radice di un server --- esegue un hook in `-functions` fino alla
+  prima risposta (@agganci-tab). Prima erano variabili a una funzione, e chi
+  si aggiungeva salvava la precedente e la chiamava: due moduli che non lo
+  facevano, o caricati in un altro ordine, si pestavano i piedi. Le variabili
+  del nucleo con gli asterischi, come `*minibuffer-read-function*`, restano a
+  una funzione: sostituiscono un pezzo intero dell'interfaccia, e due non
+  avrebbero senso.
++ *Le finestre si confrontano, non si osservano.* `window_changes.rs` tiene
+  una fotografia delle finestre --- il buffer di ognuna, quella scelta, la
+  forma della disposizione --- e la confronta con quelle di adesso alla fine
+  di ogni comando, dopo `post-command-hook`, e in `tick`, per ciò che un
+  timer o una callback hanno cambiato; da ciò che è diverso vengono
+  `window-buffer-change-functions`, `window-selection-change-functions` e
+  `window-configuration-change-hook`, come in Emacs, che le esegue prima del
+  ridisegno. Segnalare ogni cambiamento dove avviene chiederebbe un aggancio
+  in ogni primitiva delle finestre, e un comando che ne fa molti darebbe
+  molte chiamate; la fotografia ne dà una per finestra. Un prompt che prende
+  il focus non conta come finestra scelta. La prima fotografia si prende
+  prima di `init.lisp`.
 + *Gli hook di comando tolgono chi fallisce.* `pre-command-hook` e
   `post-command-hook` girano a ogni tasto: una funzione che fallisce una
   volta fallirebbe a ogni tasto, riempiendo il log, anche durante il comando
@@ -5342,7 +5366,12 @@ con `spawn_writer`, con il nome del buffer in cui scrivono: `*Shell Output*`, o
 che il thread legge come byte: ciò che arriva va nel buffer subito, anche una
 riga non ancora finita, con ciò che non è UTF-8 sostituito e un carattere
 diviso tra due letture tenuto per la successiva. Alla fine il thread aspetta il
-processo e aggiunge una riga `--- exited N ---`, o `--- killed ---`.
+processo e aggiunge una riga `--- exited N ---`, o `--- killed ---`; poi,
+fermato o no, deve al thread dei comandi una chiamata di
+`shell-command--ended` (`owe_last_call`, che a differenza di `owe_callback`
+non si scarta se il lavoro non è più l'ultimo del suo nome), che esegue
+`shell-command-end-functions` con il nome dell'uscita e come è finito:
+`(exit N)`, `killed`, `lost` o `(error PERCHÉ)` (@hook).
 
 Lo ferma `stop-worker` con il nome del suo buffer, o la chiusura del buffer. Il
 comando gira in un gruppo di processi suo, e la richiesta raggiunge tutto ciò
@@ -6237,23 +6266,26 @@ I comandi sono in `features/tabs.lisp` (@mod-tabs), sopra le primitive:
 basta. Vim (@mod-vim) ha `gt`, `gT`, `:tabnew`, `:tabclose`, `:tabnext` e
 `:tabprevious`, scritti con le sole primitive.
 
-Quattro variabili sono gli agganci per un modulo che lega buffer, shell,
-compilazioni e comandi alle tab, come `project` (@tab-progetti). Valgono `nil`, e allora
-tutto va come senza tab; per la shell e la compilazione una funzione che
-risponde `nil` fa lo stesso, per una tab che non ha nulla di suo.
+Quattro hook (@hook) sono gli agganci per un modulo che lega buffer, shell,
+compilazioni e comandi alle tab, come `project` (@tab-progetti). Sono globali
+e si eseguono fino alla prima funzione che risponde: senza funzioni, o se
+tutte rispondono `nil`, tutto va come senza tab. Una funzione risponde `nil`
+per una tab che non ha nulla di suo, e la successiva viene chiesta: due
+moduli non devono più salvare la funzione di prima e chiamarla.
 
 #ref-table(
   columns: (4.6cm, 3.0cm, 1fr),
-  header: ([Variabile], [Modulo], [Che cosa decide]),
-  [`listed-buffers-function`], [`commands`], [Una funzione senza argomenti che dà i nomi dei buffer da offrire. `listed-buffer-names` la chiama, o dà tutti i buffer; `listed-other-buffer` è il più recente di quelli, non il corrente. La usano `C-x b` (con `C-u` tutti), `C-x C-b`, il menu Buffers, `capf-buffer-names` e `capf-buffer-words`.],
-  [`eshell-open-function`], [`eshell`], [Chiamata da `M-x eshell` senza `C-u`: una risposta non `nil` è una shell che ha aperto lei, e `eshell` la rende senza aprire `*eshell*`.],
-  [`compile-run-function`], [`compile`], [Chiamata da `compile` senza BUFFER, come da `C-c c`, con il comando: risponde il nome dell'uscita dove l'ha eseguito, o `nil`.],
-  [`shell-command-run-function`], [`shell`], [Chiamata da `shell-command` senza BUFFER, come da `M-!`, con il comando: risponde il nome dell'uscita dove l'ha eseguito, o `nil`.],
+  header: ([Hook], [Modulo], [Che cosa decide]),
+  [`listed-buffers-functions`], [`commands`], [Senza argomenti: i nomi dei buffer da offrire. `listed-buffer-names` prende la prima risposta, o tutti i buffer; `listed-other-buffer` è il più recente di quelli, non il corrente. La usano `C-x b` (con `C-u` tutti), `C-x C-b`, il menu Buffers, `capf-buffer-names` e `capf-buffer-words`.],
+  [`eshell-open-functions`], [`eshell`], [Senza argomenti, da `M-x eshell` senza `C-u`: una risposta non `nil` è una shell che ha aperto la funzione, e `eshell` la rende senza aprire `*eshell*`.],
+  [`compile-run-functions`], [`compile`], [Con il comando, da `compile` senza BUFFER, come da `C-c c`: la risposta è il nome dell'uscita dove la funzione l'ha eseguito.],
+  [`shell-command-run-functions`], [`shell`], [Con il comando, da `shell-command` senza BUFFER, come da `M-!`: la risposta è il nome dell'uscita dove la funzione l'ha eseguito.],
 )
 
-Il prompt di `C-x b` chiede l'elenco una volta, quando si apre, e lo filtra a
-ogni tasto. `g` in un'uscita di compilazione riesegue nello stesso buffer,
-senza chiedere a `compile-run-function`.
+Ogni modulo dichiara il suo hook con `define-hook`, dove lo esegue. Il prompt
+di `C-x b` chiede l'elenco una volta, quando si apre, e lo filtra a ogni
+tasto. `g` in un'uscita di compilazione riesegue nello stesso buffer, senza
+chiedere a `compile-run-functions`.
 
 `tab_commands_tests` prova i comandi e i tasti, `gt`, `gT` e `:tabnext`, e
 gli agganci con una funzione e senza: i candidati di `C-x b` e di `C-u C-x b`,
@@ -6375,7 +6407,7 @@ chiede: i buffer di una tab di progetto, per esempio, all'apertura di `C-x b`
 + *`C-u C-x b` dà tutti i buffer.* Con un elenco ristretto un buffer di fuori
   resta a un tasto, senza togliere la funzione. Scartato: un comando a parte.
 + *`g` riesegue dove ha eseguito.* `compilation-recompile` passa il buffer
-  d'uscita, e `compile-run-function` non è chiesto: la build resta nel buffer
+  d'uscita, e `compile-run-functions` non è chiesto: la build resta nel buffer
   che si sta guardando.
 + *Le tab si salvano, le loro finestre no.* Nella sessione vanno il nome,
   l'ordine, la scelta e i dati leggibili di ogni tab (@memoria): una tab di
@@ -8265,8 +8297,18 @@ all'eseguibile, e un livello sopra, dove la trovano i binari dei test.
 === Uscire <uscire>
 
 `quit` offre di salvare, uno alla volta, i buffer per cui `has_unsaved_work`
-risponde sì: modificati, scrivibili e con un file. Poi `quit--confirm` esce, o
-chiede di scrivere `yes` se qualcosa è ancora da salvare. `save-some-buffers`
+risponde sì: modificati, scrivibili e con un file. Poi tre passi, ognuno dei
+quali chiama il successivo, subito o dalla risposta a una domanda:
+`quit--confirm` chiede di scrivere `yes` se qualcosa è ancora da salvare;
+`quit--processes`, se `confirm-kill-processes` non è `nil`, chiede di scrivere
+`yes` per i processi ancora vivi che `running_to_ask_about` elenca, i
+dialoganti e i comandi di shell avviati senza `:query nil` (il modulo `lsp`
+avvia così i suoi server); `quit--query` esegue `kill-editor-query-functions`
+fino al primo `nil` (@hook) ed esce se nessuna funzione rifiuta. I comandi di
+shell da nominare li tiene `shell_commands_asked`, per nome dell'uscita,
+accanto al contatore di `shell-command-running-p`: entrano con
+`begin_shell_command` e escono con `finish_shell_command`, dal thread del
+comando. `quit-without-saving` salta tutto. `save-some-buffers`
 fa le stesse domande e alla fine chiama AFTER. Ogni domanda è una keymap
 transitoria con quattro tasti, `y`, `n`, `!` e `q`, che chiamano
 `save-some-buffers--answer` con il resto della lista; prima di ogni domanda il
@@ -11318,7 +11360,7 @@ Il registro dei comandi, la raccolta degli argomenti e `M-x` sono in Rust
 `minor-mode-wanted-p` e `define-globalized-minor-mode` (@modi-minori),
 `string-prefix-p`, `string-suffix-p`, `save-match-data` e
 `with-eval-after-load`; e `listed-buffer-names` con `listed-other-buffer`,
-i buffer da offrire secondo `listed-buffers-function` (@agganci-tab), qui
+i buffer da offrire secondo `listed-buffers-functions` (@agganci-tab), qui
 perché li usano moduli che non si chiedono l'un l'altro.
 
 + *Il necessario in Rust, lo zucchero qui.* Un comando che non sa raccogliere
@@ -11533,7 +11575,7 @@ Il modulo è una variabile, `clipboard-sync`, e un comando che la inverte.
 del produttore `compile` nel deposito (@segnalazioni). L'esecuzione è
 `shell-command-start` (@comandi-shell); il modulo è il modo del buffer
 d'uscita, la navigazione e il resoconto. Senza BUFFER, `compile` chiede
-prima a `compile-run-function` (@agganci-tab); l'esecuzione di prima è
+prima a `compile-run-functions` (@agganci-tab); l'esecuzione di prima è
 `compilation--run`.
 
 + *Lo stato nel buffer.* La prima riga, `$ cargo build`, è il comando che `g`
@@ -11590,9 +11632,13 @@ prima a `compile-run-function` (@agganci-tab); l'esecuzione di prima è
   al più `compilation--report-lines`, e richiama `finding-set` solo per i file
   che nominano: rileggere tutta l'uscita a ogni passo costerebbe una build
   lunga al quadrato. Il lavoro si ferma quando l'uscita è stata letta tutta e
-  dice come il comando è finito, o quando il buffer non c'è più; che sia
-  finita si chiede prima di leggere, perché l'ultima lettura contenga la riga
-  che lo dice.
+  il comando è finito, o quando il buffer non c'è più. Che sia finito lo dice
+  `shell-command-end-functions`, su cui sta `compilation--ended`: annota lo
+  stato nei dati del buffer (`compilation--ended`) e fa subito un passo, senza
+  aspettare il quarto di secondo; quando tutto è letto, il passo ferma il
+  lavoro ed esegue `compilation-finish-functions` con l'uscita e lo stato.
+  Prima la fine si cercava nell'ultima riga a ogni passo: un modulo non
+  poteva sapere quando una build era finita.
 + *Il file come chiave.* I file si nominano da `expand-file-name`, nella
   directory del buffer d'uscita: `a.c` e `./a.c` sono un file solo, e due
   insiemi per lo stesso file si sostituirebbero a vicenda.
@@ -12173,7 +12219,7 @@ completamento.
 
 `lsp-mode`, acceso in un buffer che visita un file, cerca in `lsp-servers` la
 voce del suo modo maggiore, `(MODE NOME (PROGRAMMA ARGOMENTI...) . PROPRIETÀ)`,
-e la radice con `lsp-root-function`. Un server è la coppia (nome della voce,
+e la radice con `lsp-root-functions`, poi `project-root`. Un server è la coppia (nome della voce,
 radice), e il suo nome è la stringa `lsp NOME RADICE`: è il nome del processo,
 il produttore delle segnalazioni e la chiave delle proprietà in cui il modulo
 tiene il suo stato (`put`, `get`).
@@ -12736,8 +12782,8 @@ per primo.
 Il modulo è anche il punto in cui gli altri si incontrano: richiede `dired`,
 `occur`, `shell`, `compile`, `eshell` e `findings`, e ogni comando `C-x p` è
 un comando di uno di loro chiamato alla radice. Gli altri moduli non sanno
-nulla di progetti; `lsp` chiede la radice di un file a `lsp-root-function`,
-che vale `project-root` ma è una variabile, e non richiede il modulo.
+nulla di progetti; `lsp` chiede la radice di un file all'hook
+`lsp-root-functions` e, se nessuna funzione risponde, a `project-root`.
 
 + *L'orchestrazione sta in `project`, i moduli restano separati.* `C-x p`
   richiede ciò che lega, e i tasti funzionano qualunque modulo carichi
@@ -12852,15 +12898,15 @@ associazione, che vale di nuovo quando lo si riaccende.
   rivendicata dal buffer e quella della sua directory, risponde per ultimo con
   `project-tab-root`. In una tab di progetto anche `*scratch*` e `*Help*`
   lavorano per il progetto: `C-x p f` lì cerca i suoi file.
-- *I buffer elencati.* `listed-buffers-function` vale
-  `project--listed-buffers`, che in una tab di progetto dà i buffer del
+- *I buffer elencati.* `project--listed-buffers`, su
+  `listed-buffers-functions`, in una tab di progetto dà i buffer del
   progetto e, dopo, gli altri che le finestre della tab mostrano o hanno
   nella storia (`window-list`, `window-buffer`, `window-history`,
   @primitive-finestre), tranne i prompt: `*Help*` o un file di un altro
   progetto visti lì si ritrovano con `C-x b`. `project--collect` fa le due
   parti in un passo sui buffer, con i nomi delle finestre in una mappa
-  (`project--tab-shown`). Nelle altre tab chiama la funzione che c'era prima,
-  se c'era, o dà tutti i buffer.
+  (`project--tab-shown`). Nelle altre tab risponde `nil`, e decide la funzione
+  dopo, o nessuna: tutti i buffer.
 - *Il buffer da cui la tab nasce.* Una tab nuova mostra il buffer corrente
   della tab da cui nasce, e il primo buffer mostrato lo mette nella storia:
   dopo `C-x p p` da un file di un altro progetto, quel file sarebbe offerto
@@ -12868,12 +12914,12 @@ associazione, che vale di nuovo quando lo si riaccende.
   `project--tab-made` lo tengono nei dati della tab, sotto
   `project-tab-start`, e `project--tab-shown` lo salta finché è l'ultimo,
   il più vecchio, di una storia: mostrato di nuovo, torna in testa e conta.
-- *La shell e la compilazione.* `eshell-open-function` e
-  `compile-run-function` valgono `project--tab-eshell` e
+- *La shell e la compilazione.* Su `eshell-open-functions` e
+  `compile-run-functions` stanno `project--tab-eshell` e
   `project--tab-compile`, che in una tab di progetto fanno `project-eshell` e
   `project--compile-at` dentro `project-with-root` della radice della tab, e
-  altrove chiamano la funzione che c'era prima, o rispondono nil.
-  `shell-command-run-function` vale `project--tab-shell`, che fa lo stesso per
+  altrove rispondono nil. Su `shell-command-run-functions` sta
+  `project--tab-shell`, che fa lo stesso per
   `M-!` con `project--shell-at`: il comando gira alla radice della tab, in
   `*NOME-shell*`, l'uscita dei comandi del progetto che anche `C-x p !` usa.
   Le build di due progetti, ognuna nella sua uscita, riportano insieme i loro
@@ -12902,9 +12948,9 @@ associazione, che vale di nuovo quando lo si riaccende.
 
 (defun project--listed-buffers ()
   (let ((root (and project-tab-buffers (project-tab-root))))
-    (cond (root (project-buffers root))
-          (project--listed-before (funcall project--listed-before))
-          (t (all-buffer-names)))))
+    (if root (project--collect root (project--tab-shown)))))
+
+(add-hook nil "listed-buffers-functions" 'project--listed-buffers)
 ```
 ]
 
@@ -12919,7 +12965,7 @@ associazione, che vale di nuovo quando lo si riaccende.
     #msg(9.2cm, 13.4cm, 2.0cm, [`tab-new`, `tab-put`])
     #self-msg(9.2cm, 2.35cm, [chiede il comando,\ come senza tab])
     #msg(1.3cm, 5.2cm, 3.7cm, [`C-x b`])
-    #msg(5.2cm, 9.2cm, 4.3cm, [`listed-buffers-function`])
+    #msg(5.2cm, 9.2cm, 4.3cm, [`listed-buffers-functions`])
     #msg(9.2cm, 5.2cm, 4.9cm, [`project-buffers` della tab], dash: "dashed")
     #self-msg(5.2cm, 5.2cm, [offre solo\ quei buffer])
   ],
@@ -13074,7 +13120,7 @@ modulo è il modo del buffer d'uscita, i suoi tasti e colori, e i comandi.
 
 + *Un buffer per comando.* Due comandi nello stesso buffer mescolerebbero le
   loro righe. `shell-command` prende un BUFFER, come `compile`: senza, chiede
-  prima a `shell-command-run-function` (@agganci-tab).
+  prima a `shell-command-run-functions` (@agganci-tab).
 + *Una striscia, non mezzo schermo.* L'uscita si guarda di sfuggita mentre si
   lavora. La striscia è una, riusata finché mostra un'uscita; il focus resta
   dove si è premuto `M-!`.

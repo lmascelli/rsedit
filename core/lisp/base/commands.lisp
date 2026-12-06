@@ -244,30 +244,29 @@ Example:
 ;; Here, in the base, loaded first, because buffer-list, completion-at-point
 ;; and menus ask it and none of them depends on another.
 
-(defvar listed-buffers-function nil
-  "A function of no arguments giving the names of the buffers to offer a
-person -- C-x b, C-x C-b, the Buffers menu, the completion of buffer names
-and words -- or nil, for all of them. A module sets it, as one that gives
-each tab buffers of its own would; `listed-buffer-names' calls it.
-
-Example:
-  (setq listed-buffers-function (lambda () (list \"*scratch*\" \"notes\")))")
+(define-hook "listed-buffers-functions"
+  "Asked, with no arguments, for the names of the buffers to offer a person --
+C-x b, C-x C-b, the Buffers menu, the completion of buffer names and words --
+until a function answers a list; when none does, all of them are offered. A
+module adds one, as one that gives each tab buffers of its own does;
+`listed-buffer-names' runs it."
+  :scope 'global)
 
 (defun listed-buffer-names ()
-  "The names of the buffers to offer a person: what `listed-buffers-function'
-gives, or `all-buffer-names' when it is nil.
+  "The names of the buffers to offer a person: the first answer of the
+functions on listed-buffers-functions, or `all-buffer-names' when none
+answers.
 
 Example:
   (member \"*scratch*\" (listed-buffer-names))"
-  (if listed-buffers-function
-      (funcall listed-buffers-function)
+  (or (run-hook-with-args-until-success "listed-buffers-functions")
       (all-buffer-names)))
 
 (defun listed-other-buffer (&optional listed)
   "The name of the buffer most recently current among `listed-buffer-names',
 or among LISTED when given, but the current one and the minibuffer's; nil
 when there is none. What C-x b offers when nothing is typed, as
-`other-buffer' is without `listed-buffers-function'.
+`other-buffer' is when nothing is on listed-buffers-functions.
 
 Example:
   (switch-to-buffer (listed-other-buffer))"
@@ -276,7 +275,7 @@ Example:
   ;; tab's project -- may come first, and `member' for each of them would
   ;; cost the product of the two lists: after a few names not listed, the
   ;; names listed are put in a map, which answers at once.
-  (if (null listed-buffers-function)
+  (if (null (hook-functions "listed-buffers-functions"))
       (other-buffer)
       (let ((listed (or listed (listed-buffer-names)))
             (here (current-buffer))

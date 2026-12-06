@@ -4,6 +4,7 @@
 use super::*;
 use crate::buffer::io_status::{FileIssue, IoCause};
 use crate::buffer::{Buffer, FileStamp, coding};
+use crate::editor::HookRun;
 use crate::editor::file_io::{self, Completion, ERROR, Handle, Lane};
 use crate::host::{Host, WriteFailure};
 use crate::jobs::autosave::{auto_save_directory, auto_save_path};
@@ -97,6 +98,47 @@ pub const FIND_ASYNC_DOC: &str = "(find-file-async PATH &optional AFTER): Start 
     Example:\n\
     (find-file-async \"/mnt/share/notes.txt\")\n\
     (find-file-async \"/ssh:dev:~/notes.txt\")";
+pub const STARTUP_OPEN_FILES_DOC: &str = "(startup--open-files FILES): Open each of FILES \
+    with `find-file-async', one after the other, each once the one before has been opened or \
+    has failed to, and run editor-startup-hook after the last. What the editor does with the \
+    files named on its command line; not for a module.";
+primitive!(startup_open_files, args, env, ctx, {
+    let files: Vec<ELispExp<B>> = match args.first() {
+        Some(list) if args.len() == 1 => list.iter().collect(),
+        _ => {
+            return Err(EvalError::WrongNumberOfArguments {
+                expected: 1,
+                got: args.len(),
+            });
+        }
+    };
+    let Some((first, rest)) = files.split_first() else {
+        ctx.run_hook_with("editor-startup-hook", &[], HookRun::All, &env);
+        return Ok(ELispExp::nil());
+    };
+    let next = ELispExp::form(vec![
+        ELispExp::symbol("startup--open-files".into()),
+        ELispExp::form(vec![
+            ELispExp::symbol("quote".into()),
+            ELispExp::proper_list(rest.to_vec()),
+        ]),
+    ]);
+    let open = ELispExp::form(vec![
+        ELispExp::symbol("find-file-async".into()),
+        first.clone(),
+        ELispExp::form(vec![
+            ELispExp::symbol("lambda".into()),
+            ELispExp::form(vec![ELispExp::symbol("opened".into())]),
+            next.clone(),
+        ]),
+    ]);
+    // Refused, it calls nothing back: the next file is opened at once.
+    if risp::eval(&open, env.clone(), ctx)?.is_nil() {
+        risp::eval(&next, env.clone(), ctx)?;
+    }
+    Ok(ELispExp::nil())
+});
+
 primitive!(find_file_async, args, env, ctx, {
     let Some(ELispExp::String(path)) = args.first() else {
         return Err(EvalError::RuntimeMessage(
@@ -843,6 +885,11 @@ pub fn install<B: BufferTrait>(into: &Registry<B>) {
         FIND_ASYNC_DOC,
     );
     into.command("save-buffer-async", save_buffer_async, &[], SAVE_ASYNC_DOC);
+    into.function(
+        "startup--open-files",
+        startup_open_files,
+        STARTUP_OPEN_FILES_DOC,
+    );
     into.command(
         "write-file-async",
         write_file_async,

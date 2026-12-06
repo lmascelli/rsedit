@@ -263,7 +263,7 @@ BEGIN {
                                  :language "rust"
                                  :settings (make-map "fake" (make-map "depth" 2)))))
                    (defun test-root (file) "{root}")
-                   (setq lsp-root-function 'test-root)
+                   (add-hook nil "lsp-root-functions" 'test-root)
                    (minor-mode-enable 'lsp-mode 'fundamental-mode)"#,
                 script = sandbox.path("server.sh"),
                 log = sandbox.path("log"),
@@ -1077,7 +1077,8 @@ BEGIN {
                    (defun test-slow-root (file)
                      (setq test-asked (+ test-asked 1))
                      (if (< test-asked 2) 'timeout "{}"))
-                   (setq lsp-root-function 'test-slow-root)"#,
+                   (remove-hook nil "lsp-root-functions" 'test-root)
+                   (add-hook nil "lsp-root-functions" 'test-slow-root)"#,
                 sandbox.root()
             ),
             &env,

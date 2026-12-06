@@ -1,7 +1,8 @@
 //! Leaving the editor, and the questions asked on the way out. Every failure
 //! here is silent and permanent, so these check the shape of the questions:
-//! which buffers are asked about, what each key does and what the others do,
-//! and that the editor is still running wherever it should be.
+//! which buffers and processes are asked about, what each key does and what
+//! the others do, what a module can veto, and that the editor is still
+//! running wherever it should be.
 //!
 //! Design: `doc/architettura-editor.typ, <uscire>`.
 #[cfg(test)]
@@ -423,6 +424,149 @@ mod tests {
         press('y', &ctx, &env);
         assert!(!ctx.is_running());
         assert_eq!(sandbox.read("a.txt"), "NEW original");
+    }
+
+    // ----------------------------------------------------------------
+    // The processes still running, and the modules' last word
+    // ----------------------------------------------------------------
+
+    /// Starts `sleep 30` as the process NAME, asked about on the way out
+    /// unless QUERY is nil.
+    #[cfg(unix)]
+    fn sleeper(name: &str, query: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        run(
+            &format!(
+                r#"(process-start '{name} "sleep" (list "30") (lambda (name kind value) nil)
+                                 nil :query {query})"#
+            ),
+            env,
+            ctx,
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_still_running_needs_a_typed_yes_to_quit() {
+        let (ctx, env) = editor();
+        sleeper("build", "t", &env, &ctx);
+        run("(quit)", &env, &ctx);
+        assert!(ctx.is_running(), "a running process is worth a question");
+        assert!(
+            typed_question(&ctx, &env).contains("build is still running"),
+            "{:?}",
+            typed_question(&ctx, &env)
+        );
+        answer("no", &ctx, &env);
+        assert!(ctx.is_running());
+
+        run("(quit)", &env, &ctx);
+        answer("yes", &ctx, &env);
+        assert!(!ctx.is_running());
+        ctx.shutdown(Duration::from_millis(100));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_started_with_query_nil_is_not_asked_about() {
+        // As a language server: the editor's own, started again next time.
+        let (ctx, env) = editor();
+        sleeper("server", "nil", &env, &ctx);
+        run("(quit)", &env, &ctx);
+        assert!(!ctx.is_running());
+        ctx.shutdown(Duration::from_millis(100));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn confirm_kill_processes_nil_asks_about_none() {
+        let (ctx, env) = editor();
+        run("(setq confirm-kill-processes nil)", &env, &ctx);
+        sleeper("build", "t", &env, &ctx);
+        run("(quit)", &env, &ctx);
+        assert!(!ctx.is_running());
+        ctx.shutdown(Duration::from_millis(100));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_command_still_running_is_asked_about_by_its_output() {
+        let (ctx, env) = editor();
+        run(
+            r#"(shell-command-start "sleep 30" nil nil "*slow*")
+               (shell-command-start "sleep 30" nil nil "*quiet*" nil :query nil)"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            run("(shell-command-running-p)", &env, &ctx),
+            LispExp::number(2.0)
+        );
+        run("(quit)", &env, &ctx);
+        let asked = typed_question(&ctx, &env);
+        assert!(asked.contains("*slow* is still running"), "{asked:?}");
+        answer("no", &ctx, &env);
+        run(r#"(stop-worker "*slow*")"#, &env, &ctx);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while run("(shell-command-running-p)", &env, &ctx) != LispExp::number(1.0) {
+            assert!(Instant::now() < deadline, "the command did not stop");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Once it has ended, nothing is left to ask about.
+        run("(quit)", &env, &ctx);
+        assert!(!ctx.is_running());
+        ctx.shutdown(Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_function_on_kill_editor_query_functions_keeps_the_editor_open() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq asked nil)
+               (defun my-agrees () (setq asked (cons 'agrees asked)) t)
+               (defun my-refuses () (setq asked (cons 'refuses asked)) nil)
+               (defun my-late () (setq asked (cons 'late asked)) t)
+               (add-hook nil "kill-editor-query-functions" 'my-agrees)
+               (add-hook nil "kill-editor-query-functions" 'my-refuses)
+               (add-hook nil "kill-editor-query-functions" 'my-late)"#,
+            &env,
+            &ctx,
+        );
+        run("(quit)", &env, &ctx);
+        assert!(ctx.is_running(), "a module said no");
+        assert_eq!(
+            run("asked", &env, &ctx),
+            run("'(refuses agrees)", &env, &ctx)
+        );
+
+        // quit-without-saving asks nobody.
+        run("(quit-without-saving)", &env, &ctx);
+        assert!(!ctx.is_running());
+    }
+
+    #[test]
+    fn the_modules_are_asked_after_the_buffers() {
+        let sandbox = Sandbox::new("query-after");
+        let path = sandbox.file("a.txt", "original");
+        let (ctx, env) = editor();
+        open_and_dirty(&path, "NEW ", &env, &ctx);
+        run(
+            r#"(setq asked 0)
+               (defun my-count () (setq asked (+ asked 1)) t)
+               (add-hook nil "kill-editor-query-functions" 'my-count)"#,
+            &env,
+            &ctx,
+        );
+        run("(quit)", &env, &ctx);
+        press('n', &ctx, &env);
+        answer("no", &ctx, &env);
+        assert_eq!(run("asked", &env, &ctx), LispExp::number(0.0));
+        assert!(ctx.is_running());
+
+        run("(quit)", &env, &ctx);
+        press('n', &ctx, &env);
+        answer("yes", &ctx, &env);
+        assert_eq!(run("asked", &env, &ctx), LispExp::number(1.0));
+        assert!(!ctx.is_running());
     }
 
     #[test]

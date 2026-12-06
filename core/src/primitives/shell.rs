@@ -137,12 +137,12 @@ struct ShellCommand {
 }
 
 /// Takes one off the count of running commands when it goes, however the
-/// thread ends.
-struct Running<'a, B: BufferTrait>(&'a EditorState<B>);
+/// thread ends: the one writing into the buffer it names.
+struct Running<'a, B: BufferTrait>(&'a EditorState<B>, String);
 
 impl<B: BufferTrait> Drop for Running<'_, B> {
     fn drop(&mut self) {
-        self.0.finish_shell_command();
+        self.0.finish_shell_command(&self.1);
     }
 }
 
@@ -153,7 +153,7 @@ impl ShellCommand {
     fn run<B: BufferTrait>(self, state: &EditorState<B>, stop: &Stop, me: WorkId) {
         // Last of all, after the trailer: `shell-command-running-p` must not
         // say it is over before the buffer does.
-        let _running = Running(state);
+        let _running = Running(state, self.buffer.clone());
         let ShellCommand {
             process,
             mut output,
@@ -208,38 +208,68 @@ impl ShellCommand {
         // reading, and goes.
         drop(output);
         let status = reap(&process);
-        let trailer = if stop.is_cancelled() {
-            "--- killed ---\n".to_string()
+        let (trailer, ended) = if stop.is_cancelled() {
+            (
+                "--- killed ---\n".to_string(),
+                ELispExp::symbol("killed".into()),
+            )
         } else {
             match status {
-                Ok(Ended::Exited(code)) => format!("--- exited {code} ---\n"),
+                Ok(Ended::Exited(code)) => (
+                    format!("--- exited {code} ---\n"),
+                    ELispExp::proper_list(vec![
+                        ELispExp::symbol("exit".into()),
+                        ELispExp::number(f64::from(code)),
+                    ]),
+                ),
                 // Killed by a signal, which has no exit code to report.
-                Ok(Ended::Killed(_)) => "--- killed ---\n".to_string(),
-                Ok(Ended::Lost) => "--- connection lost ---\n".to_string(),
-                Err(why) => format!("--- could not be waited for: {why} ---\n"),
+                Ok(Ended::Killed(_)) => (
+                    "--- killed ---\n".to_string(),
+                    ELispExp::symbol("killed".into()),
+                ),
+                Ok(Ended::Lost) => (
+                    "--- connection lost ---\n".to_string(),
+                    ELispExp::symbol("lost".into()),
+                ),
+                Err(why) => (
+                    format!("--- could not be waited for: {why} ---\n"),
+                    ELispExp::proper_list(vec![
+                        ELispExp::symbol("error".into()),
+                        ELispExp::string(why.to_string()),
+                    ]),
+                ),
             }
         };
         let gap = if at_line_start { "" } else { "\n" };
         write(&format!("{gap}{trailer}"));
+        // After the trailer, so that a function on the hook finds the buffer
+        // as it will stay; owed whether or not the command was stopped.
+        state.owe_last_call(
+            &buffer,
+            ELispExp::symbol("shell-command--ended".into()),
+            vec![ELispExp::string(buffer.clone()), ended],
+        );
     }
 }
 
-pub const SHELL_COMMAND_START_DOC: &str = "(shell-command-start COMMAND &optional MODE PRODUCER BUFFER INPUT): Run \
+pub const SHELL_COMMAND_START_DOC: &str = "(shell-command-start COMMAND &optional MODE PRODUCER BUFFER INPUT \
+         &key :query): Run \
          COMMAND, a string, with the shell in the background, and return at once the name of the \
          buffer its output goes into. It runs in `working-directory', which the buffer keeps as \
          its own, and reads the string INPUT if given. The buffer is read-only and in major \
          mode MODE, `shell-output-mode' unless given; its first line is the command, and its \
          last says how it ended, as --- exited 0 ---. It is BUFFER, *Shell Output* by default, \
-         reused once its command has ended, else BUFFER<2>; with PRODUCER, a symbol such as \
-         compile, the newest of that name PRODUCER filled in MODE is used again when \
-         `results-reuse-buffer' is set: the `shell' page has the rules. `stop-worker' with the \
-         buffer's name stops the command, and so does closing the buffer. Return nil, saying \
-         why, when the shell cannot be started.\n\n\
+         reused once its command has ended, else BUFFER<2>; PRODUCER, a symbol such as \
+         compile, reuses the newest it filled when `results-reuse-buffer' is set. `stop-worker' with the \
+         buffer's name stops the command, and so does closing the buffer; C-x C-c asks about \
+         it unless :query is nil. Return nil, saying why, when the shell cannot start.\n\n\
          Example:\n\
          (shell-command-start \"sort\" nil nil nil \"b\\na\\n\")\n\
          (shell-command-start \"make\" 'compilation-mode 'compile \"*app-compile*\")";
 
 primitive!(shell_command_start, args, env, ctx, {
+    let (args, keywords) = args::with_keywords("shell-command-start", args, 1, 5, &[":query"])?;
+    let query = keywords.get(":query").is_none_or(|query| query.is_truthy());
     let Some(ELispExp::String(command)) = args.first() else {
         return Err(EvalError::WrongArgumentType {
             expected: "String".into(),
@@ -350,7 +380,7 @@ primitive!(shell_command_start, args, env, ctx, {
     };
     // Counted before the thread starts, so that the count is up the moment
     // this returns rather than once the thread gets going.
-    ctx.begin_shell_command();
+    ctx.begin_shell_command(&name, query);
     if ctx
         .spawn_writer(&name, move |state, stop, me| task.run(state, stop, me))
         .is_none()
@@ -358,12 +388,32 @@ primitive!(shell_command_start, args, env, ctx, {
         // Refused once the editor has shut down, or when the system gives no
         // thread: the task went without running, so nothing reads the process
         // and nothing will.
-        ctx.finish_shell_command();
+        ctx.finish_shell_command(&name);
         abandon(&process);
         ctx.set_echo_message(&cannot_start_thread(ctx, "the command"));
         return Ok(ELispExp::nil());
     }
     Ok(ELispExp::string(name))
+});
+
+pub const SHELL_COMMAND_ENDED_DOC: &str = "(shell-command--ended BUFFER STATUS): Run \
+         shell-command-end-functions with BUFFER and STATUS. Not called directly -- the thread \
+         of a shell command owes it to the command thread as the command ends.";
+
+primitive!(shell_command_ended, args, env, ctx, {
+    if args.len() != 2 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 2,
+            got: args.len(),
+        });
+    }
+    ctx.run_hook_with(
+        "shell-command-end-functions",
+        args,
+        crate::editor::HookRun::All,
+        &env,
+    );
+    Ok(ELispExp::nil())
 });
 
 pub const SHELL_COMMAND_RUNNING_P_DOC: &str = "(shell-command-running-p): Return how many shell \
@@ -646,5 +696,10 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         "shell-command-running-p",
         shell_command_running_p,
         SHELL_COMMAND_RUNNING_P_DOC,
+    );
+    into.function(
+        "shell-command--ended",
+        shell_command_ended,
+        SHELL_COMMAND_ENDED_DOC,
     );
 }

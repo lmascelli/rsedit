@@ -81,6 +81,11 @@ ITS ERRORS AND ITS ENVIRONMENT
     gives, and :environment over it. What `setenv' changed stays this
     editor's own: its PATH or its HOME mean nothing over there.
 
+    C-x C-c asks before stopping a program still running, as the `files'
+    page says. :query nil keeps it out of that question: for a program a
+    module runs for itself and starts again when it is needed, as the
+    language servers are.
+
 WHEN YOU ARE GIVEN IT
     Never in the middle of a command: FUNCTION is called between one
     command and the next, as the callbacks of background work are (see

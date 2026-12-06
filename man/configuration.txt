@@ -33,6 +33,17 @@ DESCRIPTION
     expression without restarting, which is how you try a line before
     keeping it.
 
+    init.lisp is read first, before the session of the last run (see
+    session) and before the files named on the command line are opened.
+    For what must come after, two hooks run once, with no arguments,
+    for the functions added with nil in place of the mode (see modes):
+    after-init-hook once the session is read, and then
+    editor-startup-hook once each file of the command line has been
+    opened, or has failed to, in the order given.
+
+        (defun my-greeting () (message "Ready."))
+        (add-hook nil "editor-startup-hook" 'my-greeting)
+
 WHERE THE FILES ARE
     The configuration directory is the first of these that applies:
 

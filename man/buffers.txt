@@ -12,7 +12,6 @@ SYNOPSIS
     (recent-buffer-names)
     (listed-buffer-names)
     (listed-other-buffer &optional LISTED)
-    listed-buffers-function
     (buffer-create NAME &optional MODE &key :mode :role)
     (kill-buffer &optional BUFFER-OR-NAME)
     (kill-buffer-without-saving &optional BUFFER-OR-NAME)
@@ -157,18 +156,20 @@ READ ONLY
 THE BUFFERS OFFERED
     C-x b, C-x C-b, the Buffers menu and the completion of buffer names
     and of words (see completion) offer every buffer, unless a module
-    says otherwise: `listed-buffers-function' holds a function of no
-    arguments that gives the names to offer, or nil for all of them.
-    `listed-buffer-names' calls it, or gives `all-buffer-names', and
-    `listed-other-buffer' gives the most recently current of those names,
+    says otherwise: the hook listed-buffers-functions is asked, with no
+    arguments, until a function answers the names to offer.
+    `listed-buffer-names' runs it, or gives `all-buffer-names' when none
+    answers, and `listed-other-buffer' gives the most recently current of
+    those names,
     or of LISTED when given, but the current buffer: what C-x b goes to
     with nothing typed. C-x b asks for the names once, as it opens, and
     each key filters them.
 
     It is for a module that gives each tab buffers of its own, as the
     projects do with project-tab-mode (see project): a function that
-    answers fast, since C-x b
-    and the menu ask it as they open. What the buffers are, whether one
+    answers nil where it has nothing to say, as in a tab of no project,
+    so that the next is asked, and that answers fast, since C-x b and
+    the menu ask it as they open. What the buffers are, whether one
     is still there, is asked of `all-buffer-names' all the same.
 
 BUFFERS FROM LISP
@@ -235,7 +236,7 @@ EXAMPLES
                       (string= name (current-buffer)))
                   (setq kept (cons name kept))))
             (reverse kept)))
-        (setq listed-buffers-function 'my-file-buffers)
+        (add-hook nil "listed-buffers-functions" 'my-file-buffers)
 
     Write a report into a buffer of its own, and show it:
 

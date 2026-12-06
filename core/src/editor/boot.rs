@@ -135,6 +135,8 @@ impl<B: BufferTrait> EditorState<B> {
             tabs: Arc::new(RwLock::new(Tabs::default())),
             commands: Arc::new(RwLock::new(Commands::default())),
             shell_commands: Arc::new(AtomicUsize::new(0)),
+            shell_commands_asked: Arc::new(std::sync::Mutex::new(Default::default())),
+            window_snapshot: Arc::new(std::sync::Mutex::new(None)),
             child_processes: Arc::new(std::sync::Mutex::new(Vec::new())),
             processes: Arc::new(processes::Processes::default()),
             restarts: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
@@ -362,6 +364,28 @@ pub(crate) fn search_paths(
     (lisp_path, theme_path)
 }
 
+impl<B: BufferTrait> EditorState<B> {
+    /// What the editor does once `init.lisp` and the session are read:
+    /// runs `after-init-hook`, then opens FILES, those named on the command
+    /// line, one after another, and runs `editor-startup-hook` once the last
+    /// has been opened or has failed to (`startup--open-files`). An error is
+    /// said in the echo area.
+    pub fn finish_startup(&self, env: &Arc<Env<Self>>, files: &[String]) {
+        self.run_hook_with("after-init-hook", &[], HookRun::All, env);
+        let files = ELispExp::proper_list(files.iter().cloned().map(ELispExp::string).collect());
+        let open = ELispExp::form(vec![
+            ELispExp::symbol("startup--open-files".into()),
+            ELispExp::form(vec![ELispExp::symbol("quote".into()), files]),
+        ]);
+        if let Err(e) = eval(&open, env.clone(), self) {
+            self.set_echo_message(&format!(
+                "Boot Error: {e:?}{}",
+                self.take_backtrace_suffix()
+            ));
+        }
+    }
+}
+
 /// Builds an editor and the Lisp environment wired to it, and loads the
 /// configuration: the interpreter with every primitive and command, the
 /// settings with their first values, `init.lisp` -- written first when there
@@ -559,6 +583,12 @@ pub fn create_global_env<B: BufferTrait>()
         ELispExp::nil(),
     );
 
+    // Leaving asks about the processes still running, as in Emacs.
+    env.set_variable(
+        crate::primitives::quit::CONFIRM_KILL_PROCESSES.into(),
+        ELispExp::t(),
+    );
+
     // No command has run yet.
     env.set_variable(THIS_COMMAND.into(), ELispExp::nil());
 
@@ -711,6 +741,9 @@ pub fn create_global_env<B: BufferTrait>()
         ));
     }
 
+    // The windows as they are before init.lisp: what it changes in them is
+    // told at the first look of the window hooks.
+    editor_state.note_windows();
     load_init(&editor_state, &env, &user_config_path);
 
     // The third job, submitted here and not with the other two: it looks

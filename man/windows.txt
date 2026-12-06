@@ -144,6 +144,16 @@ THE FRAME
     fails is reported in the log. `window-separator' is the character
     drawn between windows side by side; nil draws a space.
 
+    Three more hooks tell what changed in the windows, once a command has
+    ended and between commands, for what a timer or a callback changed:
+    window-buffer-change-functions runs for each window that shows
+    another buffer, or is new, with the window;
+    window-selection-change-functions when another window is selected,
+    with it and the one selected before, a prompt taking the focus
+    aside; and window-configuration-change-hook, with no arguments, when
+    windows have been made, closed or resized. They are global too. What
+    their functions change in the windows is told at the next look.
+
 EXAMPLES
     Split off a window of about 30 columns on the right, and go to it:
 
@@ -178,6 +188,12 @@ EXAMPLES
     A plain line between windows:
 
         (setq window-separator "|")
+
+    Keep the name of the buffer each window shows in the log:
+
+        (defun my-window-shows (window)
+          (log (format "%s now shows %s" window (window-buffer window))))
+        (add-hook nil "window-buffer-change-functions" 'my-window-shows)
 
     Say the new size whenever the terminal is resized:
 

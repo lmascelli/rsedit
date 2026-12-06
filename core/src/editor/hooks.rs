@@ -125,6 +125,63 @@ pub const HOOKS: &[HookSpec] = &[
               for a buffer that visited none.",
     },
     HookSpec {
+        name: "after-init-hook",
+        arguments: &[],
+        scope: HookScope::Global,
+        doc: "Run once as the editor starts, after init.lisp and the session are read: a \
+              module finds there the values the last run left. See the `configuration' \
+              page.",
+    },
+    HookSpec {
+        name: "editor-startup-hook",
+        arguments: &[],
+        scope: HookScope::Global,
+        doc: "Run once as the editor starts, after `after-init-hook', once each file named on \
+              the command line has been opened, or has failed to. See the `configuration' \
+              page.",
+    },
+    HookSpec {
+        name: "shell-command-end-functions",
+        arguments: &["buffer", "status"],
+        scope: HookScope::Global,
+        doc: "Run when a command of `shell-command-start' has ended -- M-!, a build, a \
+              command of a module -- once the last line of its output says how, with the \
+              output's name and how it ended: (exit CODE), killed, lost, or (error WHY). \
+              Between commands, on the editor's thread. See the `shell' page.",
+    },
+    HookSpec {
+        name: "kill-editor-query-functions",
+        arguments: &[],
+        scope: HookScope::Global,
+        doc: "Asked, with no arguments, as C-x C-c is about to leave the editor, once the \
+              buffers and the processes are accounted for, until a function answers nil: one \
+              that does keeps the editor open, and says why. `quit-without-saving' does not \
+              ask them. See the `files' page.",
+    },
+    HookSpec {
+        name: "window-buffer-change-functions",
+        arguments: &["window"],
+        scope: HookScope::Global,
+        doc: "Run for each window that shows another buffer than at the last look, or is new, \
+              with the window: once a command has ended, and between commands for what \
+              changed there. See the `windows' page.",
+    },
+    HookSpec {
+        name: "window-selection-change-functions",
+        arguments: &["window", "previous"],
+        scope: HookScope::Global,
+        doc: "Run when another window is selected than at the last look, with it and the one \
+              selected before, nil at first; a prompt taking the focus does not count. See \
+              the `windows' page.",
+    },
+    HookSpec {
+        name: "window-configuration-change-hook",
+        arguments: &[],
+        scope: HookScope::Global,
+        doc: "Run when windows have been made, closed or resized since the last look: once a \
+              command has ended, and between commands. See the `windows' page.",
+    },
+    HookSpec {
         name: "kill-editor-hook",
         arguments: &[],
         scope: HookScope::Global,

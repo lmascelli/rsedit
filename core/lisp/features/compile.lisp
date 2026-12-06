@@ -63,16 +63,14 @@ matches a line decides.")
 MESSAGE-GROUP CODE-GROUP), SEVERITY one of `error', `warning', `info', `hint',
 the groups nil when the format has none. The first that matches decides.")
 
-(defvar compile-run-function nil
-  "A function that `compile', called without BUFFER as C-c c calls it, calls
-first with the command: when it answers the name of an output it has run
-the command itself, and `compile' answers that name; nil, or an answer of
-nil, runs it in *Shell Output* as usual. A module sets it, as one that gives
-each tab a build of its own would. A call with BUFFER does not ask it.
-
-Example:
-  (setq compile-run-function
-        (lambda (command) (compile command \"*my-build*\")))")
+(define-hook "compile-run-functions"
+  "Asked with the command by `compile' called without BUFFER, as C-c c calls
+it, until a function answers: one that answers the name of an output has run
+the command itself, and `compile' returns that name; when none does, the
+command runs in *Shell Output* as usual. A module adds one, as one that gives
+each tab a build of its own does. A call with BUFFER does not ask them."
+  :arguments '(command)
+  :scope 'global)
 
 (defvar compilation-default-severity 'error
   "The severity of a place that no line before it, nor its own, says.")
@@ -321,28 +319,41 @@ output it was asked for, or BUFFER."
          (compilation--publish file))
        (>= from end)))))
 
-(defun compilation--ended-p (buffer)
-  "t when the output in BUFFER ends with the line saying how its command ended."
-  (with-current-buffer
-   buffer
-   (lambda ()
-     (let ((here (point)))
-       (goto-char (point-max))
-       (if (and (= (current-column) 0) (> (line-number-at-point) 1))
-           (previous-line))
-       (let ((line (current-line)))
-         (goto-char here)
-         (if (string-match "^--- (exited|killed|could not be waited for)" line) t nil))))))
+(define-hook "compilation-finish-functions"
+  "Run when a build of `compile' has ended and every place its output names is
+reported, with the output's name and how the command ended: (exit CODE),
+killed, lost or (error WHY), as shell-command-end-functions gives it."
+  :arguments '(buffer status)
+  :scope 'global)
 
 (defun compilation--follow (job buffer)
-  "Report more of the build in BUFFER; stop JOB once it is all reported and
-ended, or when BUFFER is gone."
+  "Report more of the build in BUFFER; once it is all reported and the build
+has ended, stop JOB and run compilation-finish-functions. Stop JOB too when
+BUFFER is gone."
   (if (not (member buffer (all-buffer-names)))
       (stop-worker job)
-      ;; Whether it has ended asked first: the output still arrives, and
-      ;; what is reported after must hold the line that said so.
-      (let ((ended (compilation--ended-p buffer)))
-        (if (and (compilation--report buffer) ended) (stop-worker job)))))
+      ;; How it ended, put by `compilation--ended' once the last line is in:
+      ;; what is reported after holds all of it.
+      (let ((ended (buffer-get 'compilation--ended buffer)))
+        (when (and (compilation--report buffer) ended)
+          (stop-worker job)
+          (buffer-put 'compilation--ended nil buffer)
+          (run-hook-with-args "compilation-finish-functions" buffer ended)))))
+
+(defun compilation--ended (buffer status)
+  "On shell-command-end-functions: when BUFFER is the output of a build, note
+how it ended, STATUS, and report the rest of it now rather than at the next
+step of its job."
+  (when (and (member buffer (all-buffer-names))
+             (buffer-get 'compilation--key buffer))
+    (buffer-put 'compilation--ended status buffer)
+    (compilation--follow (compilation--job buffer) buffer)))
+
+(add-hook nil "shell-command-end-functions" 'compilation--ended)
+
+(defun compilation--job (buffer)
+  "The name of the job that reports the build in BUFFER."
+  (concat "compile-findings " (compilation--key buffer)))
 
 (defun compilation--report-anew (buffer)
   "nil, after forgetting what was reported under the key of the output
@@ -362,9 +373,10 @@ under the other keys stays."
 output comes, anew: with a job named after its key, which takes the place of
 the one following an earlier build asked for the same output."
   (compilation--report-anew buffer)
+  (buffer-put 'compilation--ended nil buffer)
   ;; The job only keeps time; the work is in its ON-PROGRESS, between commands,
   ;; where reading a buffer cannot move the point of a command running.
-  (background-call (concat "compile-findings " (compilation--key buffer))
+  (background-call (compilation--job buffer)
                    (fiber (while t (yield '(sleep 250))))
                    (lambda (job) (compilation--follow job buffer))))
 
@@ -391,13 +403,13 @@ the one following an earlier build asked for the same output."
 it names, and they replace the findings of `compile'. BUFFER names the
 output, *Shell Output* unless given; a build is shown again in the buffer of
 the same name, as `project-compile' shows each project's in *NAME-compile*.
-Without BUFFER, `compile-run-function' is asked first. Return the name of the
-output, or nil when the command could not start.
+Without BUFFER, the functions on compile-run-functions are asked first.
+Return the name of the output, or nil when the command could not start.
 
 Example:
   (compile \"make -k\" \"*app-compile*\")"
-  (or (and (null buffer) compile-run-function
-           (funcall compile-run-function command))
+  (or (and (null buffer)
+           (run-hook-with-args-until-success "compile-run-functions" command))
       (compilation--run command buffer)))
 
 (defun compilation--run (command buffer)

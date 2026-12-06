@@ -25,14 +25,17 @@
 language's name for the server, by default MODE without -mode;
 :initialization-options, a map sent as it is when the server starts;
 :settings, a map from sections to the settings the server asks for; and
-:root, a function used for this entry in place of `lsp-root-function'. Of two
+:root, a function used for this entry in place of lsp-root-functions. Of two
 entries for one mode the first wins. A mode can supply a default when it has
 no entry here. An entry of just (MODE) disables its default.")
 
-(defvar lsp-root-function 'project-root
-  "The function that gives the directory a server runs in, called with the
-file of the buffer: a directory, nil for the file's own, or the symbol timeout
-to be asked again after the next command.")
+(define-hook "lsp-root-functions"
+  "Asked with the file of a buffer for the directory a server runs in, until a
+function answers: a directory, or the symbol timeout to be asked again after
+the next command. When none answers, `project-root' is asked, and its nil
+means the file's own directory."
+  :arguments '(file)
+  :scope 'global)
 
 (defvar lsp-request-timeout 10
   "How many seconds a question to a server waits for its answer before it is
@@ -415,8 +418,10 @@ with SERVER down, when it could not start."
                       (with-directory
                        (get server 'root)
                        (lambda ()
+                         ;; Not asked about when leaving: the editor's own,
+                         ;; started again with the next file.
                          (process-start server (car command) (cdr command)
-                                        'lsp--deliver 'messages)))
+                                        'lsp--deliver 'messages :query nil)))
                     (error (lsp--say server (format "cannot start: %s" why)) nil))))
     (put server 'prefix (file-remote-p (get server 'root)))
     (put server 'queue nil)
@@ -931,8 +936,11 @@ changed for `lsp-send-delay'."
 (defun lsp--server-for (file entry)
   "The server for FILE under ENTRY, made and started if need be; timeout when
 its root is not known yet."
-  (let* ((function (or (lsp--prop (nthcdr 3 entry) :root) lsp-root-function))
-         (root (funcall function file)))
+  (let* ((function (lsp--prop (nthcdr 3 entry) :root))
+         (root (if function
+                   (funcall function file)
+                   (or (run-hook-with-args-until-success "lsp-root-functions" file)
+                       (project-root file)))))
     (cond ((eq root 'timeout) 'timeout)
           (t
            (let* ((root (if (stringp root) root (file-name-directory file)))

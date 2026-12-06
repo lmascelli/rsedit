@@ -27,6 +27,7 @@ SYNOPSIS
     (y-or-n PROMPT ON-YES &optional ON-NO)
     (yes-or-no PROMPT ON-YES &optional ON-NO)
     use-short-answers
+    confirm-kill-processes
     auto-save
     auto-save-interval
     auto-save-directory
@@ -359,7 +360,24 @@ LEAVING
     save-some-buffers does. If any are still unsaved after that, quitting
     has to be confirmed by typing yes. Buffers with no file behind them,
     such as *scratch* and the listings, are never asked about: there is
-    nowhere to save them. M-x quit-without-saving asks nothing.
+    nowhere to save them.
+
+    Then, when something is still running -- a shell, a build, a command
+    of M-!, a program a module started -- quitting stops it, and has to be
+    confirmed by typing yes; the question names what runs. A process
+    started with :query nil, as the language servers are, is not asked
+    about (see processes), and with `confirm-kill-processes' set to nil
+    none is. Last, the functions on the hook kill-editor-query-functions
+    are asked, with no arguments, until one answers nil: one that does
+    keeps the editor open, and should say why. Add one with nil for the
+    mode in `add-hook':
+
+        (defun my-not-while-recording ()
+          (or (not my-recording)
+              (progn (message "Stop the recording first") nil)))
+        (add-hook nil "kill-editor-query-functions" 'my-not-while-recording)
+
+    M-x quit-without-saving asks nothing, and asks no function.
 
 QUESTIONS
     The editor asks in two ways. A question answered with one key, y or n,

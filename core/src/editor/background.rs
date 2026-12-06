@@ -47,9 +47,10 @@ fn trim_heap() {}
 /// One call a job has asked for, waiting for the command thread.
 pub(crate) struct OwedCallback<B: BufferTrait> {
     /// The job that asked, by its name and number: the call of one replaced
-    /// or stopped since is dropped.
+    /// or stopped since is dropped. No number for a call owed whatever
+    /// becomes of the job, as the end of a shell command is.
     name: String,
-    id: WorkId,
+    id: Option<WorkId>,
     function: ELispExp<B>,
     args: Vec<ELispExp<B>>,
     /// The directory the thread that owed it was scoped to: the call runs in
@@ -77,7 +78,23 @@ impl<B: BufferTrait> EditorState<B> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(OwedCallback {
                 name: name.to_string(),
-                id,
+                id: Some(id),
+                function,
+                args,
+                directory: super::scoped_directory(),
+            });
+    }
+
+    /// Records that FUNCTION is to be called with ARGS on the command thread,
+    /// for the work called NAME, whatever becomes of that work meanwhile:
+    /// what a thread owes when it ends, stopped or not.
+    pub(crate) fn owe_last_call(&self, name: &str, function: ELispExp<B>, args: Vec<ELispExp<B>>) {
+        self.owed
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(OwedCallback {
+                name: name.to_string(),
+                id: None,
                 function,
                 args,
                 directory: super::scoped_directory(),
@@ -128,7 +145,9 @@ impl<B: BufferTrait> EditorState<B> {
             // finished, with the old job's half-built state for evidence. The
             // question is whether the job still speaks for its name, not
             // whether it runs: a finished job is the one whose call is owed.
-            if !self.work.is_latest(&callback.name, callback.id) {
+            if let Some(id) = callback.id
+                && !self.work.is_latest(&callback.name, id)
+            {
                 continue;
             }
             ran = true;
@@ -162,9 +181,11 @@ impl<B: BufferTrait> EditorState<B> {
         let files = self.run_file_io(env);
         let output = self.run_process_output(env);
         let timers = self.run_idle_timers(env);
+        // After what may have moved them: a callback, a file opened, a timer.
+        let windows = self.run_window_change_hooks(env);
         // After the file operations: the last to hold a buffer closed.
         self.give_back_memory();
-        scrolled || ran || files || output || timers
+        scrolled || ran || files || output || timers || windows
     }
 
     /// Records that the buffer NAME is closing. Its memory is freed once the

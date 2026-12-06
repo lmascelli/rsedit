@@ -81,6 +81,7 @@ mod settings;
 mod tabs;
 mod visits;
 mod visual_lines;
+mod window_changes;
 mod windows;
 mod work;
 
@@ -221,6 +222,14 @@ pub struct EditorState<B: BufferTrait> {
     /// answers. A count, since several can run at once, each into a buffer of
     /// its own.
     shell_commands: Arc<AtomicUsize>,
+
+    /// The windows at the last look of the window hooks, to compare the
+    /// next one with. See `window_changes.rs`.
+    window_snapshot: Arc<std::sync::Mutex<Option<window_changes::WindowSnapshot>>>,
+
+    /// The outputs of the shell commands running that leaving the editor
+    /// asks about: those started without `:query nil`.
+    shell_commands_asked: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 
     /// The environment variables `setenv` has set, `Some`, or taken away,
     /// `None`: what `getenv` reads first, and what every program the editor

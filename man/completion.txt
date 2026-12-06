@@ -128,11 +128,11 @@ IN A BUFFER
     as the candidates all begin with is put in, and the echo area says how
     many there are.
 
-    The buffers are those C-x b offers, every one unless a module sets
-    `listed-buffers-function', as the `buffers' page says. Their words are
-    offered in any buffer, the Lisp names only in the modes of
-    `capf-symbols-modes': risp-mode, which the REPL is in too, and eshell's
-    lines of Lisp. `set-completion-functions' takes a source out.
+    The buffers are those C-x b offers, every one unless a function on
+    listed-buffers-functions answers, as the `buffers' page says. Their
+    words are offered in any buffer, the Lisp names only in the modes of
+    `capf-symbols-modes': risp-mode, which the REPL is in too, and
+    eshell's lines of Lisp. `set-completion-functions' takes a source out.
 
     A slow source does not hold the keys: C-M-i asks its sources itself
     for `completion-at-point-wait' milliseconds, 30 by default, and leaves
