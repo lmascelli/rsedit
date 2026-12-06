@@ -6,8 +6,9 @@
 //! the agent of `macos-universal`; a machine whose ssh answers as cmd is
 //! started again for Windows, sent the agent with a false sftp, and kept in
 //! the session, so that the next connection starts it so at once;
-//! `remote-host-systems` says it first; `remote-connect` opens without
-//! waiting and calls back.
+//! `remote-host-systems` says it first; `remote-host-agent-directories` keeps
+//! the agent of a machine in a directory of its own; `remote-connect` opens
+//! without waiting and calls back.
 //! The agent is the real one, in the tests' target directory, above `deps/`:
 //! `cargo build -q -p rsedit-agent` first, or these tests say they skipped.
 //! The life of a connection, with an agent served in the test's process: it
@@ -444,6 +445,58 @@ mod tests {
         assert_eq!(
             kept.read().unwrap().get(REMOTE_HOST_SYSTEMS).as_deref(),
             Some(r#"(("linux" . windows) ("kept" . windows) ("leo@other#22" . windows))"#)
+        );
+    }
+
+    #[test]
+    fn a_machine_given_a_directory_keeps_its_agent_there() {
+        let Some(agent) = built_agent() else {
+            return;
+        };
+        let machine = Machine::new("directory", "");
+        let bytes = machine.give(&agent, b"");
+        let settings = Settings {
+            agent_directories: vec![
+                ("other".into(), "/nowhere".into()),
+                ("dev".into(), "~/it's here".into()),
+            ],
+            ..machine.settings()
+        };
+        let (logged, _log) = mpsc::channel();
+        let log = move |line: &str| {
+            let _ = logged.send(line.to_string());
+        };
+        let host = SshHost::parse("dev").unwrap();
+        let connection = connect("/ssh:dev:", host, settings, &spawn, log).expect("a connection");
+        connection
+            .ready(DEADLINE)
+            .expect("the agent sent says hello");
+        let kept = machine
+            .0
+            .join("home/it's here/rsedit/agent")
+            .join(env!("CARGO_PKG_VERSION"))
+            .join(AGENT);
+        assert_eq!(std::fs::read(&kept).unwrap(), bytes);
+        assert!(!machine.kept().exists(), "not in the cache directory");
+    }
+
+    #[test]
+    fn remote_host_agent_directories_names_a_directory_for_each_machine() {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let kept = Arc::new(RwLock::new(KeptValues::default()));
+        assert!(remote_settings(&env, &kept).agent_directories.is_empty());
+        run(
+            r#"(setq remote-host-agent-directories
+                     '(("lab" . "/opt/me") ("leo@dev#22" . "~/bin") ("bad" . "") ("x" . x) 7))"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            remote_settings(&env, &kept).agent_directories,
+            [
+                ("lab".to_string(), "/opt/me".to_string()),
+                ("leo@dev#22".to_string(), "~/bin".to_string()),
+            ]
         );
     }
 

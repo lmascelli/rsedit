@@ -316,6 +316,11 @@ pub struct EditorState<B: BufferTrait> {
     /// at a time.
     session_base: Arc<std::sync::Mutex<session::Session>>,
 
+    /// The tabs as the session last had them from this editor, read or
+    /// written: they go into the session's values only when they have
+    /// changed since.
+    session_tabs: Arc<std::sync::Mutex<Option<String>>>,
+
     /// The execution budget, the call stack, the theme, the goal column, and
     /// the search or replace in progress. See [`Runtime`].
     runtime: Arc<RwLock<Runtime>>,

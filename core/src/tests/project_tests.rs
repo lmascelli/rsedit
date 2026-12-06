@@ -474,9 +474,20 @@ mod tests {
         run("(project-shell-command)", &env, &ctx);
         answer("true", &env, &ctx);
         settle(&ctx);
+        // Into the project's own output, which it claims.
+        let name = sandbox.0.file_name().expect("a name").to_string_lossy();
+        let output = format!("*{name}-shell*");
+        assert_eq!(bare(&ctx.directory_of(&output)), bare(&sandbox.root("")));
         assert_eq!(
-            bare(&ctx.directory_of("*Shell Output*")),
-            bare(&sandbox.root(""))
+            string(run(
+                &format!("(buffer-get 'project-root {output:?})"),
+                &env,
+                &ctx
+            )),
+            sandbox.root("")
+        );
+        assert!(
+            !strings(&run("(all-buffer-names)", &env, &ctx)).contains(&"*Shell Output*".into())
         );
     }
 
@@ -775,6 +786,150 @@ mod tests {
                 &ctx
             ),
             LispExp::nil()
+        );
+    }
+
+    /// The names `project-buffers` gives for the root RELATIVE, sorted.
+    fn buffers_of(
+        sandbox: &Sandbox,
+        relative: &str,
+        env: &Arc<Env<Ctx>>,
+        ctx: &Ctx,
+    ) -> Vec<String> {
+        sorted(strings(&run(
+            &format!("(project-buffers {:?})", sandbox.root(relative)),
+            env,
+            ctx,
+        )))
+    }
+
+    #[test]
+    fn the_root_of_a_buffer_is_kept_and_found_again_when_its_place_changes() {
+        let sandbox = Sandbox::new("kept-roots");
+        sandbox
+            .dir("app/.git")
+            .dir("lib/.git")
+            .file("app/a.txt", "")
+            .file("lib/b.txt", "");
+        let (ctx, env) = editor();
+        let a = visit(&sandbox, "app/a.txt", &env, &ctx);
+        run(r#"(buffer-create "*notes*")"#, &env, &ctx);
+        assert_eq!(
+            buffers_of(&sandbox, "app", &env, &ctx),
+            sorted(vec![a.clone(), "*notes*".into()])
+        );
+        // The answer is kept in the buffer's data.
+        assert_ne!(
+            run(&format!("(buffer-get 'project--found {a:?})"), &env, &ctx),
+            LispExp::nil()
+        );
+
+        // A buffer with no file goes with its directory.
+        run(
+            &format!(
+                r#"(with-current-buffer "*notes*" (lambda () (set-buffer-directory {:?})))"#,
+                sandbox.path("lib")
+            ),
+            &env,
+            &ctx,
+        );
+        assert_eq!(buffers_of(&sandbox, "app", &env, &ctx), vec![a.clone()]);
+        assert_eq!(
+            buffers_of(&sandbox, "lib", &env, &ctx),
+            vec!["*notes*".to_string()]
+        );
+
+        // A file written elsewhere goes with its new file.
+        let written = string(run(
+            &format!(
+                "(with-current-buffer {a:?} (lambda () (write-file {:?}) (current-buffer)))",
+                sandbox.path("lib/a.txt")
+            ),
+            &env,
+            &ctx,
+        ));
+        assert_eq!(
+            buffers_of(&sandbox, "app", &env, &ctx),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            buffers_of(&sandbox, "lib", &env, &ctx),
+            sorted(vec![written, "*notes*".into()])
+        );
+
+        // So does a buffer claimed by hand.
+        run(
+            &format!(
+                "(project-claim-buffer {:?} \"*notes*\")",
+                sandbox.root("app")
+            ),
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            buffers_of(&sandbox, "app", &env, &ctx),
+            vec!["*notes*".to_string()]
+        );
+    }
+
+    #[test]
+    fn the_roots_kept_follow_the_settings_and_the_disk_s_answers() {
+        let sandbox = Sandbox::new("kept-roots-settings");
+        sandbox.dir("app/.git").file("app/sub/x.txt", "");
+        let (ctx, env) = editor();
+        let x = visit(&sandbox, "app/sub/x.txt", &env, &ctx);
+        assert_eq!(buffers_of(&sandbox, "app", &env, &ctx), vec![x.clone()]);
+
+        // A root declared by hand.
+        run(
+            &format!("(project-declare-root {:?})", sandbox.path("app/sub")),
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            buffers_of(&sandbox, "app", &env, &ctx),
+            Vec::<String>::new()
+        );
+        assert_eq!(buffers_of(&sandbox, "app/sub", &env, &ctx), vec![x.clone()]);
+        run(
+            "(set-session-value 'project-declared-roots nil)",
+            &env,
+            &ctx,
+        );
+        assert_eq!(buffers_of(&sandbox, "app", &env, &ctx), vec![x.clone()]);
+
+        // A marker made on the disk counts once the answers are forgotten,
+        // as for `project-root'.
+        sandbox.file("app/sub/Makefile", "");
+        run(
+            "(setq project-markers '(\"Makefile\" \".git\"))",
+            &env,
+            &ctx,
+        );
+        assert_eq!(buffers_of(&sandbox, "app/sub", &env, &ctx), vec![x.clone()]);
+        run("(setq project-markers '(\".git\"))", &env, &ctx);
+        assert_eq!(buffers_of(&sandbox, "app", &env, &ctx), vec![x.clone()]);
+        sandbox.dir("app/sub/.git");
+        assert_eq!(buffers_of(&sandbox, "app", &env, &ctx), vec![x.clone()]);
+        run("(locate-dominating-file-forget)", &env, &ctx);
+        assert_eq!(
+            buffers_of(&sandbox, "app", &env, &ctx),
+            Vec::<String>::new()
+        );
+        assert_eq!(buffers_of(&sandbox, "app/sub", &env, &ctx), vec![x.clone()]);
+
+        // A name `project-buffer-ignore' comes to name.
+        run(
+            &format!(
+                "(setq project-buffer-ignore (cons {:?} project-buffer-ignore))",
+                format!("^{}$", x.replace('.', "[.]"))
+            ),
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            buffers_of(&sandbox, "app/sub", &env, &ctx),
+            Vec::<String>::new()
         );
     }
 
@@ -1284,6 +1439,47 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_of_a_project_offers_after_its_buffers_those_its_windows_showed() {
+        let two = TwoProjects::new("tabs-shown");
+        // lib's tab was made from app's, showing a.txt: not shown here by
+        // choice, it is not offered.
+        assert_eq!(two.strings("(listed-buffer-names)"), [two.b.clone()]);
+        // *Help* and a file of app shown in lib's tab, then left.
+        two.run(r#"(buffer-create "*Help*") (switch-to-buffer "*Help*")"#);
+        two.run(&format!("(switch-to-buffer {:?})", two.a));
+        two.run(&format!("(switch-to-buffer {:?})", two.b));
+        let listed = two.strings("(listed-buffer-names)");
+        assert_eq!(listed[0], two.b, "the project's first: {listed:?}");
+        assert_eq!(
+            sorted(listed[1..].to_vec()),
+            sorted(vec!["*Help*".to_string(), two.a.clone()])
+        );
+        two.run("(switch-to-buffer-prompt)");
+        let offered = two.strings(r#"(minibuffer-candidates "")"#);
+        assert!(
+            offered.contains(&"*Help*".to_string()) && offered.contains(&two.a),
+            "{offered:?}"
+        );
+        two.run("(minibuffer-cancel)");
+        // A window of the tab showing one now is enough.
+        two.run(&format!(
+            "(split-window-right) (other-window 1) (switch-to-buffer {:?})",
+            two.c
+        ));
+        assert!(two.strings("(listed-buffer-names)").contains(&two.c));
+        // What lib's tab showed is not offered in app's.
+        two.select("app");
+        assert_eq!(two.strings("(listed-buffer-names)"), [two.a.clone()]);
+        // C-x p b still offers the project's only.
+        two.select("lib");
+        assert!(
+            two.strings("(project-buffers)")
+                .iter()
+                .all(|name| *name == two.b)
+        );
+    }
+
+    #[test]
     fn in_a_tab_of_a_project_a_buffer_of_none_works_for_the_tab_s_project() {
         let two = TwoProjects::new("tabs-root");
         two.run(r#"(switch-to-buffer "*scratch*")"#);
@@ -1317,17 +1513,39 @@ mod tests {
         );
         two.run(r#"(kill-buffer-without-saving "*lib-eshell*")"#);
 
+        // M-! runs at the root, in the project's output.
+        assert_eq!(string(two.run(r#"(shell-command "true")"#)), "*lib-shell*");
+        settle(&two.ctx);
+        assert_eq!(
+            bare(&two.ctx.directory_of("*lib-shell*")),
+            bare(&two.sandbox.root("lib"))
+        );
+
         two.select("app");
         assert_eq!(string(two.run(r#"(compile "true")"#)), "*app-compile*");
+        assert_eq!(string(two.run(r#"(shell-command "true")"#)), "*app-shell*");
         settle(&two.ctx);
         // In a tab of no project, nothing is taken over.
         two.select("1");
         assert!(two.run("(funcall eshell-open-function)").is_nil());
         assert!(two.run(r#"(funcall compile-run-function "true")"#).is_nil());
+        assert!(
+            two.run(r#"(funcall shell-command-run-function "true")"#)
+                .is_nil()
+        );
+        assert_eq!(
+            string(two.run(r#"(shell-command "true")"#)),
+            "*Shell Output*"
+        );
+        settle(&two.ctx);
         // Read at every use.
         two.select("lib");
         two.run("(setq project-tab-shells nil)");
         assert!(two.run("(funcall eshell-open-function)").is_nil());
+        assert!(
+            two.run(r#"(funcall shell-command-run-function "true")"#)
+                .is_nil()
+        );
     }
 
     #[test]

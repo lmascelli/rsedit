@@ -159,6 +159,7 @@ impl<B: BufferTrait> EditorState<B> {
             menus: Arc::new(RwLock::new(Menus::default())),
             findings: Arc::new(RwLock::new(Findings::default())),
             session_base: Arc::default(),
+            session_tabs: Arc::default(),
             loader: Arc::new(RwLock::new(Loader::default())),
             working_directory: Arc::new(RwLock::new(
                 crate::paths::starting_directory()
@@ -498,6 +499,7 @@ pub fn create_global_env<B: BufferTrait>()
         ELispExp::number(crate::managers::DEFAULT_RECENT_FILES_LENGTH as f64),
     );
     env.set_variable(super::visits::SAVE_PLACE.into(), ELispExp::t());
+    env.set_variable(super::session::SAVE_TABS.into(), ELispExp::t());
 
     // How candidates are shown and matched, and where the next keys go: the
     // editor's own way until a module sets one of these.
@@ -630,6 +632,7 @@ pub fn create_global_env<B: BufferTrait>()
         },
     );
     env.set_variable(REMOTE_HOST_SYSTEMS.into(), ELispExp::nil());
+    env.set_variable(REMOTE_HOST_AGENT_DIRECTORIES.into(), ELispExp::nil());
     let settings = env.clone();
     let kept = Arc::clone(&editor_state.kept_values);
     editor_state.connections_mut(|connections| {

@@ -271,15 +271,33 @@ when there is none. What C-x b offers when nothing is typed, as
 
 Example:
   (switch-to-buffer (listed-other-buffer))"
+  ;; Usually one of the first recent names is listed, and `member' finds it
+  ;; at once. But the recent names a tab does not list -- those of another
+  ;; tab's project -- may come first, and `member' for each of them would
+  ;; cost the product of the two lists: after a few names not listed, the
+  ;; names listed are put in a map, which answers at once.
   (if (null listed-buffers-function)
       (other-buffer)
       (let ((listed (or listed (listed-buffer-names)))
             (here (current-buffer))
-            (found nil))
-        (dolist (name (recent-buffer-names))
-          (when (and (null found) (not (string= name here)) (member name listed))
-            (setq found name)))
-        found)))
+            (missed 0)
+            (map nil))
+        (catch 'found
+          (dolist (name (recent-buffer-names))
+            (unless (string= name here)
+              (if (if map (map-elt map name) (member name listed))
+                  (throw 'found name))
+              (setq missed (+ missed 1))
+              (if (and (null map) (= missed 8))
+                  (setq map (listed--map listed)))))
+          nil))))
+
+(defun listed--map (names)
+  "A map with t for each of NAMES."
+  (let ((pairs nil))
+    (dolist (name names)
+      (setq pairs (cons name (cons t pairs))))
+    (apply 'make-map pairs)))
 
 (log "End of the commands.lisp")
 (provide 'commands)

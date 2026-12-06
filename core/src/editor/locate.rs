@@ -226,6 +226,13 @@ impl<B: BufferTrait> EditorState<B> {
         })
     }
 
+    /// Returns a number that moves with every forgetting: an answer kept
+    /// beside it is still the one [`EditorState::locate`] gives while the
+    /// number is the same.
+    pub(crate) fn located_generation(&self) -> u64 {
+        self.locate.with(|state| state.generation)
+    }
+
     /// Returns how many climbs have not come back.
     #[cfg(test)]
     pub(crate) fn locate_climbs(&self) -> usize {

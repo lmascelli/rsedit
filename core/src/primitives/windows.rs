@@ -6,6 +6,7 @@
 use super::*;
 use crate::ui::Division;
 use crate::ui::Orientation;
+use crate::ui::WindowId;
 
 /// Reads a window count from a `p` argument, 1 when there is none.
 fn count(args: &[ELispExp<impl BufferTrait>]) -> isize {
@@ -152,12 +153,83 @@ primitive!(count_windows, _args, _env, ctx, {
     Ok(ELispExp::number(ctx.window_count() as f64))
 });
 
-pub const WINDOW_BUFFER_DOC: &str = "(window-buffer): Return the name of the buffer the focused \
-         window shows, which is not the current buffer while a prompt is open.";
+/// Reads the optional window id at INDEX of ARGS: `None` for the focused
+/// window, when it is missing or nil.
+fn window_arg<B: BufferTrait>(
+    args: &[ELispExp<B>],
+    index: usize,
+) -> Result<Option<WindowId>, EvalError<EditorState<B>>> {
+    match args.get(index) {
+        None => Ok(None),
+        Some(exp) if exp.is_nil() => Ok(None),
+        Some(ELispExp::Number(n)) if *n >= 0.0 && n.fract() == 0.0 => {
+            Ok(Some((*n as usize).into()))
+        }
+        Some(other) => Err(EvalError::WrongArgumentType {
+            expected: "a window id".into(),
+            got: other.clone(),
+        }),
+    }
+}
 
-primitive!(window_buffer, _args, _env, ctx, {
-    Ok(match ctx.focused_window_buffer() {
+pub const WINDOW_BUFFER_DOC: &str = "(window-buffer &optional WINDOW): Return the name of the \
+         buffer WINDOW shows, or with no WINDOW the focused tiled window, which is not the current \
+         buffer while a prompt is open; nil when there is no such window.\n\n\
+         Example:\n\
+         (mapcar 'window-buffer (window-list))";
+
+primitive!(window_buffer, args, _env, ctx, {
+    if args.len() > 1 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    let shown = match window_arg(args, 0)? {
+        None => ctx.focused_window_buffer(),
+        Some(id) => ctx.window_buffer_of(id),
+    };
+    Ok(match shown {
         Some(name) => ELispExp::string(name),
+        None => ELispExp::nil(),
+    })
+});
+
+pub const WINDOW_LIST_DOC: &str = "(window-list): Return the ids of the tiled windows of the \
+         frame, those of the selected tab, in layout order, as `other-window' goes through them; neither \
+         the floating windows nor a prompt are among them.\n\n\
+         Example:\n\
+         (length (window-list))";
+
+primitive!(window_list, args, _env, ctx, {
+    if !args.is_empty() {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 0,
+            got: args.len(),
+        });
+    }
+    Ok(ELispExp::proper_list(
+        ctx.tiled_window_ids().into_iter().map(Into::into).collect(),
+    ))
+});
+
+pub const WINDOW_HISTORY_DOC: &str = "(window-history &optional WINDOW): Return the names of \
+         the buffers WINDOW, the focused one by default, showed before the one it shows, the \
+         most recent first: at most 16, none twice, never the one it shows, and none closed \
+         since. nil when there is no such window. What `previous-buffer' goes back through.\n\n\
+         Example:\n\
+         (car (window-history))";
+
+primitive!(window_history, args, _env, ctx, {
+    if args.len() > 1 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    let id = window_arg(args, 0)?.unwrap_or_else(|| ctx.get_focused_window_id());
+    Ok(match ctx.window_history(id) {
+        Some(names) => ELispExp::proper_list(names.into_iter().map(ELispExp::string).collect()),
         None => ELispExp::nil(),
     })
 });
@@ -568,6 +640,8 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         DISPLAY_BUFFER_AT_BOTTOM_DOC,
     );
     into.function("window-buffer", window_buffer, WINDOW_BUFFER_DOC);
+    into.function("window-list", window_list, WINDOW_LIST_DOC);
+    into.function("window-history", window_history, WINDOW_HISTORY_DOC);
     into.function(
         "make-floating-window",
         make_floating_window,

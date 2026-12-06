@@ -77,16 +77,21 @@ Example:
 (defvar compilation-default-severity 'error
   "The severity of a place that no line before it, nor its own, says.")
 
-;; Which buffer `M-g n' walks. Asked from another buffer, so it cannot be read
-;; off the screen the way the command can.
+;; The output of the newest build. Asked from another buffer, so it cannot be
+;; read off the screen the way the command can.
 (setq compilation--buffer nil)
 
-;; How far the newest build's output has been reported: the position after
-;; the last line read, nil before the first; the line before it when it named
-;; no place; and the findings so far, by file.
-(setq compilation--read nil)
-(setq compilation--before nil)
-(setq compilation--found nil)
+;; What the builds have reported, kept after their output is closed, until
+;; another build is asked for in the same output: a map from the output a
+;; build was asked for -- BUFFER, or *Shell Output* -- to a map from a file
+;; to its findings, the newest first. The output a build was asked for is in
+;; its output's data under compilation--key: a build asked for *Shell Output*
+;; while another runs there goes to *Shell Output*<2>, and takes its place.
+;; How far an output has been read is in its data too: under
+;; compilation--read, the position after the last line read, nil before the
+;; first; under compilation--before, the line before it when it named no
+;; place.
+(setq compilation--found (make-map))
 ;; At most this many lines a report: a burst of output is read over several,
 ;; rather than holding up the keys for all of it at once.
 (setq compilation--report-lines 500)
@@ -225,7 +230,10 @@ names none."
 ;; ---------------------------------------------------------------------------
 ;;
 ;; The output only grows, so each report reads the lines that have come whole
-;; since the last, and sets again only the files they name.
+;; since the last, and sets again only the files they name. Each output is
+;; read on its own, by a job of its own: two builds running together, in two
+;; outputs, both report, and what `compile' says of a file is what all the
+;; outputs say of it.
 
 (defun compilation--severity (line)
   "(SEVERITY MESSAGE CODE) for what LINE says of how bad it is, or nil."
@@ -254,6 +262,18 @@ names none."
           :message (or (nth 1 said) (compilation--trim text))
           :code (nth 2 said))))
 
+(defun compilation--key (buffer)
+  "What the findings of the build in the output BUFFER are kept under: the
+output it was asked for, or BUFFER."
+  (or (buffer-get 'compilation--key buffer) buffer))
+
+(defun compilation--publish (file)
+  "Say again what `compile' finds in FILE: what every output says of it."
+  (let ((all nil))
+    (dolist (found (map-values compilation--found))
+      (setq all (append (reverse (map-elt found file)) all)))
+    (finding-set 'compile file all)))
+
 (defun compilation--report (buffer)
   "t when BUFFER's whole lines are all reported, after reporting some more."
   (with-current-buffer
@@ -261,7 +281,10 @@ names none."
    (lambda ()
      (let* ((here (point))
             (end (progn (goto-char (point-max)) (beginning-of-line) (point)))
-            (from (or compilation--read (point-min)))
+            (from (or (buffer-get 'compilation--read) (point-min)))
+            (before (buffer-get 'compilation--before))
+            (key (compilation--key buffer))
+            (found (or (map-elt compilation--found key) (make-map)))
             (first (= from (point-min)))
             (lines (if (> end from)
                        (split-string (buffer-substring from end) "\n")
@@ -283,18 +306,19 @@ names none."
                ;; Named from the directory the build ran in: a.c and ./a.c
                ;; are one file, not two whose findings replace each other.
                (let ((file (expand-file-name (nth 0 location))))
-                 (setq compilation--found
-                       (map-insert compilation--found file
-                                   (cons (compilation--finding
-                                          location text compilation--before)
-                                         (map-elt compilation--found file))))
+                 (setq found
+                       (map-insert found file
+                                   (cons (compilation--finding location text before)
+                                         (map-elt found file))))
                  (if (not (member file touched))
                      (setq touched (cons file touched)))
-                 (setq compilation--before nil))
-               (setq compilation--before text))))
-       (setq compilation--read from)
+                 (setq before nil))
+               (setq before text))))
+       (buffer-put 'compilation--read from)
+       (buffer-put 'compilation--before before)
+       (setq compilation--found (map-insert compilation--found key found))
        (dolist (file touched)
-         (finding-set 'compile file (reverse (map-elt compilation--found file))))
+         (compilation--publish file))
        (>= from end)))))
 
 (defun compilation--ended-p (buffer)
@@ -310,31 +334,39 @@ names none."
          (goto-char here)
          (if (string-match "^--- (exited|killed|could not be waited for)" line) t nil))))))
 
-(defun compilation--follow (job)
-  "Report more of the newest build; stop JOB once it is all reported and ended."
-  (let ((buffer compilation--buffer))
-    (if (or (null buffer) (not (member buffer (all-buffer-names))))
-        (stop-worker job)
-        ;; Whether it has ended asked first: the output still arrives, and
-        ;; what is reported after must hold the line that said so.
-        (let ((ended (compilation--ended-p buffer)))
-          (if (and (compilation--report buffer) ended) (stop-worker job))))))
+(defun compilation--follow (job buffer)
+  "Report more of the build in BUFFER; stop JOB once it is all reported and
+ended, or when BUFFER is gone."
+  (if (not (member buffer (all-buffer-names)))
+      (stop-worker job)
+      ;; Whether it has ended asked first: the output still arrives, and
+      ;; what is reported after must hold the line that said so.
+      (let ((ended (compilation--ended-p buffer)))
+        (if (and (compilation--report buffer) ended) (stop-worker job)))))
 
-(defun compilation--report-anew ()
-  "nil, after making the next report read the output from its start."
-  (setq compilation--read nil)
-  (setq compilation--before nil)
-  (setq compilation--found (make-map))
+(defun compilation--report-anew (buffer)
+  "nil, after forgetting what was reported under the key of the output
+BUFFER, and making its next report read it from its start; what was reported
+under the other keys stays."
+  (let* ((key (compilation--key buffer))
+         (files (map-keys (or (map-elt compilation--found key) (make-map)))))
+    (setq compilation--found (map-delete compilation--found key))
+    (dolist (file files)
+      (compilation--publish file)))
+  (buffer-put 'compilation--read nil buffer)
+  (buffer-put 'compilation--before nil buffer)
   nil)
 
-(defun compilation--watch ()
-  "Start reporting the newest build's findings as its output comes."
-  (compilation--report-anew)
+(defun compilation--watch (buffer)
+  "Start reporting the findings of the build in the output BUFFER as its
+output comes, anew: with a job named after its key, which takes the place of
+the one following an earlier build asked for the same output."
+  (compilation--report-anew buffer)
   ;; The job only keeps time; the work is in its ON-PROGRESS, between commands,
   ;; where reading a buffer cannot move the point of a command running.
-  (background-call 'compile-findings
+  (background-call (concat "compile-findings " (compilation--key buffer))
                    (fiber (while t (yield '(sleep 250))))
-                   'compilation--follow))
+                   (lambda (job) (compilation--follow job buffer))))
 
 ;; ---------------------------------------------------------------------------
 ;; Running it
@@ -378,9 +410,17 @@ Example:
           (setq compilation--buffer name)
           ;; The name asked for, which g asks for again.
           (buffer-put 'compilation-buffer-name buffer name)
-          ;; A build starts over: what the last one said goes.
-          (finding-clear 'compile)
-          (compilation--watch)
+          ;; A build starts over in the output it was asked for: what the
+          ;; last one asked for there said goes, and the other outputs'
+          ;; findings stay. g in BUFFER<2> keeps the key BUFFER had.
+          (buffer-put 'compilation--key
+                      (or (and buffer
+                               (member buffer (all-buffer-names))
+                               (buffer-get 'compilation--key buffer))
+                          buffer
+                          "*Shell Output*")
+                      name)
+          (compilation--watch name)
           (remove-overlays 'results-here)
           ;; Attached empty now, with its refresher, so that `M-g n' walks
           ;; what has arrived by then.

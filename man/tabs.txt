@@ -23,6 +23,7 @@ SYNOPSIS
     closing-tab
     tab-bar-show
     tab-bar-label-format
+    save-tabs
 
 DESCRIPTION
     A tab is a layout of windows with a name. The editor has one tab at
@@ -136,6 +137,17 @@ DATA OF A TAB
     gives it back, as `buffer-put' and `buffer-get' do for a buffer: the
     value is kept, never evaluated, and goes when the tab closes. nil as
     VALUE takes it away.
+
+FROM ONE RUN TO THE NEXT
+    The tabs are kept in the session (see session): their names, their
+    order, the one selected, and what they keep with tab-put that `read'
+    can read back -- a function cannot be. When the editor starts, after
+    init.lisp, it makes them again, the selected one in view, and a tab
+    of a project is that project's again. Their windows are not kept, nor
+    the files they showed: each tab starts with one window, on the buffer
+    the editor starts in. An init.lisp that makes tabs of its own keeps
+    those, and the session's are not made. (setq save-tabs nil) keeps
+    them for one run only: none is written, and none read.
 
 HOOKS
     Three hooks run the functions added for every mode, with nil in place

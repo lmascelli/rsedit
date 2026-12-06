@@ -13,16 +13,19 @@ SYNOPSIS
     session-save-interval
 
 DESCRIPTION
-    The editor writes down three things, when it quits and every minute
+    The editor writes down four things, when it quits and every minute
     while it runs, and when it starts it reads them back:
 
         the answers given at each prompt, which C-p walks back through
         the files opened, newest first, which M-g r opens again
         where point was in each file, which is where the file opens
+        the tabs, their names and what they keep, which are made again
 
     So M-x then C-p offers the command you ran last time, C-x C-f then C-p
-    the file you opened last, and a file you were reading opens on the line
-    you left it at. Each of the three can be turned off on its own.
+    the file you opened last, a file you were reading opens on the line
+    you left it at, and the tab of each project you worked on is there
+    again. Each of the four can be turned off on its own: the tabs with
+    (setq save-tabs nil), and the `tabs' page says what comes back.
 
     Lisp code -- your init.lisp, a module, a plugin -- can keep values of
     its own there too, each under a name: see VALUES KEPT BY NAME.

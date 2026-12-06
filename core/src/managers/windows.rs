@@ -465,6 +465,25 @@ impl Windows {
             .map(|window| window.buffer_name.clone())
     }
 
+    /// Returns the ids of the tiled windows that are not prompts, in layout
+    /// order: the windows of the frame, as a person counts them.
+    pub fn tiled_ids(&self) -> Vec<WindowId> {
+        self.ordinary_ids()
+    }
+
+    /// Returns the buffers window ID showed before the one it shows, the
+    /// most recent first, tiled or floating; `None` when there is no such
+    /// window.
+    pub fn history_of(&self, id: WindowId) -> Option<Vec<String>> {
+        if let Some(window) = self.root.window(id) {
+            return Some(window.history.clone());
+        }
+        self.floating
+            .iter()
+            .find(|float| float.window.id == id)
+            .map(|float| float.window.history.clone())
+    }
+
     /// Returns what window ID shows, tiled or floating: focusing a prompt,
     /// which is a float, makes its buffer current like any other window's.
     pub fn buffer_of(&self, id: WindowId) -> Option<String> {

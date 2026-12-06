@@ -4,6 +4,8 @@ NAME
 SYNOPSIS
     (switch-to-buffer-prompt &optional ARG)
     (switch-to-buffer BUFFER-NAME)
+    (previous-buffer &optional COUNT)
+    (next-buffer &optional COUNT)
     (current-buffer)
     (all-buffer-names)
     (other-buffer &optional BUFFER)
@@ -69,6 +71,17 @@ SWITCHING
     `other-buffer' says which buffer was current before, from Lisp, and
     `recent-buffer-names' gives them all in that order, the most recent
     first and those never current last.
+
+    C-x <left> shows, in this window, the buffer this window showed
+    before; pressed again it goes further back, through the last sixteen
+    buffers the window showed, and round to where it began. C-x <right>
+    comes back the same way, and with no walk back going on goes to the
+    oldest of them. C-x C-<left> and C-x C-<right> do the same, and a
+    count goes that many at once. Each window has its own: C-x b goes to
+    the buffer you were in last anywhere, C-x <left> to the one this
+    window showed. The walk goes on while the window stays as it left it;
+    showing another buffer there, or closing one it showed, starts it
+    anew from there. `window-history' (see windows) gives the list.
     C-x C-b lists every buffer, one per line:
 
           * notes.txt        fundamental-mode  /home/me/notes.txt
@@ -242,6 +255,10 @@ EXAMPLES
 KEYS
     C-x b                   switch-to-buffer-prompt
     C-x C-b                 buffer-list
+    C-x <left>              previous-buffer
+    C-x <right>             next-buffer
+    C-x C-<left>            previous-buffer
+    C-x C-<right>           next-buffer
     C-x k                   kill-buffer
     C-x C-q                 read-only-mode
 

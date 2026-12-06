@@ -27,6 +27,7 @@ SYNOPSIS
     (project-claim-buffer ROOT &optional BUFFER)
     (project-eshell-buffer-name &optional ROOT)
     (project-compile-buffer-name &optional ROOT)
+    (project-shell-buffer-name &optional ROOT)
     (project-with-root ROOT FUNCTION)
     (project-tab-root &optional TAB)
     project-markers
@@ -196,7 +197,8 @@ WORKING AT THE ROOT
 
     C-x p c asks for a command and runs it at the root as C-c c would, in
     the project's own output, *NAME-compile*, and C-x p ! asks for a
-    shell command and runs it there as M-! would. The output keeps the
+    shell command and runs it there as M-! would, in *NAME-shell*: the
+    commands of two projects keep their own output. The output keeps the
     root as its directory, so g in a build's output builds there again,
     in the same buffer, and the places a build names are read from the
     root. The `compile' and `shell' pages have the output.
@@ -235,12 +237,18 @@ A TAB FOR EACH PROJECT
 
     In a tab of a project, the project is the one you work in:
 
-      - C-x b, C-x C-b, the Buffers menu and the completion offer only the
-        buffers of the project, those C-x p b offers; C-u C-x b offers
-        every buffer. A file of the project opened in another tab is the
-        project's here too.
-      - M-x eshell goes to the project's shell, as C-x p e does, and C-c c
-        builds in its output, as C-x p c does, whatever buffer you are in.
+      - C-x b, C-x C-b, the Buffers menu and the completion offer the
+        buffers of the project, those C-x p b offers, and after them the
+        others the windows of the tab show or have shown: *Help*, or a
+        file of another project, opened here can be gone back to. The
+        buffer you were in when C-x p p made the tab is not one of them
+        until you show it in the tab. C-u C-x b offers every buffer. A
+        file of the project opened in another tab is the project's here
+        too.
+      - M-x eshell goes to the project's shell, as C-x p e does, C-c c
+        builds in its output, as C-x p c does, and M-! runs a command at
+        its root into *NAME-shell*, as C-x p ! does, whatever buffer you
+        are in.
       - M-g n walks the list of this tab: a search or a build in another
         tab does not take it away. The tabs of no project share one list.
       - A buffer of no project, as *scratch* or *Help*, works for the
@@ -346,14 +354,18 @@ LIMITS
     The root is found again, from the disk's remembered answers, each time
     a command runs: it follows the buffer you are in, and there is no
     current project apart from it, but for the tab's with
-    project-tab-mode. C-x p b and C-x p k find the project of each buffer
-    the same way.
+    project-tab-mode. The project of each other buffer, which C-x p b,
+    C-x p k and the lists of a tab of a project ask about, is kept with
+    the buffer, and found again only when its file, its directory or its
+    name change, when `project-markers', `project-roots', the roots
+    declared or `project-buffer-ignore' change, or after
+    `locate-dominating-file-forget'.
 
-    In a tab of a project, a buffer of no project that its windows show,
-    *Help* or a file of another project, is not offered by C-x b; C-u C-x
-    b offers it. M-! still writes to the one *Shell Output*, and only the
-    newest build's places are read as it runs, as without tabs. The tabs
-    are not kept from one run to the next.
+    In a tab of a project, M-| still writes to *Shell Output*, as without
+    tabs: it works on the region of the buffer you are in. The tabs of
+    the projects are kept from one run to the next, each with its root,
+    but not their windows: each starts with one window, on the buffer the
+    editor starts in (see tabs).
 
     A buffer belongs to one project: in a repository holding a declared
     root, a file under that root is of the inner project only.

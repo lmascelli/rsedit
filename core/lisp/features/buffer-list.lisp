@@ -347,8 +347,84 @@ name no buffer has."
                      nil
                      :default (if arg (other-buffer) (listed-other-buffer names)))))
 
+;; ---------------------------------------------------------------------------
+;; C-x <left> and C-x <right>
+;; ---------------------------------------------------------------------------
+;;
+;; A window remembers the buffers it showed, the most recent first, and
+;; showing one puts the one it leaves at the front. Going back through that
+;; list would then go back and forth between the last two: a walk keeps the
+;; order it started from instead, and goes on while the window is as the
+;; walk left it -- the same buffer, the same history -- as Emacs' previous
+;; and next buffers of a window do. Anything else shown there since, or a
+;; buffer of its history closed, starts a walk anew.
+
+;; The walk going on: (WINDOW ORDER AT HISTORY), ORDER being the buffer the
+;; window showed when the walk began followed by its history, AT where in
+;; ORDER it is now, HISTORY the window's history as the last step left it.
+;; nil when there is none.
+(setq buffer-list--walk nil)
+
+(defun buffer-list--walk-step (count)
+  "Show in the focused window the buffer COUNT places further back in its
+history, forward for a negative COUNT, going round; the names of buffers gone
+since are passed over. Return the name shown, or nil after saying there is
+no other."
+  (let* ((window (selected-window))
+         (walk buffer-list--walk)
+         (going (and walk
+                     (equal (car walk) window)
+                     (equal (window-buffer) (nth (nth 2 walk) (nth 1 walk)))
+                     (equal (window-history) (nth 3 walk))))
+         (order (if going
+                    (nth 1 walk)
+                    (cons (window-buffer) (window-history))))
+         (at (if going (nth 2 walk) 0))
+         (live (all-buffer-names))
+         (size (length order))
+         (step (if (< count 0) -1 1))
+         (left (abs count))
+         (tried 0))
+    (while (and (> left 0) (< tried size))
+      (setq at (mod (+ at step size) size))
+      (setq tried (+ tried 1))
+      (when (and (member (nth at order) live)
+                 (not (equal (nth at order) (window-buffer))))
+        (setq left (- left 1))
+        (setq tried 0)))
+    (if (> left 0)
+        (progn (setq buffer-list--walk nil)
+               (message "No other buffer in this window's history")
+               nil)
+        (progn (switch-to-buffer (nth at order))
+               (setq buffer-list--walk (list window order at (window-history)))
+               (nth at order)))))
+
+(defcommand previous-buffer (&optional count) ("p")
+  "Show in this window the buffer it showed before, or COUNT buffers back;
+again and again, further back, round to the first. The window's history is
+what `window-history' gives: at most 16 buffers, the most recent first. In
+Emacs, C-x <left>.
+
+Example:
+  (previous-buffer 2)"
+  (buffer-list--walk-step (or count 1)))
+
+(defcommand next-buffer (&optional count) ("p")
+  "Undo `previous-buffer': show in this window the buffer the walk back came
+from, or COUNT of them; with no walk going on, the oldest buffer of its
+history, and round. In Emacs, C-x <right>.
+
+Example:
+  (next-buffer)"
+  (buffer-list--walk-step (- (or count 1))))
+
 (define-key nil "C-x b" 'switch-to-buffer-prompt)
 (define-key nil "C-x C-b" 'buffer-list)
+(define-key nil "C-x <left>" 'previous-buffer)
+(define-key nil "C-x <right>" 'next-buffer)
+(define-key nil "C-x C-<left>" 'previous-buffer)
+(define-key nil "C-x C-<right>" 'next-buffer)
 
 (define-key 'buffer-list-mode "<ret>" 'buffer-list-select)
 ;; A double click on a line chooses it, as Return does: the `mouse' page.

@@ -541,9 +541,9 @@ Cinque decisioni:
 
 === La memoria tra un avvio e l'altro <memoria>
 
-L'editor ricorda quattro cose da un avvio al successivo: le risposte date a
-ogni prompt, i file visitati, dal più recente, dove era il punto in ognuno, e
-i valori che il codice Lisp vi tiene per nome. Stanno in tre compartimenti
+L'editor ricorda cinque cose da un avvio al successivo: le risposte date a
+ogni prompt, i file visitati, dal più recente, dove era il punto in ognuno, le
+tab, e i valori che il codice Lisp vi tiene per nome. Stanno in tre compartimenti
 --- le risposte in `History`, i file e le posizioni in `Visits`, i valori in
 `KeptValues` --- e su disco in un file solo, `session`, nella
 directory dello stato (@directory). `load_session` lo legge in `main.rs` dopo
@@ -560,6 +560,7 @@ secondi. Lettura e scrittura stanno in `editor/session.rs`; ciò che registra un
   [I file recenti], [`Visits`], [`find-file`, anche per un file già aperto o che non esiste, e `write-file` verso un percorso nuovo: `record_visit` mette il percorso in testa e taglia la lista a `recent-files-length`.], [`recent-files-length`],
   [Le posizioni], [`Visits`], [`close_buffer`, per il buffer che si chiude, e `save_session`, per ogni buffer aperto con un file: `record_place`. Un punto all'inizio toglie la voce invece di scriverla.], [`save-place`],
   [I valori per nome], [`KeptValues`], [`set-session-value`, che scrive il valore con `write_readable` di risp e tiene il testo; `nil` toglie il nome. `session-value` rilegge il testo con `Parser::for_data`, senza valutarlo.], [---],
+  [Le tab], [`KeptValues`, sotto `tabs`], [`session_to_save`, con `tabs_text`: per ogni tab, nell'ordine della barra, il nome, se è la scelta e i dati che `write_readable` scrive; solo quando il testo è cambiato da quello che questo editor ha letto o scritto (`EditorState::session_tabs`). `restore_tabs` le rifà in `load_session`.], [`save-tabs`],
 )
 
 Una posizione torna in `new_buffer`: `place_for` dà il punto ricordato per il
@@ -594,7 +595,12 @@ directory che manca, è il primo avvio, e non dice nulla.
 
 `load_session` restituisce ciò che legge come dicono le impostazioni in quel
 momento, cioè dopo `init.lisp`: con `save-history` a `nil` la storia letta si
-scarta, con `save-place` a `nil` le posizioni. `History::restore` e
+scarta, con `save-place` a `nil` le posizioni, con `save-tabs` a `nil` le
+tab. Le tab tornano solo se l'editor ha ancora la sola tab con cui parte, e
+senza dati: un `init.lisp` che ne fa di sue le tiene. `restore_tabs` rinomina
+la prima, aggiunge le altre nell'ordine, dà a ciascuna i suoi dati e porta in
+vista quella scelta, senza hook: le finestre di ognuna mostrano il buffer
+corrente, come una tab appena fatta. Le disposizioni e i file non tornano. `History::restore` e
 `Visits::restore` mettono ciò che arriva dal file #emph[dietro] a ciò che
 l'avvio conosce già, e un percorso già noto tiene la voce più nuova; i limiti
 sono `history-length`, `recent-files-length` e `PLACES_LIMIT`, 400
@@ -5859,8 +5865,9 @@ finestra nata da una divisione copia la storia della finestra divisa, come ne
 copia il buffer. Le finestre del prompt e le flottanti non la usano: le une
 durano una domanda, le altre si chiudono con il loro buffer.
 
-La storia serve quando un buffer si chiude, e solo allora #rapporto("CMD-12").
-Ogni finestra che lo mostrava, in
+La storia si legge con `window-history` (@primitive-finestre), su cui
+`C-x <left>` e `C-x <right>` la percorrono, e serve quando un buffer si
+chiude. Ogni finestra che lo mostrava, in
 ogni tab (@le-tab), torna al primo buffer della sua storia che c'è ancora; se
 non ce n'è, al più recente dell'editor; poi a `*scratch*`. È ciò che fa Emacs,
 che chiama `switch-to-prev-buffer` sulla lista `window-prev-buffers` di ogni
@@ -6162,8 +6169,8 @@ I comandi sono in `features/tabs.lisp` (@mod-tabs), sopra le primitive:
 basta. Vim (@mod-vim) ha `gt`, `gT`, `:tabnew`, `:tabclose`, `:tabnext` e
 `:tabprevious`, scritti con le sole primitive.
 
-Tre variabili sono gli agganci per un modulo che lega buffer, shell e
-compilazioni alle tab, come `project` (@tab-progetti). Valgono `nil`, e allora
+Quattro variabili sono gli agganci per un modulo che lega buffer, shell,
+compilazioni e comandi alle tab, come `project` (@tab-progetti). Valgono `nil`, e allora
 tutto va come senza tab; per la shell e la compilazione una funzione che
 risponde `nil` fa lo stesso, per una tab che non ha nulla di suo.
 
@@ -6173,6 +6180,7 @@ risponde `nil` fa lo stesso, per una tab che non ha nulla di suo.
   [`listed-buffers-function`], [`commands`], [Una funzione senza argomenti che dà i nomi dei buffer da offrire. `listed-buffer-names` la chiama, o dà tutti i buffer; `listed-other-buffer` è il più recente di quelli, non il corrente. La usano `C-x b` (con `C-u` tutti), `C-x C-b`, il menu Buffers, `capf-buffer-names` e `capf-buffer-words`.],
   [`eshell-open-function`], [`eshell`], [Chiamata da `M-x eshell` senza `C-u`: una risposta non `nil` è una shell che ha aperto lei, e `eshell` la rende senza aprire `*eshell*`.],
   [`compile-run-function`], [`compile`], [Chiamata da `compile` senza BUFFER, come da `C-c c`, con il comando: risponde il nome dell'uscita dove l'ha eseguito, o `nil`.],
+  [`shell-command-run-function`], [`shell`], [Chiamata da `shell-command` senza BUFFER, come da `M-!`, con il comando: risponde il nome dell'uscita dove l'ha eseguito, o `nil`.],
 )
 
 Il prompt di `C-x b` chiede l'elenco una volta, quando si apre, e lo filtra a
@@ -6182,7 +6190,7 @@ senza chiedere a `compile-run-function`.
 `tab_commands_tests` prova i comandi e i tasti, `gt`, `gT` e `:tabnext`, e
 gli agganci con una funzione e senza: i candidati di `C-x b` e di `C-u C-x b`,
 la funzione chiesta una volta, l'elenco di `C-x C-b`, il menu, le due fonti
-del completamento, `eshell` e `compile`.
+del completamento, `eshell`, `compile` e `shell-command`.
 
 === I costi
 
@@ -6301,9 +6309,12 @@ chiede: i buffer di una tab di progetto, per esempio, all'apertura di `C-x b`
 + *`g` riesegue dove ha eseguito.* `compilation-recompile` passa il buffer
   d'uscita, e `compile-run-function` non è chiesto: la build resta nel buffer
   che si sta guardando.
-+ *Le tab non si salvano, per ora.* L'editor non riapre i buffer a un nuovo
-  avvio, e riaprire le tab vorrebbe dire riaprire i loro file: è una funzione a
-  sé #rapporto("CMD-11").
++ *Le tab si salvano, le loro finestre no.* Nella sessione vanno il nome,
+  l'ordine, la scelta e i dati leggibili di ogni tab (@memoria): una tab di
+  progetto torna del suo progetto. L'editor non riapre i buffer a un nuovo
+  avvio, e rifare le disposizioni vorrebbe dire riaprire i loro file: ogni
+  tab riparte con una finestra sul buffer corrente. Scartato: riaprire i
+  file, che sarebbe un `desktop` di Emacs, una funzione a sé.
 
 == `snapshot`: dalla memoria alla fotografia <snapshot>
 
@@ -7739,7 +7750,7 @@ e i lavori Lisp sono nel capitolo sul lavoro in background (@comandi-shell,
   header: ([File], [Contenuto]),
   [`files.rs`], [Visitare un file e riscriverlo: `find-file`, `save-buffer`, `write-file`, `revert-buffer`, `recover-file`, con le metà che le loro domande chiamano una volta risposte; `write_buffer` (@file-su-disco).],
   [`file_names.rs`], [I nomi dei file dal Lisp: `list-dir`, `file-name-completions`, `expand-file-name` e le funzioni che smontano un nome, sopra quelle di `paths.rs` (@nomi-file); la directory di lavoro, `working-directory`, `cd` e `pwd` (@directory-di-lavoro).],
-  [`filesystem.rs`], [Il disco: `file-exists-p`, `delete-file`, `rename-file`, `directory-files-recursive`, `read-file-to-string` (@disco); `locate-dominating-file` e `locate-dominating-file-forget` (@risalita); `file-index` e `file-index-forget` (@indice-file).],
+  [`filesystem.rs`], [Il disco: `file-exists-p`, `delete-file`, `rename-file`, `directory-files-recursive`, `read-file-to-string` (@disco); `locate-dominating-file`, `locate-dominating-file-forget` e `locate-dominating-file-generation` (@risalita); `file-index` e `file-index-forget` (@indice-file).],
   [`environment.rs`], [`getenv`, `getenv-names`, `setenv`, `path-separator`, `data-directory`.],
   [`quit.rs`], [`quit` e `save-some-buffers`, e `has_unsaved_work`, che dice se chiudere un buffer perderebbe qualcosa.],
   [`buffers.rs`], [Creare, cambiare, leggere e chiudere buffer; i valori Lisp appesi a un buffer; ciò che un buffer dice di sé.],
@@ -7991,6 +8002,11 @@ mai attraverso il disco. `EditorState::locate` fa tutto il resto.
   `generation`: una risalita partita prima consegna la sua risposta a chi la
   aspetta, ma non la registra. Le risposte sono al più 4 096; alla successiva
   si ricomincia da zero.
+- *Chi tiene qualcosa calcolato dalle risposte vede quando dimenticare.*
+  `locate-dominating-file-generation` restituisce `generation`: finché il
+  numero è lo stesso, ogni risposta ricordata è ancora quella. Il modulo dei
+  progetti lo tiene accanto alla radice di ogni buffer (@mod-project), e
+  ricalcola le radici solo quando si è dimenticato qualcosa.
 
 + *Una risalita su un'altra macchina è una domanda sola.* Chiedere a un host
   remoto ogni nome in ogni directory costa un giro per domanda: sei livelli e
@@ -8247,6 +8263,15 @@ più recente, e senza flottanti non fa nulla. `Windows::set_focused` rifiuta
 una finestra che non c'è, che può essere quella da cui una flottante è stata
 aperta e che è stata chiusa nel frattempo; se non c'è più nemmeno quella che
 aveva il focus, il focus va alla prima finestra affiancata.
+
+`window-list` dà gli id delle finestre affiancate della tab, senza i prompt
+(`Windows::tiled_ids`); `window-buffer` ciò che una di esse mostra, la
+focalizzata senza argomento; `window-history` la storia di una finestra,
+`Window::history` (`Windows::history_of`), letta finora solo da
+`close_buffer`. Una finestra nata da una divisione ne eredita la storia,
+perché la divisione copia la finestra. `previous-buffer` e `next-buffer`, in
+`buffer-list.lisp` (@mod-buffer-list), e la tab di un progetto
+(@mod-project) la leggono.
 
 `recenter` senza un posto fa il giro: il centro, e poi, se il comando
 precedente era ancora `recenter` (`last_command_is`), l'alto, il basso e di
@@ -9203,6 +9228,21 @@ niente; ferma i processi che ha avviato, ed esce: ciò che è ancora in volo
 non ha più nessuno che lo legga, e si perde. Dopo un `Install` finisce allo
 stesso modo, e al posto di uscire esegue l'agente nuovo.
 
+Mentre saluta, un thread suo, `agent-versions` (`agent/versions.rs`), toglie
+le versioni vecchie che stanno accanto alla sua: ogni versione dell'editor
+installa il suo agente in `rsedit/agent/VERSIONE/`, e senza questo passo ne
+resterebbe uno per versione. Restano le due installate per ultime, per l'ora
+in cui la loro directory è cambiata, e la propria, qualunque età abbia: un
+editor vecchio che si collega non toglie quelle dei nuovi. `tidy` guarda solo
+se l'eseguibile sta in `.../rsedit/agent/VERSIONE/rsedit-agent`: altrove, in
+una directory di build, non tocca nulla. Una versione se ne va file per file
+e poi la directory, e solo se contiene soltanto file dell'agente ---
+`rsedit-agent`, `rsedit-agent.exe`, il `.old` di Windows, una copia rimasta a
+metà, `rsedit-agent.PID` ---: una che contiene altro resta. Ciò che resta lo
+dice una riga sugli errori dell'agente, che l'editor scrive nel registro; il
+saluto non lo aspetta. Su Windows toglie anche il `rsedit-agent.old` che un
+`Install` di prima ha lasciato accanto a sé, quando non è più in uso.
+
 #figure(
   canvas(height: 3.2cm)[
     #node(2.4cm, 1.5cm, 3.6cm, 1.3cm, [input: \ legge e smista], fill: paper)
@@ -9682,7 +9722,16 @@ o la copia nella directory della versione; se non c'è scrive
 `RSEDIT-NEED SISTEMA MACCHINA`, legge una riga con la lunghezza e poi quei
 byte con `dd bs=1`, li tiene con un temporaneo e `mv` e li esegue, o scrive
 `RSEDIT-FAILED`; `agent_script(VERSIONE)` è quello dell'agente, che esegue
-solo la copia in `${XDG_CACHE_HOME:-$HOME/.cache}/rsedit/agent/VERSIONE/`.
+solo la copia in `${XDG_CACHE_HOME:-$HOME/.cache}/rsedit/agent/VERSIONE/`, e
+`agent_script_in(DIRECTORY, VERSIONE)` lo stesso con `DIRECTORY` al posto
+della cache: una directory della macchina, tra apici per `sh`, con un `~`
+iniziale che diventa `"$HOME"`, per una home montata `noexec`, da cui un
+programma non parte. La sceglie `remote-host-agent-directories`, una lista
+`(HOST . DIRECTORY)` accanto a `remote-host-systems`, che le `Settings`
+leggono in `agent_directories`; la struttura sotto, `rsedit/agent/VERSIONE/`,
+è la stessa, e l'agente vi toglie le versioni vecchie come nella cache
+(@remoto-agente). Su Windows l'agente resta in `%LOCALAPPDATA%`: la home lì
+non ha un `noexec`.
 `config_arguments` compone `ssh -G`, con l'utente, la porta e le opzioni, e
 `read_config` legge `user`, `hostname` e `port` di ciò che stampa.
 `send_program` manda la lunghezza e i byte. `read_greeting`
@@ -9712,7 +9761,8 @@ quindi mai uno stdin che non c'è. L'apertura:
 + avvia `ssh -G` e tiene la terna che stampa come `Connection::machine`: è
   ciò che il controllo «già visitato» confronterà. Se ssh non la dice, il
   log lo dice, e si continua;
-+ avvia ssh con `ssh_arguments` e `sh_c(agent_script(VERSIONE))`, dalla home,
++ avvia ssh con `ssh_arguments` e `sh_c(agent_script(VERSIONE))`, o
+  `agent_script_in` per una macchina con una directory sua, dalla home,
   in una sessione propria (`Leads::Session`), e passa subito lo stderr al
   thread `NOME errors`;
 + legge con `read_greeting`. Il testo che viene prima va al log, dopo un
@@ -10968,10 +11018,7 @@ dicono perché il lavoro remoto è fatto così.
 
 == Ciò che resta aperto <remoto-aperto>
 
-Ciò che non è ancora provato, o non è ancora deciso. I difetti noti hanno la
-loro scheda: gli agenti vecchi che restano sull'altra macchina
-#rapporto("REM-1"), e una home `noexec`, dove l'agente non parte
-#rapporto("REM-2").
+Ciò che non è ancora provato, o non è ancora deciso.
 
 - *Il client su Windows.* Le domande di ssh passano dal socket Unix del
   ponte, che su Windows la libreria standard non ha: un socket TCP su
@@ -11374,10 +11421,24 @@ li elenca in `*Buffer List*`, uno per riga, con i tasti per passarvi e
 ucciderli. Entrambi offrono `listed-buffer-names` (@agganci-tab); `C-u C-x b`
 tutti i buffer.
 
+`C-x <left>` e `C-x <right>`, `previous-buffer` e `next-buffer`, percorrono
+la storia della finestra con il focus, `window-history` (@primitive-finestre).
+
 + *Il buffer è lo stato, come in dired.* Ogni comando rilegge il nome dalla
   riga, per colonna e non dividendo sugli spazi, che un nome può contenere. Un
   nome che non è più vivo dice che l'elenco è vecchio: lo si dice, non si
   agisce.
++ *Una passeggiata, non la storia com'è.* Mostrare un buffer mette in testa
+  alla storia quello lasciato: andare indietro sulla storia così com'è
+  rimbalzerebbe tra gli ultimi due. `buffer-list--walk` tiene l'ordine da cui
+  la passeggiata è partita, la finestra, il punto in cui è e la storia come
+  l'ha lasciata l'ultimo passo. Finché la finestra è com'era --- stesso
+  buffer, stessa storia --- un altro passo prosegue; un buffer mostrato lì nel
+  frattempo, o uno della storia chiuso, la fa ripartire. Così fanno in Emacs
+  i buffer precedenti e successivi di una finestra, senza un secondo elenco
+  per finestra nel nucleo. Scartato: chiedere se il comando precedente era
+  lo stesso, che Lisp non sa, e che farebbe ripartire la passeggiata dopo
+  un movimento del cursore.
 + *L'elenco non si uccide dall'interno.* Lascerebbe il cursore in un buffer
   che non c'è; `q` lo chiude. Dopo `close-buffer` si torna all'elenco prima di
   ridisegnarlo, perché la finestra può mostrare ormai un altro buffer.
@@ -11408,8 +11469,10 @@ prima a `compile-run-function` (@agganci-tab); l'esecuzione di prima è
 `compilation--run`.
 
 + *Lo stato nel buffer.* La prima riga, `$ cargo build`, è il comando che `g`
-  riesegue. Fuori dal buffer c'è solo quale buffer `M-g n` percorre, perché
-  lo si chiede da un altro buffer.
+  riesegue; nei dati del buffer stanno l'uscita chiesta e quanto ne è stato
+  letto. Fuori dal buffer ci sono solo l'uscita della build più recente,
+  `compilation--buffer`, e le segnalazioni di ogni uscita, che restano dopo
+  che il buffer si chiude.
 + *I formati sono una lista.* I compilatori non concordano, e aggiungerne uno
   è una riga di `compilation-patterns`; vince il primo che corrisponde, e i più
   specifici vengono prima.
@@ -11434,12 +11497,26 @@ prima a `compile-run-function` (@agganci-tab); l'esecuzione di prima è
   valesse fino al posto successivo darebbe a una riga `file:riga:` qualunque
   quella di un messaggio lontano. Le forme sono `compilation-severity-patterns`,
   come i posti sono `compilation-patterns`.
-+ *Un produttore per tutte le build, sostituito a ogni build.* `compile` avvia
-  con `finding-clear` e poi dice di nuovo, per file, ciò che la build nuova
-  trova: ciò che non trova più se ne va senza chiederlo. Parla solo la build
-  più recente, la stessa che `M-g n` percorre.
-+ *Il resoconto cresce con l'uscita.* Un lavoro `background-call` tiene solo il
-  tempo, un quarto di secondo per passo; il lavoro vero è nel suo ON-PROGRESS,
++ *Un produttore per tutte le build, un resoconto per uscita.* Le
+  segnalazioni stanno in `compilation--found`, una mappa dall'uscita chiesta
+  --- BUFFER, o `*Shell Output*` --- alle segnalazioni per file; ciò che il
+  produttore `compile` dice di un file è l'unione di ciò che ne dicono tutte
+  le uscite (`compilation--publish`). Una build nuova dimentica solo ciò che
+  aveva detto la build chiesta nella stessa uscita, e ridice i file che
+  quella nominava: due build in due progetti, `*app-compile*` e
+  `*lib-compile*`, parlano insieme. L'uscita chiesta, la chiave, sta nei dati
+  del buffer d'uscita sotto `compilation--key`: una build chiesta in
+  `*Shell Output*` mentre un'altra gira lì va in `*Shell Output*<2>`, ma
+  prende il posto di quella, come prima; `g` in `*Shell Output*<2>` tiene la
+  sua chiave. Scartato: una chiave per buffer d'uscita, che lascerebbe
+  parlare insieme due `C-c c` della stessa build, con segnalazioni doppie.
++ *Il resoconto cresce con l'uscita, un lettore per uscita.* Quanto di
+  un'uscita è stato letto, e la riga prima quando non nominava un posto,
+  stanno nei dati del buffer d'uscita (`compilation--read`,
+  `compilation--before`). Un lavoro `background-call` per chiave,
+  `compile-findings CHIAVE`, tiene solo il tempo, un quarto di secondo per
+  passo, e una build nuova nella stessa uscita prende il posto del suo, per
+  il nome; il lavoro vero è nel suo ON-PROGRESS,
   tra un comando e l'altro (@sfondo), perché leggere il buffer d'uscita sposta
   il suo punto. Ogni resoconto legge le righe intere arrivate dall'ultimo,
   al più `compilation--report-lines`, e richiama `finding-set` solo per i file
@@ -12678,8 +12755,8 @@ progetto, e l'interprete non cambia.
   columns: (5.0cm, 1.8cm, 1fr),
   header: ([Variabile], [Default], [Effetto]),
   [`project-tab-mode`], [nil], [Con t, `C-x p p` apre il progetto nella sua tab, associata al progetto. Le altre variabili contano solo nelle tab di un progetto, e solo finché questa è t. Il comando dello stesso nome la cambia e basta.],
-  [`project-tab-buffers`], [t], [In una tab di progetto `C-x b`, `C-x C-b`, il menu Buffers e il completamento offrono solo i buffer del progetto; `C-u C-x b` li offre tutti.],
-  [`project-tab-shells`], [t], [In una tab di progetto `M-x eshell` fa ciò che fa `C-x p e`, e `C-c c` ciò che fa `C-x p c`, per il progetto della tab, qualunque sia il buffer corrente: la shell `*NOME-eshell*`, l'uscita `*NOME-compile*`.],
+  [`project-tab-buffers`], [t], [In una tab di progetto `C-x b`, `C-x C-b`, il menu Buffers e il completamento offrono i buffer del progetto e, dopo, quelli che le finestre della tab mostrano o hanno mostrato; `C-u C-x b` li offre tutti.],
+  [`project-tab-shells`], [t], [In una tab di progetto `M-x eshell` fa ciò che fa `C-x p e`, `C-c c` ciò che fa `C-x p c` e `M-!` ciò che fa `C-x p !`, per il progetto della tab, qualunque sia il buffer corrente: la shell `*NOME-eshell*`, le uscite `*NOME-compile*` e `*NOME-shell*`.],
   [`project-tab-results`], [t], [Ogni tab di progetto ha la sua lista per `M-g n`; le tab di nessun progetto ne condividono una.],
   [`project-tab-new-tab`], [`project`], [Che cosa è una tab fatta da una tab di progetto, come la fa `C-x t 2`: con `project` un'altra tab dello stesso progetto; con nil una tab di nessun progetto.],
   [`project-tab-kill-buffers`], [`ask`], [Chiudendo l'ultima tab di un progetto, chiede una volta se chiudere anche i buffer del progetto, come `C-x p k`; con nil non chiede.],
@@ -12708,17 +12785,31 @@ associazione, che vale di nuovo quando lo si riaccende.
   `project-tab-root`. In una tab di progetto anche `*scratch*` e `*Help*`
   lavorano per il progetto: `C-x p f` lì cerca i suoi file.
 - *I buffer elencati.* `listed-buffers-function` vale
-  `project--listed-buffers`, che in una tab di progetto dà
-  `(project-buffers ROOT)`, e nelle altre chiama la funzione che c'era prima,
-  se c'era, o dà tutti i buffer. Un buffer di nessun progetto che la tab
-  mostra non è offerto #rapporto("CMD-13").
+  `project--listed-buffers`, che in una tab di progetto dà i buffer del
+  progetto e, dopo, gli altri che le finestre della tab mostrano o hanno
+  nella storia (`window-list`, `window-buffer`, `window-history`,
+  @primitive-finestre), tranne i prompt: `*Help*` o un file di un altro
+  progetto visti lì si ritrovano con `C-x b`. `project--collect` fa le due
+  parti in un passo sui buffer, con i nomi delle finestre in una mappa
+  (`project--tab-shown`). Nelle altre tab chiama la funzione che c'era prima,
+  se c'era, o dà tutti i buffer.
+- *Il buffer da cui la tab nasce.* Una tab nuova mostra il buffer corrente
+  della tab da cui nasce, e il primo buffer mostrato lo mette nella storia:
+  dopo `C-x p p` da un file di un altro progetto, quel file sarebbe offerto
+  nella tab nuova senza esservi mai stato scelto. `project--make-tab` e
+  `project--tab-made` lo tengono nei dati della tab, sotto
+  `project-tab-start`, e `project--tab-shown` lo salta finché è l'ultimo,
+  il più vecchio, di una storia: mostrato di nuovo, torna in testa e conta.
 - *La shell e la compilazione.* `eshell-open-function` e
   `compile-run-function` valgono `project--tab-eshell` e
   `project--tab-compile`, che in una tab di progetto fanno `project-eshell` e
   `project--compile-at` dentro `project-with-root` della radice della tab, e
-  altrove chiamano la funzione che c'era prima, o rispondono nil. `M-!` resta
-  uno per l'editor #rapporto("SHL-6"), e `compile` legge l'uscita della sola
-  build più recente #rapporto("RIC-11").
+  altrove chiamano la funzione che c'era prima, o rispondono nil.
+  `shell-command-run-function` vale `project--tab-shell`, che fa lo stesso per
+  `M-!` con `project--shell-at`: il comando gira alla radice della tab, in
+  `*NOME-shell*`, l'uscita dei comandi del progetto che anche `C-x p !` usa.
+  Le build di due progetti, ognuna nella sua uscita, riportano insieme i loro
+  posti (@mod-compile).
 - *I risultati.* `project--tab-selected`, su `after-select-tab-hook`, salva
   `(results-buffer)` nei dati della tab lasciata, sotto `project-results`, se
   è di un progetto, o in `project--shared-results` per le tab di nessun
@@ -12776,8 +12867,30 @@ paga una volta, quando il prompt si apre (@agganci-tab). `project-buffers`
 chiede di ogni nome una volta sola a `project--belongs-p`, che non controlla
 che il buffer ci sia: `project-buffer-p`, che lo controlla con `member` su
 `all-buffer-names`, chiamato per ogni nome renderebbe l'elenco quadratico nel
-numero dei buffer. Per ogni buffer restano poche chiamate Lisp e una risalita
-ricordata, senza disco, ma l'elenco si rifà ogni volta #rapporto("BUF-5").
+numero dei buffer.
+
+Ciò che un buffer è per i progetti sta nei suoi dati, sotto `project--found`:
+`ignored`, se `project-buffer-ignore` o il ruolo dicono che non è di nessuno,
+la radice che lo ha reclamato, o quella del suo file o della sua directory, o
+nil. `project--found` lo rifà solo quando cambia la chiave che gli sta
+accanto: il numero di `project--generation`, il nome del buffer e il suo
+posto, cioè la radice che lo ha reclamato, o il file, o la directory. Il
+numero si sposta quando cambiano `project-markers`, `project-roots`, le
+radici dichiarate nella sessione o `project-buffer-ignore`, confrontati con
+`equal` una volta per elenco, e quando `locate-dominating-file-forget`
+dimentica le risposte del disco, cosa che dice
+`locate-dominating-file-generation` (@risalita). Così una scrittura con
+`write-file`, un `cd` o una radice dichiarata spostano il buffer, e l'elenco
+legge un dato per buffer, senza risalite e senza espressioni regolari. Una
+risposta `timeout` non si tiene. Le regole di `project-buffer-name-rules`,
+con `project-claim-mode`, si fanno per la radice una volta per elenco, non
+per ogni buffer.
+
+Anche la proposta di `C-x b`, `listed-other-buffer`, percorre i buffer
+recenti fino al primo offerto: in una tab di progetto i più recenti possono
+essere di un altro progetto, e `member` su ognuno costerebbe il prodotto dei
+due elenchi. Dopo otto nomi non offerti, gli offerti vanno in una mappa.
+
 La suite dell'editor (`PERFORMANCE.md`) lo misura nella sezione PROJECT TABS:
 due progetti di 200 file aperti, `C-x b` in una tab di uno dei due e in una
 tab di nessun progetto, e `project-buffers` accanto a `project-buffer-p` su
@@ -12892,7 +13005,8 @@ esegue la regione. L'esecuzione è `shell-command-start` (@comandi-shell); il
 modulo è il modo del buffer d'uscita, i suoi tasti e colori, e i comandi.
 
 + *Un buffer per comando.* Due comandi nello stesso buffer mescolerebbero le
-  loro righe.
+  loro righe. `shell-command` prende un BUFFER, come `compile`: senza, chiede
+  prima a `shell-command-run-function` (@agganci-tab).
 + *Una striscia, non mezzo schermo.* L'uscita si guarda di sfuggita mentre si
   lavora. La striscia è una, riusata finché mostra un'uscita; il focus resta
   dove si è premuto `M-!`.

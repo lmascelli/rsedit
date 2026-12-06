@@ -1,7 +1,7 @@
 //! `tabs.lisp`, the commands and the keys of the tabs; Vim's `gt`, `gT` and
 //! `:tab` commands; and the hook points a module sets to tie buffers, shells
-//! and builds to its tabs: `listed-buffers-function`, `eshell-open-function`
-//! and `compile-run-function`.
+//! and builds to its tabs: `listed-buffers-function`, `eshell-open-function`,
+//! `compile-run-function` and `shell-command-run-function`.
 //!
 //! Design: `doc/architettura-editor.typ, <agganci-tab>`.
 #[cfg(test)]
@@ -265,6 +265,32 @@ mod tests {
     }
 
     #[test]
+    fn the_default_is_found_past_many_recent_buffers_not_listed() {
+        // As in a tab of a project after working in another project's: the
+        // most recent buffers are not listed, and those that are come after
+        // them. The answer is the same, and costs the two lists, not their
+        // product.
+        let (ctx, env) = editor();
+        run(
+            r#"(setq listed nil)
+               (dotimes (i 300)
+                 (let ((name (format "mine-%s" i)))
+                   (buffer-create name) (switch-to-buffer name)
+                   (setq listed (cons name listed))))
+               (dotimes (i 300)
+                 (let ((name (format "other-%s" i)))
+                   (buffer-create name) (switch-to-buffer name)))
+               (setq listed-buffers-function (lambda () listed))"#,
+            &env,
+            &ctx,
+        );
+        let fuel = ctx.fuel_meter();
+        let (found, spent) = risp::measure(&fuel, || text("(listed-other-buffer)", &env, &ctx));
+        assert_eq!(found, "mine-299");
+        assert!(spent < 30_000, "{spent} units for 600 buffers");
+    }
+
+    #[test]
     fn the_buffer_list_shows_the_listed_buffers() {
         let (ctx, env) = listing_editor();
         run("(buffer-list)", &env, &ctx);
@@ -311,7 +337,7 @@ mod tests {
     }
 
     // ----------------------------------------------------------------
-    // eshell-open-function and compile-run-function
+    // eshell-open-function, compile-run-function, shell-command-run-function
     // ----------------------------------------------------------------
 
     fn eshell_editor() -> (Ctx, Arc<Env<Ctx>>) {
@@ -393,6 +419,49 @@ mod tests {
             assert!(
                 std::time::Instant::now() < deadline,
                 "the build did not end"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn shell_editor() -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor();
+        load(&["shell"], &env, &ctx);
+        run(
+            r#"(setq asked nil)
+               (setq shell-command-run-function
+                     (lambda (command) (setq asked command) "*elsewhere*"))"#,
+            &env,
+            &ctx,
+        );
+        (ctx, env)
+    }
+
+    #[test]
+    fn shell_command_answers_where_its_function_ran_the_command_and_runs_nothing() {
+        let (ctx, env) = shell_editor();
+        assert_eq!(
+            text(r#"(shell-command "echo hi")"#, &env, &ctx),
+            "*elsewhere*"
+        );
+        assert_eq!(text("asked", &env, &ctx), "echo hi");
+        assert_eq!(ctx.shell_commands_running(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_command_with_a_buffer_does_not_ask_its_function() {
+        let (ctx, env) = shell_editor();
+        assert_eq!(
+            text(r#"(shell-command "true" "*mine*")"#, &env, &ctx),
+            "*mine*"
+        );
+        assert!(run("asked", &env, &ctx).is_nil());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while ctx.shell_commands_running() > 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the command did not end"
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

@@ -10,9 +10,9 @@
 #[cfg(test)]
 mod tests {
     use crate::wire::{
-        Frame, Greeting, HEADER, Kind, MAX_PREAMBLE, SshHost, Unheard, agent_script, attach_script,
-        config_arguments, read_config, read_greeting, script, send_program, sh_c, ssh_arguments,
-        write_frame,
+        Frame, Greeting, HEADER, Kind, MAX_PREAMBLE, SshHost, Unheard, agent_script,
+        agent_script_in, attach_script, config_arguments, read_config, read_greeting, script,
+        send_program, sh_c, ssh_arguments, write_frame,
     };
     use crate::{FromServer, SCREEN_PROTOCOL, ScreenHello};
     use std::io::{Cursor, Read, Write};
@@ -299,9 +299,16 @@ mod tests {
     /// and HOME and nothing on its input.
     #[cfg(unix)]
     fn agent_output(path: &str, home: &std::path::Path) -> String {
+        script_output(&agent_script("9.9.9"), path, home)
+    }
+
+    /// Returns what SCRIPT writes through `sh -c`, run with PATH and HOME and
+    /// nothing on its input.
+    #[cfg(unix)]
+    fn script_output(script: &str, path: &str, home: &std::path::Path) -> String {
         let output = Command::new("/bin/sh")
             .arg("-c")
-            .arg(sh_c(&agent_script("9.9.9")))
+            .arg(sh_c(script))
             .env_clear()
             .env("PATH", path)
             .env("HOME", home)
@@ -339,6 +346,43 @@ mod tests {
         )
         .unwrap();
         assert_eq!(agent_output(&path, &home), "ran \n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_agent_script_given_a_directory_runs_the_copy_kept_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, tools) = scratch("agent-in");
+        let home = dir.join("home");
+        let elsewhere = dir.join("opt");
+        let keep = |base: &std::path::Path| {
+            let kept = base.join("rsedit/agent/9.9.9");
+            std::fs::create_dir_all(&kept).unwrap();
+            std::fs::write(kept.join("rsedit-agent"), FAKE).unwrap();
+            std::fs::set_permissions(
+                kept.join("rsedit-agent"),
+                std::fs::Permissions::from_mode(0o700),
+            )
+            .unwrap();
+        };
+        // One in the cache directory is not the one asked for.
+        keep(&home.join(".cache"));
+        let absolute = elsewhere.display().to_string();
+        let asked = script_output(&agent_script_in(&absolute, "9.9.9"), &tools, &home);
+        assert!(asked.starts_with("RSEDIT-NEED "), "{asked:?}");
+        keep(&elsewhere);
+        assert_eq!(
+            script_output(&agent_script_in(&absolute, "9.9.9"), &tools, &home),
+            "ran \n"
+        );
+        // From the home over there, a quote and a blank in the name.
+        let quoted = home.join("it's mine");
+        keep(&quoted);
+        assert_eq!(
+            script_output(&agent_script_in("~/it's mine", "9.9.9"), &tools, &home),
+            "ran \n"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

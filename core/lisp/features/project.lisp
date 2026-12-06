@@ -5,13 +5,13 @@
 ;;; file, searches, lists the findings, builds and runs a command there, and
 ;;; C-x p p goes to a project known from an earlier run and runs one of them
 ;;; in it, chosen with a key. It knows its buffers -- its files, what was
-;;; started in it, its shell and its build -- and C-x p b, e, k and d work on
-;;; them; `project-claim-mode', off unless turned on, also gives a project the
-;;; buffers `project-buffer-name-rules' names. With `project-tab-mode', off
-;;; unless turned on, C-x p p opens each project in a tab of its own, where
-;;; C-x b, M-x eshell, C-c c and M-g n stay in the project. The modules it
-;;; drives are required here, so that C-x p works whichever of them init.lisp
-;;; loads.
+;;; started in it, its shell, its build and its commands' output -- and
+;;; C-x p b, e, k and d work on them; `project-claim-mode', off unless turned
+;;; on, also gives a project the buffers `project-buffer-name-rules' names.
+;;; With `project-tab-mode', off unless turned on, C-x p p opens each project
+;;; in a tab of its own, where C-x b, M-x eshell, C-c c, M-! and M-g n stay in
+;;; the project. The modules it drives are required here, so that C-x p works
+;;; whichever of them init.lisp loads.
 ;;; User manual: the `project' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-project>`.
 
@@ -79,13 +79,15 @@ tabs of the projects are tabs like the others, until it is on again.")
 
 (defvar project-tab-buffers t
   "Whether, in a tab of a project, C-x b, C-x C-b, the Buffers menu and the
-completion offer only the project's buffers, as `project-buffers' finds them.
-C-u C-x b offers every buffer all the same.")
+completion offer only the project's buffers, as `project-buffers' finds them,
+and after them those the tab's windows show or have shown. C-u C-x b offers
+every buffer all the same.")
 
 (defvar project-tab-shells t
-  "Whether, in a tab of a project, M-x eshell does what C-x p e does and C-c c
-what C-x p c does, for the tab's project, whatever the current buffer: its
-shell *NAME-eshell*, its build *NAME-compile*.")
+  "Whether, in a tab of a project, M-x eshell does what C-x p e does, C-c c
+what C-x p c does and M-! what C-x p ! does, for the tab's project, whatever
+the current buffer: its shell *NAME-eshell*, its build *NAME-compile*, its
+commands' output *NAME-shell*.")
 
 (defvar project-tab-results t
   "Whether each tab of a project has a list of its own for M-g n, kept when
@@ -282,14 +284,21 @@ Example:
                  (setq at (+ at 1)))))
     answer))
 
-(defun project--named-by-rule-p (buffer root)
-  "Whether one of `project-buffer-name-rules' gives BUFFER to ROOT."
+(defun project--rules-of (root)
+  "The rules of `project-buffer-name-rules' made for the project at ROOT, each
+%p its name."
   (let ((name (project--abbreviate root)))
-    (catch 'found
-      (dolist (rule project-buffer-name-rules)
-        (if (string-match-p (project--rule rule name) buffer)
-            (throw 'found t)))
-      nil)))
+    (mapcar (lambda (rule) (project--rule rule name)) project-buffer-name-rules)))
+
+(defun project--named-by-rule-p (buffer root &optional rules)
+  "Whether one of `project-buffer-name-rules' gives BUFFER to ROOT. RULES,
+when given, are those rules made for ROOT already, as `project--rules-of'
+makes them."
+  (catch 'found
+    (dolist (rule (or rules (project--rules-of root)))
+      (if (string-match-p rule buffer)
+          (throw 'found t)))
+    nil))
 
 (defun project--ignored-p (buffer)
   "Whether BUFFER belongs to no project: an editor's own, or a prompt's."
@@ -299,23 +308,72 @@ Example:
           (if (string-match-p pattern buffer) (throw 'found t)))
         nil)))
 
-(defun project--buffer-root (buffer)
-  "The root of the project BUFFER belongs to, or nil: the one that claimed
-it, or else the one of its file or its directory."
-  (or (buffer-get 'project-root buffer)
-      (let ((root (project-root (or (buffer-file-name buffer)
-                                    (file-name-as-directory
-                                     (buffer-directory buffer))))))
-        (if (stringp root) root nil))))
+;; What a buffer is to the projects is kept in its data, under project--found,
+;; as ((GENERATION NAME PLACE) ANSWER), and asked again only when one of the
+;; three has changed: a list of the buffers of a project reads one datum for
+;; each buffer, rather than the climb and the rules each time. PLACE is the
+;; root that claimed the buffer, or else its file or its directory; NAME is
+;; what `project-buffer-ignore' reads; GENERATION moves with everything else
+;; the answer depends on, the settings and what the disk said.
 
-(defun project--belongs-p (buffer root)
+(defun project--place (buffer)
+  "Where the root of BUFFER is looked for: its file, or else its directory."
+  (or (buffer-file-name buffer)
+      (file-name-as-directory (buffer-directory buffer))))
+
+;; The settings and the disk's answers the kept answers were found with, and
+;; the number that names them.
+(setq project--found-with nil)
+(setq project--generation 0)
+
+(defun project--generation ()
+  "The number the answers kept in the buffers' data are good for: it moves
+when `project-markers', `project-roots', the roots declared in the session or
+`project-buffer-ignore' change, and when `locate-dominating-file-forget'
+forgets what the disk said."
+  (let ((now (list project-markers project-roots
+                   (session-value 'project-declared-roots)
+                   project-buffer-ignore
+                   (locate-dominating-file-generation))))
+    (unless (equal now project--found-with)
+      (setq project--found-with now)
+      (setq project--generation (+ project--generation 1)))
+    project--generation))
+
+(defun project--found (buffer &optional generation)
+  "What BUFFER is to the projects: ignored when it belongs to none, as
+`project-buffer-ignore' or its role say; else the root that claimed it, or
+else the root its file or its directory is in, or nil. Kept in its data while
+GENERATION, by default `project--generation', its name and its place stay the
+same; not kept while the disk has not answered."
+  (let* ((claimed (buffer-get 'project-root buffer))
+         (key (list (or generation (project--generation))
+                    buffer
+                    (or claimed (project--place buffer))))
+         (kept (buffer-get 'project--found buffer)))
+    (if (equal (car kept) key)
+        (nth 1 kept)
+        (let ((answer (cond ((project--ignored-p buffer) 'ignored)
+                            (claimed claimed)
+                            (t (project-root (nth 2 key))))))
+          (if (eq answer 'timeout)
+              nil
+              (progn (buffer-put 'project--found (list key answer) buffer)
+                     answer))))))
+
+(defun project--belongs-p (buffer root &optional generation rules)
   "Whether BUFFER, the name of a buffer there is, belongs to the project at
-ROOT, as `project-buffer-p' decides: for whoever has the names already."
-  (cond ((project--ignored-p buffer) nil)
-        ((buffer-get 'project-root buffer)
-         (equal (buffer-get 'project-root buffer) root))
-        ((and project-claim-mode (project--named-by-rule-p buffer root)) t)
-        (t (equal (project--buffer-root buffer) root))))
+ROOT, as `project-buffer-p' decides: for whoever has the names already.
+GENERATION and RULES, when given, are `project--generation' and
+`project--rules-of' ROOT, found once for a whole list."
+  (let ((found (project--found buffer generation)))
+    (cond ((eq found 'ignored) nil)
+          ((equal found root) t)
+          ((and project-claim-mode
+                (null (buffer-get 'project-root buffer))
+                (project--named-by-rule-p buffer root rules))
+           t)
+          (t nil))))
 
 (defun project-buffer-p (buffer &optional root)
   "Return t when the buffer BUFFER belongs to the project at ROOT, the
@@ -332,20 +390,33 @@ Example:
 
 ;; Each name is asked about once, with no look at whether it is there: asking
 ;; `project-buffer-p', which looks, would make the list cost the square of the
-;; number of buffers.
+;; number of buffers. What the list depends on but the buffer -- the
+;; generation, the rules made for the root -- is found once for all of them.
+(defun project--collect (root &optional shown)
+  "The names of the buffers of the project at ROOT, as `project-buffer-p'
+decides; then, when SHOWN is a map, the other buffers it holds, but a
+prompt's."
+  (let ((generation (project--generation))
+        (rules (and project-claim-mode (project--rules-of root)))
+        (mine nil)
+        (others nil))
+    (dolist (buffer (all-buffer-names))
+      (cond ((project--belongs-p buffer root generation rules)
+             (setq mine (cons buffer mine)))
+            ((and shown
+                  (map-elt shown buffer)
+                  (not (memq (buffer-role buffer) '(prompt completion))))
+             (setq others (cons buffer others)))))
+    (append (reverse mine) (reverse others))))
+
 (defun project-buffers (&optional root)
   "Return the names of the buffers of the project at ROOT, the current one by
 default, as `project-buffer-p' decides; nil outside a project.
 
 Example:
   (length (project-buffers))"
-  (let ((root (or root (project-root)))
-        (found nil))
-    (when (stringp root)
-      (dolist (buffer (all-buffer-names))
-        (if (project--belongs-p buffer root)
-            (setq found (cons buffer found)))))
-    (reverse found)))
+  (let ((root (or root (project-root))))
+    (if (stringp root) (project--collect root) nil)))
 
 (defun project-claim-buffer (root &optional buffer)
   "Make BUFFER, the current one by default, a buffer of the project at ROOT
@@ -470,6 +541,22 @@ by default: *NAME-eshell*."
   "Return the name of the build output of the project at ROOT, the current one
 by default: *NAME-compile*."
   (format "*%s-compile*" (project-name root)))
+
+(defun project-shell-buffer-name (&optional root)
+  "Return the name of the output of the shell commands of the project at
+ROOT, the current one by default: *NAME-shell*."
+  (format "*%s-shell*" (project-name root)))
+
+(defun project--shell-at (root command)
+  "Run COMMAND at ROOT, as `shell-command' does, into ROOT's own output,
+which the project claims."
+  (with-directory root
+                  (lambda ()
+                    (let ((output (shell-command command
+                                                 (project-shell-buffer-name root))))
+                      (if (stringp output)
+                          (project-claim-buffer root output))
+                      output))))
 
 (defun project--compile-at (root command)
   "Run COMMAND at ROOT, as `compile' does, into ROOT's own output, which the
@@ -636,11 +723,13 @@ runs it there again, and the build of another project goes elsewhere."
 
 (defcommand project-shell-command () nil
   "Ask for a shell command and run it at the current project's root, as
-`shell-command' does."
+`shell-command' does, into the project's own output, *NAME-shell*: the
+command of another project goes elsewhere."
   (let ((root (project--current)))
     (if root
         (project--ask-and-run root "Shell command in project"
-                              "project-shell-command" 'shell-command))))
+                              "project-shell-command"
+                              (lambda (command) (project--shell-at root command))))))
 
 (defun project-compile-command (command)
   "Run COMMAND, a string, at the current project's root, as `project-compile'
@@ -857,6 +946,7 @@ list for M-g n; return its number, or nil when none could be made."
       (setq project--tab-for nil))
     (when tab
       (tab-put 'project-root root tab)
+      (tab-put 'project-tab-start (window-buffer) tab)
       (if project-tab-results (set-results-buffer nil)))
     tab))
 
@@ -871,11 +961,32 @@ list for M-g n; return its number, or nil when none could be made."
 (unless (eq compile-run-function 'project--tab-compile)
   (setq project--compile-before compile-run-function)
   (setq compile-run-function 'project--tab-compile))
+(unless (eq shell-command-run-function 'project--tab-shell)
+  (setq project--shell-before shell-command-run-function)
+  (setq shell-command-run-function 'project--tab-shell))
+
+(defun project--tab-shown ()
+  "A map with t for each buffer the windows of the selected tab show, or
+have shown, as `window-history' remembers them: but the buffer the tab was
+made showing, at the end of a history, which the tab took from the one it
+was made from, until it is shown there again."
+  (let ((pairs nil)
+        (start (tab-get 'project-tab-start)))
+    (dolist (window (window-list))
+      (let* ((history (window-history window))
+             (oldest (and history (nth (- (length history) 1) history))))
+        (if (and start (equal oldest start))
+            (setq history (reverse (cdr (reverse history)))))
+        (dolist (buffer (cons (window-buffer window) history))
+          (setq pairs (cons buffer (cons t pairs))))))
+    (apply 'make-map pairs)))
 
 (defun project--listed-buffers ()
-  "The buffers to offer: in a tab of a project, the project's."
+  "The buffers to offer: in a tab of a project, the project's, then the
+others the tab's windows show or have shown -- *Help*, a file of another
+project -- so that what was seen there can be gone back to."
   (let ((root (and project-tab-buffers (project-tab-root))))
-    (cond (root (project-buffers root))
+    (cond (root (project--collect root (project--tab-shown)))
           (project--listed-before (funcall project--listed-before))
           (t (all-buffer-names)))))
 
@@ -896,6 +1007,16 @@ output's name; else nil."
                            (lambda () (project--compile-at root command)))
         (and project--compile-before
              (funcall project--compile-before command)))))
+
+(defun project--tab-shell (command)
+  "In a tab of a project, run COMMAND as C-x p ! runs it, and return the
+output's name; else nil."
+  (let ((root (and project-tab-shells (project-tab-root))))
+    (if root
+        (project-with-root root
+                           (lambda () (project--shell-at root command)))
+        (and project--shell-before
+             (funcall project--shell-before command)))))
 
 ;; The list M-g n walks in the tabs of no project, kept while a tab of a
 ;; project is selected; each tab of a project keeps its own in its data.
@@ -931,6 +1052,7 @@ unless it was made with a name, and with its list for M-g n. On
       (if (string-match-p "^[0-9]+$" (tab-name))
           (tab-rename (project--tab-name root)))
       (tab-put 'project-root root)
+      (tab-put 'project-tab-start (window-buffer))
       (if project-tab-results
           (project--put-results (tab-get 'project-results previous-tab))))))
 
@@ -953,11 +1075,11 @@ is the project's last, as `project-tab-kill-buffers' says. On
 
 (defcommand project-tab-mode (&optional arg) ("P")
   "Turn on, or off, the tabs of the projects: while it is on, C-x p p opens a
-project in a tab of its own, where C-x b, M-x eshell, C-c c and M-g n stay in
-the project, as the project-tab- settings say. With no argument the other way
-from how it is, with a positive one on, with zero or a negative one off. Off
-when the editor starts; turned off, the tabs of the projects are tabs like
-the others, and are the projects' again when it is turned on.
+project in a tab of its own, where C-x b, M-x eshell, C-c c, M-! and M-g n
+stay in the project, as the project-tab- settings say. With no argument the
+other way from how it is, with a positive one on, with zero or a negative one
+off. Off when the editor starts; turned off, the tabs of the projects are
+tabs like the others, and are the projects' again when it is turned on.
 
 Example:
   (project-tab-mode 1)"

@@ -14,8 +14,8 @@ use crate::host::local::{self, Leads, Spec, Variables};
 use crate::host::process::{self, Process};
 use crate::wire::{
     Frame, Greeting, Hello, Install, Kind, MAX_PREAMBLE, Op, Reader, SshHost, Unheard, WireError,
-    Writer, agent_script, cmd_answered, config_arguments, read_config, read_frame, read_greeting,
-    send_program, sftp_arguments, sftp_commands, sftp_program, sh_c, ssh_arguments,
+    Writer, agent_script, agent_script_in, cmd_answered, config_arguments, read_config, read_frame,
+    read_greeting, send_program, sftp_arguments, sftp_commands, sftp_program, sh_c, ssh_arguments,
     windows_agent_command, write_frame,
 };
 use std::io::{self, Cursor, Read, Write};
@@ -70,8 +70,9 @@ const ERRORS_WAIT: Duration = Duration::from_secs(5);
 
 /// How a connection is opened, read anew for each: `remote-ssh-program`,
 /// `remote-ssh-options`, `remote-agent-directory`, `remote-idle-timeout`,
-/// `remote-timeout`, `remote-cache-ttl`, `remote-batch` and
-/// `remote-host-systems`; and where ssh's questions go.
+/// `remote-timeout`, `remote-cache-ttl`, `remote-batch`,
+/// `remote-host-agent-directories` and `remote-host-systems`; and where
+/// ssh's questions go.
 #[derive(Clone, Debug)]
 pub(crate) struct Settings {
     /// The program, `ssh` unless the user says otherwise.
@@ -94,6 +95,10 @@ pub(crate) struct Settings {
     /// The machines whose shell is cmd, each `[USER@]HOST[#PORT]` or HOST:
     /// started with the command for Windows, not the script.
     pub(crate) windows: Vec<String>,
+    /// The machines whose agent is kept in a directory of theirs in place of
+    /// the cache directory, each `[USER@]HOST[#PORT]` or HOST, and the
+    /// directory, absolute or from `~/`.
+    pub(crate) agent_directories: Vec<(String, String)>,
     /// What keeps that a machine answered the script as cmd.
     pub(crate) remember: Remember,
 }
@@ -125,6 +130,7 @@ impl Default for Settings {
             batch: false,
             askpass: None,
             windows: Vec::new(),
+            agent_directories: Vec::new(),
             remember: Remember::default(),
         }
     }
@@ -449,6 +455,17 @@ impl Opening {
             .windows
             .iter()
             .any(|known| *known == named || *known == self.host.host);
+        // Where the script keeps the agent: a directory of the machine's own,
+        // when the settings name one, else the cache directory.
+        let script = match self
+            .settings
+            .agent_directories
+            .iter()
+            .find(|(known, _)| *known == named || *known == self.host.host)
+        {
+            Some((_, directory)) => agent_script_in(directory, VERSION),
+            None => agent_script(VERSION),
+        };
         // The same agent answers the need and the hello: read once.
         let mut kept: Option<(String, Rc<Agent>)> = None;
         let mut agent = |system: &str, machine: &str| -> Result<Rc<Agent>, String> {
@@ -467,7 +484,7 @@ impl Opening {
             let command = if windows {
                 windows_agent_command(VERSION)
             } else {
-                sh_c(&agent_script(VERSION))
+                sh_c(&script)
             };
             let batch = self.settings.batch;
             let arguments = ssh_arguments(&self.host, batch, &self.settings.options, &command);

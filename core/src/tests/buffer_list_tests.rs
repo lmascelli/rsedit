@@ -619,4 +619,163 @@ mod tests {
         run("(set-buffer-modified-p t)", &env, &ctx);
         assert!(run("(buffer-modified-p)", &env, &ctx).is_truthy());
     }
+    // ----------------------------------------------------------------
+    // C-x <left> and C-x <right>
+    // ----------------------------------------------------------------
+
+    fn shown(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> String {
+        match run("(window-buffer)", env, ctx) {
+            LispExp::String(s) => s.to_string(),
+            other => panic!("expected a name, got {other:?}"),
+        }
+    }
+
+    /// Presses C-x and then KEY, with Control on it when CTRL.
+    fn c_x_then(key: KeyCode, ctrl: bool, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        for (code, ctrl) in [(KeyCode::Char('x'), true), (key, ctrl)] {
+            ctx.handle_key_event(
+                KeyEvent {
+                    code,
+                    modifiers: KeyModifiers {
+                        ctrl,
+                        ..KeyModifiers::default()
+                    },
+                },
+                env,
+            );
+        }
+        crate::tests::file_io_tests::settle(ctx, env);
+    }
+
+    /// An editor whose window showed *scratch*, a, b and c, in this order.
+    fn walked_editor() -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor();
+        run(
+            r#"(dolist (name '("a" "b" "c"))
+                 (buffer-create name) (switch-to-buffer name))"#,
+            &env,
+            &ctx,
+        );
+        (ctx, env)
+    }
+
+    fn strings(src: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> Vec<String> {
+        run(src, env, ctx)
+            .iter()
+            .map(|item| match item {
+                LispExp::String(s) => s.to_string(),
+                other => panic!("expected a name, got {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_window_s_history_is_what_it_showed_before_the_most_recent_first() {
+        let (ctx, env) = walked_editor();
+        assert_eq!(
+            strings("(window-history)", &env, &ctx),
+            ["b", "a", "*scratch*"]
+        );
+        assert_eq!(
+            strings("(window-history (selected-window))", &env, &ctx),
+            ["b", "a", "*scratch*"]
+        );
+        run(r#"(kill-buffer-without-saving "a")"#, &env, &ctx);
+        assert_eq!(strings("(window-history)", &env, &ctx), ["b", "*scratch*"]);
+        assert!(run("(window-history 999)", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn the_windows_of_the_frame_and_what_each_shows() {
+        let (ctx, env) = walked_editor();
+        run(
+            "(split-window-right) (other-window 1) (switch-to-buffer \"a\")",
+            &env,
+            &ctx,
+        );
+        let windows = run("(window-list)", &env, &ctx);
+        assert_eq!(windows.iter().count(), 2);
+        assert_eq!(
+            strings("(mapcar 'window-buffer (window-list))", &env, &ctx),
+            ["c", "a"]
+        );
+        // The new window remembers what the one it was split from had shown,
+        // and what it showed itself before a.
+        assert_eq!(
+            strings("(window-history)", &env, &ctx),
+            ["c", "b", "*scratch*"]
+        );
+        assert!(run("(window-buffer 999)", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn c_x_left_goes_back_through_the_window_s_buffers_and_round() {
+        let (ctx, env) = walked_editor();
+        c_x_then(KeyCode::Left, false, &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "b");
+        // Again goes further back, not to c, the one just left.
+        c_x_then(KeyCode::Left, false, &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "a");
+        c_x_then(KeyCode::Left, true, &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "*scratch*");
+        // Round to where the walk began.
+        c_x_then(KeyCode::Left, false, &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "c");
+    }
+
+    #[test]
+    fn c_x_right_comes_back_the_way_c_x_left_went() {
+        let (ctx, env) = walked_editor();
+        run("(previous-buffer 2)", &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "a");
+        c_x_then(KeyCode::Right, false, &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "b");
+        c_x_then(KeyCode::Right, true, &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "c");
+        // With no walk going on, the oldest of the history.
+        run(
+            r#"(switch-to-buffer "*scratch*") (switch-to-buffer "c")"#,
+            &env,
+            &ctx,
+        );
+        run("(next-buffer)", &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "a");
+    }
+
+    #[test]
+    fn showing_another_buffer_or_closing_one_starts_the_walk_anew() {
+        let (ctx, env) = walked_editor();
+        run("(previous-buffer)", &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "b");
+        run(r#"(switch-to-buffer "a")"#, &env, &ctx);
+        // From a, the window showed b just before.
+        run("(previous-buffer)", &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "b");
+        // So does closing a buffer the window showed: from b, the window
+        // showed a just before, and c is gone.
+        run(r#"(kill-buffer-without-saving "c")"#, &env, &ctx);
+        run("(previous-buffer)", &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "a");
+        run("(previous-buffer)", &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "*scratch*");
+        // Going away and back to the same buffer starts it anew too.
+        run(
+            r#"(switch-to-buffer "b") (switch-to-buffer "*scratch*")"#,
+            &env,
+            &ctx,
+        );
+        run("(previous-buffer)", &env, &ctx);
+        assert_eq!(shown(&env, &ctx), "b");
+    }
+
+    #[test]
+    fn a_window_with_no_history_says_so_and_stays() {
+        let (ctx, env) = editor();
+        assert!(run("(previous-buffer)", &env, &ctx).is_nil());
+        assert_eq!(shown(&env, &ctx), "*scratch*");
+        assert_eq!(
+            ctx.get_echo_message(),
+            "No other buffer in this window's history"
+        );
+    }
 }

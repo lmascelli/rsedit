@@ -13,7 +13,9 @@ SYNOPSIS
     (balance-windows)
     (selected-window)
     (select-window ID)
-    (window-buffer)
+    (window-buffer &optional WINDOW)
+    (window-list)
+    (window-history &optional WINDOW)
     (count-windows)
     (scroll-up-command &optional N)
     (scroll-down-command &optional N)
@@ -53,7 +55,15 @@ SPLITTING AND CLOSING
 
     A window remembers the buffers it has shown, the last sixteen. When the
     buffer it shows is killed it goes back to the one it showed before,
-    so that two windows each go back to their own; see `buffers'.
+    so that two windows each go back to their own; see `buffers'. C-x
+    <left> goes back through them by hand, and C-x <right> comes back:
+    see `buffers' too. A window made by a split remembers what the one it
+    was split from did.
+
+    `window-list' gives the ids of the tiled windows of the tab, in the
+    order C-x o goes through them, `window-buffer' what one of them shows,
+    and `window-history' the buffers it showed before, the most recent
+    first; with no WINDOW, both are about the focused one.
 
     From Lisp a split can be given a size, which is what the window being
     split *keeps*: (split-window-right 40) leaves this window 40 columns
@@ -137,6 +147,16 @@ EXAMPLES
     Split off a window of about 30 columns on the right, and go to it:
 
         (progn (split-window-right (- frame-width 30)) (other-window 1))
+
+    Every buffer the windows of this tab show, or have shown:
+
+        (let ((names nil))
+          (dolist (window (window-list))
+            (dolist (name (cons (window-buffer window)
+                                (window-history window)))
+              (unless (member name names)
+                (setq names (cons name names)))))
+          (reverse names))
 
     Remember a window and come back to it later; select-window answers nil
     when it has been closed in the meantime:

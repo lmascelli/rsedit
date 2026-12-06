@@ -178,6 +178,24 @@ impl<B: BufferTrait> EditorState<B> {
         self.windows(|windows| windows.focused_buffer())
     }
 
+    /// Returns the buffer window ID shows, tiled or floating, or `None` when
+    /// there is no such window.
+    pub(crate) fn window_buffer_of(&self, id: WindowId) -> Option<String> {
+        self.windows(|windows| windows.buffer_of(id))
+    }
+
+    /// Returns the ids of the tiled windows that are not prompts, in layout
+    /// order.
+    pub(crate) fn tiled_window_ids(&self) -> Vec<WindowId> {
+        self.windows(|windows| windows.tiled_ids())
+    }
+
+    /// Returns the buffers window ID showed before the one it shows, the
+    /// most recent first, or `None` when there is no such window.
+    pub(crate) fn window_history(&self, id: WindowId) -> Option<Vec<String>> {
+        self.windows(|windows| windows.history_of(id))
+    }
+
     /// Makes a buffer BUF_NAME, in MODE or `fundamental-mode` and of ROLE,
     /// shows it in a bordered floating window at (X, Y), WIDTH by HEIGHT and titled TITLE,
     /// gives that window focus, and returns its id. Closing the window gives

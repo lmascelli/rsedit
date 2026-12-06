@@ -21,6 +21,7 @@ SYNOPSIS
     remote-cache-ttl
     remote-batch
     remote-host-systems
+    remote-host-agent-directories
 
     (remote-list)
     (remote-list-refresh)
@@ -203,6 +204,25 @@ AGENTS
     byte at a time, so a few seconds, once for each version and each
     machine. No second connection, and no second password, is asked for.
 
+    A machine whose home may not run programs -- mounted noexec, as some
+    keep it -- cannot run the agent from its cache: the copy is made, and
+    starting it fails, so that the connection is lost and the log has the
+    shell's error, as Permission denied. Name, in
+    remote-host-agent-directories, a directory of that machine that can:
+    an alist of (HOST . DIRECTORY), HOST as in remote-host-systems, and
+    DIRECTORY the machine's, absolute or from ~/, its home. The agent is
+    then kept in DIRECTORY/rsedit/agent/VERSION/, and the cache is not
+    looked in. A Windows machine keeps its agent in %LOCALAPPDATA% all the
+    same.
+
+    The agent, as it starts, takes away the agents of the versions
+    installed before the newest two, and keeps its own whatever its age:
+    each version leaves a couple of megabytes over there, and no more than
+    three stay. A directory that holds anything but an agent stays, and so
+    does one Windows will not let go of while it runs; the log says why.
+    On Windows it takes away the rsedit-agent.old an earlier build left
+    beside it as well.
+
     The agent's first words say the hash of its executable. When it is not
     the hash of the agent the editor has for that system -- another build of
     the same version -- the editor sends its own, and the agent puts it in
@@ -362,6 +382,11 @@ EXAMPLES
         (setq remote-agent-directory "~/rsedit-agents")
         ;; ~/rsedit-agents/linux-aarch64/rsedit-agent
         ;; ~/rsedit-agents/macos-universal/rsedit-agent
+
+    The agent of lab, whose home is mounted noexec, kept in /opt/leo:
+
+        (setq remote-host-agent-directories '(("lab" . "/opt/leo")))
+        ;; /opt/leo/rsedit/agent/VERSION/rsedit-agent, over there
 
     The connections listed, and the one to dev closed, done with it:
 

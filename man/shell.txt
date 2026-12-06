@@ -2,7 +2,7 @@ NAME
     shell - running a command, and reading what it printed
 
 SYNOPSIS
-    (shell-command COMMAND)
+    (shell-command COMMAND &optional BUFFER)
     (shell-command-on-region START END COMMAND &optional REPLACE)
     (shell-execute-region)
     (shell-command-kill)
@@ -12,6 +12,7 @@ SYNOPSIS
     (shell-quote-argument ARGUMENT)
     (parse-overstrike TEXT)
     shell-output-window-height
+    shell-command-run-function
 
 DESCRIPTION
     M-! asks for a command and runs it, and what the command prints appears
@@ -90,7 +91,15 @@ STOPPING ONE
     anywhere, as C-c C-k does. The `background' page has both.
 
 FROM LISP
-    `shell-command' is what M-! runs. `shell-command-start' runs COMMAND
+    `shell-command' is what M-! runs, and returns the name of the output,
+    or nil when the command could not start; given BUFFER, it writes there
+    rather than in *Shell Output*. Without BUFFER, as M-! calls it, it
+    asks `shell-command-run-function' first, when that holds a function:
+    one that answers the name of an output has run the command itself,
+    and nothing else runs. A module sets it, as the projects do with
+    project-tab-mode so that M-! in a tab of a project runs at the
+    project's root, into *NAME-shell* (see project); a function that
+    answers nil leaves M-! as it is. `shell-command-start' runs COMMAND
     without showing its output, and returns the name of the buffer it goes
     to at once; MODE is that buffer's major mode, shell-output-mode unless
     given. compile runs its builds so, in compilation-mode. INPUT, a

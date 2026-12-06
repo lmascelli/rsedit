@@ -147,11 +147,16 @@ THE PLACES AS FINDINGS
     place itself.
 
     A relative path is taken from the directory the build ran in, as for
-    M-g n. Each build starts over: when it starts, what the build before
-    said is forgotten, even when its output buffer is still open. Closing
-    the output stops the reporting, and what has been reported stays until
-    the next build. Only the newest build reports: one still running in
-    another output buffer no longer does.
+    M-g n. Each build starts over in its output: when it starts, what the
+    build before it in the same output said is forgotten, and what the
+    builds of the other outputs said stays. So C-x p c in two projects,
+    which build in *app-compile* and *lib-compile*, both report as they
+    run, together, and what `compile' says of a file is what every output
+    says of it. A build asked for *Shell Output* while another still runs
+    there goes to *Shell Output*<2>, and takes the other's place: the one
+    before no longer reports, and what it said is forgotten. Closing an
+    output stops its reporting, and what it has reported stays until the
+    next build in the same output.
 
     The output, and the places M-g n walks in it, are the same as without
     the findings: they are two ways of showing what the compiler said.

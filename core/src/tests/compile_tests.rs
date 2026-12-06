@@ -799,7 +799,7 @@ mod tests {
         run(
             &format!(
                 r#"(set-buffer-directory "{directory}")
-                   (compilation--report-anew)
+                   (compilation--report-anew "*compile*")
                    (compilation--report "*compile*")"#
             ),
             env,
@@ -1079,8 +1079,19 @@ mod tests {
         }
     }
 
+    /// Whether the findings of some output are being reported: each has a
+    /// job of its own, named after it.
     fn watching(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> bool {
-        !run(r#"(member "compile-findings" (running-workers))"#, env, ctx).is_nil()
+        !run(
+            r#"(catch 'found
+                 (dolist (name (running-workers))
+                   (if (string-prefix-p "compile-findings " name)
+                       (throw 'found t)))
+                 nil)"#,
+            env,
+            ctx,
+        )
+        .is_nil()
     }
 
     #[cfg(unix)]
@@ -1130,14 +1141,79 @@ mod tests {
         assert_eq!(reported(&env, &ctx), Vec::<String>::new());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn two_builds_running_together_both_report_and_each_forgets_only_its_own() {
+        let sandbox = Sandbox::new("two-builds");
+        let dir = sandbox.0.display().to_string();
+        let (ctx, env) = editor();
+        run(&format!(r#"(cd "{dir}")"#), &env, &ctx);
+        run(
+            r#"(compile "printf 'a.c:1:1: error: first\\n'; sleep 1; printf 'a.c:2:1: error: later\\n'" "*one*")"#,
+            &env,
+            &ctx,
+        );
+        run(
+            r#"(compile "printf 'b.c:1:1: error: second\\n'" "*two*")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(latest_build(&env, &ctx), "*two*");
+
+        drive_until("both builds", &env, &ctx, |env, ctx| !watching(env, ctx));
+
+        // What the first printed after the second started is reported too.
+        assert_eq!(
+            reported(&env, &ctx),
+            vec![
+                format!("{dir}/a.c 1.0 error first []"),
+                format!("{dir}/a.c 2.0 error later []"),
+                format!("{dir}/b.c 1.0 error second []"),
+            ]
+        );
+
+        // A build again in the second output forgets what it said there, and
+        // only that.
+        run(
+            r#"(compile "printf 'a.c:3:1: error: third\\n'" "*two*")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            reported(&env, &ctx),
+            vec![
+                format!("{dir}/a.c 1.0 error first []"),
+                format!("{dir}/a.c 2.0 error later []"),
+            ]
+        );
+        drive_until("the build again", &env, &ctx, |env, ctx| {
+            !watching(env, ctx)
+        });
+        let mut found = reported(&env, &ctx);
+        found.sort();
+        assert_eq!(
+            found,
+            vec![
+                format!("{dir}/a.c 1.0 error first []"),
+                format!("{dir}/a.c 2.0 error later []"),
+                format!("{dir}/a.c 3.0 error third []"),
+            ]
+        );
+    }
+
     #[test]
     fn closing_the_output_stops_the_watch_and_keeps_the_findings() {
         let sandbox = Sandbox::new("closed");
         let dir = sandbox.0.display().to_string();
         let (ctx, env) = editor();
-        report("$ make\na.c:1:1: error: kept\n", &dir, &env, &ctx);
+        compilation_with("$ make\na.c:1:1: error: kept\n", &env, &ctx);
         run(
-            r#"(compilation--watch) (kill-buffer "*compile*")"#,
+            &format!(
+                r#"(set-buffer-directory "{dir}")
+                   (compilation--watch "*compile*")
+                   (compilation--report "*compile*")
+                   (kill-buffer "*compile*")"#
+            ),
             &env,
             &ctx,
         );

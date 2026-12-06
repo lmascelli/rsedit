@@ -45,6 +45,7 @@ SYNOPSIS
     (match-list LIST PATTERN)
     (locate-dominating-file DIRECTORY NAMES &optional WHICH)
     (locate-dominating-file-forget &optional DIRECTORY)
+    (locate-dominating-file-generation)
     locate-dominating-file-timeout
     (file-index DIRECTORY &optional EXCLUDE IGNORE-FILES LIMIT)
     (file-index-forget &optional DIRECTORY)
@@ -458,6 +459,12 @@ LOOKING UPWARDS FOR A FILE
     forget only the searches that started in it or under it, or with
     nothing to forget them all.
 
+    `locate-dominating-file-generation' returns a number that changes at
+    every call of locate-dominating-file-forget. Something you compute
+    from the answers and keep -- the root of each buffer, say -- is still
+    right while the number is the one you kept beside it; the project
+    module keeps the roots of the buffers so.
+
     The disk is asked on a thread of its own, and the call waits for it
     `locate-dominating-file-timeout' seconds, a quarter of a second
     unless you set it. When the disk has not answered by then, as a
@@ -690,6 +697,17 @@ EXAMPLES
     Look again after making a repository in a directory:
 
         (locate-dominating-file-forget "~/src/app")
+
+    A root kept with the number it was found at, and found again only
+    after something was forgotten:
+
+        (setq my-root nil)
+        (defun my-kept-root ()
+          (let ((now (locate-dominating-file-generation)))
+            (unless (equal now (car my-root))
+              (setq my-root
+                    (cons now (locate-dominating-file nil ".git"))))
+            (cdr my-root)))
 
     Wait up to a second for a slow disk:
 

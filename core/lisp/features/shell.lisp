@@ -14,6 +14,18 @@
 (defvar shell-output-window-height 12
   "How tall the window showing a command's output is, in rows.")
 
+(defvar shell-command-run-function nil
+  "A function that `shell-command', called without BUFFER as M-! calls it,
+calls first with the command: when it answers the name of an output it has
+run the command itself, and `shell-command' answers that name; nil, or an
+answer of nil, runs it in *Shell Output* as usual. A module sets it, as one
+that gives each tab an output of its own would. A call with BUFFER does not
+ask it.
+
+Example:
+  (setq shell-command-run-function
+        (lambda (command) (shell-command command \"*my-shell*\")))")
+
 ;; The window the newest command's output is shown in: a window id, which may
 ;; have been closed since, or given to something else.
 (setq shell--window nil)
@@ -32,17 +44,25 @@
                (setq shell--window
                      (display-buffer-at-bottom name shell-output-window-height))))))
 
-(defcommand shell-command (command) ("sShell command: ")
+(defcommand shell-command (command &optional buffer) ("sShell command: ")
   "Run COMMAND with the shell, and show what it prints in a strip along the
 bottom as it comes; the cursor stays where it is. COMMAND goes to the shell as
-written, pipes and redirection included. Its output goes to *Shell Output*,
-emptied once the command before has ended, and ends with a line saying how
-the command ended."
-  (let ((name (shell-command-start command)))
-    (if name
-        (shell--show name)
-        ;; `shell-command-start' has said why in the echo area.
-        nil)))
+written, pipes and redirection included. Its output goes to BUFFER, *Shell
+Output* unless given, emptied once the command before has ended, and ends
+with a line saying how the command ended. Without BUFFER,
+`shell-command-run-function' is asked first. Return the name of the output,
+or nil when the command could not start.
+
+Example:
+  (shell-command \"ls -l\" \"*listing*\")"
+  (or (and (null buffer) shell-command-run-function
+           (funcall shell-command-run-function command))
+      (let ((name (shell-command-start command nil nil buffer)))
+        (if name
+            (progn (shell--show name)
+                   name)
+            ;; `shell-command-start' has said why in the echo area.
+            nil))))
 
 (defcommand shell-command-on-region (start end command &optional replace)
     ("r" "sShell command on region: " "P")

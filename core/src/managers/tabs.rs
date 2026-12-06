@@ -114,6 +114,21 @@ impl<B: BufferTrait> Tabs<B> {
         self.tab(id)?.data.get(key).cloned()
     }
 
+    /// Returns every value tab ID keeps, by key, in the order of the keys.
+    pub fn data(&self, id: TabId) -> Vec<(String, ELispExp<B>)> {
+        let mut data: Vec<(String, ELispExp<B>)> = self
+            .tab(id)
+            .map(|tab| {
+                tab.data
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        data.sort_by(|a, b| a.0.cmp(&b.0));
+        data
+    }
+
     fn tab(&self, id: TabId) -> Option<&Tab<B>> {
         self.tabs.iter().find(|tab| tab.id == id)
     }

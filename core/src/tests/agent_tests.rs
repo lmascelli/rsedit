@@ -7,7 +7,8 @@
 //! held by its window, `Signal`, `Stop`, and the end of the input that ends
 //! a process started before; on Windows, `cmd /C`, and `Stop` that kills
 //! where `Signal` does not reach; the environment written for the login shell
-//! and read back, the programs of a `PATH`, and files watched.
+//! and read back, the programs of a `PATH`, files watched, and the older
+//! versions of the agent taken away beside it.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-agente>`.
 #[cfg(test)]
@@ -1221,5 +1222,105 @@ mod tests {
         );
         assert_eq!(event.body, [0], "the file is gone");
         client.close().unwrap();
+    }
+    // ----------------------------------------------------------------
+    // The versions kept
+    // ----------------------------------------------------------------
+
+    /// Makes, under SANDBOX, `rsedit/agent/VERSION/rsedit-agent` for each
+    /// of VERSIONS, the first installed longest ago, a minute apart; returns
+    /// the directory of the versions.
+    #[cfg(unix)]
+    fn installed(sandbox: &Sandbox, versions: &[&str]) -> PathBuf {
+        let root = sandbox.path("rsedit/agent");
+        let start = std::time::SystemTime::now() - Duration::from_secs(3600);
+        for (n, version) in versions.iter().enumerate() {
+            let directory = root.join(version);
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::write(directory.join("rsedit-agent"), b"agent").unwrap();
+            std::fs::File::open(&directory)
+                .unwrap()
+                .set_modified(start + Duration::from_secs(60 * n as u64))
+                .unwrap();
+        }
+        root
+    }
+
+    fn versions_in(root: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_newest_two_versions_and_the_running_one_stay() {
+        use crate::agent::versions::{KEPT, tidy};
+        let sandbox = Sandbox::new("versions");
+        let root = installed(&sandbox, &["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"]);
+        // A copy cut short, in the oldest, goes with it; the oldest still.
+        std::fs::write(root.join("0.1.0/rsedit-agent.4242"), b"ag").unwrap();
+        std::fs::File::open(root.join("0.1.0"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+
+        // The running agent is 0.2.0, an older editor's.
+        let tidied = tidy(&root.join("0.2.0/rsedit-agent"), KEPT);
+
+        assert!(tidied.failed.is_empty(), "{:?}", tidied.failed);
+        assert_eq!(tidied.removed.len(), 2, "{:?}", tidied.removed);
+        assert_eq!(versions_in(&root), ["0.2.0", "0.4.0", "0.5.0"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_version_that_holds_more_than_an_agent_stays_and_says_why() {
+        use crate::agent::versions::tidy;
+        let sandbox = Sandbox::new("versions-other");
+        let root = installed(&sandbox, &["0.1.0", "0.2.0", "0.3.0"]);
+        std::fs::write(root.join("0.1.0/notes.txt"), b"mine").unwrap();
+        // Set again: the file changed the directory's time.
+        std::fs::File::open(root.join("0.1.0"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        // Not a version's name: never looked into.
+        std::fs::create_dir_all(root.join("not a version")).unwrap();
+
+        let tidied = tidy(&root.join("0.3.0/rsedit-agent"), 1);
+
+        assert_eq!(tidied.removed, [root.join("0.2.0")]);
+        assert_eq!(tidied.failed.len(), 1, "{:?}", tidied.failed);
+        assert!(
+            tidied.failed[0].1.contains("notes.txt"),
+            "{:?}",
+            tidied.failed
+        );
+        assert_eq!(versions_in(&root), ["0.1.0", "0.3.0", "not a version"]);
+        assert!(root.join("0.1.0/rsedit-agent").exists(), "touched nothing");
+    }
+
+    #[test]
+    fn an_agent_anywhere_else_takes_nothing_away() {
+        use crate::agent::versions::tidy;
+        let sandbox = Sandbox::new("versions-elsewhere");
+        // A build's directory: target/debug/rsedit-agent beside target/release.
+        for directory in ["target/debug", "target/release", "target/other"] {
+            std::fs::create_dir_all(sandbox.path(directory)).unwrap();
+            std::fs::write(sandbox.path(directory).join("rsedit-agent"), b"agent").unwrap();
+        }
+        let tidied = tidy(&sandbox.path("target/debug/rsedit-agent"), 0);
+        assert!(tidied.removed.is_empty() && tidied.failed.is_empty());
+        assert!(sandbox.path("target/release/rsedit-agent").exists());
+        // Nor does a program that is not the agent, even where agents are.
+        std::fs::create_dir_all(sandbox.path("rsedit/agent/0.1.0")).unwrap();
+        std::fs::create_dir_all(sandbox.path("rsedit/agent/0.2.0")).unwrap();
+        let tidied = tidy(&sandbox.path("rsedit/agent/0.2.0/other"), 0);
+        assert!(tidied.removed.is_empty() && tidied.failed.is_empty());
+        assert!(sandbox.path("rsedit/agent/0.1.0").exists());
     }
 }

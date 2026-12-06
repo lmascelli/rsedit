@@ -435,6 +435,24 @@ primitive!(locate_dominating_file_forget, args, _env, ctx, {
     Ok(ELispExp::number(forgotten as f64))
 });
 
+pub const LOCATE_DOMINATING_FILE_GENERATION_DOC: &str = "(locate-dominating-file-generation): \
+         Return a number that changes each time `locate-dominating-file-forget' is called. Keep \
+         it beside something computed from what `locate-dominating-file' answered: while the \
+         number is the same, so are the answers.\n\n\
+         Example:\n\
+         (setq roots-seen (locate-dominating-file-generation))";
+
+primitive!(locate_dominating_file_generation, args, _env, ctx, {
+    if !args.is_empty() {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 0,
+            got: args.len(),
+        });
+    }
+    // A float holds every integer up to 2^53: more forgettings than a run sees.
+    Ok(ELispExp::number(ctx.located_generation() as f64))
+});
+
 pub const FILE_INDEX_DOC: &str = "(file-index DIRECTORY &optional EXCLUDE IGNORE-FILES LIMIT): \
          Return (STATE PATHS), the files found so far under DIRECTORY, the working directory \
          when nil, as paths relative to it, without waiting for the disk. The first call starts \
@@ -582,6 +600,11 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         "locate-dominating-file-forget",
         locate_dominating_file_forget,
         LOCATE_DOMINATING_FILE_FORGET_DOC,
+    );
+    into.function(
+        "locate-dominating-file-generation",
+        locate_dominating_file_generation,
+        LOCATE_DOMINATING_FILE_GENERATION_DOC,
     );
     into.function(
         "read-file-to-string",

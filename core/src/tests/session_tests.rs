@@ -1,7 +1,7 @@
 //! What is kept from one run to the next: the session file's lines, read back
 //! as they were written; the recent files and the places, each path once and
-//! newest first; the values kept by name; and two editors, one quitting and
-//! one starting, sharing a state directory.
+//! newest first; the values kept by name; the tabs; and two editors, one
+//! quitting and one starting, sharing a state directory.
 //!
 //! Design: `doc/architettura-editor.typ, <memoria>`.
 #[cfg(test)]
@@ -521,6 +521,96 @@ mod tests {
             .is_truthy()
         );
         assert!(run("(eq (session-value 'my-sort) 'date)", &env, &ctx).is_truthy());
+    }
+
+    /// The tabs, in the order of the bar, the selected one between brackets.
+    fn tab_bar(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> String {
+        strings(&run(
+            "(mapcar (lambda (tab)
+                       (if (equal tab (selected-tab))
+                           (concat \"[\" (tab-name tab) \"]\")
+                           (tab-name tab)))
+                     (tab-list))",
+            env,
+            ctx,
+        ))
+        .join(" ")
+    }
+
+    #[test]
+    fn the_next_run_has_the_tabs_their_order_their_data_and_the_one_selected() {
+        let sandbox = Sandbox::new("tabs");
+        {
+            let (ctx, env) = editor();
+            run(
+                r#"(tab-new "app") (tab-put 'project-root "/src/app/")
+                   (tab-put 'note '(1 "two" three))
+                   (tab-put 'unreadable (lambda () 1))
+                   (tab-new "lib") (tab-move -2)
+                   (tab-select "app")"#,
+                &env,
+                &ctx,
+            );
+            assert_eq!(tab_bar(&env, &ctx), "lib 1 [app]");
+            assert!(ctx.save_session(&env, sandbox.state()));
+        }
+        let (ctx, env) = editor();
+        assert!(ctx.load_session(&env, sandbox.state()));
+        assert_eq!(tab_bar(&env, &ctx), "lib 1 [app]");
+        assert_eq!(
+            run(r#"(tab-get 'project-root)"#, &env, &ctx),
+            LispExp::string("/src/app/".into())
+        );
+        assert!(run(r#"(equal (tab-get 'note) '(1 "two" three))"#, &env, &ctx).is_truthy());
+        assert!(run(r#"(tab-get 'unreadable)"#, &env, &ctx).is_nil());
+        // Each with one window, on the buffer the editor starts in.
+        assert_eq!(ctx.get_current_buffer_name(), "*scratch*");
+        run(r#"(tab-select "lib")"#, &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), "*scratch*");
+    }
+
+    #[test]
+    fn the_tabs_are_given_back_only_to_an_editor_that_has_made_none() {
+        let sandbox = Sandbox::new("tabs-made");
+        {
+            let (ctx, env) = editor();
+            run(r#"(tab-new "app")"#, &env, &ctx);
+            assert!(ctx.save_session(&env, sandbox.state()));
+        }
+        let (ctx, env) = editor();
+        // As init.lisp would.
+        run(r#"(tab-new "mine")"#, &env, &ctx);
+        assert!(ctx.load_session(&env, sandbox.state()));
+        assert_eq!(tab_bar(&env, &ctx), "1 [mine]");
+        // Nor are they written over by this editor's, which have not changed.
+        assert!(ctx.save_session(&env, sandbox.state()));
+        let written = std::fs::read_to_string(sandbox.session_file()).unwrap();
+        assert!(written.contains("app"), "{written:?}");
+        // Until they do.
+        run(r#"(tab-rename "yours")"#, &env, &ctx);
+        assert!(ctx.save_session(&env, sandbox.state()));
+        let written = std::fs::read_to_string(sandbox.session_file()).unwrap();
+        assert!(
+            !written.contains("app") && written.contains("yours"),
+            "{written:?}"
+        );
+    }
+
+    #[test]
+    fn with_save_tabs_off_the_tabs_are_neither_written_nor_read() {
+        let sandbox = Sandbox::new("tabs-off");
+        {
+            let (ctx, env) = editor();
+            run(r#"(tab-new "app")"#, &env, &ctx);
+            assert!(ctx.save_session(&env, sandbox.state()));
+        }
+        let (ctx, env) = editor();
+        run("(setq save-tabs nil)", &env, &ctx);
+        assert!(ctx.load_session(&env, sandbox.state()));
+        assert_eq!(tab_bar(&env, &ctx), "[1]");
+        assert!(ctx.save_session(&env, sandbox.state()));
+        let written = std::fs::read_to_string(sandbox.session_file()).unwrap();
+        assert!(!written.contains("value\ttabs\t"), "{written:?}");
     }
 
     #[test]

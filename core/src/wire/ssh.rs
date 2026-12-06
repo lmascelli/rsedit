@@ -181,12 +181,40 @@ pub fn attach_script(version: &str, session: &str) -> String {
 /// `${XDG_CACHE_HOME:-$HOME/.cache}/rsedit/agent/VERSION/rsedit-agent`, and
 /// none other. VERSION is letters, digits, `-`, `_` and `.`.
 pub fn agent_script(version: &str) -> String {
+    agent_script_under("${XDG_CACHE_HOME:-$HOME/.cache}", version)
+}
+
+/// Returns the script that runs the agent as [`agent_script`] does, but kept
+/// under BASE, a word of `sh`, in place of the cache directory:
+/// `BASE/rsedit/agent/VERSION/rsedit-agent`.
+fn agent_script_under(base: &str, version: &str) -> String {
     script(
         &[],
-        &format!("${{XDG_CACHE_HOME:-$HOME/.cache}}/rsedit/agent/{version}"),
+        &format!("{base}/rsedit/agent/{version}"),
         "rsedit-agent",
         &[],
     )
+}
+
+/// Returns the script that runs the agent as [`agent_script`] does, but kept
+/// in DIRECTORY of the other machine in place of the cache directory, as
+/// `DIRECTORY/rsedit/agent/VERSION/rsedit-agent`: for a machine whose home
+/// may not run programs. DIRECTORY is taken as it is written, but a `~` or a
+/// `~/` at its start, which is the home over there.
+pub fn agent_script_in(directory: &str, version: &str) -> String {
+    agent_script_under(&sh_directory(directory), version)
+}
+
+/// Returns DIRECTORY as a word of `sh` that means it as written: between
+/// `'`, each `'` in it closed and written `\'`; a `~` at its start, alone or
+/// before a `/`, is the home, `"$HOME"`.
+fn sh_directory(directory: &str) -> String {
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+    match directory.strip_prefix('~') {
+        Some("") => "\"$HOME\"".into(),
+        Some(rest) if rest.starts_with('/') => format!("\"$HOME\"{}", quoted(rest)),
+        _ => quoted(directory),
+    }
 }
 
 /// Whether ERRORS, what ssh wrote on its errors, has cmd's answer to the

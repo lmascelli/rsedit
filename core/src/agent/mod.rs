@@ -10,6 +10,7 @@ pub mod environment;
 mod hello;
 mod ops;
 mod processes;
+pub(crate) mod versions;
 mod watch;
 mod writer;
 
@@ -47,7 +48,9 @@ type Stops = HashMap<u32, Arc<AtomicBool>>;
 type Incoming = Result<Option<Frame<Kind>>, WireError>;
 
 /// Serves the agent's protocol on INPUT and OUTPUT, its stdin and stdout:
-/// writes the hello, then answers each request read from INPUT, until INPUT
+/// takes away, on a thread of its own, the versions of the agent older than
+/// the newest two ([`versions`]); writes the hello, then answers each request
+/// read from INPUT, until INPUT
 /// ends or nothing comes from it for `SILENCE`; then ends the processes it
 /// started, `TERM` and then `KILL`. After an `Install` it ends the same way,
 /// and then runs the new agent in its place, on Unix with `exec`, on Windows
@@ -59,6 +62,12 @@ pub fn serve_agent(
     input: impl Read + Send + 'static,
     output: impl Write + Send + 'static,
 ) -> io::Result<()> {
+    // The older versions beside this one, on a thread of their own: a slow
+    // disk does not hold the hello back, and an error is a line on the
+    // agent's errors, which the editor logs.
+    let _ = std::thread::Builder::new()
+        .name("agent-versions".into())
+        .spawn(versions::tidy_on_start);
     let pool = Pool::start()?;
     let (queues, writer) = writer::start(output)?;
     let watches = Watches::start(Arc::clone(&queues))?;

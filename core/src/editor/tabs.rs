@@ -13,6 +13,13 @@ pub(crate) const AFTER_SELECT_TAB_HOOK: &str = "after-select-tab-hook";
 /// Run before a tab is closed.
 pub(crate) const BEFORE_CLOSE_TAB_HOOK: &str = "before-close-tab-hook";
 
+/// The name the tabs are kept under among the session's values.
+pub(crate) const TABS_VALUE: &str = "tabs";
+
+/// A tab as the session gives it back: its name, whether it was selected, and
+/// its data by key.
+type SavedTab<B> = (String, bool, Vec<(String, ELispExp<B>)>);
+
 impl<B: BufferTrait> EditorState<B> {
     /// Does what a front end asks from the tab bar it drew: ACTION runs as
     /// the command of its name with the tab's number, `(tab-select N)`,
@@ -174,6 +181,108 @@ impl<B: BufferTrait> EditorState<B> {
         let focused = self.windows_mut(|windows| windows.switch_tab(id, &current));
         self.tabs_mut(|tabs| tabs.select(id));
         self.follow_focus(focused);
+    }
+
+    /// Returns the tabs as the session keeps them, written to be read back:
+    /// a list with an entry for each, in the order of the bar, (NAME
+    /// SELECTED DATA), SELECTED t for the selected tab and nil for the
+    /// others, DATA an alist of the values the tab keeps, by key, but those
+    /// that cannot be written to be read back. Its windows are not in it.
+    pub(crate) fn tabs_text(&self) -> String {
+        let value = self.tabs(|tabs| {
+            let selected = tabs.selected();
+            ELispExp::proper_list(
+                tabs.ids()
+                    .into_iter()
+                    .map(|id| {
+                        let data = tabs
+                            .data(id)
+                            .into_iter()
+                            .filter(|(_, value)| risp::write_readable(value).is_ok())
+                            .map(|(key, value)| ELispExp::cons(ELispExp::string(key), value))
+                            .collect();
+                        ELispExp::proper_list(vec![
+                            ELispExp::string(tabs.name(id).unwrap_or_default()),
+                            if id == selected {
+                                ELispExp::t()
+                            } else {
+                                ELispExp::nil()
+                            },
+                            ELispExp::proper_list(data),
+                        ])
+                    })
+                    .collect(),
+            )
+        });
+        risp::write_readable(&value).unwrap_or_default()
+    }
+
+    /// Gives back the tabs TEXT holds, as [`Self::tabs_text`] wrote them --
+    /// their names, their order, their data and the one selected -- when the
+    /// editor has only the tab it starts with, and that one keeps nothing:
+    /// the first takes its place, the others come after it, and the window
+    /// of each shows the current buffer, as a tab just made does. No hook
+    /// runs. Returns whether they were given back; an entry that is not
+    /// (NAME SELECTED DATA), or whose name another has, is left out.
+    pub(crate) fn restore_tabs(&self, text: &str) -> bool {
+        let Ok(value) = risp::Parser::for_data(text).next::<EditorState<B>>() else {
+            return false;
+        };
+        let mut entries: Vec<SavedTab<B>> = Vec::new();
+        for entry in value.iter() {
+            let fields: Vec<ELispExp<B>> = entry.iter().collect();
+            let [ELispExp::String(name), selected, data] = fields.as_slice() else {
+                continue;
+            };
+            let data = data
+                .iter()
+                .filter_map(|pair| match pair {
+                    ELispExp::Cons(cell) => match &cell.car {
+                        ELispExp::String(key) => Some((key.to_string(), cell.cdr.clone())),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            if !entries.iter().any(|(known, _, _)| *known == **name) {
+                entries.push((name.to_string(), selected.is_truthy(), data));
+            }
+        }
+        let fresh = self.tabs(|tabs| tabs.count() == 1 && tabs.data(tabs.selected()).is_empty());
+        if entries.is_empty() || !fresh {
+            return false;
+        }
+        let first = self.selected_tab();
+        let chosen = self.tabs_mut(|tabs| {
+            let mut chosen = first;
+            let mut at = 0;
+            for (name, selected, data) in entries {
+                let id = if at == 0 {
+                    tabs.rename(first, &name);
+                    first
+                } else {
+                    match tabs.add(Some(&name)) {
+                        Some(id) => id,
+                        None => continue,
+                    }
+                };
+                // Made right after the selected one, the first: moved to
+                // where it was.
+                tabs.move_to(id, at);
+                for (key, value) in data {
+                    tabs.put(id, &key, Some(value));
+                }
+                if selected {
+                    chosen = id;
+                }
+                at += 1;
+            }
+            chosen
+        });
+        if chosen != first {
+            self.bring_tab_into_view(chosen);
+        }
+        true
     }
 
     /// Gives the window with focus a marker at its buffer's point, as a

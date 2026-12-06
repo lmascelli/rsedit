@@ -14,9 +14,9 @@ pub use agent::{FileKind, Found, Hello, Install, Kind, Names, Op, PROTOCOL, Stat
 pub use fields::{Failure, Reader, Writer};
 pub use frame::{Frame, FrameKind, HEADER, MAX_FRAME, read_frame, write_frame};
 pub use ssh::{
-    Greeting, MAX_PREAMBLE, SshHost, Unheard, agent_script, attach_script, cmd_answered,
-    config_arguments, read_config, read_greeting, send_program, sftp_arguments, sftp_commands,
-    sftp_program, sh_c, ssh_arguments, windows_agent_command,
+    Greeting, MAX_PREAMBLE, SshHost, Unheard, agent_script, agent_script_in, attach_script,
+    cmd_answered, config_arguments, read_config, read_greeting, send_program, sftp_arguments,
+    sftp_commands, sftp_program, sh_c, ssh_arguments, windows_agent_command,
 };
 
 // What only the tests name yet, here and where an item expects to be dead

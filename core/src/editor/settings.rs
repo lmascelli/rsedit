@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::editor::frame::HIGHLIGHT_ALL_MATCHES;
-use crate::editor::session::{SAVE_HISTORY, SESSION_SAVE_INTERVAL};
+use crate::editor::session::{SAVE_HISTORY, SAVE_TABS, SESSION_SAVE_INTERVAL};
 use crate::editor::visits::{RECENT_FILES_LENGTH, SAVE_PLACE};
 use crate::feature::isearch::{CASE_FOLD, ISEARCH_LAZY_COUNT};
 use crate::feature::minibuffer::HISTORY_LENGTH;
@@ -336,6 +336,14 @@ pub const SETTINGS: &[Setting] = &[
               at its start.",
     },
     Setting {
+        name: SAVE_TABS,
+        doc: "Whether the tabs -- their names, their order, the one selected and what they \
+              keep with `tab-put' -- are written to the session file, and made again when the \
+              editor starts: nil starts with the one tab. Their windows are not kept: each \
+              starts with one window, on the buffer the editor starts in. See the `tabs' \
+              page.",
+    },
+    Setting {
         name: SESSION_SAVE_INTERVAL,
         doc: "How many seconds pass between one writing of the session file and the next \
               while the editor runs, when there is something new to write; nil, or a number \
@@ -597,6 +605,18 @@ pub const SETTINGS: &[Setting] = &[
               change it. Read at each connection opened. See the `remote' page.\n\n\
               Example:\n\
               \x20 (setq remote-host-systems '((\"winbox\" . windows)))",
+    },
+    Setting {
+        name: REMOTE_HOST_AGENT_DIRECTORIES,
+        doc: "An alist of (HOST . DIRECTORY): the directory of a machine that runs the POSIX \
+              script in which its agent is kept, as DIRECTORY/rsedit/agent/VERSION/, in place \
+              of its cache directory: for a machine whose home may not run programs, mounted \
+              noexec. DIRECTORY is the machine's, absolute or from ~/, its home. HOST is the \
+              host of a remote name, or [USER@]HOST[#PORT]. A Windows machine keeps its agent \
+              in %LOCALAPPDATA% all the same. nil unless you change it. Read at each \
+              connection opened. See the `remote' page.\n\n\
+              Example:\n\
+              \x20 (setq remote-host-agent-directories '((\"lab\" . \"/opt/me\")))",
     },
 ];
 
@@ -1099,6 +1119,30 @@ pub const REMOTE_BATCH: &str = "remote-batch";
 /// the session value that keeps those found to be.
 pub const REMOTE_HOST_SYSTEMS: &str = "remote-host-systems";
 
+/// The name of the Lisp variable saying, for a machine, the directory in
+/// which its agent is kept in place of the cache directory.
+pub const REMOTE_HOST_AGENT_DIRECTORIES: &str = "remote-host-agent-directories";
+
+/// Returns the entries of VALUE, an alist of (HOST . DIRECTORY), each a
+/// string, DIRECTORY not empty: what is not is left out.
+fn host_directories<B: BufferTrait>(value: Option<ELispExp<B>>) -> Vec<(String, String)> {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    value
+        .iter()
+        .filter_map(|entry| match entry {
+            ELispExp::Cons(cell) => match (&cell.car, &cell.cdr) {
+                (ELispExp::String(host), ELispExp::String(directory)) if !directory.is_empty() => {
+                    Some((host.to_string(), directory.to_string()))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
 /// Returns the entries of VALUE, an alist of (HOST . SYSTEM), each HOST a
 /// string and SYSTEM a symbol: what is not is left out.
 fn host_systems<B: BufferTrait>(value: Option<ELispExp<B>>) -> Vec<(String, String)> {
@@ -1130,8 +1174,9 @@ fn kept_host_systems<B: BufferTrait>(kept: &KeptValues) -> Vec<(String, String)>
 
 /// Returns how a connection is opened, as `remote-ssh-program`,
 /// `remote-ssh-options`, `remote-agent-directory`, `remote-idle-timeout`,
-/// `remote-timeout`, `remote-cache-ttl`, `remote-batch` and
-/// `remote-host-systems`, then the session value of that name in KEPT, say:
+/// `remote-timeout`, `remote-cache-ttl`, `remote-batch`,
+/// `remote-host-agent-directories` and `remote-host-systems`, then the
+/// session value of that name in KEPT, say:
 /// `ssh` for
 /// anything but a string, no options for anything but a list of strings, no
 /// directory for anything but a string, whose `~` is expanded, an idle
@@ -1189,6 +1234,7 @@ pub(crate) fn remote_settings<B: BufferTrait>(
     settings.batch = env
         .get_variable(REMOTE_BATCH)
         .is_some_and(|value| value.is_truthy());
+    settings.agent_directories = host_directories(env.get_variable(REMOTE_HOST_AGENT_DIRECTORIES));
     let said = host_systems(env.get_variable(REMOTE_HOST_SYSTEMS));
     let remembered = kept_host_systems::<B>(
         &kept
