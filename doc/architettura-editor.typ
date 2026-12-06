@@ -870,14 +870,14 @@ Il cuore del ciclo, senza la gestione della cattura del mouse:
 while editor.is_running() {
     if dirty {
         let (cols, rows) = terminal::size()?;
-        // la riga della barra dei menu non è del frame
+        // le righe delle barre dei menu e delle tab non sono del frame
         let next = editor.snapshot(cols as usize, (rows - top) as usize); // lock
         if let Some(request) = next.menu.clone() {
             menus = Some(open_requested(request, &next, top, (cols as usize, rows as usize)));
             forced = true;
         }
         if forced || next != frame || next.clipboard.is_some() {
-            render_frame(&next, depth, top, menus.as_ref())?;         // I/O, niente lock
+            render_frame(&next, depth, bars, menus.as_ref())?;         // I/O, niente lock
         }
         frame = next; dirty = false; forced = false;
     }
@@ -936,11 +936,13 @@ l'attesa scade, e `tick` e il frame seguono come per il tempo. E `tick` viene
 chiamato solo quando l'attesa scade, non a ogni giro.
 
 La cattura del mouse segue `mouse-mode` a ogni giro, prima del frame:
-`mouse-mode-toggle` vale dal clic dopo. Allo stesso modo `menu-bar-mode`
-decide a ogni giro quante righe in cima sono della barra dei menu (`top`, zero
-o una): il frame si compone e si ridimensiona per le righe che restano, si
-disegna da `top` in giù, e un evento del mouse arriva al core con la riga
-meno `top`. Mentre un menu è aperto (`OpenMenus`, @menu), i tasti e il mouse
+`mouse-mode-toggle` vale dal clic dopo. Allo stesso modo `menu-bar-mode` e
+`tab_bar_shown` decidono a ogni giro quante righe in cima sono delle barre
+(`Bars`, `top` in tutto, da zero a due): la barra dei menu ha la prima, la
+barra delle tab quella sotto (@barra-tab). Il frame si compone e si
+ridimensiona per le righe che restano, si disegna da `top` in giù, e un
+evento del mouse arriva al core con la riga meno `top`; uno sulla riga della
+barra delle tab diventa una `TabBarAction`. Mentre un menu è aperto (`OpenMenus`, @menu), i tasti e il mouse
 vanno a lui e non all'editor. `translate_key` traduce anche Canc,
 Ins, Inizio, Fine, PagSu, PagGiù e i tasti funzione; un tasto che non sa
 tradurre, come Stamp, viene soltanto registrato nel log. Shift con un carattere diventa la maiuscola; `BackTab`
@@ -5905,8 +5907,8 @@ Una tab è una disposizione di finestre con un nome e dei dati. L'editor ne ha
 sempre almeno una, `"1"`, quella con cui parte, e una sola è #emph[scelta]:
 quella le cui finestre sono sullo schermo. Una tab non ha buffer suoi: ogni
 buffer è di tutte le tab, come è di tutte le finestre. Il nucleo dà le tab, i
-loro dati, tre hook, le primitive di `primitives/tabs.rs` e la barra, la prima
-riga del frame (@barra-tab); che cosa una tab voglia dire --- un progetto, per esempio --- lo decide un modulo, con quelli: il modulo dei progetti ne
+loro dati, tre hook, le primitive di `primitives/tabs.rs` e ciò che i
+front-end disegnano nella barra (@barra-tab); che cosa una tab voglia dire --- un progetto, per esempio --- lo decide un modulo, con quelli: il modulo dei progetti ne
 fa le tab dei progetti (@tab-progetti).
 I comandi e i tasti sono il modulo `tabs` (@mod-tabs); tre agganci, `nil`
 finché un modulo non li imposta, gli lasciano decidere quali buffer offrire,
@@ -6059,75 +6061,98 @@ percorre, o nessuna, sicché un modulo può tenerne una per tab (@risultati).
 
 === La barra <barra-tab>
 
-La barra è la prima riga del frame, quando si vede. `tab-bar-show` dice quando:
-un numero N con più di N tab, e quindi 1, il valore iniziale, solo con una
-seconda tab; t sempre; nil mai. Un frame di due righe non ha barra: le tiene
-per una finestra e per l'area messaggi. Quando la barra c'è, le finestre si
-compongono nel frame meno la sua riga e meno le righe dell'area messaggi;
-quando compare o sparisce, si ricompongono come per un frame che cambia
-altezza.
+La barra delle tab è dei front-end, come la barra dei menu (@menu): il nucleo
+dice quali tab ci sono e che cosa dice ognuna, e ogni front-end la mette dove
+vuole e la disegna come sa. `tab-bar-show` dice quando si vede: un numero N
+con più di N tab, e quindi 1, il valore iniziale, solo con una seconda tab; t
+sempre; nil mai. La barra non prende righe del frame: le finestre si
+compongono nel frame meno le righe dell'area messaggi, con la barra o senza,
+e il front-end che le dà una riga o un pannello sopra il frame chiede un
+frame più basso, come fa per la barra dei menu.
 
-La compone `snapshot` (@snapshot). I nomi e l'ordine vengono da `Tabs`, letti
-prima delle finestre come gli altri campi piccoli, con `tab-bar-show` e
-`tab-bar-label-format`; la tab in vista e il buffer di `%b` di ogni tab da
-`Windows` (`tab`, `tab_buffers`), sotto il lock con cui si compongono le
-finestre, così che la barra evidenzi sempre la tab di cui si disegnano le
-finestre anche a metà di un cambio. `expand_tab_label` scrive l'etichetta di
-ogni tab: `%n` il nome, `%i` il posto da 1, `%b` il buffer della finestra con
-il focus della tab (in vista, la prima affiancata quando il focus è in un
-prompt o in una flottante), `%%`; un'altra sequenza resta com'è scritta, come
-nella riga di stato, e un formato che non è una stringa ricade su `" %n "`.
-`TabBar::compose` fa dalle etichette e dalla larghezza una `TabBar`: per ogni
-etichetta che si vede la tab, il testo, la colonna, la larghezza, se è la
-scelta e la faccia; la faccia della riga; e se a sinistra o a destra restano
-fuori delle tab.
+La compone `snapshot` (@snapshot), in `tab_bar`, `None` quando non si vede. I
+nomi e l'ordine vengono da `Tabs`, letti prima delle finestre come gli altri
+campi piccoli, con `tab-bar-show` e `tab-bar-label-format`; la tab in vista e
+il buffer di ogni tab da `Windows` (`tab`, `tab_buffers`), sotto il lock con
+cui si compongono le finestre, così che la barra dica scelta sempre la tab di
+cui si disegnano le finestre, anche a metà di un cambio. `expand_tab_label`
+scrive l'etichetta di ogni tab: `%n` il nome, `%i` il posto da 1, `%b` il
+buffer della finestra con il focus della tab (in vista, la prima affiancata
+quando il focus è in un prompt o in una flottante), `%%`; un'altra sequenza
+resta com'è scritta, come nella riga di stato, e un formato che non è una
+stringa ricade su `"%n"`. Lo spazio intorno a un'etichetta è del front-end,
+che toglie quello che il formato scrive agli estremi.
 
 #estratto("ui/tab_bar.rs")[
 ```rust
 pub struct TabBar {
-    pub labels: Vec<TabLabel>,  // quelle che si vedono, in ordine
-    pub more_before: bool,      // `<` nella prima cella
-    pub more_after: bool,       // `>` nell'ultima
-    pub face: Face,             // la riga
+    pub tabs: Vec<TabLabel>,    // tutte, nell'ordine della barra
 }
+
+pub struct TabLabel {
+    pub tab: TabId,
+    pub name: String,
+    pub text: String,           // tab-bar-label-format scritto per lei
+    pub buffer: String,         // della sua finestra con il focus
+    pub selected: bool,
+}
+
+pub enum TabBarAction { Select(TabId), Close(TabId), New }
 ```
 ]
 
-Quando le etichette non stanno nella riga, la barra ne mostra una serie che
-contiene la scelta: dalla prima tab finché la scelta ci sta, altrimenti dal
-punto più a sinistra che le lascia finire con la scelta; poi quante ne stanno
-dopo. Una cella a ogni estremo cede il posto a `<` o a `>` quando da quella
-parte restano fuori delle tab, e un'etichetta più larga della riga si taglia.
+Ciò che un front-end chiede dalla barra torna come `TabBarAction`:
+`tab_bar_action` lo esegue come il comando del suo nome con il numero della
+tab, `(tab-select N)`, `(tab-close N)` o `(tab-new)`, con gli hook dei comandi
+e un gruppo di annullamento, come una voce di menu; una tab che non c'è più, o
+il prompt del minibuffer aperto, non cambiano nulla, come per il comando
+battuto. `TabBar::beside` dà la tab dopo o prima della scelta, facendo il
+giro, per la rotella. `tab_bar_shown` dice se la barra si vede prima che si
+chieda la fotografia: il front-end le dà la riga prima di sapere quanto è
+alto il frame.
 
 Le facce sono quelle di Emacs: `tab-bar` per la riga, `tab-bar-tab` per la
 scelta, `tab-bar-tab-inactive` per le altre. `TabBarFaces::of` le sceglie dal
-tema della fotografia: una faccia senza stile, che nessun tema nomina, cede a
-quella della riga di stato, `mode-line` per la scelta e `mode-line-inactive`
-per le altre due (@facce). Le facce viaggiano già scelte, e i front-end
-disegnano ciò che la fotografia porta.
+tema: una faccia senza stile, che nessun tema nomina, cede a quella della
+riga di stato, `mode-line` per la scelta e `mode-line-inactive` per le altre
+due (@facce). I front-end la chiedono al tema che arriva con la fotografia.
 
-`snapshot` lascia in `Windows` le colonne della barra composta, la tab e le
-celle di ogni etichetta (`set_tab_bar`), o nulla senza barra, come ogni
-finestra ricorda il rettangolo dell'ultima composizione: si clicca su ciò che
-si è visto. `Windows::hit_test` risponde `Hit::TabBar` sulla riga 0 quando
-c'è una barra, dopo le flottanti, che la coprono dove la incontrano, e prima
-delle finestre, che stanno sotto. `handle_mouse_event` ne fa un comando
-(@mouse): il clic su un'etichetta `(tab-select N)`, il tasto centrale
-`(tab-close N)`, la rotella `tab-select` della tab dopo o di quella prima,
-facendo il giro; sulle frecce e oltre le etichette non fa nulla.
+Nel terminale (@tui) la barra ha una riga sua, sotto quella della barra dei
+menu e sopra il frame. `src/tui/tab_bar.rs` la dispone: ogni etichetta con
+uno spazio per parte, la scelta in grassetto e con il suo `×`, che la chiude;
+un `│` fra due etichette; dopo l'ultima `│ + `, che ne apre una, se la riga ha
+almeno sedici celle. Quando le etichette non stanno, la riga ne mostra una
+serie che contiene la scelta: dalla prima tab finché la scelta ci sta,
+altrimenti dal punto più a sinistra che le lascia finire con la scelta; poi
+quante ne stanno dopo. `<` e `>` stanno agli estremi della serie dove restano
+fuori delle tab, e un'etichetta più larga dello spazio si taglia, mentre il
+`×` resta. Il clic su un'etichetta la sceglie, sul `×` la chiude, sul `+` ne
+apre una, su una freccia sceglie la tab accanto; il tasto centrale chiude la
+tab sotto il puntatore; la rotella va lungo le tab, facendo il giro.
 
-I front-end disegnano la riga prima delle finestre, così che una flottante la
-copra come copre i separatori: la TUI con `draw_tab_bar`, nelle coordinate del
-frame, sotto la barra dei menu che disegna sopra il frame (@tui); la finestra
-con `paint_tab_bar` (@gui). Sul filo la barra viaggia come il tema: intera in
-una fotografia intera, e in una differenza solo quando è cambiata
-(@remoto-protocollo); un client che non la conosce parla un altro
+Nella finestra grafica (@gui) la barra è un pannello di egui sotto quello dei
+menu (`src/gui/tabs.rs`): ogni tab è una linguetta con gli angoli in alto
+arrotondati, nei colori delle facce, con l'etichetta e una croce che la
+chiude, e la scelta è sottolineata; dopo l'ultima c'è un `+`. Con le facce
+della riga di stato, che danno lo stesso fondo alla riga e alle tab non
+scelte, la riga si scurisce un poco. Puntare una tab ne dice il nome e il
+buffer. Quando le tab non stanno, la serie scorre e tiene in vista la scelta.
+Il clic, il tasto centrale e la rotella fanno ciò che fanno nel terminale.
+
+Sul filo la barra viaggia come il tema: intera in una fotografia intera, e in
+una differenza solo quando è cambiata. `FrontEndState` dice al client se la
+barra si vede, e `Request::TabBar` porta al server ciò che gli si è chiesto
+(@remoto-protocollo); un client che non li conosce parla un altro
 `SCREEN_PROTOCOL`, ed è rifiutato al saluto.
 
-`tab_bar_tests` prova la barra: con una tab la fotografia non ne ha, con due
-sì, e le finestre cominciano sotto; t e nil; le etichette con `%n`, `%i` e
-`%b`; lo scorrimento con le frecce; le facce e il loro ripiego; il clic, il
-tasto centrale e la rotella; la barra sul filo, intera e come differenza.
+`tab_bar_tests` prova la barra nel nucleo: con una tab la fotografia non ne
+ha, con due sì, e le finestre restano dove sono; t e nil; ciò che dice di ogni
+tab; le etichette con `%n`, `%i` e `%b`; `beside`; le facce e il loro ripiego;
+le azioni; la barra, le azioni e `FrontEndState` sul filo.
+`tui_tab_bar_tests` prova la riga del terminale: la disposizione, lo
+scorrimento con le frecce, la riga stretta, il mouse, la riga sotto la barra
+dei menu. `gui/tests.rs` prova i clic sulle linguette, sulla croce e sul `+`,
+e la rotella.
 
 === I comandi e gli agganci <agganci-tab>
 
@@ -6236,14 +6261,15 @@ chiede: i buffer di una tab di progetto, per esempio, all'apertura di `C-x b`
   prende una riga a tutti; `tab-bar-show` la dà sempre o mai a chi la vuole
   così. È il default di Emacs. Scartato: la barra sempre, come in un
   browser, che cambia l'editor anche a chi le tab non le usa.
-+ *La barra nella fotografia, composta dal nucleo.* Diversamente dalla barra
-  dei menu, che nella finestra grafica ha menu veri, una barra di tab è una
-  riga di testo con delle facce: le etichette, le colonne e le facce sono le
-  stesse per la TUI, la finestra e il client remoto, e il clic si risolve
-  sulle colonne disegnate. Scartato: la barra disegnata da ogni front-end dai
-  nomi delle tab, tre copie dello stesso calcolo, e il clic risolto dove non
-  si sa quale tab sia in vista, che dovrebbe tornare al nucleo come «tab 3»
-  con un metodo nuovo nella superficie pubblica.
++ *La barra dei front-end, come quella dei menu.* Il nucleo dice quali tab ci
+  sono, che cosa dice l'etichetta di ognuna, il suo buffer e quale è scelta;
+  ogni front-end la mette e la disegna come sa: il terminale una riga di testo
+  nelle facce, la finestra linguette vere, con la croce e il `+`. Il clic si
+  risolve dove si è disegnato, e torna come `TabBarAction`, che nomina la tab
+  con il suo numero e non con una colonna. Scartato: la barra composta dal
+  nucleo come prima riga del frame, con colonne e facce già scelte, che era
+  la scelta di prima: dava a ogni front-end l'aspetto di un terminale, e alla
+  finestra niente linguette.
 + *Le facce cedono a quelle della riga di stato.* I temi che ci sono non
   nominano le facce nuove, e una barra senza colori non si distinguerebbe dal
   testo. Scartato: aggiungere le tre facce a ogni tema, che lascerebbe senza
@@ -6296,7 +6322,7 @@ lock in un ordine fisso e non fa I/O; il disegno avviene dopo, senza lock.
   `show-paren-mode` acceso, e il modello della ricerca o della sostituzione
   in corso, se `highlight-all-matches` lo chiede (@evidenziazioni).
 + Legge da `Tabs` i nomi delle tab nell'ordine della barra e, se la barra si
-  vede, `tab-bar-label-format`; le facce della barra dal tema (@barra-tab).
+  vede, `tab-bar-label-format` (@barra-tab).
 + Copia fuori dal deposito le segnalazioni dei file che le finestre mostrano
   (`finding_marks`), un lock alla volta (@segnalazioni-schermo).
 + Copia da `menus` le etichette della barra, se `menu-bar-mode` è acceso,
@@ -6311,10 +6337,9 @@ lock in un ordine fisso e non fa I/O; il disegno avviene dopo, senza lock.
   messaggio della keymap transitoria, se c'è, altrimenti il messaggio ---
   con `echo_rows` (`ui/echo_area.rs`), fino a quante ne concede
   `max-echo-area-height` (@area-messaggi); compone la barra delle tab, con
-  la tab in vista e il buffer di ogni tab, e ne lascia le colonne a
-  `Windows`; compone ogni foglia dell'albero nel rettangolo del frame meno
-  quelle righe e meno la riga della barra, raccogliendo i separatori, e poi
-  le flottanti.
+  la tab in vista e il buffer di ogni tab; compone ogni foglia dell'albero
+  nel rettangolo del frame meno quelle righe, raccogliendo i separatori, e
+  poi le flottanti.
 + Consuma il testo destinato agli appunti (`take_pending_clipboard`).
 
 Ogni foglia si compone come dice @composizione. Le finestre flottanti si
@@ -6359,7 +6384,7 @@ segnalazione (@segnalazioni-schermo), e quindi non allarga mai l'area.
   [`clipboard`], [Testo che il front-end deve mettere negli appunti di sistema, se presente.],
   [`menu_bar`], [Le etichette dei menu della barra, mentre `menu-bar-mode` è acceso, un separatore tra due gruppi come `--`; vuoto altrimenti.],
   [`menu`], [Un `MenuRequest`: il menu che il front-end deve aprire, su un frame solo (@menu).],
-  [`tab_bar`], [La barra delle tab, sulla prima riga, mentre `tab-bar-show` la mostra: le etichette che si vedono, con colonna, larghezza, scelta e faccia, e le frecce; `None` altrimenti, e le finestre cominciano dalla prima riga (@barra-tab).],
+  [`tab_bar`], [La barra delle tab, mentre `tab-bar-show` la mostra: ogni tab con il suo numero, il nome, l'etichetta, il buffer e se è la scelta; `None` altrimenti. Non prende righe del frame: dove metterla e come disegnarla è del front-end (@barra-tab).],
 )
 
 == La composizione di una finestra <composizione>
@@ -6839,14 +6864,15 @@ le ultime N directory dopo `…/`, contate dopo la `~`.
 
 `render_frame` (`src/tui/render.rs`) disegna una fotografia sullo standard
 output attraverso `render_screen`, che scrive in qualunque `Write`: pulisce lo
-schermo (`clear`), disegna il frame da una riga `top` in giù (`draw_frame`,
-con le coordinate del frame tagliate da un `Clip`), poi la barra dei menu sulla
-riga 0, se ha la riga o se un suo menu è aperto, e i menu aperti sopra tutto,
+schermo (`clear`), disegna il frame sotto le righe che `Bars` dà alle barre
+(`draw_frame`, con le coordinate del frame tagliate da un `Clip`), poi la
+barra delle tab sulla sua riga, se ne ha una (`draw_tab_bar`, @barra-tab), la
+barra dei menu sulla riga 0, se ha la riga o se un suo menu è aperto, e i
+menu aperti sopra tutto,
 e infine (`finish`) il cursore, nascosto mentre un menu è aperto, e gli
 appunti. `render_to`, per i test, è lo stesso senza barra né menu. Il frame si
 disegna in quest'ordine: nasconde il cursore, mette in vigore i colori della pagina e
-pulisce lo schermo; disegna la barra delle tab sulla prima riga del frame, se c'è
-(@barra-tab), e i separatori (prima delle finestre, perché una flottante
+pulisce lo schermo; disegna i separatori (prima delle finestre, perché una flottante
 deve poterli coprire); per ogni vista disegna bordo e titolo, ogni riga del
 rettangolo riempita fino alla larghezza, contata in celle (così una flottante è opaca), il
 margine cella per cella, le evidenziazioni sopra il testo, la riga di stato
@@ -6891,8 +6917,7 @@ hook vedono ciò che si fa nella finestra come ciò che si fa nel terminale.
 A ogni aggiornamento (`EditorApp::update`, in `src/gui/app.rs`) la finestra
 legge gli eventi una volta per frame, chiama `tick`, disegna la barra dei
 comandi, adatta la griglia alla finestra e chiama `resize` se è cambiata,
-compone la fotografia con `snapshot` e la disegna (`src/gui/paint.rs`), la
-barra delle tab prima delle finestre (@barra-tab); poi
+compone la fotografia con `snapshot` e la disegna (`src/gui/paint.rs`); poi
 chiede il prossimo aggiornamento solo quando `next_redraw_in` o
 `drag_scroll_in` danno una durata. Il lavoro di sfondo la sveglia come
 sveglia il ciclo della TUI: la callback registrata con `on_background_change`
@@ -6913,6 +6938,11 @@ un prompt è aperto. Un clic destro nella griglia passa al core come
 menu che la fotografia chiede si apre come `egui::Popup` di genere menu,
 accanto alla cella del clic o sotto l'etichetta della barra, e finché è aperto
 i tasti e i clic non arrivano al buffer (`src/gui/menus.rs`, @menu).
+Sotto la barra dei menu, mentre l'ultima fotografia ne ha una, c'è il
+pannello della barra delle tab, e ciò che vi si chiede va al core con
+`tab_bar_action` prima che si componga la fotografia dopo (@barra-tab). I due
+pannelli si mostrano prima che si chieda la fotografia: quando una barra
+cambia, la finestra chiede subito l'aggiornamento che la mostra.
 
 Le scorciatoie di macOS (Cmd+O, Cmd+S, …) passano per `M-x`, con i loro hook,
 il loro passo di undo e la macro in registrazione, e si rifiutano mentre un
@@ -6936,14 +6966,14 @@ del metodo di input.
 
 Con `mouse-mode` attivo la TUI chiede al terminale di riportare il mouse.
 `handle_mouse_event` traduce l'evento in un `Hit` (testo di una finestra, riga
-di stato, separatore, flottante, barra delle tab, niente), e da lì in un
+di stato, separatore, flottante, niente), e da lì in un
 comando: clic per
 spostare il punto e il focus, doppio clic, trascinamento per selezionare (con
 scorrimento automatico ogni 60 ms oltre il bordo), trascinamento di un
 separatore o di una riga di stato per ridimensionare, rotella per scorrere la
-finestra sotto il puntatore, clic destro per il menu contestuale (@menu); sulla
-barra delle tab il clic sceglie, il tasto centrale chiude e la rotella scorre
-le tab (@barra-tab).
+finestra sotto il puntatore, clic destro per il menu contestuale (@menu). La
+barra delle tab non è del frame: i clic su di essa li risolve il front-end
+che la disegna, e tornano al core come `TabBarAction` (@barra-tab).
 Risponde `true` solo se ha cambiato qualcosa. Il secondo clic di un doppio
 clic chiede ai modi del buffer, i minori prima, la proprietà
 `double-click-command`: se uno la ha, esegue quel comando, come `<ret>` in un
@@ -10528,13 +10558,13 @@ Una connessione si attacca con il suo primo `Input::Resize`, la dimensione
 della sua fotografia: prima non riceve fotografie, ed è ciò che fa
 `--sessions`. Ogni evento e ogni richiesta di un client attaccato danno alla
 sessione la sua dimensione, con `resize`, se è diversa da quella che ha: la
-sessione ha la dimensione dell'ultimo che ha scritto, e la barra dei menu è
-del client, che la toglie dalla dimensione che manda. Gli eventi vanno a
+sessione ha la dimensione dell'ultimo che ha scritto, e le barre dei menu e
+delle tab sono del client, che ne toglie le righe dalla dimensione che manda. Gli eventi vanno a
 `handle_key_event`, `handle_paste` e `handle_mouse_event`; le richieste
 `MenuBar` e `ContextMenu` a `menu_bar` e `context_menu`, con una cornice
 `Menu` di risposta che porta il numero della richiesta, e `RunMenuItem`,
-`RunNamedCommand` e `Quit` a `run_menu_item`, `run_named_command` e
-`request_quit`, senza risposta, e `Open`, un file lasciato sulla finestra del
+`RunNamedCommand`, `TabBar` e `Quit` a `run_menu_item`, `run_named_command`,
+`tab_bar_action` e `request_quit`, senza risposta, e `Open`, un file lasciato sulla finestra del
 client, a `Local::open`, che lo rifiuta mentre un prompt è aperto. I tipi sono in `screen/messages.rs`:
 `FromClient` e `FromServer` sono le cornici di un verso e dell'altro, e
 `write_snapshot_to` scrive una fotografia come differenza.
@@ -10547,8 +10577,8 @@ fotografia in volo, una al più, e quella confermata, base della differenza
 successiva: quando non ne ha in volo e non ha l'ultima, gli manda l'ultima,
 preceduta da `State` se `FrontEndState` è cambiato da quello che gli ha
 detto. `FrontEndState` porta ciò che un front-end legge oggi dall'ambiente o
-valutando Lisp --- `menu-bar-mode`, `mouse-mode`, se un prompt è aperto, lo
-stato di vim --- calcolato a ogni composizione come lo calcola la finestra
+valutando Lisp --- `menu-bar-mode`, se la barra delle tab si vede,
+`mouse-mode`, se un prompt è aperto, lo stato di vim --- calcolato a ogni composizione come lo calcola la finestra
 (`Core::prompt_open`, `Core::vim_state`). Più client vedono la stessa
 fotografia, con lo stesso numero.
 
@@ -10571,8 +10601,9 @@ poi a `tui_main`, o a `gui_main` con `--gui`, gli stessi cicli che disegnano
 l'editor del processo: entrambi sono generici sul trait `Backend`
 (`src/backend.rs`), che raccoglie ciò che chiedevano a `EditorState` e
 all'ambiente --- la fotografia, la dimensione, l'attesa e `tick`, la callback
-di `on_background_change`, gli eventi, i menu, `request_quit`, `open`,
-`menu_bar_mode`, `mouse_mode`, `prompt_open`, `vim_state` e `close`.
+di `on_background_change`, gli eventi, i menu, `tab_bar_action`,
+`request_quit`, `open`, `menu_bar_mode`, `tab_bar_shown`, `mouse_mode`,
+`prompt_open`, `vim_state` e `close`.
 `Local` lo realizza con `EditorState` ed `Env`, come prima; `Remote` con il
 socket, o con ssh:
 
@@ -10583,8 +10614,8 @@ socket, o con ssh:
   [`snapshot`], [Conferma con `Ack` la fotografia la prima volta che la restituisce: una conferma per fotografia, e il server ne manda un'altra solo dopo. Ne tiene una copia senza il testo per gli appunti e senza il menu da aprire, che ridisegnata non li ridice: gli appunti vanno negli appunti locali per la strada di sempre, la sequenza OSC 52 della TUI o `copy_text` della finestra.],
   [l'attesa], [`next_redraw_in` risponde zero mentre una fotografia aspetta o la connessione è finita, e `None` altrimenti; `tick` e `drag_scroll_in` sono della sessione.],
   [gli eventi], [Diventano `Input`; la dimensione `Resize`, e la prima, da `first_size`, attacca il client. Un evento del mouse non chiede un frame subito: la fotografia che ne segue arriva da sé.],
-  [le richieste], [`menu_bar` manda `MenuBar` e aspetta il `Menu` con il suo numero, al più cinque secondi; i comandi, le voci dei menu e l'uscita diventano richieste senza risposta, un file lasciato sulla finestra `Open`.],
-  [lo stato], [`menu_bar_mode`, `mouse_mode`, `prompt_open` e `vim_state` rispondono dall'ultimo `FrontEndState`; un messaggio per l'area dell'eco resta sull'ultima riga fino alla fotografia dopo.],
+  [le richieste], [`menu_bar` manda `MenuBar` e aspetta il `Menu` con il suo numero, al più cinque secondi; i comandi, le voci dei menu, le azioni della barra delle tab e l'uscita diventano richieste senza risposta, un file lasciato sulla finestra `Open`.],
+  [lo stato], [`menu_bar_mode`, `tab_bar_shown`, `mouse_mode`, `prompt_open` e `vim_state` rispondono dall'ultimo `FrontEndState`; un messaggio per l'area dell'eco resta sull'ultima riga fino alla fotografia dopo.],
 )
 
 Chiudere la finestra chiama `close`, che per `Remote` chiude la connessione;

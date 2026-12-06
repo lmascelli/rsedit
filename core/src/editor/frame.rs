@@ -123,22 +123,20 @@ impl<B: BufferTrait> EditorState<B> {
         let echo_timeout = echo_timeout(env);
         // The tabs' names in the order of the bar, from their compartment, a
         // leaf, before the windows; whether the bar is shown, and what its
-        // labels say. A frame of two rows keeps them for a window and the
-        // echo area.
+        // labels say. The bar takes no row of the frame: where it goes is the
+        // front end's.
         let tab_names = self.tabs(|tabs| {
             tabs.ids()
                 .into_iter()
                 .map(|id| (id, tabs.name(id).unwrap_or_default()))
                 .collect::<Vec<_>>()
         });
-        let bar_shown = screen_height > 2 && tab_bar_shown(env, tab_names.len());
-        let bar_rows = usize::from(bar_shown);
-        let label_format = bar_shown.then(|| tab_bar_label_format(env));
-        let echo_limit = echo_area_limit(env, screen_height - bar_rows);
+        let label_format =
+            tab_bar_shown(env, tab_names.len()).then(|| tab_bar_label_format(env));
+        let echo_limit = echo_area_limit(env, screen_height);
         // Before the windows and never with them: an `Arc`, cloned out, and the
         // lock given straight back.
         let theme = self.theme();
-        let bar_faces = crate::ui::TabBarFaces::of(&theme);
         let pending_input = self.pending_input();
         let prompt = self.transient_message();
         let mode_line_format = mode_line_format(env);
@@ -199,19 +197,27 @@ impl<B: BufferTrait> EditorState<B> {
                 let tab_bar = label_format.map(|format| {
                     let in_view = windows.tab();
                     let mut tab_buffers = windows.tab_buffers();
-                    let labels = tab_names
+                    let tabs = tab_names
                         .into_iter()
                         .enumerate()
-                        .map(|(index, (id, name))| {
-                            let buffer = tab_buffers.remove(&id).unwrap_or_default();
-                            let label =
-                                crate::ui::expand_tab_label(&format, &name, index + 1, &buffer);
-                            (id, label)
+                        .map(|(index, (tab, name))| {
+                            let buffer = tab_buffers.remove(&tab).unwrap_or_default();
+                            crate::ui::TabLabel {
+                                tab,
+                                text: crate::ui::expand_tab_label(
+                                    &format,
+                                    &name,
+                                    index + 1,
+                                    &buffer,
+                                ),
+                                name,
+                                buffer,
+                                selected: tab == in_view,
+                            }
                         })
                         .collect();
-                    crate::ui::TabBar::compose(labels, in_view, screen_width, bar_faces)
+                    crate::ui::TabBar { tabs }
                 });
-                windows.set_tab_bar(tab_bar.as_ref().map(crate::ui::TabBar::columns));
                 let mut views = Vec::new();
                 let mut separator_rects = Vec::new();
                 let focus = Focus {
@@ -266,16 +272,13 @@ impl<B: BufferTrait> EditorState<B> {
                 windows.root_mut().compute_tiled_views(
                     Rect {
                         x: 0,
-                        // Below the tab bar, when it has the first row.
-                        y: bar_rows as isize,
+                        y: 0,
                         width: screen_width,
                         // The bottom rows are the echo area's, one for each
                         // line it shows, drawn over what is under them: a
                         // window's status line there would share a row with a
                         // message.
-                        height: screen_height
-                            .saturating_sub(echo_area.len().max(1))
-                            .saturating_sub(bar_rows),
+                        height: screen_height.saturating_sub(echo_area.len().max(1)),
                     },
                     focus,
                     buffers,

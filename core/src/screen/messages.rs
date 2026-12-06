@@ -6,13 +6,13 @@
 use super::events::Input;
 use super::snapshot::{read_menu, read_snapshot, write_menu, write_snapshot};
 use super::{Message, ScreenHello};
-use crate::ui::{FrameSnapshot, Menu, MenuItemId};
+use crate::ui::{FrameSnapshot, Menu, MenuItemId, TabBarAction, TabId};
 use crate::wire::{Frame, Reader, WireError, Writer, read_frame, write_frame};
 use std::io::{Read, Write};
 
 /// What a client asks of its session besides its input: the menus, which
-/// only the server can resolve, the commands they and the window run, a file
-/// dropped on the window, the quit, and how the session is.
+/// only the server can resolve, the commands they, the tab bar and the window
+/// run, a file dropped on the window, the quit, and how the session is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     /// The menu bar, resolved now: answered with a menu.
@@ -31,6 +31,9 @@ pub enum Request {
     /// Visits the file of the path, as a file dropped on the window does;
     /// refused while a prompt is open.
     Open(String),
+    /// Does what the client's tab bar was asked: selects, closes or makes a
+    /// tab.
+    TabBar(TabBarAction),
 }
 
 /// What a front end reads besides the snapshot: settings and the state of
@@ -41,6 +44,9 @@ pub enum Request {
 pub struct FrontEndState {
     /// `menu-bar-mode`: a row for the bar above the frame.
     pub menu_bar_mode: bool,
+    /// The tab bar is shown: a row for it above the frame, under the menu
+    /// bar's.
+    pub tab_bar: bool,
     /// `mouse-mode`: the mouse is the editor's.
     pub mouse_mode: bool,
     /// A prompt is open, which a menu or a command would be refused by.
@@ -235,6 +241,15 @@ fn write_request(w: &mut Writer, request: &Request) {
         Request::Open(path) => {
             w.u8(6).text(path);
         }
+        Request::TabBar(TabBarAction::Select(tab)) => {
+            w.u8(7).count(tab.0);
+        }
+        Request::TabBar(TabBarAction::Close(tab)) => {
+            w.u8(8).count(tab.0);
+        }
+        Request::TabBar(TabBarAction::New) => {
+            w.u8(9);
+        }
     }
 }
 
@@ -250,12 +265,16 @@ fn read_request(r: &mut Reader) -> Result<Request, WireError> {
         4 => Request::Quit,
         5 => Request::Status,
         6 => Request::Open(r.text()?),
+        7 => Request::TabBar(TabBarAction::Select(TabId(r.u32()? as usize))),
+        8 => Request::TabBar(TabBarAction::Close(TabId(r.u32()? as usize))),
+        9 => Request::TabBar(TabBarAction::New),
         _ => return Err(WireError::Invalid("a request of no known kind")),
     })
 }
 
 fn write_front_end_state(w: &mut Writer, state: &FrontEndState) {
     w.bool(state.menu_bar_mode)
+        .bool(state.tab_bar)
         .bool(state.mouse_mode)
         .bool(state.prompt_open)
         .text(&state.vim_state);
@@ -264,6 +283,7 @@ fn write_front_end_state(w: &mut Writer, state: &FrontEndState) {
 fn read_front_end_state(r: &mut Reader) -> Result<FrontEndState, WireError> {
     Ok(FrontEndState {
         menu_bar_mode: r.bool()?,
+        tab_bar: r.bool()?,
         mouse_mode: r.bool()?,
         prompt_open: r.bool()?,
         vim_state: r.text()?,

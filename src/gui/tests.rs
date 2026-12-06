@@ -10,9 +10,11 @@ use super::app::EditorApp;
 use super::keys::{character_shortcut, special_key};
 use super::menus::beside_in_bar;
 use super::paint::Grid;
+use super::tabs::{CLOSE, PADDING, show_tab_bar};
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use rsedit_core::{
-    ELispExp, FrameSnapshot, GapBuffer, KeyCode, KeyModifiers, Parser, create_global_env, eval,
+    ELispExp, FrameSnapshot, GapBuffer, KeyCode, KeyModifiers, Parser, TabBar, TabBarAction,
+    TabId, Theme, create_global_env, eval,
 };
 
 /// Returns an editor with the shipped modules the window relies on loaded,
@@ -363,6 +365,8 @@ fn app() -> EditorApp<Local<'static, GapBuffer>> {
         popup: None,
         popups: 0,
         right_press: None,
+        tab_bar: None,
+        tab_wheel: 0.,
     }
 }
 
@@ -1089,37 +1093,107 @@ fn ctrl_and_the_wheel_size_the_text_rather_than_scroll() {
     assert_eq!(app.font_size, 8., "never too small to read");
 }
 
-#[test]
-fn a_click_on_the_tab_bar_selects_a_tab_and_the_middle_button_closes_one() {
-    let mut app = app();
-    expression(&app.core, r#"(progn (setq mouse-mode t) (tab-new "b") (tab-new "c"))"#);
-    let bar = frame(&app.core).tab_bar.expect("three tabs, and a bar");
-    assert_eq!(bar.labels.len(), 3);
-    assert_eq!(bar.labels[0].column, 0);
-    // Cells of 8 by 20: " 1 " is x 0 to 24 on the first row, " b " 24 to 48.
-    let button = |x: f32, button, pressed| egui::Event::PointerButton {
-        pos: Pos2::new(x, 10.),
+/// Shows BAR in a frame of CTX with EVENTS, under the menu bar's place as
+/// the window shows it, and returns what it asked and where its tabs were
+/// drawn, the + last.
+fn tab_frame(
+    ctx: &egui::Context,
+    bar: &TabBar,
+    wheel: &mut f32,
+    events: Vec<egui::Event>,
+) -> (Option<TabBarAction>, Vec<Rect>) {
+    let mut shown = (None, Vec::new());
+    let _ = ctx.run(
+        egui::RawInput {
+            events,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 640.))),
+            ..Default::default()
+        },
+        |ctx| {
+            shown = show_tab_bar(ctx, bar, &Theme::default(), wheel);
+            egui::CentralPanel::default().show(ctx, |_| {});
+        },
+    );
+    shown
+}
+
+/// Clicks BAR at AT with BUTTON, pressed in one frame of CTX and released in
+/// the next, and returns what it asked.
+fn tab_click(
+    ctx: &egui::Context,
+    bar: &TabBar,
+    at: Pos2,
+    button: egui::PointerButton,
+) -> Option<TabBarAction> {
+    let mut wheel = 0.;
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
         button,
         pressed,
         modifiers: egui::Modifiers::NONE,
     };
-    input(
-        &mut app,
-        vec![
-            button(12., egui::PointerButton::Primary, true),
-            button(12., egui::PointerButton::Primary, false),
-        ],
-        egui::Modifiers::NONE,
+    let pressed = tab_frame(ctx, bar, &mut wheel, vec![egui::Event::PointerMoved(at), press(true)]);
+    let released = tab_frame(ctx, bar, &mut wheel, vec![press(false)]);
+    pressed.0.or(released.0)
+}
+
+#[test]
+fn a_click_on_a_tab_selects_it_its_cross_or_the_middle_button_close_it_and_plus_makes_one() {
+    let app = app();
+    expression(&app.core, r#"(progn (tab-new "b") (tab-new "c"))"#);
+    let bar = frame(&app.core).tab_bar.expect("three tabs, and a bar");
+    let ctx = egui::Context::default();
+    let (asked, drawn) = tab_frame(&ctx, &bar, &mut 0., Vec::new());
+    assert_eq!(asked, None);
+    assert_eq!(drawn.len(), 4, "three tabs and the +: {drawn:?}");
+    assert!(
+        drawn.windows(2).all(|pair| pair[0].max.x <= pair[1].min.x),
+        "left to right: {drawn:?}"
     );
-    assert_eq!(expression(&app.core, "(tab-name)"), ELispExp::string("1".into()));
-    frame(&app.core);
-    input(
-        &mut app,
-        vec![button(36., egui::PointerButton::Middle, true)],
-        egui::Modifiers::NONE,
+    let on_label = |rect: Rect| Pos2::new(rect.left() + PADDING.x + 1., rect.center().y);
+    let on_cross = |rect: Rect| Pos2::new(rect.right() - PADDING.x - CLOSE / 2., rect.center().y);
+    let primary = egui::PointerButton::Primary;
+    assert_eq!(
+        tab_click(&ctx, &bar, on_label(drawn[0]), primary),
+        Some(TabBarAction::Select(TabId(0)))
     );
     assert_eq!(
-        expression(&app.core, "(mapcar 'tab-name (tab-list))"),
-        expression(&app.core, r#"'("1" "c")"#)
+        tab_click(&ctx, &bar, on_cross(drawn[2]), primary),
+        Some(TabBarAction::Close(TabId(2)))
     );
+    assert_eq!(
+        tab_click(&ctx, &bar, on_label(drawn[1]), egui::PointerButton::Middle),
+        Some(TabBarAction::Close(TabId(1)))
+    );
+    assert_eq!(
+        tab_click(&ctx, &bar, drawn[3].center(), primary),
+        Some(TabBarAction::New)
+    );
+
+    // What it asked, the editor does.
+    app.core.tab_bar_action(TabBarAction::Select(TabId(0)));
+    assert_eq!(expression(&app.core, "(tab-name)"), ELispExp::string("1".into()));
+}
+
+#[test]
+fn the_wheel_on_the_tab_bar_goes_along_the_tabs() {
+    let app = app();
+    expression(&app.core, r#"(progn (tab-new "b") (tab-new "c"))"#);
+    let bar = frame(&app.core).tab_bar.expect("three tabs, and a bar");
+    let ctx = egui::Context::default();
+    let mut wheel = 0.;
+    let (_, drawn) = tab_frame(&ctx, &bar, &mut wheel, Vec::new());
+    let over = drawn[0].center();
+    let turn = |y| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: Vec2::new(0., y),
+        modifiers: egui::Modifiers::NONE,
+    };
+    let moved = egui::Event::PointerMoved(over);
+    let (down, _) = tab_frame(&ctx, &bar, &mut wheel, vec![moved.clone(), turn(-1.)]);
+    assert_eq!(down, Some(TabBarAction::Select(TabId(0))), "after the last, the first");
+    let (up, _) = tab_frame(&ctx, &bar, &mut wheel, vec![moved.clone(), turn(1.)]);
+    assert_eq!(up, Some(TabBarAction::Select(TabId(1))));
+    let (half, _) = tab_frame(&ctx, &bar, &mut wheel, vec![moved, turn(0.5)]);
+    assert_eq!(half, None, "half a line is kept for the next");
 }

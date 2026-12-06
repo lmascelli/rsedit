@@ -59,9 +59,6 @@ pub enum Hit {
     /// click on it is swallowed rather than falling through to the window
     /// drawn under it.
     Floating { window: WindowId },
-    /// The tab bar's row, and the tab whose label is under the pointer, or
-    /// `None` past the labels and on the arrows at its ends.
-    TabBar { tab: Option<TabId> },
 }
 
 /// What a held mouse button is in the middle of doing: where a drag started
@@ -140,9 +137,6 @@ pub struct Windows {
     /// Cleared once a pair is complete, so that three presses are a pair and
     /// then a single.
     last_click: Option<(Instant, isize, isize)>,
-    /// The tab and the cells of each label of the last tab bar composed, or
-    /// `None` when the last frame had no bar: a click is on what was drawn.
-    tab_bar: Option<Vec<(TabId, usize, usize)>>,
 }
 
 impl Default for Windows {
@@ -156,7 +150,6 @@ impl Default for Windows {
             next_id: 1,
             drag: None,
             last_click: None,
-            tab_bar: None,
         }
     }
 }
@@ -375,12 +368,6 @@ impl Windows {
         buffers
     }
 
-    /// Records the tabs and the cells of the labels of the tab bar just
-    /// composed, or that the frame has none.
-    pub fn set_tab_bar(&mut self, columns: Option<Vec<(TabId, usize, usize)>>) {
-        self.tab_bar = columns;
-    }
-
     /// Throws away the tree of TAB, a tab closed, and returns the buffer and
     /// the point's marker of each of its windows that has one, for the caller
     /// to take out of the buffers; `None` for the tab in view, whose tree
@@ -539,17 +526,6 @@ impl Windows {
             return Some(Hit::Floating {
                 window: float.window.id,
             });
-        }
-        // The bar's row is above every tiled window, which were composed
-        // below it.
-        if let Some(columns) = &self.tab_bar
-            && y == 0
-        {
-            let tab = columns
-                .iter()
-                .find(|(_, column, width)| x >= *column as isize && x < (column + width) as isize)
-                .map(|(tab, _, _)| *tab);
-            return Some(Hit::TabBar { tab });
         }
         // A rule occupies a column no window claims, so this can be asked
         // before them without stealing anything.

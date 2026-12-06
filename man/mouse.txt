@@ -28,7 +28,8 @@ WHAT THE MOUSE DOES
         wheel           scroll the window under the pointer
         right click     open the context menu there
         click the bar   open a menu of the menu bar
-        click a tab     select it, on the tab bar
+        click a tab     select it, on the tab bar; on its x, close it
+        click the +     make a tab, after the selected one
         middle button   close the tab under the pointer
         wheel on tabs   go to the next tab, or to the one before
 
@@ -41,10 +42,11 @@ WHAT THE MOUSE DOES
     one above the other. The wheel moves the view three lines a notch, and
     moves neither the focus nor the cursor. A right click moves the cursor
     as a click does, unless it lands in the selection, and opens the menu
-    the `menus' page describes. On the tab bar, the first row while there
-    is more than one tab, a click selects the tab whose label it lands on,
-    the middle button closes it, and the wheel goes along the tabs, round
-    the ends (see tabs).
+    the `menus' page describes. On the tab bar, above the windows while
+    there is more than one tab, a click selects the tab it lands on, its
+    x closes it and the + makes one; the middle button closes the tab
+    under the pointer, and the wheel goes along the tabs, round the ends
+    (see tabs).
 
     Each of these runs one of the commands in the SYNOPSIS, as a key runs
     its command: a click is one step to undo, like a key.
@@ -64,7 +66,7 @@ THE DOUBLE CLICK IN A LIST
 
 LIMITS
     A click in a floating window does nothing, nor does the middle button
-    off the tab bar, nor a click on the bar's arrows or past its labels.
+    off the tab bar, nor a click past the tab bar's labels.
     What each of the above does cannot be changed from Lisp, but for the
     double click in a list: the editor calls these commands by name, and a
     definition of your own under the same name does not replace them.

@@ -4,7 +4,7 @@
 //! Design: `doc/architettura-editor.typ, <le-tab>`.
 
 use super::*;
-use crate::ui::TabId;
+use crate::ui::{TabBarAction, TabId};
 
 /// Run once a tab has been made and selected.
 pub(crate) const AFTER_MAKE_TAB_HOOK: &str = "after-make-tab-hook";
@@ -14,6 +14,30 @@ pub(crate) const AFTER_SELECT_TAB_HOOK: &str = "after-select-tab-hook";
 pub(crate) const BEFORE_CLOSE_TAB_HOOK: &str = "before-close-tab-hook";
 
 impl<B: BufferTrait> EditorState<B> {
+    /// Does what a front end asks from the tab bar it drew: ACTION runs as
+    /// the command of its name with the tab's number, `(tab-select N)`,
+    /// `(tab-close N)` or `(tab-new)`, with the command hooks and an undo
+    /// group, as a menu entry does: a tab no longer there, or the
+    /// minibuffer's prompt open, changes nothing, as for the command typed.
+    pub fn tab_bar_action(&self, action: TabBarAction, env: &Arc<Env<EditorState<B>>>) {
+        self.note_input_activity();
+        let (name, tab) = match action {
+            TabBarAction::Select(tab) => ("tab-select", Some(tab)),
+            TabBarAction::Close(tab) => ("tab-close", Some(tab)),
+            TabBarAction::New => ("tab-new", None),
+        };
+        let mut form = vec![ELispExp::symbol(name.into())];
+        form.extend(tab.map(|tab| ELispExp::number(tab.0 as f64)));
+        self.run_command_form(ELispExp::form(form), env);
+    }
+
+    /// Returns whether the tab bar is shown, as `tab-bar-show` decides for
+    /// the tabs there are now: what a front end gives a row or a panel to,
+    /// above the frame, before it asks for the frame.
+    pub fn tab_bar_shown(&self, env: &Arc<Env<EditorState<B>>>) -> bool {
+        tab_bar_shown(env, self.tabs(|tabs| tabs.count()))
+    }
+
     /// Returns the tabs' ids: in the order of the bar, or with RECENT the
     /// most recently selected first.
     pub(crate) fn tab_ids(&self, recent: bool) -> Vec<TabId> {

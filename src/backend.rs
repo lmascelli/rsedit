@@ -5,7 +5,7 @@
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
 use rsedit_core::{
     BufferTrait, ELispExp, EditorState, Env, FrameSnapshot, KeyEvent, LispContext, Menu,
-    MenuItemId, MouseEvent, eval, menu_bar_mode, mouse_mode,
+    MenuItemId, MouseEvent, TabBarAction, eval, menu_bar_mode, mouse_mode,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -44,6 +44,8 @@ pub trait Backend {
     fn run_menu_item(&self, id: MenuItemId);
     /// Runs command NAME as a key bound to it does.
     fn run_named_command(&self, name: &str);
+    /// Does what the tab bar the front end drew was asked.
+    fn tab_bar_action(&self, action: TabBarAction);
     /// Quits as `C-x C-c` does, closing a question and a prompt first.
     fn request_quit(&self);
     /// Visits PATH with `find-file`; refused while a prompt is open.
@@ -52,6 +54,9 @@ pub trait Backend {
     fn log_diagnostic(&self, message: &str);
     /// `menu-bar-mode`: a row for the bar above the frame.
     fn menu_bar_mode(&self) -> bool;
+    /// Whether the tab bar is shown: a row for it above the frame, under the
+    /// menu bar's.
+    fn tab_bar_shown(&self) -> bool;
     /// `mouse-mode`: the mouse is the editor's.
     fn mouse_mode(&self) -> bool;
     /// Returns whether a prompt is open.
@@ -156,6 +161,10 @@ impl<B: BufferTrait> Backend for Local<'_, B> {
         self.state.run_named_command(name, &self.env);
     }
 
+    fn tab_bar_action(&self, action: TabBarAction) {
+        self.state.tab_bar_action(action, &self.env);
+    }
+
     fn request_quit(&self) {
         self.state.request_quit(&self.env);
     }
@@ -184,6 +193,10 @@ impl<B: BufferTrait> Backend for Local<'_, B> {
 
     fn menu_bar_mode(&self) -> bool {
         menu_bar_mode(&self.env)
+    }
+
+    fn tab_bar_shown(&self) -> bool {
+        self.state.tab_bar_shown(&self.env)
     }
 
     fn mouse_mode(&self) -> bool {

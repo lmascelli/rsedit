@@ -32,7 +32,7 @@ pub use fill_column::FillColumnGuide;
 pub use findings::{BufferFindings, FindingMark, FindingMarks, finding_message_at};
 pub use mode_line::{DirectoryStyle, ModeLineDirectory};
 pub use tab_bar::{
-    DEFAULT_TAB_BAR_LABEL_FORMAT, MORE_AFTER, MORE_BEFORE, TabBar, TabBarFaces, TabId, TabLabel,
+    DEFAULT_TAB_BAR_LABEL_FORMAT, TabBar, TabBarAction, TabBarFaces, TabId, TabLabel,
     expand_tab_label,
 };
 // For the tests, which try a registry of their own.

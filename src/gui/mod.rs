@@ -1,12 +1,13 @@
 //! The window front end, on egui: the editor reached through [`Core`], the
-//! keys translated in `keys`, the events and the frame loop in `app`, and the
-//! drawing in `paint`.
+//! keys translated in `keys`, the events and the frame loop in `app`, the
+//! drawing in `paint`, the menus in `menus` and the tab bar in `tabs`.
 //!
 //! Design: `doc/architettura-editor.typ, <gui>`.
 mod app;
 mod keys;
 mod menus;
 mod paint;
+mod tabs;
 #[cfg(test)]
 mod tests;
 

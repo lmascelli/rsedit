@@ -1,11 +1,12 @@
 //! What names a tab outside the compartment that holds it, [`TabId`], the
 //! number the windows file a hidden tree under and Lisp is given; and the tab
-//! bar, [`TabBar`]: each tab's label, where it stands on the row, and the
-//! faces it is drawn in, composed for the snapshot.
+//! bar, [`TabBar`]: what a front end is told of the tabs to draw them as it
+//! likes -- each one's name, its label, its buffer and whether it is the
+//! selected one -- and [`TabBarAction`], what it asks back when one is
+//! clicked.
 //!
 //! Design: `doc/architettura-editor.typ, <le-tab>`, and
 //! `doc/architettura-editor.typ, <barra-tab>` for the bar.
-use super::width::{cells, cut};
 use super::{Face, Theme};
 use crate::ELispExp;
 use crate::buffer::BufferTrait;
@@ -27,46 +28,54 @@ impl<B: BufferTrait> From<TabId> for ELispExp<B> {
     }
 }
 
-/// What a tab's label says when nothing sets `tab-bar-label-format`.
-pub const DEFAULT_TAB_BAR_LABEL_FORMAT: &str = " %n ";
+/// What a tab's label says when nothing sets `tab-bar-label-format`: the
+/// room around it is the front end's.
+pub const DEFAULT_TAB_BAR_LABEL_FORMAT: &str = "%n";
 
-/// What stands at the left end of the bar when tabs before it are left out.
-pub const MORE_BEFORE: char = '<';
-
-/// What stands at the right end of the bar when tabs after it are left out.
-pub const MORE_AFTER: char = '>';
-
-/// One tab as the bar shows it.
+/// One tab as the bar tells it to the front end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabLabel {
-    /// The tab.
+    /// The tab, which a [`TabBarAction`] names.
     pub tab: TabId,
-    /// What the label says, cut to [`Self::width`] cells.
+    /// Its name.
+    pub name: String,
+    /// What its label says: `tab-bar-label-format` written out for it.
     pub text: String,
-    /// The cell of the row it starts on.
-    pub column: usize,
-    /// How many cells it takes.
-    pub width: usize,
+    /// The buffer of its window with focus.
+    pub buffer: String,
     /// Whether it is the tab whose windows are drawn.
     pub selected: bool,
-    /// The face it is drawn in.
-    pub face: Face,
 }
 
-/// The tab bar, the first row of the frame while it is shown: the labels
-/// that fit, left to right, and whether tabs are left out on either side.
+/// The tab bar, while `tab-bar-show` wants it: every tab, in the order of
+/// the bar. Where it stands and how it looks are the front end's.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct TabBar {
-    /// The labels on the row, in the order of the tabs.
-    pub labels: Vec<TabLabel>,
-    /// Tabs before the first label are left out: [`MORE_BEFORE`] is drawn
-    /// in the first cell.
-    pub more_before: bool,
-    /// Tabs after the last label are left out: [`MORE_AFTER`] is drawn in
-    /// the last cell.
-    pub more_after: bool,
-    /// The face of the row, where no label is.
-    pub face: Face,
+    /// The tabs, in the order of the bar.
+    pub tabs: Vec<TabLabel>,
+}
+
+impl TabBar {
+    /// Returns the tab COUNT places after the selected one along the bar,
+    /// round its ends, before it when COUNT is negative: what the wheel on
+    /// the bar goes to. `None` when there is no other tab.
+    pub fn beside(&self, count: isize) -> Option<TabId> {
+        let len = self.tabs.len() as isize;
+        let at = self.tabs.iter().position(|tab| tab.selected)? as isize;
+        (len > 1).then(|| self.tabs[(at + count).rem_euclid(len) as usize].tab)
+    }
+}
+
+/// What a front end asks of the editor from the tab bar it drew: each runs
+/// as the command of the same name, as if typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabBarAction {
+    /// `tab-select`: the tab clicked.
+    Select(TabId),
+    /// `tab-close`: the tab closed with its button or the middle button.
+    Close(TabId),
+    /// `tab-new`: a new tab, after the selected one.
+    New,
 }
 
 /// The three faces of the bar, each as the theme draws it, or as the status
@@ -128,85 +137,4 @@ pub fn expand_tab_label(format: &str, name: &str, index: usize, buffer: &str) ->
     out.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
-}
-
-impl TabBar {
-    /// Composes the bar of WIDTH cells from TABS, each tab with its label in
-    /// the order of the bar, SELECTED the one whose windows are drawn.
-    ///
-    /// When the labels do not fit, the row shows a run of them that holds
-    /// the selected one: from the first tab while it fits, else from as far
-    /// left as lets it end with the selected one; then as many after it as
-    /// fit. A cell at either end gives way to [`MORE_BEFORE`] or
-    /// [`MORE_AFTER`] when tabs are left out there, and a label wider than
-    /// the row is cut.
-    pub fn compose(
-        tabs: Vec<(TabId, String)>,
-        selected: TabId,
-        width: usize,
-        faces: TabBarFaces,
-    ) -> TabBar {
-        let widths: Vec<usize> = tabs.iter().map(|(_, label)| cells(label)).collect();
-        let count = tabs.len();
-        let chosen = tabs
-            .iter()
-            .position(|(tab, _)| *tab == selected)
-            .unwrap_or(0);
-        // The cells the labels from FIRST to LAST may take, after the
-        // arrows the tabs left out on either side need.
-        let room = |first: usize, last: usize| {
-            width
-                .saturating_sub(usize::from(first > 0))
-                .saturating_sub(usize::from(last + 1 < count))
-        };
-        let span = |first: usize, last: usize| widths[first..=last].iter().sum::<usize>();
-        let mut first = 0;
-        while first < chosen && span(first, chosen) > room(first, chosen) {
-            first += 1;
-        }
-        let mut last = chosen.min(count.saturating_sub(1));
-        while last + 1 < count && span(first, last + 1) <= room(first, last + 1) {
-            last += 1;
-        }
-        let mut bar = TabBar {
-            labels: Vec::new(),
-            more_before: count > 0 && first > 0,
-            more_after: last + 1 < count,
-            face: faces.bar,
-        };
-        if count == 0 {
-            return bar;
-        }
-        let mut left = room(first, last);
-        let mut column = usize::from(bar.more_before);
-        for (index, (tab, label)) in tabs.into_iter().enumerate().take(last + 1).skip(first) {
-            let shown = widths[index].min(left);
-            left -= shown;
-            let is_selected = index == chosen;
-            bar.labels.push(TabLabel {
-                tab,
-                text: cut(&label, 0, shown),
-                column,
-                width: shown,
-                selected: is_selected,
-                face: if is_selected {
-                    faces.selected
-                } else {
-                    faces.other
-                },
-            });
-            column += shown;
-        }
-        bar
-    }
-
-    /// Returns the tabs and the cells each label takes, as
-    /// [`Windows::hit_test`](crate::managers::Windows::hit_test) asks them:
-    /// what was drawn is what is clicked.
-    pub fn columns(&self) -> Vec<(TabId, usize, usize)> {
-        self.labels
-            .iter()
-            .map(|label| (label.tab, label.column, label.width))
-            .collect()
-    }
 }

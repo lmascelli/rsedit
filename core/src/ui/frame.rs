@@ -81,9 +81,9 @@ pub struct FrameSnapshot {
     /// as [`Self::clipboard`] is, so it is on one frame only.
     pub menu: Option<super::MenuRequest>,
 
-    /// The tab bar, on the first row of the frame, or `None` when
-    /// `tab-bar-show` hides it: the windows were then composed from the
-    /// first row, and with it from the second.
+    /// The tab bar, every tab with its label, or `None` when `tab-bar-show`
+    /// hides it. It takes no row of the frame: the front end gives it a row
+    /// or a panel above, and draws it as it likes.
     pub tab_bar: Option<TabBar>,
 }
 

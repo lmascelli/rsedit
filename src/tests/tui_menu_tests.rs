@@ -6,7 +6,7 @@
 use crate::tui::colour::ColorDepth;
 use crate::tui::menu::{OpenMenus, Outcome, bar_label_at, bar_layout};
 use crate::tui::open_requested;
-use crate::tui::render::render_screen;
+use crate::tui::render::{Bars, render_screen};
 use rsedit_core::{
     EditorState, Env, GapBuffer, KeyCode, KeyEvent, KeyModifiers, Menu, MenuItem, MenuKind,
     MouseButton, MouseEvent, MouseKind, Parser, create_global_env, eval, isolate_config_for_tests,
@@ -138,7 +138,11 @@ fn the_bar_draws_a_rule_between_the_editors_menus_the_modes_and_help() {
         ["File", "Edit", "Run", "--", "Mode", "--", "Help"]
     );
     let mut out = Vec::new();
-    render_screen(&mut out, &frame, ColorDepth::TrueColor, 1, None, None).expect("render");
+    let bars = Bars {
+        menu: true,
+        tabs: false,
+    };
+    render_screen(&mut out, &frame, ColorDepth::TrueColor, bars, None, None).expect("render");
     let drawn = String::from_utf8(out).expect("UTF-8");
     let rule = bar_layout(&frame.menu_bar)[3].0 + 1;
     assert!(drawn.contains(&format!("\u{1b}[1;{rule}H│")), "{drawn:?}");
@@ -342,7 +346,11 @@ fn with_the_bar_the_frame_is_drawn_a_row_down_and_the_bar_on_top() {
     let frame = ctx.snapshot(&env, SCREEN.0, SCREEN.1 - 1);
     assert_eq!(frame.menu_bar, ["File", "Edit", "Run"]);
     let mut out = Vec::new();
-    render_screen(&mut out, &frame, ColorDepth::TrueColor, 1, None, None).expect("render");
+    let bars = Bars {
+        menu: true,
+        tabs: false,
+    };
+    render_screen(&mut out, &frame, ColorDepth::TrueColor, bars, None, None).expect("render");
     let drawn = String::from_utf8(out).expect("UTF-8");
     // The bar's labels, on the first row.
     assert!(drawn.contains("\u{1b}[1;2HFile"), "{drawn:?}");
@@ -366,7 +374,7 @@ fn while_a_menu_is_open_it_is_drawn_over_the_frame_and_the_cursor_is_hidden() {
         &mut out,
         &frame,
         ColorDepth::TrueColor,
-        0,
+        Bars::default(),
         Some(&menus),
         None,
     )

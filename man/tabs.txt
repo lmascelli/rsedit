@@ -36,8 +36,8 @@ DESCRIPTION
     showed it back to the buffer it showed before, in every tab; renaming
     one renames it everywhere. Closing a tab keeps its buffers.
 
-    While there is more than one tab, the first row of the frame is the tab
-    bar, with a label for each tab; a click on one selects it. C-x t 2
+    While there is more than one tab, the tab bar is above the windows,
+    with a label for each tab; a click on one selects it. C-x t 2
     makes a tab, C-x t 0 closes it, and C-<tab> and C-S-<tab> go along
     them; the other keys are under C-x t too, as in Emacs. The functions
     below are those the commands, and a module, are made of: with
@@ -97,30 +97,34 @@ THE COMMANDS
     them.
 
 THE TAB BAR
-    The bar is the first row of the frame while it is shown, and the
-    windows are drawn in the rows below it. `tab-bar-show' says when: a
-    number N while there are more than N tabs, so with 1, as it starts,
-    only once there is a second tab; t always; nil never. A frame of two
-    rows has no bar.
+    The bar is above the windows while it is shown: in the terminal a row
+    of its own, under the menu bar's; in the window a strip of tabs under
+    the menus. `tab-bar-show' says when: a number N while there are more
+    than N tabs, so with 1, as it starts, only once there is a second
+    tab; t always; nil never.
 
     Each tab has a label, in the order of the tabs, the selected tab's
-    drawn apart. `tab-bar-label-format' says what a label shows, the
-    escapes replaced:
+    drawn apart: in bold, in the terminal, and with an x that closes it;
+    in the window each tab has its x, and pointing at one tells its name
+    and buffer. A + after the last makes a tab. `tab-bar-label-format'
+    says what a label shows, the escapes replaced:
 
         %n   the tab's name
         %i   its place on the bar, from 1
         %b   the buffer of the tab's window with the cursor
         %%   a per cent sign
 
-    It starts as " %n "; an unknown escape stays as written, and anything
-    but a string gives the default. When the labels do not fit in the
-    row, the bar shows those around the selected tab, with < at the left
-    end when tabs are left out before them and > at the right end when
-    tabs are left out after.
+    It starts as "%n"; an unknown escape stays as written, and anything
+    but a string gives the default. The bar puts the room around a label:
+    spaces at its ends do not show. When the labels do not fit, the bar
+    shows those around the selected tab: in the terminal with < before
+    them when tabs are left out before and > after them when tabs are
+    left out after; in the window the strip scrolls.
 
-    With the mouse on, a click on a label selects its tab, the middle
-    button closes it, and the wheel on the bar goes to the next tab, or
-    to the one before, round the ends.
+    With the mouse on, a click on a label selects its tab, its x closes
+    it and the + makes one; the middle button closes the tab under the
+    pointer, a click on < or > selects the tab beside, and the wheel on
+    the bar goes to the next tab, or to the one before, round the ends.
 
     The faces are tab-bar for the row, tab-bar-tab for the selected tab's
     label and tab-bar-tab-inactive for the others. A face no theme gives a
@@ -182,7 +186,7 @@ EXAMPLES
     The bar always, each label with its place and the buffer it shows:
 
         (setq tab-bar-show t)
-        (setq tab-bar-label-format " %i %b ")
+        (setq tab-bar-label-format "%i %b")
 
     The selected tab's label in a colour of its own:
 

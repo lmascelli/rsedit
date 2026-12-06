@@ -12,8 +12,8 @@ use crate::tui::tui_main;
 use rsedit_core::{AppDir, DirError, DirOptions, app_dir};
 use rsedit_core::{
     FrameSnapshot, FromClient, FromServer, FrontEndState, Greeting, Input, KeyEvent, MAX_PREAMBLE,
-    Menu, MenuItemId, MouseEvent, Request, SCREEN_PROTOCOL, ScreenHello, SshHost, Unheard,
-    attach_script, read_greeting, send_program, sh_c, ssh_arguments,
+    Menu, MenuItemId, MouseEvent, Request, SCREEN_PROTOCOL, ScreenHello, SshHost, TabBarAction,
+    Unheard, attach_script, read_greeting, send_program, sh_c, ssh_arguments,
 };
 use std::cell::{Cell, RefCell};
 #[cfg(unix)]
@@ -589,6 +589,10 @@ impl Backend for Remote {
         self.request(Request::RunNamedCommand(name.into()));
     }
 
+    fn tab_bar_action(&self, action: TabBarAction) {
+        self.request(Request::TabBar(action));
+    }
+
     fn request_quit(&self) {
         self.request(Request::Quit);
     }
@@ -616,6 +620,10 @@ impl Backend for Remote {
 
     fn menu_bar_mode(&self) -> bool {
         self.link.seen().front.menu_bar_mode
+    }
+
+    fn tab_bar_shown(&self) -> bool {
+        self.link.seen().front.tab_bar
     }
 
     fn mouse_mode(&self) -> bool {

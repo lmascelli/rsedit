@@ -19,7 +19,9 @@ use crate::tests::tui_tests::ColorDepth::Ansi16;
 use crate::tests::tui_tests::ColorDepth::Ansi256;
 use crate::tui::colour::{ColorDepth, resolve};
 use crate::tui::input::translate_key;
-use crate::tui::render::{Screen, base64_encode, osc52_copy, printable, render_screen, render_to};
+use crate::tui::render::{
+    Bars, Screen, base64_encode, osc52_copy, printable, render_screen, render_to,
+};
 
 const COLS: u16 = 80;
 const ROWS: u16 = 24;
@@ -1625,7 +1627,7 @@ fn a_window_with_no_gutter_starts_its_text_at_the_left_edge() {
 /// writes.
 fn drawn_over(next: &FrameSnapshot, shown: &Screen) -> String {
     let mut out = Vec::new();
-    render_screen(&mut out, next, TrueColor, 0, None, Some(shown)).expect("render");
+    render_screen(&mut out, next, TrueColor, Bars::default(), None, Some(shown)).expect("render");
     String::from_utf8(out).expect("crossterm emits valid UTF-8")
 }
 
@@ -1705,36 +1707,5 @@ fn a_screen_of_another_size_is_drawn_whole() {
     assert!(
         placements(&again).iter().any(|&(_, y)| y == ROWS - 1),
         "down to its last row: {again:?}"
-    );
-}
-
-/// The tab bar is the frame's first row, each label at the column the
-/// snapshot gives it, and the windows' text starts on the row below; under
-/// the menu bar it moves down with the frame.
-#[test]
-fn the_tab_bar_is_drawn_on_the_first_row_of_the_frame() {
-    let (state, env) = editor();
-    let ast = rsedit_core::Parser::new(r#"(progn (insert "alpha") (tab-new "notes"))"#)
-        .next()
-        .expect("parse");
-    rsedit_core::eval(&ast, env.clone(), &state).expect("a second tab");
-    let snapshot = state.snapshot(&env, COLS as usize, ROWS as usize);
-    let mut out: Vec<u8> = Vec::new();
-    render_to(&mut out, &snapshot, TrueColor).expect("render");
-    let runs = printed(&String::from_utf8(out).expect("valid UTF-8"));
-    for run in [(0, 0, " 1 "), (3, 0, " notes "), (0, 1, "alpha")] {
-        assert!(
-            runs.iter()
-                .any(|(x, y, text)| (*x, *y) == (run.0, run.1) && text.starts_with(run.2)),
-            "{run:?} in {runs:?}"
-        );
-    }
-
-    let mut out: Vec<u8> = Vec::new();
-    render_screen(&mut out, &snapshot, TrueColor, 1, None, None).expect("render");
-    let runs = printed(&String::from_utf8(out).expect("valid UTF-8"));
-    assert!(
-        runs.iter().any(|(x, y, text)| (*x, *y) == (3, 1) && text.starts_with(" notes ")),
-        "below the menu bar: {runs:?}"
     );
 }

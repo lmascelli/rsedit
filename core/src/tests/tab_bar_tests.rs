@@ -1,18 +1,18 @@
-//! The tab bar: when the snapshot has one, what its labels say and where they
-//! stand, the faces it is drawn in, the windows below it, the mouse on it,
-//! and the bar on the wire.
+//! The tab bar: when the snapshot has one, what it tells of each tab, the
+//! faces a front end draws it in, what a front end asks back from it, the
+//! windows that keep the whole frame, and the bar on the wire.
 //!
 //! Design: `doc/architettura-editor.typ, <barra-tab>`.
 #[cfg(test)]
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
-    use crate::input::{KeyModifiers, MouseButton, MouseEvent, MouseKind};
     use crate::managers::Hit;
-    use crate::screen::{read_snapshot, write_snapshot};
+    use crate::screen::{
+        FromClient, FromServer, FrontEndState, Request, read_snapshot, write_snapshot,
+    };
     use crate::ui::{
-        Face, FrameSnapshot, MORE_AFTER, Style, TabBar, TabBarFaces, TabId, Theme,
-        expand_tab_label,
+        Face, FrameSnapshot, Style, TabBarAction, TabBarFaces, TabId, Theme, expand_tab_label,
     };
     use crate::wire::{Reader, Writer};
     use risp::{Env, EvalError, LispExp, Parser, eval};
@@ -46,12 +46,12 @@ mod tests {
         ctx.snapshot(env, W, H)
     }
 
-    /// The labels of FRAME's bar, as drawn, joined by a bar.
+    /// The labels of FRAME's bar joined by a bar.
     fn labels(frame: &FrameSnapshot) -> String {
         let bar = frame.tab_bar.as_ref().expect("the frame has a tab bar");
-        bar.labels
+        bar.tabs
             .iter()
-            .map(|label| label.text.as_str())
+            .map(|tab| tab.text.as_str())
             .collect::<Vec<_>>()
             .join("|")
     }
@@ -63,20 +63,8 @@ mod tests {
         }
     }
 
-    fn mouse(ctx: &Ctx, env: &Arc<Env<Ctx>>, kind: MouseKind, column: u16, row: u16) -> bool {
-        ctx.handle_mouse_event(
-            MouseEvent {
-                kind,
-                column,
-                row,
-                modifiers: KeyModifiers::default(),
-            },
-            env,
-        )
-    }
-
-    fn plain_faces() -> TabBarFaces {
-        TabBarFaces::of(&Theme::default())
+    fn names(ctx: &Ctx, env: &Arc<Env<Ctx>>) -> LispExp<Ctx> {
+        run("(mapcar 'tab-name (tab-list))", env, ctx)
     }
 
     // ------------------------------------------------------------------
@@ -88,57 +76,67 @@ mod tests {
         let (ctx, env) = editor();
         let one = frame(&ctx, &env);
         assert_eq!(one.tab_bar, None);
-        assert_eq!(one.views[0].rect.y, 0, "the windows start on the first row");
+        assert!(!ctx.tab_bar_shown(&env));
 
         run("(tab-new \"notes\")", &env, &ctx);
         let two = frame(&ctx, &env);
-        assert_eq!(labels(&two), " 1 | notes ");
+        assert!(ctx.tab_bar_shown(&env));
+        assert_eq!(labels(&two), "1|notes");
         let bar = two.tab_bar.as_ref().unwrap();
-        assert!(bar.labels[1].selected && !bar.labels[0].selected);
+        assert!(bar.tabs[1].selected && !bar.tabs[0].selected);
         assert_eq!(
-            two.views[0].rect.y, 1,
-            "the windows give the first row up to the bar"
-        );
-        assert_eq!(
-            two.views[0].rect.height + 1,
-            one.views[0].rect.height,
-            "and one row of their height"
+            two.views[0].rect, one.views[0].rect,
+            "the bar takes no row of the frame: the front end gives it one"
         );
 
         run("(tab-close)", &env, &ctx);
         let back = frame(&ctx, &env);
         assert_eq!(back.tab_bar, None, "one tab again, and the bar goes");
-        assert_eq!(back.views[0].rect, one.views[0].rect);
+        assert!(!ctx.tab_bar_shown(&env));
     }
 
     #[test]
     fn tab_bar_show_t_shows_it_always_and_nil_never() {
         let (ctx, env) = editor();
         run("(setq tab-bar-show t)", &env, &ctx);
-        assert_eq!(labels(&frame(&ctx, &env)), " 1 ");
+        assert_eq!(labels(&frame(&ctx, &env)), "1");
+        assert!(ctx.tab_bar_shown(&env));
 
         run("(tab-new) (setq tab-bar-show nil)", &env, &ctx);
-        let hidden = frame(&ctx, &env);
-        assert_eq!(hidden.tab_bar, None);
-        assert_eq!(hidden.views[0].rect.y, 0);
+        assert_eq!(frame(&ctx, &env).tab_bar, None);
+        assert!(!ctx.tab_bar_shown(&env));
 
         run("(tab-new) (setq tab-bar-show 2)", &env, &ctx);
         assert!(frame(&ctx, &env).tab_bar.is_some(), "more than two tabs");
+        assert!(ctx.tab_bar_shown(&env));
     }
 
     #[test]
-    fn the_bar_selects_the_tab_whose_windows_are_drawn() {
+    fn the_bar_tells_each_tab_its_name_its_buffer_and_the_selected_one() {
         let (ctx, env) = editor();
-        run("(tab-new \"b\") (tab-new \"c\") (tab-select \"b\")", &env, &ctx);
+        run(
+            "(buffer-create \"one\") (buffer-create \"other\") (switch-to-buffer \"one\") \
+             (tab-new \"b\") (switch-to-buffer \"other\") (tab-new \"c\") (tab-select \"b\")",
+            &env,
+            &ctx,
+        );
         let shown = frame(&ctx, &env);
         let bar = shown.tab_bar.as_ref().unwrap();
-        let chosen: Vec<_> = bar.labels.iter().filter(|label| label.selected).collect();
-        assert_eq!(chosen.len(), 1);
-        assert_eq!(chosen[0].text, " b ");
+        let told: Vec<_> = bar
+            .tabs
+            .iter()
+            .map(|tab| (tab.name.as_str(), tab.buffer.as_str(), tab.selected))
+            .collect();
+        assert_eq!(
+            told,
+            [("1", "one", false), ("b", "other", true), ("c", "other", false)]
+        );
+        let ids: Vec<_> = bar.tabs.iter().map(|tab| tab.tab).collect();
+        assert_eq!(ids, [TabId(0), TabId(1), TabId(2)], "the numbers Lisp has");
     }
 
     // ------------------------------------------------------------------
-    // What the labels say, and where they stand
+    // What the labels say
     // ------------------------------------------------------------------
 
     #[test]
@@ -159,33 +157,21 @@ mod tests {
         );
         assert_eq!(labels(&frame(&ctx, &env)), "[1 1 one]|[2 two other]");
         run("(setq tab-bar-label-format 'wrong)", &env, &ctx);
-        assert_eq!(labels(&frame(&ctx, &env)), " 1 | two ", "the default");
+        assert_eq!(labels(&frame(&ctx, &env)), "1|two", "the default");
     }
 
     #[test]
-    fn labels_that_do_not_fit_scroll_to_show_the_selected_one() {
-        let tabs: Vec<(TabId, String)> = (0..6).map(|n| (TabId(n), format!("[{n}..]"))).collect();
-        // Six labels of five cells on a row of sixteen.
-        let first = TabBar::compose(tabs.clone(), TabId(0), 16, plain_faces());
-        assert!(!first.more_before && first.more_after);
-        assert_eq!(first.labels.len(), 3);
-        assert_eq!(first.labels[2].column, 10);
+    fn beside_goes_along_the_bar_round_its_ends() {
+        let (ctx, env) = editor();
+        run("(tab-new \"b\") (tab-new \"c\")", &env, &ctx);
+        let bar = frame(&ctx, &env).tab_bar.unwrap();
+        assert_eq!(bar.beside(1), Some(TabId(0)), "after the last, the first");
+        assert_eq!(bar.beside(-1), Some(TabId(1)));
+        assert_eq!(bar.beside(-4), Some(TabId(1)));
 
-        let last = TabBar::compose(tabs.clone(), TabId(5), 16, plain_faces());
-        assert!(last.more_before && !last.more_after);
-        assert_eq!(last.labels.first().unwrap().column, 1, "after the arrow");
-        assert_eq!(last.labels.last().unwrap().tab, TabId(5));
-
-        let middle = TabBar::compose(tabs.clone(), TabId(3), 16, plain_faces());
-        assert!(middle.more_before && middle.more_after);
-        assert!(middle.labels.iter().any(|label| label.tab == TabId(3)));
-        let end = middle.labels.last().unwrap();
-        assert!(end.column + end.width < 16, "the last cell is the arrow's");
-
-        let narrow = TabBar::compose(tabs, TabId(2), 4, plain_faces());
-        assert_eq!(narrow.labels.len(), 1);
-        assert_eq!(narrow.labels[0].text, "[2", "cut between the arrows");
-        assert_eq!(MORE_AFTER, '>');
+        run("(setq tab-bar-show t) (tab-close) (tab-close)", &env, &ctx);
+        let alone = frame(&ctx, &env).tab_bar.unwrap();
+        assert_eq!(alone.beside(1), None, "no other tab");
     }
 
     // ------------------------------------------------------------------
@@ -194,7 +180,7 @@ mod tests {
 
     #[test]
     fn a_theme_that_does_not_name_the_bars_faces_gives_the_status_lines() {
-        let faces = plain_faces();
+        let faces = TabBarFaces::of(&Theme::default());
         assert_eq!(faces.selected, Face::MODE_LINE);
         assert_eq!(faces.other, Face::MODE_LINE_INACTIVE);
         assert_eq!(faces.bar, Face::MODE_LINE_INACTIVE);
@@ -211,57 +197,47 @@ mod tests {
             &env,
             &ctx,
         );
-        let bar = frame(&ctx, &env).tab_bar.unwrap();
-        assert_eq!(bar.labels[0].face, Face::TAB_BAR_TAB_INACTIVE);
-        assert_eq!(bar.labels[1].face, Face::MODE_LINE);
+        let faces = TabBarFaces::of(&frame(&ctx, &env).theme);
+        assert_eq!(faces.other, Face::TAB_BAR_TAB_INACTIVE, "the frame's theme");
+        assert_eq!(faces.selected, Face::MODE_LINE);
     }
 
     // ------------------------------------------------------------------
-    // The mouse
+    // What a front end asks back
     // ------------------------------------------------------------------
 
     #[test]
-    fn a_click_on_a_label_selects_its_tab_and_the_middle_button_closes_it() {
+    fn an_action_selects_closes_or_makes_a_tab_as_its_command() {
         let (ctx, env) = editor();
         run("(tab-new \"b\") (tab-new \"c\")", &env, &ctx);
-        frame(&ctx, &env);
-        // " 1 " is cells 0 to 2, " b " 3 to 5, " c " 6 to 8.
-        assert_eq!(ctx.hit_test(4, 0), Some(Hit::TabBar { tab: Some(TabId(1)) }));
-        assert_eq!(ctx.hit_test(40, 0), Some(Hit::TabBar { tab: None }));
-        assert!(mouse(&ctx, &env, MouseKind::Down(MouseButton::Left), 1, 0));
+        ctx.tab_bar_action(TabBarAction::Select(TabId(0)), &env);
         assert_eq!(selected(&ctx, &env), "1");
 
-        frame(&ctx, &env);
-        assert!(mouse(&ctx, &env, MouseKind::Down(MouseButton::Middle), 4, 0));
+        ctx.tab_bar_action(TabBarAction::Close(TabId(1)), &env);
+        assert_eq!(names(&ctx, &env), run("'(\"1\" \"c\")", &env, &ctx));
+
+        ctx.tab_bar_action(TabBarAction::New, &env);
+        assert_eq!(names(&ctx, &env), run("'(\"1\" \"2\" \"c\")", &env, &ctx));
+        assert_eq!(selected(&ctx, &env), "2", "after the selected one, and selected");
+
+        ctx.tab_bar_action(TabBarAction::Select(TabId(1)), &env);
+        ctx.tab_bar_action(TabBarAction::Close(TabId(1)), &env);
         assert_eq!(
-            run("(mapcar 'tab-name (tab-list))", &env, &ctx),
-            run("'(\"1\" \"c\")", &env, &ctx)
+            names(&ctx, &env),
+            run("'(\"1\" \"2\" \"c\")", &env, &ctx),
+            "a tab no longer there: nothing changes"
         );
-        assert!(
-            !mouse(&ctx, &env, MouseKind::Down(MouseButton::Left), 40, 0),
-            "past the labels nothing happens"
-        );
+        assert_eq!(selected(&ctx, &env), "2");
     }
 
     #[test]
-    fn the_wheel_on_the_bar_goes_along_the_tabs_round_the_ends() {
-        let (ctx, env) = editor();
-        run("(tab-new \"b\") (tab-new \"c\")", &env, &ctx);
-        frame(&ctx, &env);
-        assert!(mouse(&ctx, &env, MouseKind::ScrollDown, 30, 0));
-        assert_eq!(selected(&ctx, &env), "1", "after the last, the first");
-        assert!(mouse(&ctx, &env, MouseKind::ScrollUp, 30, 0));
-        assert_eq!(selected(&ctx, &env), "c");
-    }
-
-    #[test]
-    fn without_a_bar_the_first_row_is_the_windows() {
+    fn the_first_row_is_the_windows_with_or_without_a_bar() {
         let (ctx, env) = editor();
         frame(&ctx, &env);
-        assert!(matches!(ctx.hit_test(1, 0), Some(Hit::Text { .. })));
+        assert!(matches!(ctx.hit_test(1, 0), Some(Hit::Text { line: 0, .. })));
         run("(tab-new)", &env, &ctx);
         frame(&ctx, &env);
-        assert!(matches!(ctx.hit_test(1, 1), Some(Hit::Text { line: 0, .. })));
+        assert!(matches!(ctx.hit_test(1, 0), Some(Hit::Text { line: 0, .. })));
     }
 
     // ------------------------------------------------------------------
@@ -294,12 +270,35 @@ mod tests {
         let mut same = with.clone();
         same.echo_message = "un messaggio".into();
         let mut moved = same.clone();
-        moved.tab_bar.as_mut().unwrap().labels[0].text = " 9 ".into();
+        moved.tab_bar.as_mut().unwrap().tabs[0].text = "9".into();
         let unchanged = written(&same, Some((5, &with)));
         assert!(
             unchanged.len() + 8 < written(&moved, Some((5, &with))).len(),
             "a bar as the one before is not on the wire"
         );
         assert_eq!(read(&unchanged, Some((5, &with))), same);
+    }
+
+    #[test]
+    fn the_actions_and_whether_the_bar_is_shown_come_back_from_the_wire() {
+        for action in [
+            TabBarAction::Select(TabId(7)),
+            TabBarAction::Close(TabId(300)),
+            TabBarAction::New,
+        ] {
+            let sent = FromClient::Request(9, Request::TabBar(action));
+            let mut bytes = Vec::new();
+            sent.write_to(&mut bytes).expect("write");
+            let back = FromClient::read_from(&mut bytes.as_slice()).expect("read");
+            assert_eq!(back, Some(sent));
+        }
+        let state = FromServer::State(FrontEndState {
+            tab_bar: true,
+            ..FrontEndState::default()
+        });
+        let mut bytes = Vec::new();
+        state.write_to(&mut bytes).expect("write");
+        let back = FromServer::read_from(&mut bytes.as_slice(), None).expect("read");
+        assert_eq!(back, Some(state));
     }
 }

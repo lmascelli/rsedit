@@ -347,6 +347,10 @@ impl Listening {
                             state.run_named_command(&name, &env);
                             None
                         }
+                        Request::TabBar(action) => {
+                            state.tab_bar_action(action, &env);
+                            None
+                        }
                         Request::Quit => {
                             state.request_quit(&env);
                             None
@@ -398,7 +402,7 @@ fn count_attached(clients: &HashMap<usize, Client>, shared: &Shared) {
 }
 
 /// Returns what a front end reads besides the snapshot, as the window reads
-/// it: two settings, and two answers of Lisp.
+/// it: two settings, whether the tab bar is shown, and two answers of Lisp.
 fn front_end_state<B: BufferTrait>(
     state: &EditorState<B>,
     env: &Arc<Env<EditorState<B>>>,
@@ -423,6 +427,7 @@ fn front_end_state<B: BufferTrait>(
     };
     FrontEndState {
         menu_bar_mode: menu_bar_mode(env),
+        tab_bar: state.tab_bar_shown(env),
         mouse_mode: mouse_mode(env),
         prompt_open,
         vim_state,

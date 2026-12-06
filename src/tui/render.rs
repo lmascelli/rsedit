@@ -1,10 +1,11 @@
-//! Drawing a frame on the terminal: the tab bar, the rules, the windows with
-//! their text, gutter, highlights and status line, the echo area, the cursor
-//! last, and the clipboard's escape.
+//! Drawing a frame on the terminal: the rules, the windows with their text,
+//! gutter, highlights and status line, the echo area, the cursor last, and
+//! the clipboard's escape; and above it the bars, which are the front end's.
 //!
 //! Design: `doc/architettura-editor.typ, <tui>`.
 use super::colour::{ColorDepth, resolve};
 use super::menu::{OpenMenus, draw_bar};
+use super::tab_bar::draw_tab_bar;
 use crossterm::{
     QueueableCommand, cursor, execute,
     style::{Attribute, Print, SetAttribute, SetBackgroundColor, SetForegroundColor},
@@ -12,29 +13,52 @@ use crossterm::{
 };
 use rsedit_core::width::{cells, cut, fit};
 use rsedit_core::{
-    Face, FrameSnapshot, Highlight, MORE_AFTER, MORE_BEFORE, Rect, RenderableWindowView, Style,
-    TabBar, Theme,
+    Face, FrameSnapshot, Highlight, Rect, RenderableWindowView, Style, TabBar, Theme,
 };
 use std::io::{Write, stdout};
 
-/// Draws FRAME on the terminal, for DEPTH colours, below the menu bar when
-/// TOP gives it a row, and MENUS over it, over ON_SCREEN, what the terminal
-/// shows, and returns what it shows after. Takes a frame already captured,
-/// never the editor: the I/O holds no lock.
+/// The rows above the frame that are the front end's own: the menu bar's,
+/// the first, and the tab bar's, under it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Bars {
+    /// `menu-bar-mode`: the menu bar has the first row.
+    pub menu: bool,
+    /// The tab bar is shown: it has the row under the menu bar's.
+    pub tabs: bool,
+}
+
+impl Bars {
+    /// Returns how many rows the bars take: the frame starts after them.
+    pub fn rows(self) -> u16 {
+        u16::from(self.menu) + u16::from(self.tabs)
+    }
+
+    /// Returns the row of the tab bar, `None` when it has none.
+    pub fn tab_row(self) -> Option<u16> {
+        self.tabs.then_some(u16::from(self.menu))
+    }
+}
+
+/// Draws FRAME on the terminal, for DEPTH colours, below the rows BARS gives
+/// the bars, and MENUS over it, over ON_SCREEN, what the terminal shows, and
+/// returns what it shows after. Takes a frame already captured, never the
+/// editor: the I/O holds no lock.
 pub fn render_frame(
     frame: &FrameSnapshot,
     depth: ColorDepth,
-    top: u16,
+    bars: Bars,
     menus: Option<&OpenMenus>,
     on_screen: Option<&Screen>,
 ) -> std::io::Result<Screen> {
     let mut stdout = stdout();
-    render_screen(&mut stdout, frame, depth, top, menus, on_screen)
+    render_screen(&mut stdout, frame, depth, bars, menus, on_screen)
 }
 
-/// Draws into OUT what [`render_frame`] draws on the terminal: the frame from
-/// row TOP, the menu bar on row 0 while it has the row or a menu of it is
-/// open, and MENUS over everything, with the cursor hidden while they are.
+/// Draws into OUT what [`render_frame`] draws on the terminal: the frame
+/// below the bars, the menu bar on row 0 while BARS gives it the row or a
+/// menu of it is open, the tab bar on its row while BARS gives it one --
+/// empty if FRAME has none, until a frame that has comes -- and MENUS over
+/// everything, with the cursor hidden while they are.
 ///
 /// Drawn into memory first and read back row by row: only the rows ON_SCREEN
 /// does not show as they are reach OUT, and every row, on a screen cleared
@@ -44,19 +68,25 @@ pub fn render_screen<W: Write>(
     out: &mut W,
     frame: &FrameSnapshot,
     depth: ColorDepth,
-    top: u16,
+    bars: Bars,
     menus: Option<&OpenMenus>,
     on_screen: Option<&Screen>,
 ) -> std::io::Result<Screen> {
+    let top = bars.rows();
     let screen = (frame.width, frame.height + top as usize);
     let mut drawn = Vec::new();
     let mut cursor_at = draw_frame(&mut drawn, frame, depth, top)?;
+    if let Some(row) = bars.tab_row() {
+        let none = TabBar::default();
+        let bar = frame.tab_bar.as_ref().unwrap_or(&none);
+        draw_tab_bar(&mut drawn, bar, &frame.theme, depth, frame.width, row)?;
+    }
     let open = menus.and_then(OpenMenus::bar_open);
     let labels = match menus.and_then(OpenMenus::bar_labels) {
         Some(labels) => labels,
         None => frame.menu_bar.clone(),
     };
-    if top > 0 || open.is_some() {
+    if bars.menu || open.is_some() {
         draw_bar(&mut drawn, &labels, open, &frame.theme, depth, frame.width)?;
     }
     if let Some(menus) = menus {
@@ -93,7 +123,7 @@ pub fn render_to<W: Write>(
     frame: &FrameSnapshot,
     depth: ColorDepth,
 ) -> std::io::Result<Screen> {
-    render_screen(out, frame, depth, 0, None, None)
+    render_screen(out, frame, depth, Bars::default(), None, None)
 }
 
 /// What a frame left on the terminal, row by row: the runs of text drawn on
@@ -283,12 +313,6 @@ pub(crate) fn draw_frame<W: Write>(
     // Where the cursor should end up, remembered rather than applied.
     let mut cursor_at: Option<(u16, u16)> = None;
 
-    // The tab bar on the frame's first row, before the windows, so that a
-    // floating window covers it as it covers the rules.
-    if let Some(bar) = &frame.tab_bar {
-        draw_tab_bar(out, bar, &frame.theme, &base, depth, clip)?;
-    }
-
     // The rules before the windows, so that a floating window covers them.
     for separator in &frame.separators {
         let style = frame.theme.style(separator.face);
@@ -408,37 +432,6 @@ pub(crate) fn draw_frame<W: Write>(
     }
 
     Ok(cursor_at.map(|(x, y)| (x, y + top)))
-}
-
-/// Draws BAR on the frame's first row, for DEPTH colours: the row in its
-/// face, each label in its own, and an arrow at an end where tabs are left
-/// out, as a status line is drawn.
-fn draw_tab_bar<W: Write>(
-    out: &mut W,
-    bar: &TabBar,
-    theme: &Theme,
-    base: &Style,
-    depth: ColorDepth,
-    clip: Clip,
-) -> std::io::Result<()> {
-    let width = clip.width.max(0) as usize;
-    apply_style(out, &theme.style(bar.face), depth)?;
-    draw_clipped_row(out, 0, 0, &fit("", width), clip)?;
-    if bar.more_before {
-        draw_clipped_row(out, 0, 0, &MORE_BEFORE.to_string(), clip)?;
-    }
-    if bar.more_after {
-        let last = width.saturating_sub(1) as isize;
-        draw_clipped_row(out, last, 0, &MORE_AFTER.to_string(), clip)?;
-    }
-    reset(out, base, depth)?;
-    for label in &bar.labels {
-        apply_style(out, &theme.style(label.face), depth)?;
-        let text = fit(&label.text, label.width);
-        draw_clipped_row(out, label.column as isize, 0, &text, clip)?;
-        reset(out, base, depth)?;
-    }
-    Ok(())
 }
 
 /// Returns the OSC 52 escape that asks the terminal to put TEXT in the system

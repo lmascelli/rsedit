@@ -7,13 +7,15 @@ use super::Core;
 use crate::backend::Backend;
 use super::keys::{character, character_shortcut, mods, special_key};
 use super::menus::{PopupMenu, beside_in_bar, entries};
-use super::paint::{Grid, colors, paint_tab_bar, paint_view, row};
+use super::paint::{Grid, colors, paint_view, row};
+use super::tabs::show_tab_bar;
 use eframe::egui::{self, FontId, Rect, Stroke, Vec2};
 use rsedit_core::{
     Face, FrameSnapshot, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest,
-    MouseButton, MouseKind, is_menu_separator,
+    MouseButton, MouseKind, TabBar, Theme, is_menu_separator,
 };
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// The editor in a window: what the window remembers between two updates.
 pub(super) struct EditorApp<K: Backend> {
@@ -55,6 +57,12 @@ pub(super) struct EditorApp<K: Backend> {
     /// Where the right button went down in the grid, while it is down: the
     /// context menu opens there on its release.
     pub(super) right_press: Option<egui::Pos2>,
+    /// The tab bar as the last frame told it, with the theme it is drawn in:
+    /// `None` while it is not shown.
+    pub(super) tab_bar: Option<(TabBar, Arc<Theme>)>,
+    /// The wheel's motion over the tab bar, in lines, not yet turned into a
+    /// move to the tab beside.
+    pub(super) tab_wheel: f32,
 }
 
 impl<K: Backend> EditorApp<K> {
@@ -100,6 +108,8 @@ impl<K: Backend> EditorApp<K> {
             popup: None,
             popups: 0,
             right_press: None,
+            tab_bar: None,
+            tab_wheel: 0.,
         })
     }
 
@@ -558,6 +568,11 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                 self.zoom(zoom);
             }
         }
+        // Under the menu bar, as the last frame told it.
+        let mut tab_asked = None;
+        if let Some((bar, theme)) = &self.tab_bar {
+            (tab_asked, _) = show_tab_bar(ctx, bar, theme, &mut self.tab_wheel);
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
@@ -586,6 +601,11 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                 {
                     self.core.run_menu_item(id);
                 }
+                if let Some(action) = tab_asked
+                    && accept_input
+                {
+                    self.core.tab_bar_action(action);
+                }
                 if accept_input {
                     self.input(ctx, area, grid);
                     self.last_input_frame = Some(frame_number);
@@ -594,14 +614,22 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                 if let Some(text) = &snapshot.clipboard {
                     ctx.copy_text(text.clone());
                 }
+                // The bars' panels were shown before the frame was taken: a
+                // bar that changed is shown at the next update, which comes
+                // now.
+                let tab_bar = snapshot.tab_bar.clone();
+                if self.bar_labels != snapshot.menu_bar
+                    || self.tab_bar.as_ref().map(|(bar, _)| bar) != tab_bar.as_ref()
+                {
+                    ctx.request_repaint();
+                }
                 self.take_menus(&snapshot, grid, area);
+                self.tab_bar = tab_bar.map(|bar| (bar, snapshot.theme.clone()));
                 self.pending = !snapshot.pending_input.is_empty();
                 let default = snapshot.theme.style(Face::DEFAULT);
                 let (_, background) = colors(default, default);
                 let painter = ui.painter().with_clip_rect(area);
                 painter.rect_filled(area, 0., background);
-                // The tab bar before the windows, so that a float covers it.
-                paint_tab_bar(&painter, grid, &snapshot, &font, default);
                 for separator in &snapshot.separators {
                     let style = snapshot.theme.style(separator.face);
                     let rect = separator.rect;

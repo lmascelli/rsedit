@@ -612,54 +612,40 @@ pub(super) fn read_menu(r: &mut Reader, depth: usize) -> Result<Menu, WireError>
     Ok(Menu { items })
 }
 
-/// Writes BAR: each label, then the arrows and the row's face.
+/// Writes BAR: for each tab its number, name, label, buffer and whether it
+/// is the selected one.
 fn write_tab_bar(w: &mut Writer, bar: &TabBar) {
-    let TabBar {
-        labels,
-        more_before,
-        more_after,
-        face,
-    } = bar;
-    w.count(labels.len());
-    for label in labels {
+    let TabBar { tabs } = bar;
+    w.count(tabs.len());
+    for label in tabs {
         let TabLabel {
             tab,
+            name,
             text,
-            column,
-            width,
+            buffer,
             selected,
-            face,
         } = label;
         w.count(tab.0)
+            .text(name)
             .text(text)
-            .count(*column)
-            .count(*width)
+            .text(buffer)
             .bool(*selected);
-        write_face(w, *face);
     }
-    w.bool(*more_before).bool(*more_after);
-    write_face(w, *face);
 }
 
 fn read_tab_bar(r: &mut Reader) -> Result<TabBar, WireError> {
     let count = r.count()?;
-    let mut labels = Vec::with_capacity(count);
+    let mut tabs = Vec::with_capacity(count);
     for _ in 0..count {
-        labels.push(TabLabel {
+        tabs.push(TabLabel {
             tab: TabId(read_size(r)?),
+            name: r.text()?,
             text: r.text()?,
-            column: read_size(r)?,
-            width: read_size(r)?,
+            buffer: r.text()?,
             selected: r.bool()?,
-            face: read_face(r)?,
         });
     }
-    Ok(TabBar {
-        labels,
-        more_before: r.bool()?,
-        more_after: r.bool()?,
-        face: read_face(r)?,
-    })
+    Ok(TabBar { tabs })
 }
 
 /// Writes RECT: its corner as two `i32`, its size as two `u32`.

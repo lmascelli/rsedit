@@ -7,11 +7,13 @@ pub(crate) mod colour;
 pub(crate) mod input;
 pub(crate) mod menu;
 pub(crate) mod render;
+pub(crate) mod tab_bar;
 
 use colour::ColorDepth;
 use input::{translate_key, translate_mouse};
 use menu::{OpenMenus, Outcome, bar_label_at};
-use render::{Screen, render_frame};
+use render::{Bars, Screen, render_frame};
+use tab_bar::action_at;
 
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
@@ -135,10 +137,13 @@ fn give_back_terminal_on_panic() {
     }));
 }
 
-/// Returns the rows the menu bar takes above the windows: one while
-/// `menu-bar-mode` is on.
-fn bar_rows(editor: &impl Backend) -> u16 {
-    u16::from(editor.menu_bar_mode())
+/// Returns the rows the bars take above the windows: the menu bar's while
+/// `menu-bar-mode` is on, and the tab bar's while it is shown.
+fn bar_rows(editor: &impl Backend) -> Bars {
+    Bars {
+        menu: editor.menu_bar_mode(),
+        tabs: editor.tab_bar_shown(),
+    }
 }
 
 /// Returns the menus REQUEST asks for, opened on a screen SCREEN cells large
@@ -179,9 +184,10 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
 
     // Asked once: the terminal does not change while it runs.
     let depth = ColorDepth::detect();
-    // The rows above the frame that are the menu bar's, which `menu-bar-mode`
-    // decides at every turn of the loop.
-    let mut top = bar_rows(editor);
+    // The rows above the frame that are the bars', which `menu-bar-mode` and
+    // `tab-bar-show` decide at every turn of the loop.
+    let mut bars = bar_rows(editor);
+    let mut top = bars.rows();
     // The frame's first size.
     {
         let (cols, rows) = terminal::size()?;
@@ -220,10 +226,11 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
     let mut frame = editor.snapshot(cols as usize, rows.saturating_sub(top) as usize);
 
     while editor.is_running() {
-        // The bar given its row, or the row given back, as the frame's size.
-        let wanted_top = bar_rows(editor);
-        if wanted_top != top {
-            top = wanted_top;
+        // A bar given its row, or the row given back, as the frame's size.
+        let wanted_bars = bar_rows(editor);
+        if wanted_bars != bars {
+            bars = wanted_bars;
+            top = bars.rows();
             let (cols, rows) = terminal::size()?;
             editor.resize(cols as usize, rows.saturating_sub(top) as usize);
             on_screen = None;
@@ -265,7 +272,7 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
                 on_screen = Some(render_frame(
                     &next,
                     depth,
-                    top,
+                    bars,
                     menus.as_ref(),
                     on_screen.as_ref(),
                 )?);
@@ -373,8 +380,17 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
                     }
                     dirty = true;
                     forced = true;
-                } else if top > 0 && y < top as usize {
-                    // The bar's row: a press on a label opens its menu.
+                } else if bars.tab_row().is_some_and(|row| y == row as usize) {
+                    // The tab bar's row: what the mouse asks of the tabs.
+                    if let Some(action) = frame.tab_bar.as_ref().and_then(|bar| {
+                        action_at(bar, frame.width, &frame.theme, mouse_event.kind, x)
+                    }) {
+                        editor.tab_bar_action(action);
+                        dirty = true;
+                        forced = true;
+                    }
+                } else if bars.menu && y == 0 {
+                    // The menu bar's row: a press on a label opens its menu.
                     if mouse_event.kind == CrossMouseKind::Down(CrossMouseButton::Left)
                         && let Some(index) = bar_label_at(&frame.menu_bar, x)
                     {
