@@ -5857,7 +5857,8 @@ finestra nata da una divisione copia la storia della finestra divisa, come ne
 copia il buffer. Le finestre del prompt e le flottanti non la usano: le une
 durano una domanda, le altre si chiudono con il loro buffer.
 
-La storia serve quando un buffer si chiude. Ogni finestra che lo mostrava, in
+La storia serve quando un buffer si chiude, e solo allora #rapporto("CMD-12").
+Ogni finestra che lo mostrava, in
 ogni tab (@le-tab), torna al primo buffer della sua storia che c'è ancora; se
 non ce n'è, al più recente dell'editor; poi a `*scratch*`. È ciò che fa Emacs,
 che chiama `switch-to-prev-buffer` sulla lista `window-prev-buffers` di ogni
@@ -5905,7 +5906,8 @@ sempre almeno una, `"1"`, quella con cui parte, e una sola è #emph[scelta]:
 quella le cui finestre sono sullo schermo. Una tab non ha buffer suoi: ogni
 buffer è di tutte le tab, come è di tutte le finestre. Il nucleo dà le tab, i
 loro dati, tre hook, le primitive di `primitives/tabs.rs` e la barra, la prima
-riga del frame (@barra-tab); che cosa una tab voglia dire --- un progetto, per esempio --- lo decide un modulo, con quelli.
+riga del frame (@barra-tab); che cosa una tab voglia dire --- un progetto, per esempio --- lo decide un modulo, con quelli: il modulo dei progetti ne
+fa le tab dei progetti (@tab-progetti).
 I comandi e i tasti sono il modulo `tabs` (@mod-tabs); tre agganci, `nil`
 finché un modulo non li imposta, gli lasciano decidere quali buffer offrire,
 quale shell aprire e dove compilare (@agganci-tab).
@@ -5957,7 +5959,9 @@ in vista. `rename_buffer` e `show_instead_of` passano per tutti gli alberi:
 un buffer rinominato o chiuso si aggiorna nelle tab nascoste nello stesso passo
 (@finestre).
 
-Le flottanti, il trascinamento e l'ultimo clic sono del frame, non di una tab.
+Le flottanti, il trascinamento e l'ultimo clic sono del frame, non di una tab;
+la tab scelta è dell'editor, la stessa per i client che guardano la stessa
+sessione #rapporto("REM-3").
 Il cambio chiude le flottanti prima di cominciare, e interrompe un
 trascinamento a metà, che nomina una finestra o una divisione dell'albero che
 se ne va. Le primitive delle finestre --- `select-window`, `window-buffer`,
@@ -6134,8 +6138,9 @@ basta. Vim (@mod-vim) ha `gt`, `gT`, `:tabnew`, `:tabclose`, `:tabnext` e
 `:tabprevious`, scritti con le sole primitive.
 
 Tre variabili sono gli agganci per un modulo che lega buffer, shell e
-compilazioni alle tab. Valgono `nil`, e allora tutto va come senza tab; una
-funzione che risponde `nil` fa lo stesso, per una tab che non ha nulla di suo.
+compilazioni alle tab, come `project` (@tab-progetti). Valgono `nil`, e allora
+tutto va come senza tab; per la shell e la compilazione una funzione che
+risponde `nil` fa lo stesso, per una tab che non ha nulla di suo.
 
 #ref-table(
   columns: (4.6cm, 3.0cm, 1fr),
@@ -6154,6 +6159,17 @@ gli agganci con una funzione e senza: i candidati di `C-x b` e di `C-u C-x b`,
 la funzione chiesta una volta, l'elenco di `C-x C-b`, il menu, le due fonti
 del completamento, `eshell` e `compile`.
 
+=== I costi
+
+Chi non usa le tab non paga nulla: l'interprete non è toccato, gli agganci
+valgono `nil` finché un modulo non li imposta, e con una tab sola la barra
+non si compone. Il cambio di tab scambia un albero sotto il lock delle
+finestre, e succede di rado. La storia di una finestra è una lista di al più
+sedici nomi, aggiornata a ogni `show`; la chiusura di un buffer la scorre una
+volta per finestra. Ciò che un modulo mette negli agganci si paga quando li
+chiede: i buffer di una tab di progetto, per esempio, all'apertura di `C-x b`
+(@tab-progetti).
+
 === Le decisioni <decisioni-tab>
 
 + *Tab normali nel nucleo, il loro senso nei moduli.* Il nucleo dà tab, dati e
@@ -6167,13 +6183,15 @@ del completamento, `eshell` e `compile`.
   quello in vista, perché rinominare e chiudere un buffer ripuntano già le
   finestre sotto quel lock, e con gli alberi nascosti lo fanno in un passo
   solo. Scartati: tutto in `Windows`, che vi metterebbe valori Lisp; e
-  disposizioni tenute dal Lisp, come in `tab-bar.el`, che resterebbero
-  indietro a ogni rinomina o chiusura di un buffer.
+  disposizioni tenute dal Lisp, come in `tab-bar.el`, per cui non ci sono
+  primitive e che resterebbero indietro a ogni rinomina o chiusura di un
+  buffer.
 + *I dati della tab, non variabili della tab.* L'editor non ha variabili locali
   al buffer, e i moduli usano `buffer-put`; per le tab vale lo stesso.
   Scartato: variabili di contesto nell'interprete, che cambierebbero il
-  linguaggio per ogni host e renderebbero ambiguo un `setq` nella
-  configurazione.
+  linguaggio per ogni host, renderebbero ambiguo un `setq` nella
+  configurazione e darebbero al Rust due modi di leggere una variabile, per
+  uno stato che serve a un modulo solo.
 + *La storia per finestra.* Chiuso un buffer, una finestra torna a ciò che
   mostrava, come in Emacs; in una tab che un modulo dedica a un lavoro vuol
   dire un buffer di quel lavoro. Scartati: il buffer più recente dell'editor,
@@ -6201,7 +6219,8 @@ del completamento, `eshell` e `compile`.
   modulo non può finire a nominare una tab nata dopo.
 + *Ogni tab ha un nome.* Serve a scegliere una tab per nome, e a un modulo che
   dà alle sue tab il nome di ciò che contengono. Scartato: il nome del buffer
-  corrente, come in Emacs, che cambia a ogni `C-x b`.
+  corrente, come in Emacs, che cambia a ogni `C-x b`; chi lo preferisce nella
+  barra scrive `%b` in `tab-bar-label-format`.
 + *Hook per ogni modo, e la tab nuova anche scelta.* Gli hook delle tab sono
   globali, perché una tab non è un genere di buffer; una tab nuova fa girare
   `after-select-tab-hook` prima di `after-make-tab-hook`, così un modulo che al
@@ -6215,13 +6234,16 @@ del completamento, `eshell` e `compile`.
   Scartato: chiuderli sempre, che perderebbe una shell al primo `tab-close`.
 + *La barra solo con più di una tab.* Con una tab sola non dice nulla e
   prende una riga a tutti; `tab-bar-show` la dà sempre o mai a chi la vuole
-  così. Scartato: la barra sempre, come in un browser, che cambia l'editor
-  anche a chi le tab non le usa.
-+ *La barra nella fotografia, composta dal nucleo.* Le etichette, le colonne
-  e le facce sono le stesse per la TUI, la finestra e il client remoto, e il
-  clic si risolve sulle colonne disegnate. Scartato: la barra disegnata da
-  ogni front-end dai nomi delle tab, tre copie dello stesso calcolo, e il
-  clic risolto dove non si sa quale tab sia in vista.
+  così. È il default di Emacs. Scartato: la barra sempre, come in un
+  browser, che cambia l'editor anche a chi le tab non le usa.
++ *La barra nella fotografia, composta dal nucleo.* Diversamente dalla barra
+  dei menu, che nella finestra grafica ha menu veri, una barra di tab è una
+  riga di testo con delle facce: le etichette, le colonne e le facce sono le
+  stesse per la TUI, la finestra e il client remoto, e il clic si risolve
+  sulle colonne disegnate. Scartato: la barra disegnata da ogni front-end dai
+  nomi delle tab, tre copie dello stesso calcolo, e il clic risolto dove non
+  si sa quale tab sia in vista, che dovrebbe tornare al nucleo come «tab 3»
+  con un metodo nuovo nella superficie pubblica.
 + *Le facce cedono a quelle della riga di stato.* I temi che ci sono non
   nominano le facce nuove, e una barra senza colori non si distinguerebbe dal
   testo. Scartato: aggiungere le tre facce a ogni tema, che lascerebbe senza
@@ -6238,10 +6260,13 @@ del completamento, `eshell` e `compile`.
   `C-x t o`. Scartato: un altro tasto, lontano da quello che chi viene da un
   browser o da Emacs si aspetta.
 + *Gli agganci sono variabili, non hook.* Uno solo decide, e la sua risposta
-  conta: chi offre i buffer, chi apre la shell. `nil` e una risposta `nil`
-  lasciano il comportamento di prima. Scartati: hook con `add-hook`, che
-  chiamano tutti e non rispondono; e i buffer di una tab nel nucleo, che le
-  tab normali non vogliono.
+  conta: chi offre i buffer, chi apre la shell. Hanno la forma di
+  `read-buffer-function` in Emacs: `nil` lascia il comportamento di prima, e
+  per la shell e la compilazione anche una risposta `nil`. Scartati: hook con
+  `add-hook`, che chiamano tutti e non rispondono; i buffer di una tab nel
+  nucleo, che le tab normali non vogliono; tasti diversi per tab, che le
+  keymap globali non danno; e un modo di rimappare i comandi nel nucleo, che
+  non c'è e servirebbe solo qui.
 + *L'elenco una volta per prompt.* La funzione può costare --- leggere i dati
   della tab, un progetto --- e il filtro gira a ogni tasto. Scartato: chiederlo
   a ogni tasto, per vedere anche un buffer nato mentre si scrive.
@@ -6252,7 +6277,7 @@ del completamento, `eshell` e `compile`.
   che si sta guardando.
 + *Le tab non si salvano, per ora.* L'editor non riapre i buffer a un nuovo
   avvio, e riaprire le tab vorrebbe dire riaprire i loro file: è una funzione a
-  sé.
+  sé #rapporto("CMD-11").
 
 == `snapshot`: dalla memoria alla fotografia <snapshot>
 
@@ -11163,6 +11188,10 @@ perché li usano moduli che non si chiedono l'un l'altro.
   Un buffer rifatto con lo stesso nome non ha il marker: `marker-position`
   lì dice `nil` e non si tocca niente. Un buffer rinominato dal corpo non si
   ritrova, e il punto resta dove il corpo l'ha lasciato.  
++ *`listed-buffer-names` nella base.* `buffer-list`, `completion-at-point` e
+  `menus` lo usano senza dipendere l'uno dall'altro. Scartato: metterlo in
+  `buffer-list.lisp`, che legherebbe il completamento a un modulo che si può
+  togliere.
 
 === `use-package` <mod-use-package>
 
@@ -12458,7 +12487,8 @@ lega a `C-x p` i comandi che lavorano lì: `project-find-file`,
 Lisp, sopra tre mattoni del nucleo che non sanno nulla di progetti: la
 risalita ai marcatori (@risalita), la directory per una chiamata
 (@directory-di-lavoro) e i valori tenuti nella sessione (@memoria); il quarto,
-l'indice dei file (@indice-file), dà i candidati di `project-find-file`.
+l'indice dei file (@indice-file), dà i candidati di `project-find-file`. Con
+`project-tab-mode` ogni progetto ha anche la sua tab (@tab-progetti).
 
 `project-root` cerca prima tra le radici dichiarate a mano --- `project-roots`
 e quelle che `project-declare-root` tiene nella sessione sotto
@@ -12504,7 +12534,9 @@ per primo.
   che cosa farvi.
 + *Nessun progetto corrente.* La radice si trova di nuovo a ogni comando,
   dal buffer in cui si è, e le risposte ricordate della risalita la rendono
-  economica: non c'è uno stato da tenere allineato con il buffer.
+  economica: non c'è uno stato da tenere allineato con il buffer. Con
+  `project-tab-mode` acceso, e solo allora, la tab scelta dà il suo progetto
+  al buffer che non ne ha uno (@tab-progetti).
 
 Il modulo è anche il punto in cui gli altri si incontrano: richiede `dired`,
 `occur`, `shell`, `compile`, `eshell` e `findings`, e ogni comando `C-x p` è
@@ -12583,6 +12615,177 @@ trovato dalla directory ereditata.
   `yes-or-no` per quelli con modifiche non salvate, e
   `kill-buffer-without-saving` per ciò che è stato confermato:
   `close-buffer` chiederebbe di nuovo per ognuno.
+
+==== Le tab dei progetti <tab-progetti>
+
+Con `project-tab-mode` acceso ogni progetto ha la sua tab (@le-tab). Spento
+--- il default --- il modulo è quello dei paragrafi precedenti, e le tab sono
+solo tab. Tutto sta in `project.lisp`, sopra i dati e i tre hook delle tab e
+i tre agganci dei moduli (@agganci-tab): il nucleo non sa che cosa sia un
+progetto, e l'interprete non cambia.
+
+#ref-table(
+  columns: (5.0cm, 1.8cm, 1fr),
+  header: ([Variabile], [Default], [Effetto]),
+  [`project-tab-mode`], [nil], [Con t, `C-x p p` apre il progetto nella sua tab, associata al progetto. Le altre variabili contano solo nelle tab di un progetto, e solo finché questa è t. Il comando dello stesso nome la cambia e basta.],
+  [`project-tab-buffers`], [t], [In una tab di progetto `C-x b`, `C-x C-b`, il menu Buffers e il completamento offrono solo i buffer del progetto; `C-u C-x b` li offre tutti.],
+  [`project-tab-shells`], [t], [In una tab di progetto `M-x eshell` fa ciò che fa `C-x p e`, e `C-c c` ciò che fa `C-x p c`, per il progetto della tab, qualunque sia il buffer corrente: la shell `*NOME-eshell*`, l'uscita `*NOME-compile*`.],
+  [`project-tab-results`], [t], [Ogni tab di progetto ha la sua lista per `M-g n`; le tab di nessun progetto ne condividono una.],
+  [`project-tab-new-tab`], [`project`], [Che cosa è una tab fatta da una tab di progetto, come la fa `C-x t 2`: con `project` un'altra tab dello stesso progetto; con nil una tab di nessun progetto.],
+  [`project-tab-kill-buffers`], [`ask`], [Chiudendo l'ultima tab di un progetto, chiede una volta se chiudere anche i buffer del progetto, come `C-x p k`; con nil non chiede.],
+)
+
+Le variabili si leggono a ogni uso: cambiarle con `M-:` o in `init.lisp` ha
+effetto subito. Le funzioni degli hook e degli agganci si installano quando il
+modulo si carica, e non fanno nulla finché `project-tab-mode` è nil: spento a
+metà lavoro, le tab dei progetti tornano tab normali e tengono la loro
+associazione, che vale di nuovo quando lo si riaccende.
+
+- *L'associazione.* Una tab è di un progetto quando ha la sua radice nei dati,
+  `(tab-put 'project-root ROOT)`; `project-tab-root` la legge, e risponde nil
+  con il modo spento. Più tab possono essere dello stesso progetto.
+- *`C-x p p`.* Con il modo acceso, scelto il progetto, `project--switch-to`
+  cerca con `project--tab-of` la tab del progetto scelta più di recente
+  (`tab-list` con RECENT) e, se c'è, la sceglie, e il comando finisce.
+  Altrimenti `project--make-tab` fa una tab con il nome che
+  `project--tab-name` le dà --- quello del progetto, o con `<2>`, `<3>` se una
+  tab ha già quel nome ---, la associa, la lascia senza lista per `M-g n`, e
+  `project--switch-run` chiede il tasto come senza tab: il comando gira lì.
+  Mentre fa la tab, `project--tab-for` tiene la radice, così
+  `after-make-tab-hook` non le dà il progetto della tab da cui nasce.
+- *La radice.* `project-root` senza argomento, dopo la radice forzata, quella
+  rivendicata dal buffer e quella della sua directory, risponde per ultimo con
+  `project-tab-root`. In una tab di progetto anche `*scratch*` e `*Help*`
+  lavorano per il progetto: `C-x p f` lì cerca i suoi file.
+- *I buffer elencati.* `listed-buffers-function` vale
+  `project--listed-buffers`, che in una tab di progetto dà
+  `(project-buffers ROOT)`, e nelle altre chiama la funzione che c'era prima,
+  se c'era, o dà tutti i buffer. Un buffer di nessun progetto che la tab
+  mostra non è offerto #rapporto("CMD-13").
+- *La shell e la compilazione.* `eshell-open-function` e
+  `compile-run-function` valgono `project--tab-eshell` e
+  `project--tab-compile`, che in una tab di progetto fanno `project-eshell` e
+  `project--compile-at` dentro `project-with-root` della radice della tab, e
+  altrove chiamano la funzione che c'era prima, o rispondono nil. `M-!` resta
+  uno per l'editor #rapporto("SHL-6"), e `compile` legge l'uscita della sola
+  build più recente #rapporto("RIC-11").
+- *I risultati.* `project--tab-selected`, su `after-select-tab-hook`, salva
+  `(results-buffer)` nei dati della tab lasciata, sotto `project-results`, se
+  è di un progetto, o in `project--shared-results` per le tab di nessun
+  progetto; poi rimette con `set-results-buffer` la lista della tab arrivata,
+  o nessuna se il suo buffer non c'è più (`project--put-results`). Tra due
+  tab di nessun progetto non fa nulla.
+- *`C-x t 2`.* `project--tab-made`, su `after-make-tab-hook`, se
+  `previous-tab` è di un progetto e `project-tab-new-tab` è `project`, dà alla
+  tab nuova la stessa radice e la lista di `M-g n` di quella, e la chiama come
+  il progetto con un numero quando ha il nome di difetto, un numero: una tab
+  fatta con un nome, come la fa `C-x t RET`, lo tiene.
+- *La chiusura.* `project--tab-closing`, su `before-close-tab-hook`, se
+  `closing-tab` è l'ultima tab del suo progetto e `project-tab-kill-buffers`
+  è `ask`, chiede con `project--ask-kill`, la stessa domanda di `C-x p k`. La
+  domanda è una mappa transitoria (@domande), non un prompt: la tab si chiude
+  subito, e i buffer se ne vanno alla risposta.
+
+#estratto("../lisp/features/project.lisp")[
+```lisp
+(defun project-tab-root (&optional tab)
+  (and project-tab-mode (tab-get 'project-root tab)))
+
+(defun project--listed-buffers ()
+  (let ((root (and project-tab-buffers (project-tab-root))))
+    (cond (root (project-buffers root))
+          (project--listed-before (funcall project--listed-before))
+          (t (all-buffer-names)))))
+```
+]
+
+#figure(
+  canvas(height: 6.2cm)[
+    #lane(1.3cm, 0.1cm, 6.0cm, [utente], w: 2.0cm)
+    #lane(5.2cm, 0.1cm, 6.0cm, [`buffer-list`], w: 2.4cm)
+    #lane(9.2cm, 0.1cm, 6.0cm, [`project.lisp`], w: 2.6cm)
+    #lane(13.4cm, 0.1cm, 6.0cm, [nucleo], w: 2.4cm)
+
+    #msg(1.3cm, 9.2cm, 1.4cm, [`C-x p p`, poi `rsedit`])
+    #msg(9.2cm, 13.4cm, 2.0cm, [`tab-new`, `tab-put`])
+    #self-msg(9.2cm, 2.35cm, [chiede il comando,\ come senza tab])
+    #msg(1.3cm, 5.2cm, 3.7cm, [`C-x b`])
+    #msg(5.2cm, 9.2cm, 4.3cm, [`listed-buffers-function`])
+    #msg(9.2cm, 5.2cm, 4.9cm, [`project-buffers` della tab], dash: "dashed")
+    #self-msg(5.2cm, 5.2cm, [offre solo\ quei buffer])
+  ],
+  caption: [
+    Una tab di progetto, tutta nel modulo dei progetti. Il nucleo crea la tab e
+    ne conserva i dati; quali buffer offrire lo decide `project.lisp`,
+    attraverso l'aggancio che `buffer-list` interroga.
+  ],
+)
+
+Elencare i buffer di un progetto è il solo costo da guardare, e `C-x b` lo
+paga una volta, quando il prompt si apre (@agganci-tab). `project-buffers`
+chiede di ogni nome una volta sola a `project--belongs-p`, che non controlla
+che il buffer ci sia: `project-buffer-p`, che lo controlla con `member` su
+`all-buffer-names`, chiamato per ogni nome renderebbe l'elenco quadratico nel
+numero dei buffer. Per ogni buffer restano poche chiamate Lisp e una risalita
+ricordata, senza disco, ma l'elenco si rifà ogni volta #rapporto("BUF-5").
+La suite dell'editor (`PERFORMANCE.md`) lo misura nella sezione PROJECT TABS:
+due progetti di 200 file aperti, `C-x b` in una tab di uno dei due e in una
+tab di nessun progetto, e `project-buffers` accanto a `project-buffer-p` su
+ogni nome. Il completamento, che legge le parole dei buffer offerti, in una
+tab di progetto ne legge meno.
+
+`project_tests` prova due progetti in due tab: la tab fatta da `C-x p p` e
+scelta di nuovo senza domande, il nome con `<2>`, i buffer offerti da
+`C-x b`, da `C-u C-x b` e da `C-x C-b`, la radice di `*scratch*`, la shell e
+la compilazione, la lista di `M-g n` di ogni tab, `C-x t 2`, la chiusura
+dell'ultima tab di un progetto, e il modo spento a metà, con le tab che
+tornano normali e di nuovo dei progetti quando lo si riaccende.
+
++ *Le tab dei progetti nel modulo dei progetti.* Il nucleo dà tab, dati e
+  hook (@decisioni-tab), e il modulo dei progetti decide. Scartati: aree di
+  lavoro nel nucleo, con i loro buffer; e un'area comune per le tab normali
+  accanto a quelle dei progetti, un concetto in più per riavere l'editor
+  senza tab.
++ *A runtime, con variabili.* Ogni comportamento delle tab dei progetti ha la
+  sua variabile, letta a ogni uso: si accende e si spegne senza ricaricare
+  nulla, e spento il modulo è quello senza tab. Il comando
+  `project-tab-mode` cambia la variabile e basta. Scartato: un modo minore
+  che installa e toglie agganci e hook, e che a ogni cambio rischia di
+  lasciarne indietro uno.
++ *I buffer di una tab trovati, non registrati.* Quali buffer offre una tab di
+  progetto lo decide `project-buffers`, la stessa regola di `C-x p b`: un file
+  del progetto aperto in un'altra tab è del progetto anche lì. Scartato: una
+  lista per tab tenuta dal nucleo, stato in più da tenere allineato a ogni
+  rinomina e chiusura, che non saprebbe dei file del progetto aperti altrove.
++ *`M-x eshell` e `C-c c` come i comandi del progetto.* In una tab di
+  progetto fanno ciò che fanno `C-x p e` e `C-x p c` per il progetto della
+  tab. Scartato: dare loro solo un nome di buffer, che lascerebbe partire la
+  shell nella directory del buffer corrente, `*scratch*` compreso.
++ *Gli agganci tengono la funzione di prima.* Nelle tab di nessun progetto
+  risponde quella che c'era quando il modulo si è caricato, e un secondo
+  caricamento non mette il modulo davanti a se stesso. Scartato: prendere il
+  posto dell'aggancio, che toglierebbe a un modulo caricato prima ciò che
+  decideva.
++ *`C-x p p` su un progetto con la sua tab la sceglie e basta.* Si torna a un
+  lavoro come si cambia tab. Per una tab nuova resta la domanda del comando,
+  perché la tab nuova ha bisogno di qualcosa da mostrare. Scartato: chiedere
+  il comando anche quando la tab c'è già.
++ *`C-x t 2` da una tab di progetto, dello stesso progetto, per difetto.*
+  Un'altra disposizione dello stesso lavoro è il caso comune, e la tab nuova
+  parte dalla lista di `M-g n` di quella; con `project-tab-new-tab` nil è una
+  tab di nessun progetto. Una tab fatta con un nome lo tiene. Scartati:
+  deciderlo nel nucleo, che dei progetti non sa nulla; e rinominare ogni tab
+  nuova, che toglierebbe il nome chiesto con `C-x t RET`.
++ *Una tab di `C-x p p` parte senza lista.* La lista di `M-g n` della tab da
+  cui si viene è di un altro lavoro. Scartato: tenerla, che farebbe
+  percorrere a `M-g n` i risultati di un altro progetto.
++ *Il progetto della tab risponde per ultimo.* `project-root` guarda prima il
+  buffer: un file di un altro progetto aperto qui resta di quel progetto. La
+  tab dà il suo solo a chi non ne ha uno.
++ *L'ultima tab di un progetto chiede dei buffer.* Chiudere una tab non chiude
+  i buffer (@decisioni-tab); quando se ne va l'ultima tab di un progetto,
+  il modulo chiede una volta, come `C-x p k`. Scartato: chiuderli sempre, che
+  perderebbe una shell al primo `C-x t 0`.
 
 === `recent-files` <mod-recent-files>
 
@@ -12744,6 +12947,8 @@ finestra. Gli agganci per i moduli sono altrove (@agganci-tab).
 + *`C-x t b` offre ciò che offre `C-x b`.* La stessa `listed-buffer-names`,
   e con `C-u` tutti: due comandi che scelgono un buffer non devono offrirne di
   diversi.
++ *I tasti di Emacs.* `C-x t` è libero, e chi viene da Emacs lo conosce; in
+  Vim, quelli di Vim (@mod-vim).
 
 === `theme` <mod-theme>
 

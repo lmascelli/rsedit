@@ -7,8 +7,11 @@
 ;;; in it, chosen with a key. It knows its buffers -- its files, what was
 ;;; started in it, its shell and its build -- and C-x p b, e, k and d work on
 ;;; them; `project-claim-mode', off unless turned on, also gives a project the
-;;; buffers `project-buffer-name-rules' names. The modules it drives are
-;;; required here, so that C-x p works whichever of them init.lisp loads.
+;;; buffers `project-buffer-name-rules' names. With `project-tab-mode', off
+;;; unless turned on, C-x p p opens each project in a tab of its own, where
+;;; C-x b, M-x eshell, C-c c and M-g n stay in the project. The modules it
+;;; drives are required here, so that C-x p works whichever of them init.lisp
+;;; loads.
 ;;; User manual: the `project' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-project>`.
 
@@ -68,6 +71,37 @@ were the current one, or a command to run there without asking, as
   "Whether the projects claim the buffers `project-buffer-name-rules' names,
 as they are made or renamed. Off unless `project-claim-mode' turns it on.")
 
+(defvar project-tab-mode nil
+  "Whether C-x p p opens a project in a tab of its own, which belongs to the
+project: there the other project-tab- settings hold, and `project-root' falls
+back on the tab's project. Off unless `project-tab-mode' turns it on; off, the
+tabs of the projects are tabs like the others, until it is on again.")
+
+(defvar project-tab-buffers t
+  "Whether, in a tab of a project, C-x b, C-x C-b, the Buffers menu and the
+completion offer only the project's buffers, as `project-buffers' finds them.
+C-u C-x b offers every buffer all the same.")
+
+(defvar project-tab-shells t
+  "Whether, in a tab of a project, M-x eshell does what C-x p e does and C-c c
+what C-x p c does, for the tab's project, whatever the current buffer: its
+shell *NAME-eshell*, its build *NAME-compile*.")
+
+(defvar project-tab-results t
+  "Whether each tab of a project has a list of its own for M-g n, kept when
+another tab is selected and put back when it comes back; the other tabs share
+one.")
+
+(defvar project-tab-new-tab 'project
+  "What a tab made from a tab of a project is, as C-x t 2 makes one: with
+project, another tab of the same project, called after it with a number
+unless it was made with a name; with nil, a tab of no project.")
+
+(defvar project-tab-kill-buffers 'ask
+  "What closing the last tab of a project does with its buffers: with ask, it
+asks once whether to kill them too, as C-x p k does; with nil, it keeps them
+without asking.")
+
 (defvar project-buffer-ignore
   '("^ " "^\\*Minibuffer\\*$" "^\\*Completions\\*$" "^\\*scratch\\*$"
     "^\\*log\\*$" "^\\*Help\\*$" "^\\*Manual\\*$" "^\\*Buffer List\\*$"
@@ -120,7 +154,8 @@ nearest root declared in `project-roots' or with `project-declare-root', or
 else the one `project-markers' finds. nil when there is none, and the symbol
 timeout when the disk has not answered yet. DIRECTORY is by default the
 current buffer's: the project the buffer was claimed by, when it was, as the
-project's shell is wherever it has gone; else its file, or its directory.
+project's shell is wherever it has gone; else its file, or its directory;
+else, with `project-tab-mode', the project of the selected tab.
 
 Example:
   (project-root \"~/src/app/src/main.rs\")"
@@ -129,7 +164,8 @@ Example:
     (or claimed
         (let ((start (project--start directory)))
           (or (project--declared-above start)
-              (project--marked-above start))))))
+              (project--marked-above start)))
+        (and (null directory) (project-tab-root)))))
 
 ;; The root `project-with-root' makes the current project's while it runs a
 ;; function, nil the rest of the time.
@@ -272,6 +308,15 @@ it, or else the one of its file or its directory."
                                      (buffer-directory buffer))))))
         (if (stringp root) root nil))))
 
+(defun project--belongs-p (buffer root)
+  "Whether BUFFER, the name of a buffer there is, belongs to the project at
+ROOT, as `project-buffer-p' decides: for whoever has the names already."
+  (cond ((project--ignored-p buffer) nil)
+        ((buffer-get 'project-root buffer)
+         (equal (buffer-get 'project-root buffer) root))
+        ((and project-claim-mode (project--named-by-rule-p buffer root)) t)
+        (t (equal (project--buffer-root buffer) root))))
+
 (defun project-buffer-p (buffer &optional root)
   "Return t when the buffer BUFFER belongs to the project at ROOT, the
 current one by default: claimed by it, named by one of
@@ -281,14 +326,13 @@ named by `project-buffer-ignore'.
 Example:
   (project-buffer-p \"*rsedit-eshell*\")"
   (let ((root (or root (project-root))))
-    (cond ((not (stringp root)) nil)
-          ((not (member buffer (all-buffer-names))) nil)
-          ((project--ignored-p buffer) nil)
-          ((buffer-get 'project-root buffer)
-           (equal (buffer-get 'project-root buffer) root))
-          ((and project-claim-mode (project--named-by-rule-p buffer root)) t)
-          (t (equal (project--buffer-root buffer) root)))))
+    (and (stringp root)
+         (member buffer (all-buffer-names))
+         (project--belongs-p buffer root))))
 
+;; Each name is asked about once, with no look at whether it is there: asking
+;; `project-buffer-p', which looks, would make the list cost the square of the
+;; number of buffers.
 (defun project-buffers (&optional root)
   "Return the names of the buffers of the project at ROOT, the current one by
 default, as `project-buffer-p' decides; nil outside a project.
@@ -299,7 +343,7 @@ Example:
         (found nil))
     (when (stringp root)
       (dolist (buffer (all-buffer-names))
-        (if (project-buffer-p buffer root)
+        (if (project--belongs-p buffer root)
             (setq found (cons buffer found)))))
     (reverse found)))
 
@@ -469,31 +513,35 @@ cd in it elsewhere."
         (setq count (+ count 1))))
     (message "Killed %s buffers" count)))
 
+(defun project--ask-kill (root)
+  "Ask whether to kill the buffers of the project at ROOT, and kill them; the
+buffers with unsaved changes are asked about once more, all together."
+  (let ((buffers (project-buffers root)))
+    (if (null buffers)
+        (message "No buffers in %s" (project--abbreviate root))
+        (y-or-n
+         (format "Kill %s buffers of %s?" (length buffers)
+                 (project--abbreviate root))
+         (lambda ()
+           (let ((modified nil))
+             (dolist (buffer buffers)
+               (if (and (buffer-file-name buffer) (buffer-modified-p buffer))
+                   (setq modified (cons buffer modified))))
+             (if (null modified)
+                 (project--kill buffers)
+                 (yes-or-no
+                  (format "%s of them have unsaved changes. Kill those too?"
+                          (length modified))
+                  (lambda () (project--kill buffers))
+                  (lambda ()
+                    (project--kill
+                     (project--without-all modified buffers)))))))))))
+
 (defcommand project-kill-buffers () nil
   "Kill every buffer of the current project, after asking; the buffers with
 unsaved changes are asked about once more, all together."
   (let ((root (project--current)))
-    (when root
-      (let ((buffers (project-buffers root)))
-        (if (null buffers)
-            (message "No buffers in %s" (project--abbreviate root))
-            (y-or-n
-             (format "Kill %s buffers of %s?" (length buffers)
-                     (project--abbreviate root))
-             (lambda ()
-               (let ((modified nil))
-                 (dolist (buffer buffers)
-                   (if (and (buffer-file-name buffer) (buffer-modified-p buffer))
-                       (setq modified (cons buffer modified))))
-                 (if (null modified)
-                     (project--kill buffers)
-                     (yes-or-no
-                      (format "%s of them have unsaved changes. Kill those too?"
-                              (length modified))
-                      (lambda () (project--kill buffers))
-                      (lambda ()
-                        (project--kill
-                         (project--without-all modified buffers)))))))))))))
+    (if root (project--ask-kill root))))
 
 (defun project--without-all (items list)
   "LIST without the elements in ITEMS."
@@ -688,9 +736,18 @@ part of its path relative to the root, and open it."
         (message "Quit"))))
 
 (defun project--switch-to (root)
+  "Go to ROOT: with `project-tab-mode', to its tab when it has one; else do
+there what `project-switch-commands' says."
+  (project--remember root)
+  (if project-tab-mode
+      (let ((tab (project--tab-of root)))
+        (cond (tab (tab-select tab))
+              ((project--make-tab root) (project--switch-run root))))
+      (project--switch-run root)))
+
+(defun project--switch-run (root)
   "Do in ROOT what `project-switch-commands' says: run its command, or ask
 for a key."
-  (project--remember root)
   (if (and project-switch-commands (symbolp project-switch-commands))
       (project-with-root root project-switch-commands)
       (progn
@@ -707,7 +764,9 @@ for a key."
 (defcommand project-switch () nil
   "Ask for one of the projects known, or any directory, then for a key of
 `project-switch-commands', and run its command there, as if the project were
-the current one: f finds a file, g searches, e goes to its shell."
+the current one: f finds a file, g searches, e goes to its shell. With
+`project-tab-mode', select the project's tab when it has one, and ask nothing
+more; else make it one, named after it, and ask the key there."
   (if (null (project-known-projects))
       (message "No projects known yet: a C-x p command in one makes it known")
       (minibuffer-read "Switch to project:"
@@ -746,6 +805,168 @@ and no longer a root if it was declared with `project-declare-root'."
                              (message "Forgot %s" root))))
                        'project--known-candidates
                        nil nil "project-forget")))
+
+;; ---------------------------------------------------------------------------
+;; The tabs of the projects
+;; ---------------------------------------------------------------------------
+;;
+;; A tab belongs to a project when its data hold the root under
+;; project-root. What follows is installed when the module loads and reads
+;; the settings at every use: with `project-tab-mode' off it does nothing, and
+;; the tabs of the projects are tabs like the others.
+
+(defun project-tab-root (&optional tab)
+  "Return the root of the project TAB, the selected tab by default, belongs
+to, or nil: always nil while `project-tab-mode' is off.
+
+Example:
+  (project-tab-root)"
+  (and project-tab-mode (tab-get 'project-root tab)))
+
+(defun project--tab-of (root)
+  "The most recently selected tab of the project at ROOT, or nil."
+  (let ((found nil))
+    (dolist (tab (tab-list t))
+      (if (and (null found) (equal (tab-get 'project-root tab) root))
+          (setq found tab)))
+    found))
+
+(defun project--tab-name (root)
+  "A name no tab has for a tab of the project at ROOT: its name, or that with
+<2>, <3> and on."
+  (let* ((name (project--abbreviate root))
+         (names (mapcar 'tab-name (tab-list)))
+         (answer name)
+         (count 1))
+    (while (member answer names)
+      (setq count (+ count 1))
+      (setq answer (format "%s<%s>" name count)))
+    answer))
+
+;; The root C-x p p is making a tab for, while it makes it: the tab is its
+;; project's, not that of the tab it is made from.
+(setq project--tab-for nil)
+
+(defun project--make-tab (root)
+  "Make a tab of the project at ROOT, named after it, and select it, with no
+list for M-g n; return its number, or nil when none could be made."
+  (let ((tab nil))
+    (setq project--tab-for root)
+    (unwind-protect
+        (setq tab (tab-new (project--tab-name root)))
+      (setq project--tab-for nil))
+    (when tab
+      (tab-put 'project-root root tab)
+      (if project-tab-results (set-results-buffer nil)))
+    tab))
+
+;; The buffers offered, the shell and the build: what the hooks of the other
+;; modules ask, and what they had before, which answers in the other tabs.
+(unless (eq listed-buffers-function 'project--listed-buffers)
+  (setq project--listed-before listed-buffers-function)
+  (setq listed-buffers-function 'project--listed-buffers))
+(unless (eq eshell-open-function 'project--tab-eshell)
+  (setq project--eshell-before eshell-open-function)
+  (setq eshell-open-function 'project--tab-eshell))
+(unless (eq compile-run-function 'project--tab-compile)
+  (setq project--compile-before compile-run-function)
+  (setq compile-run-function 'project--tab-compile))
+
+(defun project--listed-buffers ()
+  "The buffers to offer: in a tab of a project, the project's."
+  (let ((root (and project-tab-buffers (project-tab-root))))
+    (cond (root (project-buffers root))
+          (project--listed-before (funcall project--listed-before))
+          (t (all-buffer-names)))))
+
+(defun project--tab-eshell ()
+  "In a tab of a project, its shell, as C-x p e opens it; else nil."
+  (let ((root (and project-tab-shells (project-tab-root))))
+    (if root
+        (progn (project-with-root root 'project-eshell)
+               (or (eshell-process (project-eshell-buffer-name root)) t))
+        (and project--eshell-before (funcall project--eshell-before)))))
+
+(defun project--tab-compile (command)
+  "In a tab of a project, run COMMAND as C-x p c runs it, and return the
+output's name; else nil."
+  (let ((root (and project-tab-shells (project-tab-root))))
+    (if root
+        (project-with-root root
+                           (lambda () (project--compile-at root command)))
+        (and project--compile-before
+             (funcall project--compile-before command)))))
+
+;; The list M-g n walks in the tabs of no project, kept while a tab of a
+;; project is selected; each tab of a project keeps its own in its data.
+(setq project--shared-results nil)
+
+(defun project--put-results (buffer)
+  "Make the list in BUFFER the one M-g n walks, or none when BUFFER is nil or
+holds none any more."
+  (unless (and buffer (set-results-buffer buffer))
+    (set-results-buffer nil)))
+
+(defun project--tab-selected ()
+  "Keep the list M-g n walks with the tab left, and put back the one of the
+tab selected, when either is a project's. On `after-select-tab-hook'."
+  (when project-tab-results
+    (let ((left (project-tab-root previous-tab))
+          (here (project-tab-root)))
+      (when (or left here)
+        (if left
+            (tab-put 'project-results (results-buffer) previous-tab)
+            (setq project--shared-results (results-buffer)))
+        (project--put-results (if here
+                                  (tab-get 'project-results)
+                                  project--shared-results))))))
+
+(defun project--tab-made ()
+  "Make a tab made from a tab of a project, as C-x t 2 makes one, a tab of the
+same project, as `project-tab-new-tab' says: called after it with a number,
+unless it was made with a name, and with its list for M-g n. On
+`after-make-tab-hook'."
+  (let ((root (project-tab-root previous-tab)))
+    (when (and root (null project--tab-for) (eq project-tab-new-tab 'project))
+      (if (string-match-p "^[0-9]+$" (tab-name))
+          (tab-rename (project--tab-name root)))
+      (tab-put 'project-root root)
+      (if project-tab-results
+          (project--put-results (tab-get 'project-results previous-tab))))))
+
+(defun project--tab-closing ()
+  "Ask whether to kill the buffers of the project of the tab closing, when it
+is the project's last, as `project-tab-kill-buffers' says. On
+`before-close-tab-hook'."
+  (let ((root (project-tab-root closing-tab)))
+    (when (and root (eq project-tab-kill-buffers 'ask))
+      (let ((other nil))
+        (dolist (tab (tab-list))
+          (if (and (not (equal tab closing-tab))
+                   (equal (tab-get 'project-root tab) root))
+              (setq other t)))
+        (unless other (project--ask-kill root))))))
+
+(add-hook nil "after-select-tab-hook" 'project--tab-selected)
+(add-hook nil "after-make-tab-hook" 'project--tab-made)
+(add-hook nil "before-close-tab-hook" 'project--tab-closing)
+
+(defcommand project-tab-mode (&optional arg) ("P")
+  "Turn on, or off, the tabs of the projects: while it is on, C-x p p opens a
+project in a tab of its own, where C-x b, M-x eshell, C-c c and M-g n stay in
+the project, as the project-tab- settings say. With no argument the other way
+from how it is, with a positive one on, with zero or a negative one off. Off
+when the editor starts; turned off, the tabs of the projects are tabs like
+the others, and are the projects' again when it is turned on.
+
+Example:
+  (project-tab-mode 1)"
+  (let ((on (cond ((null arg) (not project-tab-mode))
+                  ((and (numberp arg) (<= arg 0)) nil)
+                  (t t))))
+    (setq project-tab-mode on)
+    (message "project-tab-mode %s" (if on "on" "off"))
+    on))
 
 ;; ---------------------------------------------------------------------------
 ;; Keys

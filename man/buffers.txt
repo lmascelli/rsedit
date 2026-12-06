@@ -153,7 +153,8 @@ THE BUFFERS OFFERED
     each key filters them.
 
     It is for a module that gives each tab buffers of its own, as the
-    projects can (see tabs): a function that answers fast, since C-x b
+    projects do with project-tab-mode (see project): a function that
+    answers fast, since C-x b
     and the menu ask it as they open. What the buffers are, whether one
     is still there, is asked of `all-buffer-names' all the same.
 

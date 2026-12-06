@@ -244,6 +244,9 @@ BEGIN {
             include_str!("../../lisp/features/occur.lisp"),
             include_str!("../../lisp/features/shell.lisp"),
             include_str!("../../lisp/features/compile.lisp"),
+            include_str!("../../lisp/features/completion-at-point.lisp"),
+            include_str!("../../lisp/features/eshell.lisp"),
+            include_str!("../../lisp/features/findings.lisp"),
             include_str!("../../lisp/features/project.lisp"),
             include_str!("../../lisp/features/lsp.lisp"),
         ]

@@ -99,7 +99,6 @@ for the agents outside itself: the `remote` manual page says where.
 | Documentation rules | contributors: where each kind of information goes, how it is written and how it is checked | [`doc/documentazione.typ`](doc/documentazione.typ) |
 | Problem report | maintainers: the known defects, each with an ID | [`doc/rapporto-problemi.typ`](doc/rapporto-problemi.typ) |
 | Terminal design | developers: the plan, not yet written, for a terminal emulator in the editor, faithful and fast, on Linux, macOS and Windows | [`doc/progetto-terminale.typ`](doc/progetto-terminale.typ) |
-| Tabs design | developers: the plan, not yet written, for tabs as window layouts, and for opening each project in a tab of its own, its buffers, shell and results with it | [`doc/progetto-tab.typ`](doc/progetto-tab.typ) |
 | Performance checks | developers: running the performance suite | [`PERFORMANCE.md`](PERFORMANCE.md) |
 | The Lisp | the interpreter itself, in its own repository | [lmascelli/risp](https://github.com/lmascelli/risp) |
 

@@ -119,6 +119,7 @@ pub(super) fn timing(report: &mut Report) {
     concurrency(report);
     budget(report);
     file_index(report);
+    project_tab(report);
 }
 
 fn gap_buffer(report: &mut Report) {
@@ -902,5 +903,165 @@ fn file_index(report: &mut Report) {
         true,
         "the index holds every file the rules keep",
         format!("every walk found {kept} files and left out the 2,000 under target"),
+    );
+}
+
+/// Two projects of 200 files each, every file open, under the temporary
+/// directory, removed when dropped.
+struct TwoProjects(std::path::PathBuf);
+
+impl TwoProjects {
+    const FILES: usize = 200;
+
+    fn new() -> Self {
+        let root =
+            std::env::temp_dir().join(format!("rsedit-perf-projects-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for project in ["app", "lib"] {
+            std::fs::create_dir_all(root.join(project).join(".git")).expect("perf project");
+            for n in 0..Self::FILES {
+                let directory = root.join(format!("{project}/src/d{:02}", n / 20));
+                std::fs::create_dir_all(&directory).expect("perf project");
+                std::fs::write(directory.join(format!("f{n:03}.rs")), "").expect("perf file");
+            }
+        }
+        Self(root)
+    }
+
+    fn path(&self, relative: &str) -> String {
+        self.0.join(relative).to_string_lossy().into()
+    }
+}
+
+impl Drop for TwoProjects {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// C-x b in a tab of a project, with some hundreds of buffers open: what
+/// opening the prompt costs there and in a tab of no project, and the list
+/// of the project's buffers beside the way that asked `project-buffer-p` of
+/// each name, which looked the name up among all of them.
+fn project_tab(report: &mut Report) {
+    let tree = TwoProjects::new();
+    let (state, env) = create_global_env::<GapBuffer>().expect("global env must build");
+    env.set_variable("frame-width".into(), crate::ELispExp::number(80.0));
+    env.set_variable("frame-height".into(), crate::ELispExp::number(24.0));
+    let run = |src: &str| {
+        let ast = Parser::new(&format!("(progn {src})"))
+            .next()
+            .expect("source must parse");
+        eval(&ast, env.clone(), &state).unwrap_or_else(|why| panic!("{src}: {why:?}"))
+    };
+    for module in [
+        "commands",
+        "debug",
+        "dired",
+        "occur",
+        "shell",
+        "compile",
+        "eshell",
+        "findings",
+        "project",
+        "buffer-list",
+    ] {
+        run(&crate::tests::shipped::module_source(module));
+    }
+    for project in ["app", "lib"] {
+        for n in 0..TwoProjects::FILES {
+            let path = tree.path(&format!("{project}/src/d{:02}/f{n:03}.rs", n / 20));
+            run(&format!("(find-file {path:?})"));
+        }
+    }
+    let count = |src: &str| match run(src) {
+        crate::ELispExp::Number(n) => n as usize,
+        other => panic!("{src} answered {other:?}"),
+    };
+    let buffers = count("(length (all-buffer-names))");
+    let root = format!("(project--directory {:?})", tree.path("app"));
+    run(&format!("(project-tab-mode 1) (project--make-tab {root})"));
+    let listed = count("(length (listed-buffer-names))");
+    let quadratic = format!(
+        "(let ((found nil))
+           (dolist (buffer (all-buffer-names))
+             (if (project-buffer-p buffer {root}) (setq found (cons buffer found))))
+           (reverse found))"
+    );
+    let same = run(&format!("(equal (project-buffers {root}) {quadratic})"));
+
+    let prompt = |tab: &str| {
+        run(&format!("(tab-select {tab:?})"));
+        repeat_elapsed(|| {
+            let start = Instant::now();
+            run("(switch-to-buffer-prompt)");
+            let elapsed = start.elapsed();
+            assert!(state.minibuffer_is_open(), "C-x b opened no prompt");
+            run("(minibuffer-cancel)");
+            elapsed
+        })
+    };
+    let in_project = prompt("app");
+    let (_, fuel) = measure(&state.fuel_meter(), || run("(switch-to-buffer-prompt)"));
+    run("(minibuffer-cancel)");
+    let in_none = prompt("1");
+    let list = time_median(|| {
+        run(&format!("(project-buffers {root})"));
+    });
+    let before = time_median(|| {
+        run(&quadratic);
+    });
+    let list_ms = list.median.as_secs_f64() * 1e3;
+    let before_ms = before.median.as_secs_f64() * 1e3;
+
+    report.section(
+        "PROJECT TABS",
+        "Two projects of 200 open files each. C-x b opened in a tab of one of them,\n\
+         which asks project-buffers once, and in a tab of no project; then the list\n\
+         alone, beside asking project-buffer-p of every name, as it was listed before.",
+        vec![
+            Row::timed(
+                "project-tab/c-x-b-ms",
+                "open C-x b in a tab of a project",
+                in_project.median.as_secs_f64() * 1e3,
+                in_project.display_ms(),
+                "200 of the buffers offered",
+            ),
+            Row::new(
+                "project-tab/c-x-b-fuel",
+                "fuel of that",
+                fuel as f64,
+                format!("{fuel}"),
+                "Lisp work, the list included",
+            ),
+            Row::timed(
+                "project-tab/c-x-b-none-ms",
+                "open C-x b in a tab of no project",
+                in_none.median.as_secs_f64() * 1e3,
+                in_none.display_ms(),
+                "every buffer offered",
+            ),
+            Row::timed(
+                "project-tab/list-ms",
+                "project-buffers",
+                list_ms,
+                list.display_ms(),
+                "each name asked once",
+            ),
+            Row::timed(
+                "project-tab/quadratic-ms",
+                "project-buffer-p of every name",
+                before_ms,
+                before.display_ms(),
+                format!("{:.1}x the list", ratio(before_ms, list_ms)),
+            ),
+        ],
+    );
+    report.verdict(
+        listed == TwoProjects::FILES && same.is_truthy(),
+        "a tab of a project offers its buffers and no other",
+        format!(
+            "{listed} of {buffers} buffers offered, the same as project-buffer-p finds"
+        ),
     );
 }

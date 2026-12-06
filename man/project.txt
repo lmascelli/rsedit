@@ -16,6 +16,7 @@ SYNOPSIS
     (project-dired)
     (project-kill-buffers)
     (project-claim-mode &optional ARG)
+    (project-tab-mode &optional ARG)
     (project-declare-root DIRECTORY)
     (project-forget)
     (project-root &optional DIRECTORY)
@@ -27,11 +28,17 @@ SYNOPSIS
     (project-eshell-buffer-name &optional ROOT)
     (project-compile-buffer-name &optional ROOT)
     (project-with-root ROOT FUNCTION)
+    (project-tab-root &optional TAB)
     project-markers
     project-roots
     project-buffer-name-rules
     project-buffer-ignore
     project-switch-commands
+    project-tab-buffers
+    project-tab-shells
+    project-tab-results
+    project-tab-new-tab
+    project-tab-kill-buffers
 
 DESCRIPTION
     A project is a directory and everything under it: a repository, a
@@ -215,6 +222,46 @@ DOING SOMETHING IN ANOTHER PROJECT
     there, but a command of another module that asks first, as M-s g
     does, runs its answer in the directory of the buffer you are in.
 
+A TAB FOR EACH PROJECT
+    M-x project-tab-mode, off when the editor starts, gives each project a
+    tab of its own (the `tabs' page has the tabs). While it is on, C-x p p
+    goes to the tab of the project chosen, when it has one, and asks
+    nothing more; when it has none, it makes one called after the project
+    -- rsedit, or rsedit<2> if another tab has that name -- and asks there
+    what to do, as above. Several tabs can belong to one project. Turned
+    on in init.lisp:
+
+        (project-tab-mode 1)
+
+    In a tab of a project, the project is the one you work in:
+
+      - C-x b, C-x C-b, the Buffers menu and the completion offer only the
+        buffers of the project, those C-x p b offers; C-u C-x b offers
+        every buffer. A file of the project opened in another tab is the
+        project's here too.
+      - M-x eshell goes to the project's shell, as C-x p e does, and C-c c
+        builds in its output, as C-x p c does, whatever buffer you are in.
+      - M-g n walks the list of this tab: a search or a build in another
+        tab does not take it away. The tabs of no project share one list.
+      - A buffer of no project, as *scratch* or *Help*, works for the
+        project of the tab: C-x p f there finds a file of the project. A
+        file of another project stays that project's.
+      - C-x t 2 makes another tab of the same project, called rsedit<2>,
+        with the list M-g n walks in this one. A tab made with a name, as
+        C-x t RET makes one, keeps its name.
+      - Closing the last tab of a project asks once, as C-x p k does,
+        whether to kill the project's buffers as well; a no keeps them.
+
+    Each of these has a setting of its own, read whenever it is needed,
+    so a change with M-: holds at once: `project-tab-buffers',
+    `project-tab-shells' and `project-tab-results', t or nil;
+    `project-tab-new-tab', project or nil for a tab of no project; and
+    `project-tab-kill-buffers', ask or nil to keep the buffers without
+    asking. With project-tab-mode turned off the tabs of the projects are
+    tabs like the others, and they are the projects' again when it is
+    turned on. `project-tab-root' returns the root of the project a tab
+    belongs to.
+
 ON ANOTHER MACHINE
     A file of another machine, /ssh:HOST:..., has its root over there: the
     markers are looked for by that machine, in one question however far
@@ -237,6 +284,13 @@ EXAMPLES
         (project-claim-mode 1)
         (setq project-buffer-name-rules
               '("^\\*%p-" "^\\*notes: %p\\*$"))
+
+    A tab for each project, where C-x t 2 makes a tab of no project and
+    closing the last one keeps the buffers without asking:
+
+        (project-tab-mode 1)
+        (setq project-tab-new-tab nil)
+        (setq project-tab-kill-buffers nil)
 
     Offer only three things to do in the project C-x p p chooses, and
     go straight to its shell with s:
@@ -291,8 +345,15 @@ LIMITS
 
     The root is found again, from the disk's remembered answers, each time
     a command runs: it follows the buffer you are in, and there is no
-    current project apart from it. C-x p b and C-x p k find the project
-    of each buffer the same way.
+    current project apart from it, but for the tab's with
+    project-tab-mode. C-x p b and C-x p k find the project of each buffer
+    the same way.
+
+    In a tab of a project, a buffer of no project that its windows show,
+    *Help* or a file of another project, is not offered by C-x b; C-u C-x
+    b offers it. M-! still writes to the one *Shell Output*, and only the
+    newest build's places are read as it runs, as without tabs. The tabs
+    are not kept from one run to the next.
 
     A buffer belongs to one project: in a repository holding a declared
     root, a file under that root is of the inner project only.
@@ -311,7 +372,8 @@ KEYS
     C-x p d                 project-dired
     C-x p k                 project-kill-buffers
     M-x project-claim-mode  claiming buffers by name, on or off
+    M-x project-tab-mode    a tab for each project, on or off
 
 SEE ALSO
     files, dired, searching, findings, compile, shell, eshell, session,
-    remote
+    remote, tabs

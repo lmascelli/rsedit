@@ -161,6 +161,19 @@
     commit: "38f2223",
     titolo: [In un buffer in sola lettura molti comandi non dicono nulla, e `kill-rectangle` conserva un blocco che non ha tolto],
   ),
+  (
+    id: "BUF-5",
+    gravita: "bassa",
+    verificato: true,
+    stato: "aperto",
+    titolo: [Elencare i buffer di un progetto chiede la radice di ogni buffer a ogni elenco],
+    breve: [L'elenco dei buffer di un progetto rifà la risalita di ogni buffer],
+    dove: [`core/lisp/features/project.lisp` (`project-buffers`, `project--belongs-p`, `project--buffer-root`)],
+    verifica: [Misurato con la suite dell'editor (`PERFORMANCE.md`, sezione PROJECT TABS), in una build di debug su 4 CPU, con 401 buffer di cui 200 di un progetto: aprire `C-x b` in una tab del progetto costa 58 ms e 97 709 unità di fuel, in una tab di nessun progetto 1,9 ms; `project-buffers` da solo 52 ms.],
+    cosa: [`project-buffers` non tiene nulla: per ogni buffer `project--belongs-p` guarda il ruolo, le espressioni di `project-buffer-ignore` e i dati, e chiede a `project-root` la radice del file o della directory, che con le risposte ricordate di `locate-dominating-file` non va sul disco ma costa una dozzina di chiamate Lisp. In una tab di progetto l'elenco si rifà a ogni apertura di `C-x b`, di `C-x C-b`, del menu Buffers e a ogni richiesta del completamento.],
+    effetto: [Con qualche centinaio di buffer aperti, in una tab di progetto `C-x b` e il completamento partono decine di volte più lenti che in una tab di nessun progetto, in proporzione al numero dei buffer. Il costo non è più quadratico, ma resta per ogni buffer.],
+    correzione: [Tenere la radice di ogni buffer nei suoi dati, calcolata quando il buffer nasce e quando cambia nome o directory, in Lisp, con `buffer-created-hook` e `after-rename-buffer-hook`; l'elenco legge allora un dato per buffer. Una primitiva nel nucleo solo se la misura, dopo, la chiede ancora.],
+  ),
   // ------------------------------------------------------------------ CMD
   (
     id: "CMD-1",
@@ -247,6 +260,45 @@
     stato: "risolto",
     commit: "38c8fb0",
     titolo: [In vim `.` ripete più avanti un inserimento scritto davanti allo stesso carattere, e dopo `cw` ed Esc porta il cursore alla fine del buffer],
+  ),
+  (
+    id: "CMD-11",
+    gravita: "bassa",
+    verificato: false,
+    stato: "aperto",
+    titolo: [Le tab non si salvano nella sessione],
+    breve: [Le tab e i loro dati si perdono all'uscita],
+    dove: [`managers/tabs.rs` (`Tabs`, solo in memoria), `managers/windows.rs` (gli alberi delle tab nascoste)],
+    verifica: [Dalla lettura del codice: nessun valore della sessione nomina le tab, e all'avvio `Tabs` ha la sola tab `"1"`.],
+    cosa: [I nomi, l'ordine e i dati delle tab --- come la radice di una tab di progetto --- e le loro disposizioni stanno solo in memoria. L'editor non riapre i buffer a un nuovo avvio, e riaprire le tab vorrebbe dire riaprire i loro file.],
+    effetto: [Chi lavora con una tab per progetto le rifà a ogni avvio, con `C-x p p` per ognuna.],
+    correzione: [Tenere tra i valori della sessione i nomi, l'ordine e i dati leggibili delle tab, e forse le disposizioni; resta da decidere se riaprire anche i file che le finestre mostravano.],
+  ),
+  (
+    id: "CMD-12",
+    gravita: "bassa",
+    verificato: false,
+    stato: "aperto",
+    titolo: [Mancano `previous-buffer` e `next-buffer`, che percorrerebbero la storia di una finestra],
+    breve: [Nessun `C-x <left>` e `C-x <right>` sulla storia delle finestre],
+    dove: [`ui/windows.rs` (`Window::history`, letta solo da `close_buffer`); nessuna primitiva la legge],
+    verifica: [Dalla lettura del codice: nessun modulo definisce i due comandi, e la storia di una finestra non ha una primitiva.],
+    cosa: [Ogni finestra affiancata ricorda fino a sedici buffer che ha mostrato, ma la storia serve solo quando un buffer si chiude. In Emacs `C-x <left>` e `C-x <right>` la percorrono.],
+    effetto: [Per tornare al buffer di prima in una finestra si passa da `C-x b`, che offre il più recente dell'editor, non quello della finestra.],
+    correzione: [Una primitiva che legga la storia della finestra con il focus, e i due comandi in Lisp sopra di essa e sopra `switch-to-buffer`.],
+  ),
+  (
+    id: "CMD-13",
+    gravita: "bassa",
+    verificato: true,
+    stato: "aperto",
+    titolo: [In una tab di progetto `C-x b` non offre i buffer di nessun progetto che la tab mostra],
+    breve: [Tab di progetto: `*Help*` o un file di un altro progetto mostrati lì non sono offerti],
+    dove: [`core/lisp/features/project.lisp` (`project--listed-buffers`)],
+    verifica: [Provato con i test di `project_tests`: in una tab di progetto `listed-buffer-names` dà solo `project-buffers` della radice della tab.],
+    cosa: [Una tab di progetto offre i buffer che `project-buffers` riconosce. `*Help*`, `*Manual*` o un file di un altro progetto, aperti in una finestra della tab, non sono del progetto, e `C-x b` non li offre, anche se la tab li mostra o li ha appena mostrati.],
+    effetto: [Per tornare a un aiuto o a un file di un altro progetto aperto nella tab serve `C-u C-x b`, che offre tutti i buffer.],
+    correzione: [Offrire anche i buffer che le finestre della tab mostrano o hanno nella storia, dopo quelli del progetto; la storia vuole la primitiva di #link(<CMD-12>)[CMD-12].],
   ),
   // ------------------------------------------------------------------ MIN
   (
@@ -596,6 +648,19 @@
     commit: "287a2eb",
     titolo: [Il segno di un risultato in un file resta quando la visita passa a un altro file],
   ),
+  (
+    id: "RIC-11",
+    gravita: "media",
+    verificato: false,
+    stato: "aperto",
+    titolo: [Due compilazioni insieme: `compile` segue solo l'ultima],
+    breve: [Due build insieme: le segnalazioni della prima si fermano e se ne vanno],
+    dove: [`core/lisp/features/compile.lisp` (`compilation--buffer`, `compilation--read`, `compilation--found`, `compilation--report-anew`, `compilation--follow`)],
+    verifica: [Dalla lettura del codice: lo stato della lettura dell'uscita è uno per l'editor, e la partenza di una build lo azzera.],
+    cosa: [`compile` legge le righe dell'uscita di una sola build, quella in `compilation--buffer`, e alla partenza di un'altra ricomincia da capo: le segnalazioni della build di prima sono sostituite da quelle della nuova, e la sua uscita non è più letta. Succede anche senza tab; con una tab per progetto due build in due progetti sono il caso comune.],
+    effetto: [Avviata la build di un secondo progetto mentre la prima gira, le segnalazioni della prima spariscono, e `M-g n` nella sua tab non trova i punti che la sua uscita stampa dopo.],
+    correzione: [Un lettore per uscita: la posizione letta, la riga di prima e le segnalazioni nei dati del buffer d'uscita, con un lavoro che segue ognuna, e le segnalazioni di `compile` tenute per uscita.],
+  ),
   // ------------------------------------------------------------------ SHL
   (
     id: "SHL-1",
@@ -633,6 +698,19 @@
     stato: "risolto",
     commit: "a8e71ca",
     titolo: [Un comando di shell che ignora `TERM` sopravvive all'editor],
+  ),
+  (
+    id: "SHL-6",
+    gravita: "bassa",
+    verificato: false,
+    stato: "aperto",
+    titolo: [In una tab di progetto `M-!` scrive nell'unico `*Shell Output*`],
+    breve: [`M-!` non ha un'uscita per progetto],
+    dove: [`core/lisp/features/shell.lisp` (`shell-command`), `core/lisp/features/project.lisp`],
+    verifica: [Dalla lettura del codice: `shell-command` non ha un aggancio come `compile-run-function`.],
+    cosa: [`C-c c` in una tab di progetto compila nell'uscita del progetto, `*NOME-compile*`; `M-!` scrive sempre in `*Shell Output*`, nella directory del buffer corrente, e il comando di un progetto prende il posto di quello di un altro.],
+    effetto: [L'uscita di un comando lanciato in una tab di progetto si vede anche nelle altre, e lo sostituisce il primo `M-!` dato altrove. `C-x p !` gira alla radice, ma nella stessa uscita.],
+    correzione: [Un aggancio come `compile-run-function` in `shell-command`, che il modulo dei progetti imposti per un'uscita `*NOME-shell*`, se l'uso lo chiede.],
   ),
   // ------------------------------------------------------------------ TUI
   (
@@ -747,6 +825,19 @@
     effetto: [Su quelle macchine il lavoro remoto non funziona, e il messaggio dice solo che la connessione è finita, con l'errore della shell nel log.],
     correzione: [Un'impostazione per host, accanto a `remote-host-systems`, con la directory in cui installare l'agente, che lo script riceve al posto di quella della cache.],
   ),
+  (
+    id: "REM-3",
+    gravita: "bassa",
+    verificato: false,
+    stato: "aperto",
+    titolo: [Due client sulla stessa sessione vedono la stessa tab scelta],
+    breve: [Due client remoti: una tab scelta per tutti e due],
+    dove: [`managers/tabs.rs` (`Tabs::selected`), `managers/windows.rs` (un solo albero in vista)],
+    verifica: [Dalla lettura del codice: la tab scelta e l'albero in vista sono uno per l'editor, e la fotografia che va ai client è una.],
+    cosa: [Con il taglio allo schermo due client possono guardare la stessa sessione. La tab scelta è dell'editor, non del client: quando uno la cambia, cambia anche lo schermo dell'altro.],
+    effetto: [Due persone, o due finestre, sulla stessa sessione non possono lavorare in due tab diverse.],
+    correzione: [Una tab scelta per client chiederebbe due alberi in vista, cioè due frame: da vedere se serve.],
+  ),
   // ------------------------------------------------------------------ DOC
   (
     id: "DOC-1",
@@ -841,7 +932,7 @@ I fuzzer del lettore e delle forme speciali, che hanno trovato le schede dell'in
 
 Ogni scheda è stata poi verificata sulla revisione `3d846f1`. Il codice che descrive è stato riletto, e la storia di git ha detto quale commit lo ha cambiato. Dove la scheda dice «verificato», la riproduzione è stata eseguita di nuovo, con lo stesso esecutore di scenari o con due editor veri in un terminale virtuale. Le misure di tempo e di memoria non sono state ripetute dove il codice misurato non è cambiato, e la scheda lo dice. Il campo *Dove* nomina ora file e funzioni, non righe.
 
-Delle 51 schede di rsedit, 11 sono risolte. Sette lo sono in parte e restano aperte con il testo aggiornato a ciò che manca: BUF-1, CMD-1, CMD-3, CMD-6, MIN-3, FIL-5 e DOC-1. La verifica ne ha trovate quattro nuove: AVV-6, BKG-2, RIC-7 e DOC-5. Le schede trovate dopo, nei passi della documentazione che riscrivono il codice, dicono nella verifica dove sono state riprodotte, o che vengono dalla lettura del codice: RIC-8, BUF-4, CMD-7, CMD-8, BKG-3, SHL-5, MIN-4, RIC-9, MIN-5, FIL-6, SIN-7, SIN-8, SIN-9, AVV-7, AVV-8, GUI-1 e CMD-9. RIC-10 è stata trovata, con un test, mentre si correggeva la visita dei risultati per la directory di lavoro, e risolta nello stesso commit: è tra le risolte. Così CMD-10, trovata con un test mentre si correggeva CMD-9: il confronto sul testo intero metteva una `a` scritta davanti a un'altra `a` dopo di essa, e `.` la ripeteva tanti caratteri più avanti; una sessione che non aveva scritto nulla, come `cw` ed Esc, risultava cambiata alla fine del buffer, e `.` portava il cursore lì. Anche AVV-9 è venuta dopo, ed è stata risolta con un test che riproduce il panic, su Unix: è tra le risolte.
+Delle 51 schede di rsedit, 11 sono risolte. Sette lo sono in parte e restano aperte con il testo aggiornato a ciò che manca: BUF-1, CMD-1, CMD-3, CMD-6, MIN-3, FIL-5 e DOC-1. La verifica ne ha trovate quattro nuove: AVV-6, BKG-2, RIC-7 e DOC-5. Le schede trovate dopo, nei passi della documentazione che riscrivono il codice, dicono nella verifica dove sono state riprodotte, o che vengono dalla lettura del codice: RIC-8, BUF-4, CMD-7, CMD-8, BKG-3, SHL-5, MIN-4, RIC-9, MIN-5, FIL-6, SIN-7, SIN-8, SIN-9, AVV-7, AVV-8, GUI-1 e CMD-9. RIC-10 è stata trovata, con un test, mentre si correggeva la visita dei risultati per la directory di lavoro, e risolta nello stesso commit: è tra le risolte. Così CMD-10, trovata con un test mentre si correggeva CMD-9: il confronto sul testo intero metteva una `a` scritta davanti a un'altra `a` dopo di essa, e `.` la ripeteva tanti caratteri più avanti; una sessione che non aveva scritto nulla, come `cw` ed Esc, risultava cambiata alla fine del buffer, e `.` portava il cursore lì. Anche AVV-9 è venuta dopo, ed è stata risolta con un test che riproduce il panic, su Unix: è tra le risolte. BUF-5, CMD-11, CMD-12, CMD-13, RIC-11, SHL-6 e REM-3 sono il lavoro rimandato quando si sono scritte le tab e le tab dei progetti: ciò che non fanno ancora, dalla lettura del codice, da un test o, per BUF-5, dalla misura della suite dell'editor.
 
 == Riepilogo
 

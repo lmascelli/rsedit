@@ -40,7 +40,9 @@ DESCRIPTION
     bar, with a label for each tab; a click on one selects it. C-x t 2
     makes a tab, C-x t 0 closes it, and C-<tab> and C-S-<tab> go along
     them; the other keys are under C-x t too, as in Emacs. The functions
-    below are those the commands, and a module, are made of.
+    below are those the commands, and a module, are made of: with
+    project-tab-mode, the projects give each project a tab of its own (see
+    project).
 
 NAMING A TAB
     Where a function takes TAB, it is a tab's number or its name; nil, or
@@ -202,4 +204,4 @@ KEYS
     C-x t d                 dired-other-tab
 
 SEE ALSO
-    windows, buffers, modes, mouse, themes, vim
+    windows, buffers, modes, mouse, themes, vim, project

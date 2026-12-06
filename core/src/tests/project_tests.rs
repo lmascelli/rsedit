@@ -1,6 +1,7 @@
 //! The `project` module: which directory is a file's root, by the markers
 //! above it or by a root declared by hand; the projects it remembers in the
-//! session; and the C-x p commands, each working at the root.
+//! session; the C-x p commands, each working at the root; and the tabs of
+//! the projects.
 //!
 //! Design: `doc/architettura-editor.typ, <mod-project>`.
 #[cfg(test)]
@@ -1080,6 +1081,381 @@ mod tests {
             "*app-compile*"
         );
         assert!(!ctx.has_buffer("*Shell Output*"));
+    }
+
+    // -----------------------------------------------------------------------
+    // The tabs of the projects
+    // -----------------------------------------------------------------------
+
+    fn ctrl(ch: char, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        ctx.handle_key_event(
+            KeyEvent {
+                code: KeyCode::Char(ch),
+                modifiers: KeyModifiers {
+                    ctrl: true,
+                    ..KeyModifiers::default()
+                },
+            },
+            env,
+        );
+    }
+
+    /// The editor of the tests, with the buffer list and the tab commands,
+    /// and *scratch* in SANDBOX's root, in no project.
+    fn tabs_editor(sandbox: &Sandbox) -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor();
+        for source in [
+            include_str!("../../lisp/features/buffer-list.lisp"),
+            include_str!("../../lisp/features/tabs.lisp"),
+        ] {
+            run(source, &env, &ctx);
+        }
+        run("(setq eshell-history-save nil)", &env, &ctx);
+        run(&format!("(cd {:?})", sandbox.path("")), &env, &ctx);
+        (ctx, env)
+    }
+
+    /// The names of the tabs, in the order of the bar, the selected one
+    /// between brackets.
+    fn tabs(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> String {
+        strings(&run(
+            "(mapcar (lambda (tab)
+                       (if (equal tab (selected-tab))
+                           (concat \"[\" (tab-name tab) \"]\")
+                           (tab-name tab)))
+                     (tab-list))",
+            env,
+            ctx,
+        ))
+        .join(" ")
+    }
+
+    fn sorted(mut names: Vec<String>) -> Vec<String> {
+        names.sort();
+        names
+    }
+
+    /// Two projects, app and lib, each opened by C-x p p in a tab of its own
+    /// with `project-tab-mode` on, beside tab 1, where a file of neither is
+    /// open: a.txt open in app's tab, b.txt in lib's, which is selected.
+    struct TwoProjects {
+        sandbox: Sandbox,
+        ctx: Ctx,
+        env: Arc<Env<Ctx>>,
+        a: String,
+        b: String,
+        c: String,
+    }
+
+    impl TwoProjects {
+        fn new(name: &str) -> Self {
+            let sandbox = Sandbox::new(name);
+            sandbox
+                .dir("app/.git")
+                .file("app/a.txt", "")
+                .dir("lib/.git")
+                .file("lib/b.txt", "")
+                .file("other/c.txt", "");
+            let (ctx, env) = tabs_editor(&sandbox);
+            let c = visit(&sandbox, "other/c.txt", &env, &ctx);
+            run("(project-tab-mode 1)", &env, &ctx);
+            switch_to(&sandbox, "app", &env, &ctx);
+            ctrl('g', &env, &ctx);
+            let a = visit(&sandbox, "app/a.txt", &env, &ctx);
+            switch_to(&sandbox, "lib", &env, &ctx);
+            ctrl('g', &env, &ctx);
+            let b = visit(&sandbox, "lib/b.txt", &env, &ctx);
+            TwoProjects {
+                sandbox,
+                ctx,
+                env,
+                a,
+                b,
+                c,
+            }
+        }
+
+        fn run(&self, src: &str) -> LispExp<Ctx> {
+            run(src, &self.env, &self.ctx)
+        }
+
+        fn strings(&self, src: &str) -> Vec<String> {
+            strings(&self.run(src))
+        }
+
+        fn tabs(&self) -> String {
+            tabs(&self.env, &self.ctx)
+        }
+
+        fn select(&self, tab: &str) {
+            self.run(&format!("(tab-select {tab:?})"));
+        }
+
+        /// A list for M-g n in a buffer of its own, NAME, made the one it
+        /// walks.
+        fn results_in(&self, name: &str) {
+            self.run(&format!(
+                r#"(buffer-create {name:?})
+                   (results-put "x" "y" '(("file" "a.txt" 1)) {name:?})"#
+            ));
+        }
+
+        fn results(&self) -> LispExp<Ctx> {
+            self.run("(results-buffer)")
+        }
+    }
+
+    #[test]
+    fn c_x_p_p_opens_each_project_in_a_tab_of_its_own_named_after_it() {
+        let two = TwoProjects::new("tabs-open");
+        assert_eq!(two.tabs(), "1 app [lib]");
+        assert_eq!(
+            string(two.run("(project-tab-root)")),
+            two.sandbox.root("lib")
+        );
+        assert_eq!(
+            string(two.run(r#"(project-tab-root (tab-select "app"))"#)),
+            two.sandbox.root("app")
+        );
+        assert!(two.run(r#"(project-tab-root (tab-select "1"))"#).is_nil());
+    }
+
+    #[test]
+    fn c_x_p_p_selects_the_project_s_tab_and_asks_nothing_more() {
+        let two = TwoProjects::new("tabs-again");
+        two.select("1");
+        switch_to(&two.sandbox, "app", &two.env, &two.ctx);
+        assert_eq!(two.tabs(), "1 [app] lib");
+        assert!(!two.ctx.transient_keymap_active(), "no key is asked for");
+        assert_eq!(two.ctx.get_current_buffer_name(), two.a);
+    }
+
+    #[test]
+    fn a_project_s_tab_takes_a_number_when_a_tab_has_its_name() {
+        let sandbox = Sandbox::new("tabs-name");
+        sandbox.dir("lib/.git");
+        let (ctx, env) = tabs_editor(&sandbox);
+        run(r#"(project-tab-mode 1) (tab-new "lib") (tab-select "1")"#, &env, &ctx);
+        switch_to(&sandbox, "lib", &env, &ctx);
+        ctrl('g', &env, &ctx);
+        assert_eq!(tabs(&env, &ctx), "1 [lib<2>] lib");
+        // The tab called lib is no project's: C-x p p goes to lib<2>.
+        run(r#"(tab-select "lib")"#, &env, &ctx);
+        switch_to(&sandbox, "lib", &env, &ctx);
+        assert_eq!(tabs(&env, &ctx), "1 [lib<2>] lib");
+    }
+
+    #[test]
+    fn in_a_tab_of_a_project_only_its_buffers_are_offered() {
+        let two = TwoProjects::new("tabs-buffers");
+        assert_eq!(two.strings("(listed-buffer-names)"), [two.b.clone()]);
+        two.run("(switch-to-buffer-prompt)");
+        let offered = two.strings(r#"(minibuffer-candidates "")"#);
+        assert!(!offered.contains(&two.a) && !offered.contains(&two.c), "{offered:?}");
+        two.run("(minibuffer-cancel)");
+        // C-u C-x b offers every one.
+        two.run("(switch-to-buffer-prompt t)");
+        let every = two.strings(r#"(minibuffer-candidates "")"#);
+        assert!(every.contains(&two.a) && every.contains(&two.c), "{every:?}");
+        two.run("(minibuffer-cancel)");
+        // C-x C-b.
+        two.run("(buffer-list)");
+        let listing = string(
+            two.run(r#"(with-current-buffer "*Buffer List*" (lambda () (buffer-string)))"#),
+        );
+        assert!(listing.contains(&two.b), "{listing}");
+        assert!(!listing.contains(&two.a) && !listing.contains(&two.c), "{listing}");
+
+        two.select("app");
+        assert_eq!(two.strings("(listed-buffer-names)"), [two.a.clone()]);
+        // A tab of no project offers every buffer.
+        two.select("1");
+        assert_eq!(
+            sorted(two.strings("(listed-buffer-names)")),
+            sorted(two.strings("(all-buffer-names)"))
+        );
+        // Read at every use.
+        two.select("lib");
+        two.run("(setq project-tab-buffers nil)");
+        assert_eq!(
+            sorted(two.strings("(listed-buffer-names)")),
+            sorted(two.strings("(all-buffer-names)"))
+        );
+    }
+
+    #[test]
+    fn in_a_tab_of_a_project_a_buffer_of_none_works_for_the_tab_s_project() {
+        let two = TwoProjects::new("tabs-root");
+        two.run(r#"(switch-to-buffer "*scratch*")"#);
+        assert_eq!(string(two.run("(project-root)")), two.sandbox.root("lib"));
+        // A file of another project stays that project's.
+        two.run(&format!("(switch-to-buffer {:?})", two.a));
+        assert_eq!(string(two.run("(project-root)")), two.sandbox.root("app"));
+        // In a tab of no project, a buffer of none has none.
+        two.select("1");
+        two.run(r#"(switch-to-buffer "*scratch*")"#);
+        assert!(two.run("(project-root)").is_nil());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn in_a_tab_of_a_project_the_shell_and_the_build_are_the_project_s() {
+        let two = TwoProjects::new("tabs-shell");
+        two.run("(setq results-reuse-buffer t)");
+        two.run(r#"(switch-to-buffer "*scratch*")"#);
+        assert_eq!(string(two.run(r#"(compile "true")"#)), "*lib-compile*");
+        settle(&two.ctx);
+        assert_eq!(
+            bare(&two.ctx.directory_of("*lib-compile*")),
+            bare(&two.sandbox.root("lib"))
+        );
+        two.run("(eshell)");
+        assert_eq!(two.ctx.get_current_buffer_name(), "*lib-eshell*");
+        assert_eq!(
+            bare(&two.ctx.directory_of("*lib-eshell*")),
+            bare(&two.sandbox.root("lib"))
+        );
+        two.run(r#"(kill-buffer-without-saving "*lib-eshell*")"#);
+
+        two.select("app");
+        assert_eq!(string(two.run(r#"(compile "true")"#)), "*app-compile*");
+        settle(&two.ctx);
+        // In a tab of no project, nothing is taken over.
+        two.select("1");
+        assert!(two.run("(funcall eshell-open-function)").is_nil());
+        assert!(two.run(r#"(funcall compile-run-function "true")"#).is_nil());
+        // Read at every use.
+        two.select("lib");
+        two.run("(setq project-tab-shells nil)");
+        assert!(two.run("(funcall eshell-open-function)").is_nil());
+    }
+
+    #[test]
+    fn each_tab_of_a_project_has_its_own_list_for_m_g_n() {
+        let two = TwoProjects::new("tabs-results");
+        two.results_in("*lib-list*");
+        two.select("app");
+        assert!(two.results().is_nil());
+        two.results_in("*app-list*");
+        two.select("1");
+        assert!(two.results().is_nil());
+        two.results_in("*shared-list*");
+        two.select("lib");
+        assert_eq!(string(two.results()), "*lib-list*");
+        two.select("app");
+        assert_eq!(string(two.results()), "*app-list*");
+        two.select("1");
+        assert_eq!(string(two.results()), "*shared-list*");
+        // A list whose buffer has gone is none.
+        two.run(r#"(kill-buffer-without-saving "*app-list*")"#);
+        two.select("app");
+        assert!(two.results().is_nil());
+    }
+
+    #[test]
+    fn c_x_t_2_in_a_tab_of_a_project_makes_another_of_the_same_project() {
+        let two = TwoProjects::new("tabs-new");
+        two.results_in("*lib-list*");
+        two.run("(tab-new)");
+        assert_eq!(two.tabs(), "1 app lib [lib<2>]");
+        assert_eq!(
+            string(two.run("(project-tab-root)")),
+            two.sandbox.root("lib")
+        );
+        // The list was made in lib's tab, and is lib's.
+        assert_eq!(
+            sorted(two.strings("(listed-buffer-names)")),
+            sorted(vec![two.b.clone(), "*lib-list*".into()])
+        );
+        assert_eq!(string(two.results()), "*lib-list*");
+        // Made with a name, it keeps it.
+        two.run(r#"(tab-new "notes")"#);
+        assert_eq!(two.tabs(), "1 app lib lib<2> [notes]");
+        assert_eq!(
+            string(two.run("(project-tab-root)")),
+            two.sandbox.root("lib")
+        );
+        // With project-tab-new-tab nil, a tab of no project.
+        two.select("app");
+        two.run("(setq project-tab-new-tab nil)");
+        two.run("(tab-new)");
+        assert!(two.run("(project-tab-root)").is_nil());
+        let name = string(two.run("(tab-name)"));
+        assert!(name.chars().all(|c| c.is_ascii_digit()), "{name}");
+    }
+
+    #[test]
+    fn closing_the_last_tab_of_a_project_asks_to_kill_its_buffers() {
+        let two = TwoProjects::new("tabs-close");
+        two.run("(tab-new)");
+        // lib has another tab: nothing is asked.
+        two.run(r#"(tab-close "lib<2>")"#);
+        assert!(!two.ctx.transient_keymap_active());
+        two.run(r#"(tab-close "lib")"#);
+        assert_eq!(two.tabs(), "1 [app]");
+        assert!(two.ctx.transient_keymap_active(), "the buffers should be asked about");
+        assert!(
+            two.ctx.transient_message().starts_with("Kill 1 buffers of lib?"),
+            "{}",
+            two.ctx.transient_message()
+        );
+        press('y', &two.env, &two.ctx);
+        let all = two.strings("(all-buffer-names)");
+        assert!(!all.contains(&two.b), "{all:?}");
+        assert!(all.contains(&two.a) && all.contains(&two.c), "{all:?}");
+
+        // With project-tab-kill-buffers nil, they stay.
+        two.run("(setq project-tab-kill-buffers nil)");
+        two.run(r#"(tab-close "app")"#);
+        assert_eq!(two.tabs(), "[1]");
+        assert!(!two.ctx.transient_keymap_active());
+        assert!(two.strings("(all-buffer-names)").contains(&two.a));
+    }
+
+    #[test]
+    fn turned_off_midway_the_tabs_of_the_projects_are_tabs_like_the_others() {
+        let two = TwoProjects::new("tabs-off");
+        two.results_in("*lib-list*");
+        two.select("app");
+        two.run("(project-tab-mode 0)");
+
+        // The buffers, the root, the shell, the build: as without tabs.
+        assert_eq!(
+            sorted(two.strings("(listed-buffer-names)")),
+            sorted(two.strings("(all-buffer-names)"))
+        );
+        assert!(two.run("(project-tab-root)").is_nil());
+        two.run(r#"(switch-to-buffer "*scratch*")"#);
+        assert!(two.run("(project-root)").is_nil());
+        assert!(two.run("(funcall eshell-open-function)").is_nil());
+        assert!(two.run(r#"(funcall compile-run-function "true")"#).is_nil());
+        // One list for every tab.
+        two.select("lib");
+        assert!(two.results().is_nil());
+        // C-x t 2 makes a tab of no project.
+        two.run("(tab-new)");
+        assert!(two.run("(tab-get 'project-root)").is_nil());
+        // C-x p p asks for a key where it is, and makes no tab.
+        let before = two.tabs();
+        switch_to(&two.sandbox, "app", &two.env, &two.ctx);
+        assert!(two.ctx.transient_keymap_active());
+        ctrl('g', &two.env, &two.ctx);
+        assert_eq!(two.tabs(), before);
+        // Closing the last tab of a project asks nothing.
+        two.run(r#"(tab-close "app")"#);
+        assert!(!two.ctx.transient_keymap_active());
+
+        // Turned on again, lib's tab is lib's.
+        two.run("(project-tab-mode 1)");
+        two.select("lib");
+        assert_eq!(
+            sorted(two.strings("(listed-buffer-names)")),
+            sorted(vec![two.b.clone(), "*lib-list*".into()])
+        );
+        assert_eq!(
+            string(two.run("(project-tab-root)")),
+            two.sandbox.root("lib")
+        );
     }
 
     // -----------------------------------------------------------------------
