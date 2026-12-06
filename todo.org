@@ -5,19 +5,21 @@
 
 --------------------------------------------------
 * Fixes todo
+- [ ] A more complete and coherent hook system, which order of execution is clear
+      in the manuals. Add hook that lacks to provide eventual additional
+      functionalities.
 
 --------------------------------------------------
 * Macro todo
-- [ ] Tab bar mode
 - [ ] Integrated terminal emulation
-- [ ] Macros are not listed in describe-function and not documented. (risp)
 - [ ] multiple cursors
-- [ ] gestione dei file molto grandi.
+- [ ] Macros are not listed in describe-function and not documented. (risp)
 - [ ] Comandi di testo
       - sort-lines, spostare una riga su o giù, align-regexp.
       - Registri e segnalibri: C-x r è libero per questo.
       - Narrowing (C-x n n).
 - [ ] Popup dei tasti dopo un prefisso (come which-key), sopra il C-x C-h che c’è già.
+- [ ] gestione dei file molto grandi.
 
 --------------------------------------------------
 

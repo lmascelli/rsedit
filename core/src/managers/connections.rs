@@ -64,13 +64,13 @@ impl Connections {
     }
 
     /// The socket ssh's questions are asked on, once there is one.
-    #[cfg_attr(not(unix), expect(dead_code))]
+    #[cfg_attr(not(any(unix, windows)), expect(dead_code))]
     pub(crate) fn askpass(&self) -> Option<PathBuf> {
         self.askpass.clone()
     }
 
     /// Records SOCKET as the one ssh's questions are asked on.
-    #[cfg_attr(not(unix), expect(dead_code))]
+    #[cfg_attr(not(any(unix, windows)), expect(dead_code))]
     pub(crate) fn set_askpass(&mut self, socket: PathBuf) {
         self.askpass = Some(socket);
     }

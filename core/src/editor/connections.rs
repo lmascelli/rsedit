@@ -6,11 +6,11 @@
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
 
 use super::*;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use crate::host::remote::askpass::{self, Bridge, Question};
 use crate::host::remote::bootstrap::{self, Settings};
 use crate::host::remote::connection::{Body, Connection};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use crate::managers::Connections;
 use crate::wire::SshHost;
 
@@ -49,7 +49,7 @@ impl<B: BufferTrait> EditorState<B> {
             if let Some(connection) = connections.get(prefix).filter(live) {
                 return Ok((connection, None));
             }
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             let settings = Settings {
                 askpass: if settings.batch {
                     None
@@ -68,11 +68,12 @@ impl<B: BufferTrait> EditorState<B> {
         Ok(connection)
     }
 
-    /// Returns the socket ssh's questions are asked on, starting the thread
-    /// `askpass` the first time: each question becomes a callback owed, which
-    /// asks it at the prompt. `None`, said in the log, when the runtime
-    /// directory cannot be had or the socket made there.
-    #[cfg(unix)]
+    /// Returns the socket ssh's questions are asked on -- on Windows, the
+    /// named pipe -- starting the thread `askpass` the first time: each
+    /// question becomes a callback owed, which asks it at the prompt. `None`,
+    /// said in the log, when the runtime directory cannot be had or the
+    /// socket made there, or the pipe cannot be made.
+    #[cfg(any(unix, windows))]
     fn askpass(&self, connections: &mut Connections) -> Option<std::path::PathBuf> {
         if let Some(socket) = connections.askpass() {
             return Some(socket);
@@ -96,15 +97,18 @@ impl<B: BufferTrait> EditorState<B> {
             })
             .is_some()
         };
-        let directory = crate::paths::app_dir(crate::paths::DirOptions {
+        #[cfg(unix)]
+        let started = crate::paths::app_dir(crate::paths::DirOptions {
             dir: crate::paths::AppDir::Runtime,
             create: true,
+        })
+        .map_err(|why| why.to_string())
+        .and_then(|directory| {
+            Bridge::start(&directory, &spawn, ask).map_err(|why| why.to_string())
         });
-        let started = directory
-            .map_err(|why| why.to_string())
-            .and_then(|directory| {
-                Bridge::start(&directory, &spawn, ask).map_err(|why| why.to_string())
-            });
+        // Windows has no runtime directory: the pipe is named by the system.
+        #[cfg(windows)]
+        let started = Bridge::start(&spawn, ask).map_err(|why| why.to_string());
         match started {
             Ok(bridge) => {
                 let socket = bridge.path().to_path_buf();

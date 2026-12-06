@@ -1,12 +1,13 @@
 //! The questions ssh asks, through the editor: the helper's exchange on the
-//! socket of the thread `askpass`, answered by the test; the texts of OpenSSH
+//! socket of the thread `askpass`, or on its named pipe on Windows, answered
+//! by the test; the texts of OpenSSH
 //! 9.6 told apart; a question become a callback owed and asked at
 //! `read-passwd`'s prompt, at `yes-or-no`'s, or in the echo area, and asked
 //! only once another prompt has closed; and the cache, which keeps a password
 //! for its machine and never a passphrase or a code.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-askpass>`.
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
@@ -19,7 +20,9 @@ mod tests {
     use crate::work::Stop;
     use risp::{Env, LispExp, Parser, call_callable, eval};
     use std::io::Write;
+    #[cfg(unix)]
     use std::os::unix::fs::DirBuilderExt;
+    #[cfg(unix)]
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
@@ -44,8 +47,10 @@ mod tests {
 
     /// A directory of the test's own, `0700` as the runtime directory is,
     /// removed when it goes.
+    #[cfg(unix)]
     struct Runtime(PathBuf);
 
+    #[cfg(unix)]
     impl Runtime {
         fn new(tag: &str) -> Runtime {
             let dir = std::env::temp_dir().join(format!("rsedit-askpass-{}-{tag}", std::process::id()));
@@ -58,26 +63,62 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     impl Drop for Runtime {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
+    /// A bare thread for SPAWN's NAME and BODY, stopped with STOP.
+    fn bare(stop: &Stop, name: &str, body: Body) -> bool {
+        let stop = stop.clone();
+        std::thread::Builder::new()
+            .name(name.to_string())
+            .spawn(move || body(&stop))
+            .is_ok()
+    }
+
     /// Starts the bridge in RUNTIME, its thread a bare one whose stop is
     /// returned, handing each question to ASK.
+    #[cfg(unix)]
     fn bridge(runtime: &Runtime, ask: impl Fn(Question) + Send + 'static) -> (Bridge, Stop) {
         let stop = Stop::default();
         let kept = stop.clone();
-        let spawn = move |name: &str, body: Body| {
-            let stop = kept.clone();
-            std::thread::Builder::new()
-                .name(name.to_string())
-                .spawn(move || body(&stop))
-                .is_ok()
-        };
+        let spawn = move |name: &str, body: Body| bare(&kept, name, body);
         let bridge = Bridge::start(&runtime.0, &spawn, ask).expect("the bridge");
         (bridge, stop)
+    }
+
+    /// Starts the bridge on its named pipe, its thread a bare one whose stop
+    /// is returned, handing each question to ASK.
+    #[cfg(windows)]
+    fn bridge(ask: impl Fn(Question) + Send + 'static) -> (Bridge, Stop) {
+        let stop = Stop::default();
+        let kept = stop.clone();
+        let spawn = move |name: &str, body: Body| bare(&kept, name, body);
+        let bridge = Bridge::start(&spawn, ask).expect("the bridge");
+        (bridge, stop)
+    }
+
+    /// What the test answers: a secret with hunter2, a yes or no refused, a
+    /// message dropped; each question seen sent to SEEN.
+    fn answering(seen: mpsc::Sender<(String, String, Kind)>) -> impl Fn(Question) + Send + 'static {
+        move |question: Question| {
+            let _ = seen.send((
+                question.machine.clone(),
+                question.text.clone(),
+                question.kind,
+            ));
+            match question.kind {
+                Kind::Secret => {
+                    question.answer(b"hunter2");
+                }
+                Kind::YesNo => question.refuse(),
+                // Dropped unanswered: refused all the same.
+                Kind::Message => drop(question),
+            }
+        }
     }
 
     /// What the helper is handed back, as the socket would carry it.
@@ -162,24 +203,11 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn the_helper_asks_on_the_socket_and_gets_the_answer_or_the_refusal() {
         let runtime = Runtime::new("bridge");
         let (seen, questions) = mpsc::channel();
-        let (bridge, stop) = bridge(&runtime, move |question: Question| {
-            let _ = seen.send((
-                question.machine.clone(),
-                question.text.clone(),
-                question.kind,
-            ));
-            match question.kind {
-                Kind::Secret => {
-                    question.answer(b"hunter2");
-                }
-                Kind::YesNo => question.refuse(),
-                // Dropped unanswered: refused all the same.
-                Kind::Message => drop(question),
-            }
-        });
+        let (bridge, stop) = bridge(&runtime, answering(seen));
         let socket = bridge.path().to_path_buf();
         assert_eq!(socket.parent(), Some(runtime.0.as_path()));
         assert_eq!(
@@ -201,6 +229,53 @@ mod tests {
         let deadline = Instant::now() + DEADLINE;
         while socket.exists() {
             assert!(Instant::now() < deadline, "the socket stayed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_helper_asks_on_the_pipe_and_gets_the_answer_or_the_refusal() {
+        let (seen, questions) = mpsc::channel();
+        let (bridge, stop) = bridge(answering(seen));
+        let pipe = bridge.path().to_path_buf();
+        let name = pipe.to_string_lossy().into_owned();
+        assert!(
+            name.starts_with(&format!(r"\\.\pipe\rsedit-askpass-{}-", std::process::id())),
+            "{name}"
+        );
+        let answer = ask(&pipe, MACHINE, "", PASSWORD).expect("asked");
+        assert_eq!(answer.as_deref(), Some(&b"hunter2"[..]));
+        assert_eq!(
+            questions.recv_timeout(DEADLINE).unwrap(),
+            (MACHINE.to_string(), PASSWORD.to_string(), Kind::Secret)
+        );
+        assert_eq!(ask(&pipe, MACHINE, "", HOST_KEY).expect("asked"), None);
+        assert_eq!(ask(&pipe, MACHINE, "none", "Touch your key").expect("asked"), None);
+        // Questions asked together each get their own answer, on an
+        // instance of their own.
+        let together: Vec<_> = (0..4)
+            .map(|_| {
+                let pipe = pipe.clone();
+                std::thread::spawn(move || ask(&pipe, MACHINE, "", PASSWORD))
+            })
+            .collect();
+        for asking in together {
+            let answer = asking.join().unwrap().expect("asked");
+            assert_eq!(answer.as_deref(), Some(&b"hunter2"[..]));
+        }
+        // Stopped, the thread wakes up and its pipe goes with it.
+        if let Some(action) = stop.raise() {
+            action();
+        }
+        let deadline = Instant::now() + DEADLINE;
+        while std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(&pipe)
+            .is_ok()
+        {
+            assert!(Instant::now() < deadline, "the pipe stayed");
             std::thread::sleep(Duration::from_millis(5));
         }
     }

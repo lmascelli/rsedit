@@ -178,10 +178,15 @@ PASSWORDS
     The question goes from the executable ssh runs to the editor over a
     socket, askpass-PID, in the editor's runtime directory, the user's
     alone, where the sessions' sockets are too: the `server' page says
-    where it is.
+    where it is. On Windows, which has no runtime directory, it goes over
+    a named pipe, \\.\pipe\rsedit-askpass-PID-NUMBER, a number nobody
+    can guess at its end: only the user the editor runs as can open it,
+    and only from this machine.
     An OpenSSH older than 8.4 asks through it only with a DISPLAY: the
     editor sets one that names nothing when there is none, and
-    ForwardX11=no.
+    ForwardX11=no. On Windows ssh asks through it only when it honours
+    SSH_ASKPASS_REQUIRE, from 8.4 on: `ssh -V' says which it is. An older
+    one may not ask through it, and then a key, or ssh-agent, lets it in.
 
     remote-batch, not nil, has ssh ask nothing: it runs with
     BatchMode=yes, and a connection that would have asked fails, the log

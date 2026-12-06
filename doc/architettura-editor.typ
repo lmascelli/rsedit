@@ -9895,6 +9895,25 @@ domanda arriva al prompt (`host/remote/askpass.rs`).
   passa come avviare il thread e che cosa fare di una domanda, e lo avvia
   alla prima connessione che non è in `remote-batch`; il percorso sta nel
   compartimento delle connessioni, e va nelle `Settings`.
+- *Su Windows* non c'è directory di esecuzione, e il socket è una named pipe,
+  `\\.\pipe\rsedit-askpass-PID-NONCE`, fatta con le chiamate del sistema
+  scritte a mano, come altrove nell'editor (il modulo `pipe` di
+  `askpass.rs`). Il `NONCE` viene dalle chiavi casuali di `RandomState`; la
+  prima istanza ha `FILE_FLAG_FIRST_PIPE_INSTANCE`, così una pipe con quel
+  nome che fosse già di altri fa fallire `Bridge::start` invece di ricevere
+  le domande; il descrittore di sicurezza, `D:P(A;;GA;;;OW)`, dà tutto al
+  proprietario e niente agli altri, nemmeno la lettura che il DACL
+  predefinito dà a tutti; `PIPE_REJECT_REMOTE_CLIENTS` tiene fuori le altre
+  macchine. La pipe è a messaggi: l'helper non può chiudere la sola
+  scrittura, e la domanda è un messaggio, letto in una volta (al più
+  64 KiB). Prima di passare la domanda, il thread crea l'istanza successiva,
+  così il nome ha sempre un'istanza; un helper che le trova tutte occupate
+  (`ERROR_PIPE_BUSY`) riprova per 5 s. La risposta torna sull'istanza della
+  domanda, che chiudendosi aspetta con `FlushFileBuffers` che l'helper
+  l'abbia letta. La domanda si legge senza scadenza: solo i programmi
+  dell'utente aprono la pipe, e l'helper scrive subito. Il `Stop` sveglia
+  `ConnectNamedPipe` aprendo la pipe, come su Unix si connette al socket;
+  la pipe sparisce con la sua ultima istanza.
 - *Il genere.* OpenSSH 9.6 non imposta `SSH_ASKPASS_PROMPT` né per la chiave
   di un host né per la password; la mette a `confirm` per una conferma e a
   `none` per un avviso. `classify` guarda quindi il testo: una domanda che
