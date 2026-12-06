@@ -1205,8 +1205,12 @@ mod tests {
                 run(r#"(setenv "RSEDIT_EDITOR_ONLY" "here")"#, &env, &ctx);
                 start(shell, &directory, &home, &env, &ctx);
                 enter("echo ${RSEDIT_EDITOR_ONLY-none}", &env, &ctx);
-                tick_until(r#"(string-match-p "\nnone\n" (buffer-string))"#, &env, &ctx);
-
+                // The command's output can arrive before its next prompt.
+                tick_until(
+                    r#"(string-match-p "\nnone\n[^\n]*[#$] $" (buffer-string))"#,
+                    &env,
+                    &ctx,
+                );
                 run(r#"(goto-char (point-max)) (insert "cat ")"#, &env, &ctx);
                 let before = completion(&env, &ctx).expect("an answer").1;
                 assert!(!values(&before).contains(&"made-there"), "{before:?}");
