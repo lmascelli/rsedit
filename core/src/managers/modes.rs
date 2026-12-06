@@ -1,7 +1,7 @@
 //! What a mode is, what keys do, and where completions come from: the
 //! registry of major modes, the global halves of what a mode holds -- keymap,
-//! completion sources, hooks -- the transient keymap, the repeat keys and the
-//! file-name patterns. Every accessor copies Lisp out.
+//! completion sources, hooks -- the hooks declared, the transient keymap, the
+//! repeat keys and the file-name patterns. Every accessor copies Lisp out.
 //!
 //! Design: `doc/architettura-editor.typ, <compartimenti>`.
 use super::minor_policies::{
@@ -13,7 +13,37 @@ use crate::{
     input::{KeyEvent, Keymap, OnUnbound, TransientKeymap, describe_keys},
     modes::{MajorMode, SyntaxTable},
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+
+/// Whose functions a hook runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookScope {
+    /// Those of the modes of the buffer it is about, then those added for
+    /// every mode.
+    Buffer,
+    /// Only those added for every mode, with nil: the hook is about no
+    /// buffer, as the tabs' and the exit's are.
+    Global,
+}
+
+/// What is known of a hook declared, by the editor or by a module.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HookDeclaration {
+    /// What `describe-variable` shows for it.
+    pub doc: String,
+    /// The names of the arguments its functions are called with, none for a
+    /// hook whose name ends in `-hook`.
+    pub arguments: Vec<String>,
+    /// Whose functions it runs.
+    pub scope: HookScope,
+    /// Whether the editor declared it, rather than a module: a module cannot
+    /// declare it again.
+    pub editor: bool,
+}
+
+/// Who is on a hook: the mode a function was added for, `None` for every
+/// mode, and the function.
+pub type HookEntry<B> = (Option<String>, ELispExp<B>);
 
 /// Which map a binding came from, in the order the maps are consulted: what
 /// somebody looking a key up wants to know beside what it runs.
@@ -100,6 +130,9 @@ pub struct Modes<B: BufferTrait> {
     /// Hooks that run in every major mode, by hook name: the global half of
     /// `MajorMode::hooks`.
     global_hooks: HashMap<String, Vec<ELispExp<B>>>,
+    /// The hooks declared, by name: those the editor runs, and those the
+    /// modules declare with `define-hook`.
+    declared_hooks: BTreeMap<String, HookDeclaration>,
     /// Which minor modes a buffer gets with its major mode: the major mode,
     /// or `None` for every one, and the minor mode, in the order they were
     /// asked for.
@@ -122,6 +155,7 @@ impl<B: BufferTrait> Modes<B> {
             transient: None,
             repeat_keys: HashMap::new(),
             global_hooks: HashMap::new(),
+            declared_hooks: BTreeMap::new(),
             minor_rules: Vec::new(),
             policies: MinorPolicies::default(),
             roles: RoleRegistry::default(),
@@ -647,22 +681,79 @@ impl<B: BufferTrait> Modes<B> {
     /// Copied out, and the caller gives this lock back before running them: a
     /// hook may call `add-hook` or `define-key`, which take it to write.
     pub fn hooks_for(&self, mode: &str, minors: &[String], hook_name: &str) -> Vec<ELispExp<B>> {
-        let mut hooks: Vec<ELispExp<B>> = Vec::new();
+        self.hook_entries(mode, minors, hook_name)
+            .into_iter()
+            .map(|(_, function)| function)
+            .collect()
+    }
+
+    /// Returns what [`Self::hooks_for`] returns, each function with the mode
+    /// it was added for, `None` for the global ones: what taking one off
+    /// again needs.
+    pub fn hook_entries(
+        &self,
+        mode: &str,
+        minors: &[String],
+        hook_name: &str,
+    ) -> Vec<HookEntry<B>> {
+        let mut hooks: Vec<HookEntry<B>> = Vec::new();
         for name in std::iter::once(mode).chain(minors.iter().map(String::as_str)) {
-            hooks.extend(
-                self.registry
-                    .get(name)
-                    .and_then(|mode| mode.hooks.get(hook_name))
-                    .cloned()
-                    .unwrap_or_default(),
-            );
+            if let Some(functions) = self
+                .registry
+                .get(name)
+                .and_then(|mode| mode.hooks.get(hook_name))
+            {
+                hooks.extend(
+                    functions
+                        .iter()
+                        .map(|function| (Some(name.to_string()), function.clone())),
+                );
+            }
         }
-        hooks.extend(
-            self.global_hooks
-                .get(hook_name)
-                .cloned()
-                .unwrap_or_default(),
-        );
+        if let Some(functions) = self.global_hooks.get(hook_name) {
+            hooks.extend(functions.iter().map(|function| (None, function.clone())));
+        }
         hooks
+    }
+
+    /// Returns who is on HOOK_NAME in every mode: first the functions added
+    /// for every mode, under `None`, then those of each mode that has some,
+    /// by the mode's name. Lists that are empty are left out.
+    pub fn hook_functions(&self, hook_name: &str) -> Vec<(Option<String>, Vec<ELispExp<B>>)> {
+        let mut out = Vec::new();
+        if let Some(functions) = self.global_hooks.get(hook_name)
+            && !functions.is_empty()
+        {
+            out.push((None, functions.clone()));
+        }
+        let mut modes: Vec<(&String, &Vec<ELispExp<B>>)> = self
+            .registry
+            .iter()
+            .filter_map(|(name, mode)| Some((name, mode.hooks.get(hook_name)?)))
+            .filter(|(_, functions)| !functions.is_empty())
+            .collect();
+        modes.sort_by(|a, b| a.0.cmp(b.0));
+        out.extend(
+            modes
+                .into_iter()
+                .map(|(name, functions)| (Some(name.clone()), functions.clone())),
+        );
+        out
+    }
+
+    /// Declares the hook NAME as DECLARATION says, in place of what it was
+    /// declared as before.
+    pub fn declare_hook(&mut self, name: &str, declaration: HookDeclaration) {
+        self.declared_hooks.insert(name.to_string(), declaration);
+    }
+
+    /// Returns what the hook NAME was declared as, or `None` when it was not.
+    pub fn hook_declaration(&self, name: &str) -> Option<HookDeclaration> {
+        self.declared_hooks.get(name).cloned()
+    }
+
+    /// Returns the names of the hooks declared, in order.
+    pub fn declared_hook_names(&self) -> Vec<String> {
+        self.declared_hooks.keys().cloned().collect()
     }
 }

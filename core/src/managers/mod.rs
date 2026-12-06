@@ -39,7 +39,7 @@ pub use minor_policies::{Admission, PolicyOrigin, Refusal};
 #[cfg(test)]
 pub(crate) use minor_policies::{DecidedBy, MinorPolicies};
 pub(crate) use modes::AutoMode;
-pub use modes::{Binding, BindingSource, Modes};
+pub use modes::{Binding, BindingSource, HookDeclaration, HookScope, Modes};
 pub use runtime::Runtime;
 pub use tabs::{TabRemoved, Tabs};
 #[cfg(test)]

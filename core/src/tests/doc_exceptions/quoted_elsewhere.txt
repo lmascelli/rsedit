@@ -1,6 +1,6 @@
 # Names the manual pages and docstrings quote, as `name', that are not the
 # editor's functions or variables and are right not to be: the Lisp's
-# special forms, hooks, symbols a function takes or returns, programs, and
+# special forms, symbols a function takes or returns, programs, and
 # Emacs's names where the text compares the two. A name nothing quotes any
 # more is taken out.
 
@@ -10,19 +10,6 @@ defvar
 fiber
 setq
 yield
-
-# Hooks, which add-hook takes by name
-after-close-hook
-after-make-tab-hook
-after-rename-buffer-hook
-after-revert-hook
-after-save-hook
-after-select-tab-hook
-before-close-tab-hook
-before-save-hook
-find-file-hook
-post-command-hook
-post-self-insert-hook
 
 # Modes, named by make-mode
 minibuffer-mode

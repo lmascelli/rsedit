@@ -57,9 +57,11 @@ primitive!(make_mode, args, _env, ctx, {
 });
 
 pub const ADD_HOOK_DOC: &str = "(add-hook MODE HOOK FUNCTION): Call FUNCTION, the name of a \
-         function of no arguments, at HOOK -- a string, such as \"find-file-hook\" -- in the \
-         buffers of major mode MODE, or in every buffer when MODE is nil. Return t, or nil when \
-         there is no such mode. A function already there is not added again.\n\n\
+         function, at HOOK -- a string, such as \"find-file-hook\" -- in the buffers of major \
+         or minor mode MODE, or in every buffer when MODE is nil. Return t, or nil when there is \
+         no such mode. A function already there is not added again. The log says when HOOK is \
+         not declared, and when MODE is given for a hook that runs only the functions for every \
+         mode: `hook-info' says what a hook is.\n\n\
          Example:\n\
          (add-hook 'rust-mode \"find-file-hook\" 'my-rust-setup)";
 
@@ -68,6 +70,9 @@ primitive!(add_hook, args, _env, ctx, {
     // nil for the mode means every mode, the way it does in `define-key'.
     let mode = args::optional_name(args.first(), "Symbol naming a mode, or nil")?;
     let (hook, function) = hook_and_function(args)?;
+    if let ELispExp::Symbol(name) = &function {
+        ctx.check_hook_added(&hook, mode.as_deref(), name.as_str());
+    }
     let Some(mode) = mode else {
         ctx.add_global_hook(&hook, function);
         return Ok(ELispExp::t());

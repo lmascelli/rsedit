@@ -1222,8 +1222,9 @@ dalla tabella (@decisioni-stato).
 )
 
 Lo scope di carburante dell'editor è `begin_command()`: lo aprono
-`run_command_form`, ogni hook, `report_error`, ogni callback dovuta, ogni
-funzione di `after-resize-hook` ed `eval_file`. Solo l'apertura più esterna
+`run_command_form`, ogni funzione di un hook (anche di
+`window-size-change-functions`), `report_error`, ogni callback dovuta ed
+`eval_file`. Solo l'apertura più esterna
 ricarica il budget (10.000.000 di passi), quindi un `eval-file` dentro un
 comando consuma il budget del comando, e così `pre-command-hook`, che gira
 dentro lo scope del comando. `post-self-insert-hook` e `post-command-hook`,
@@ -1869,7 +1870,9 @@ pub(super) fn run_command_form(&self, mut ast: ELispExp<B>, env: &Arc<Env<Editor
   dopo un rifiuto o un errore: qui si aggancia `electric-pair`), poi
   `post-command-hook`, che gira anche dopo un errore. Ogni lista è la
   concatenazione degli hook del modo e di quelli globali, copiata con un solo
-  lock; un hook che fallisce viene registrato nel log e non ferma gli altri.
+  lock; una funzione che fallisce non ferma le altre, e in `pre-command-hook`
+  e `post-command-hook` (`run_command_hook`) viene anche tolta dall'hook,
+  con un messaggio e l'errore nel log (@hook).
 + #emph[Memoria.] La forma eseguita diventa quella di `repeat`; si offre il
   tasto di ripetizione; `last-command` riceve il nome. Anche per un comando
   fallito.
@@ -4104,6 +4107,71 @@ Le decisioni:
   usa invece l'hook del modo minore, eseguito senza lock (@file-su-disco). Senza il modulo che lo
   fa, il modo non c'è e non è acceso in nessun buffer: il nucleo da solo non
   disegna coppie né spazi, e non pulisce.
+
+== Gli hook <hook>
+
+Un hook è un nome, una stringa, sotto il quale i modi e la metà globale di
+`Modes` tengono una lista di funzioni (`MajorMode::hooks`,
+`Modes::global_hooks`). `run_hook` e `run_hook_of` (`editor/modes.rs`) ne
+copiano fuori le funzioni con `Modes::hooks_for` --- quelle del modo
+maggiore, poi quelle di ogni modo minore acceso, poi le globali --- e le
+chiamano senza lock (@ordine-lock).
+
+Accanto alle liste, `Modes::declared_hooks` registra che cosa ogni hook è:
+una `HookDeclaration` con la documentazione, i nomi degli argomenti con cui
+le funzioni sono chiamate, la portata e se l'hook è dell'editor. La tabella
+`HOOKS` di `editor/hooks.rs` dichiara all'avvio, subito dopo le impostazioni,
+gli hook che il Rust esegue; un modulo dichiara i suoi con `define-hook`
+(`primitives/hooks.rs`). Le liste e le dichiarazioni sono indipendenti: si
+può aggiungere una funzione a un hook che nessuno ha dichiarato, e una
+dichiarazione non tocca le funzioni già aggiunte.
+
+#ref-table(
+  columns: (4.6cm, 1fr),
+  header: ([Portata], [Funzioni eseguite]),
+  [`Buffer`], [Quelle dei modi del buffer corrente, poi quelle per ogni modo: la regola di `hooks_for`.],
+  [`Global`], [Solo quelle per ogni modo, aggiunte con `nil`: `kill-editor-hook`, gli hook delle schede e `window-size-change-functions`, che non riguardano un buffer.],
+)
+
+Un modulo esegue un hook con `run-hooks` e `run-hook-with-args`, o fino alla
+prima funzione che risponde (`-until-success`) o che rifiuta
+(`-until-failure`). Tutte passano da `EditorState::run_hook_with`, che legge
+la portata dichiarata, sceglie i modi del buffer corrente o nessuno, e
+chiama le funzioni con gli argomenti citati: sono valori, non forme da
+valutare di nuovo. Il nucleo esegue i suoi con `run_hook_of`, sullo stesso
+`call_hook_functions`. Una funzione che fallisce va nel log e si salta: non
+risponde e non rifiuta.
+
+`hook-info`, `all-hooks` e `hook-functions` leggono il registro; `C-h v`
+descrive un hook come una variabile (`help.lisp`). `add-hook` consulta la
+dichiarazione solo per avvisare nel log: di un hook che nessuno ha
+dichiarato, quasi sempre un nome sbagliato, e di un modo dato a un hook
+globale, che la funzione non la chiamerebbe mai.
+
++ *Un registro, non variabili.* In Emacs un hook è una variabile e la sua
+  documentazione quella della variabile. Qui le liste stanno nei modi, sotto
+  il loro lock, e una variabile per hook sarebbe una seconda copia da tenere
+  allineata; il registro documenta senza duplicare. Gli argomenti dichiarati
+  sono documentazione: chi esegue l'hook li passa, il registro non li
+  controlla.
++ *I nomi dicono gli argomenti.* Come in Emacs, un nome in `-hook` è di un
+  hook le cui funzioni non prendono argomenti, uno in `-functions` di uno che
+  ne passa o che si ferma alla prima risposta. `define-hook` rifiuta un nome
+  in `-hook` con argomenti e un nome che non finisce in nessuno dei due.
++ *Un hook dell'editor non si ridichiara.* Un modulo che dichiarasse
+  `after-save-hook` ne cambierebbe la documentazione e la portata per tutti.
+  Uno suo si ridichiara invece senza errore, perché un modulo ricaricato
+  rifà le sue `define-hook`.
++ *L'avviso, non il rifiuto.* `add-hook` su un nome non dichiarato aggiunge la
+  funzione lo stesso: un modulo può aggiungere a un hook di un altro prima che
+  questo sia caricato e lo dichiari.
++ *Gli hook di comando tolgono chi fallisce.* `pre-command-hook` e
+  `post-command-hook` girano a ogni tasto: una funzione che fallisce una
+  volta fallirebbe a ogni tasto, riempiendo il log, anche durante il comando
+  che serve a toglierla. `run_command_hook` la toglie dal modo per cui era
+  stata aggiunta, come fa Emacs, lo dice nell'area dei messaggi e lascia
+  l'errore intero nel log. Gli altri hook girano per eventi rari e la
+  tengono: toglierla lì nasconderebbe un errore che si ripete di rado.
 
 == I ruoli dei buffer <ruoli>
 
@@ -13345,7 +13413,6 @@ Le variabili che l'editor legge da Lisp:
   [`display-line-numbers-type`], [`t`], [I numeri di `display-line-numbers-mode`: `'relative` per la distanza dal punto, ogni altro valore per il numero della riga (@margine).],
   [`display-line-numbers-width`], [3], [Cifre minime del margine.],
   [`mouse-mode`], [`nil` (`t` in `init.lisp`)], [Il mouse all'editor invece che al terminale.],
-  [`after-resize-hook`], [`nil`], [Funzioni chiamate con larghezza e altezza.],
   [`frame-width`, `frame-height`], [---], [Dimensioni correnti, scritte dal front-end.],
   [`lisp-path`], [vedi @percorsi-moduli], [Dove `require` ed `eval-file` cercano i moduli.],
   [`theme-path`], [vedi @percorsi-moduli], [Dove si cercano i temi.],

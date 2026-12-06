@@ -278,11 +278,6 @@ pub const SETTINGS: &[Setting] = &[
               \x20 (setq window-separator \"|\")",
     },
     Setting {
-        name: AFTER_RESIZE_HOOK,
-        doc: "The functions called, with the new width and height in columns and rows, each \
-              time the terminal is resized.",
-    },
-    Setting {
         name: HIGHLIGHT_ALL_MATCHES,
         doc: "Whether a search, and a replace, draw every match on screen in lazy-highlight \
               besides the one they are at. nil draws that one only.",
@@ -729,10 +724,6 @@ pub const DOUBLE_CLICK_COMMAND: &str = "double-click-command";
 /// The name of the Lisp variable holding the function `find-file` hands a
 /// directory to.
 pub const OPEN_DIRECTORY_CALLBACK: &str = "*open-directory-callback*";
-
-/// The name of the Lisp variable listing what to call when the frame is
-/// resized.
-pub const AFTER_RESIZE_HOOK: &str = "after-resize-hook";
 
 /// The name of the Lisp variable that turns case-preserving replacement off.
 pub const CASE_REPLACE: &str = "case-replace";

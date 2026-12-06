@@ -1,8 +1,8 @@
 ;;; help --- what the editor can tell you about itself.
 ;;;
-;;; C-h f a function, C-h v a variable, C-h k a key, C-h b the bindings, C-h a
-;;; the names that match, C-h ? the help keys. User manual: the
-;;; `getting-help' page.
+;;; C-h f a function, C-h v a variable or a hook, C-h k a key, C-h b the
+;;; bindings, C-h a the names that match, C-h ? the help keys. User manual:
+;;; the `getting-help' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-help>`.
 
 (require 'commands)
@@ -183,15 +183,48 @@ it again: (KIND ARGUMENTS...).")
             (help--lines doc)
             (help--manual-lines name))))))
 
+(defun help--hook-lines (name declared)
+  "The page for the hook NAME, DECLARED as `hook-info' gives it."
+  (let ((arguments (nth 1 declared))
+        (on (hook-functions name)))
+    (append
+     (list name
+           ""
+           (if arguments
+               (concat "A hook. Its functions are called with "
+                       (help--join-words (mapcar 'help--name arguments)) ".")
+               "A hook. Its functions are called with no arguments.")
+           (if (eq (nth 2 declared) 'global)
+               "It runs only the functions added for every mode, with nil."
+               "It runs those of the buffer's modes, then those for every mode.")
+           "")
+     (help--lines (nth 0 declared))
+     (if on
+         (append (list "" "On it:")
+                 (mapcar (lambda (entry)
+                           (concat "  " (help--pad (if (car entry)
+                                                       (help--name (car entry))
+                                                       "every mode")
+                                                   24)
+                                   (help--join-words
+                                    (mapcar 'help--name (cdr entry)))))
+                         on))
+         (list "" "Nothing is on it."))
+     (help--manual-lines name))))
+
 (defun help--variable-lines (name)
-  "The page for the variable NAME."
+  "The page for the variable NAME, or for the hook of that name."
   (let* ((symbol (help--symbol name))
-         (doc (variable-doc symbol)))
-    (if (null doc)
+         (doc (variable-doc symbol))
+         (hook (if doc nil (hook-info name))))
+    (cond
+     (hook (help--hook-lines name hook))
+     ((null doc)
         (list (concat name " is not a variable.")
               ""
               (concat "It is neither bound nor documented. `" help-key
-                      " a' searches every name there is."))
+                      " a' searches every name there is.")))
+     (t
         (append
          (list name
                ""
@@ -201,7 +234,7 @@ it again: (KIND ARGUMENTS...).")
                    "Not set. Whatever reads it will fail until something does.")
                "")
          (help--lines doc)
-         (help--manual-lines name)))))
+         (help--manual-lines name))))))
 
 (defun help--key-lines (keys target source)
   "The page for KEYS, which run TARGET from the keymap SOURCE."
@@ -311,7 +344,8 @@ it again: (KIND ARGUMENTS...).")
 (defun help--apropos-lines (pattern)
   "Every name matching PATTERN, with the first line of what it says."
   (let ((functions nil)
-        (variables nil))
+        (variables nil)
+        (hooks nil))
     (mapc (lambda (name)
             (when (string-match-p pattern name)
               (setq functions
@@ -328,12 +362,21 @@ it again: (KIND ARGUMENTS...).")
                                           (help--first-line
                                            (variable-doc (help--symbol name)))))))))
           (all-variables))
-    (if (and (null functions) (null variables))
+    (mapc (lambda (name)
+            (when (string-match-p pattern name)
+              (setq hooks
+                    (append hooks
+                            (list (concat "  " (help--pad name 28)
+                                          (help--first-line
+                                           (car (hook-info name)))))))))
+          (all-hooks))
+    (if (and (null functions) (null variables) (null hooks))
         (list (concat "Nothing matches " pattern "."))
         (append
          (list (concat "Names matching " pattern) "")
          (if functions (append (list "Functions") functions (list "")) nil)
-         (if variables (append (list "Variables") variables) nil)))))
+         (if variables (append (list "Variables") variables (list "")) nil)
+         (if hooks (append (list "Hooks") hooks) nil)))))
 
 (defun help--where-is-lines (name)
   "Where the command NAME can be reached from."
@@ -350,7 +393,7 @@ it again: (KIND ARGUMENTS...).")
    "Help"
    ""
    (concat "  " (help--pad (concat help-key " f") 10) "describe a function")
-   (concat "  " (help--pad (concat help-key " v") 10) "describe a variable")
+   (concat "  " (help--pad (concat help-key " v") 10) "describe a variable or a hook")
    (concat "  " (help--pad (concat help-key " k") 10) "describe a key -- press it and be told")
    (concat "  " (help--pad (concat help-key " w") 10) "where a command is bound")
    (concat "  " (help--pad (concat help-key " b") 10) "every binding in effect")
@@ -458,8 +501,8 @@ it again: (KIND ARGUMENTS...).")
   (fuzzy-filter input (all-functions)))
 
 (defun help--variable-candidates (input)
-  "Variable names matching INPUT, best first."
-  (fuzzy-filter input (all-variables)))
+  "Variable and hook names matching INPUT, best first."
+  (fuzzy-filter input (append (all-variables) (all-hooks))))
 
 (defun help--command-candidates (input)
   "Command names matching INPUT, best first."
@@ -473,7 +516,7 @@ it again: (KIND ARGUMENTS...).")
                    nil))
 
 (defcommand describe-variable () nil
-  "Ask which variable to describe, completing over every one there is."
+  "Ask which variable or hook to describe, completing over every one there is."
   (minibuffer-read "Describe variable:"
                    (lambda (name) (unless (string= name "") (help-variable name)))
                    'help--variable-candidates
@@ -533,14 +576,15 @@ a prefix."
         (buffer-substring (nth 0 bounds) (nth 1 bounds)))))
 
 (defcommand help-follow () nil
-  "Describe the name under the cursor, as a function if it is one and as a
-variable if not; on the Manual: line, open that page."
+  "Describe the name under the cursor, as a function if it is one, as a
+variable or a hook if not; on the Manual: line, open that page."
   (let ((name (help--symbol-at-point)))
     (cond ((null name) (message "Nothing under the cursor"))
           ((and (functionp 'manpage) (string-prefix-p "Manual: " (current-line)))
            (manpage name))
           ((functionp (intern name)) (help-function name))
-          ((or (boundp (intern name)) (variable-doc (intern name))) (help-variable name))
+          ((or (boundp (intern name)) (variable-doc (intern name)) (hook-info name))
+           (help-variable name))
           (t (message "Nothing known about %s" name)))))
 
 ;; ---------------------------------------------------------------------------

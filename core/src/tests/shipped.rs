@@ -255,8 +255,8 @@ pub(crate) fn quoted_names(text: &str) -> Vec<String> {
 }
 
 /// Returns every name the editor in ENV can be asked about: its functions,
-/// macros and variables, and the manual pages, modules, faces, themes and
-/// scheduler options by name.
+/// macros and variables, and the manual pages, modules, faces, themes,
+/// hooks and scheduler options by name.
 pub(crate) fn known_names(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> BTreeSet<String> {
     let mut known: BTreeSet<String> = env
         .function_names()
@@ -280,6 +280,7 @@ pub(crate) fn known_names(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> BTreeSet<String> {
     };
     known.extend(listed("(list-faces)"));
     known.extend(listed("(available-themes)"));
+    known.extend(listed("(all-hooks)"));
     // A property list: the names are every other item.
     known.extend(listed("(work-options)").into_iter().step_by(2));
     known

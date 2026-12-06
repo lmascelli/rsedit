@@ -425,9 +425,6 @@ pub fn create_global_env<B: BufferTrait>()
     // Every match of a search drawn.
     env.set_variable(super::frame::HIGHLIGHT_ALL_MATCHES.into(), ELispExp::t());
 
-    // The functions called after a resize, each with the new width and height.
-    env.set_variable(AFTER_RESIZE_HOOK.into(), ELispExp::nil());
-
     // Auto-saving and watching files, on, at the pace they keep when nothing
     // says otherwise; and no file manager until a module installs one.
     env.set_variable(crate::jobs::autosave::AUTO_SAVE.into(), ELispExp::t());
@@ -640,6 +637,7 @@ pub fn create_global_env<B: BufferTrait>()
     });
 
     document_settings(&env);
+    super::hooks::declare_editor_hooks(&editor_state);
 
     // The mode of a buffer that no other mode claims.
     editor_state.set_mode(

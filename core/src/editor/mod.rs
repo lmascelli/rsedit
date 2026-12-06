@@ -61,6 +61,7 @@ pub(crate) mod file_index;
 pub(crate) mod file_io;
 pub(crate) mod findings;
 mod frame;
+mod hooks;
 mod idle;
 mod keys;
 mod kill_yank;
@@ -88,8 +89,12 @@ pub use boot::{create_global_env, isolate_config_for_tests};
 pub(crate) use background::GIVE_BACK_AFTER;
 pub(crate) use directory::{DirectoryScope, scoped_directory};
 pub(crate) use frame::TURN_INTERVAL;
+#[cfg(test)]
+pub(crate) use hooks::HOOKS;
+pub(crate) use hooks::misnamed as misnamed_hook;
 pub use keys::KEY_CAPTURE_FUNCTION;
 pub(crate) use loader::MODULE_KINDS;
+pub(crate) use modes::HookRun;
 #[cfg(test)]
 pub(crate) use modes::MinorModeOn;
 pub(crate) use replace::REPLACE_QUESTION;

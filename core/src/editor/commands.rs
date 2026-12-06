@@ -100,7 +100,7 @@ impl<B: BufferTrait> EditorState<B> {
         let outcome = {
             let _command = self.begin_command();
             let mode = self.with_current_buffer(|buf| buf.current_mode.clone());
-            self.run_hook(&mode, "pre-command-hook", env);
+            self.run_command_hook(&mode, "pre-command-hook", env);
             eval(&ast, env.clone(), self)
         };
         // Before the error is looked at: a command that fails still uses its
@@ -162,7 +162,7 @@ impl<B: BufferTrait> EditorState<B> {
         {
             self.run_hook(&current_mode_name, "post-self-insert-hook", env);
         }
-        self.run_hook(&current_mode_name, "post-command-hook", env);
+        self.run_command_hook(&current_mode_name, "post-command-hook", env);
         // Not for `repeat` itself, which would then repeat the repeating.
         if this_command.as_deref().map(String::as_str) != Some("repeat") {
             self.commands_mut(|commands| commands.set_last_form(Some(ast)));

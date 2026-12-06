@@ -1,6 +1,7 @@
 //! Hooks that belong to every mode rather than to one, for what is not about
 //! a kind of buffer, as the completion strip redrawing after a command: a
-//! hook added to each mode would miss a mode made afterwards.
+//! hook added to each mode would miss a mode made afterwards. And a function
+//! that fails in a command hook, which is taken off it.
 //!
 //! Design: `doc/architettura-editor.typ, <modi>`.
 #[cfg(test)]
@@ -498,6 +499,95 @@ mod tests {
         );
         // Told only while the hook runs.
         assert_eq!(run("renamed-buffer-old-name", &env, &ctx), LispExp::nil());
+    }
+
+    // ----------------------------------------------------------------
+    // A command hook that fails
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn a_function_that_fails_in_post_command_hook_is_taken_off_it() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq tried 0)
+               (defun probe-broken () (setq tried (+ tried 1)) (car 5))
+               (add-hook nil "post-command-hook" 'probe-broken)"#,
+            &env,
+            &ctx,
+        );
+        press(&ctx, &env, 'a');
+        assert!(
+            ctx.get_echo_message()
+                .contains("Error in post-command-hook (probe-broken)"),
+            "the echo area says {:?}",
+            ctx.get_echo_message()
+        );
+        assert!(
+            ctx.get_logs()
+                .iter()
+                .any(|line| line.contains("probe-broken") && line.contains("taken off"))
+        );
+        press(&ctx, &env, 'b');
+        assert_eq!(run("tried", &env, &ctx), LispExp::number(1.0));
+        assert_eq!(
+            run(
+                r#"(let ((found nil))
+                     (dolist (entry (hook-functions "post-command-hook"))
+                       (when (member 'probe-broken entry) (setq found t)))
+                     found)"#,
+                &env,
+                &ctx
+            ),
+            LispExp::nil()
+        );
+    }
+
+    #[test]
+    fn a_function_that_fails_in_pre_command_hook_leaves_the_others_and_the_command() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq counted 0)
+               (defun probe-broken () (car 5))
+               (defun probe-count () (setq counted (+ counted 1)))
+               (make-mode 'probe-mode)
+               (add-hook 'probe-mode "pre-command-hook" 'probe-broken)
+               (add-hook 'probe-mode "pre-command-hook" 'probe-count)
+               (add-hook nil "pre-command-hook" 'probe-broken)
+               (buffer-create "*probe*" 'probe-mode)
+               (switch-to-buffer "*probe*")"#,
+            &env,
+            &ctx,
+        );
+        press(&ctx, &env, 'a');
+        press(&ctx, &env, 'b');
+        assert_eq!(run("counted", &env, &ctx), LispExp::number(2.0));
+        // The command ran both times.
+        assert_eq!(
+            run("(buffer-string)", &env, &ctx),
+            LispExp::string("ab".to_string())
+        );
+        // Taken off where it was added, the mode's and the one for every
+        // mode alike, and nothing else with it.
+        assert_eq!(
+            run(r#"(hook-functions "pre-command-hook")"#, &env, &ctx),
+            run("(list (list 'probe-mode 'probe-count))", &env, &ctx)
+        );
+    }
+
+    #[test]
+    fn a_function_that_fails_in_another_hook_stays_on_it() {
+        let (ctx, env) = editor();
+        run(
+            r#"(defun probe-broken () (car 5))
+               (add-hook nil "probe-hook" 'probe-broken)
+               (run-hooks "probe-hook")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            run(r#"(hook-functions "probe-hook")"#, &env, &ctx),
+            run("(list (list nil 'probe-broken))", &env, &ctx)
+        );
     }
 
     #[test]

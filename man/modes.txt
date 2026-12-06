@@ -5,6 +5,14 @@ SYNOPSIS
     (add-auto-mode PATTERN MODE &optional FEATURE)
     (add-hook MODE HOOK FUNCTION)
     (remove-hook MODE HOOK FUNCTION)
+    (define-hook NAME DOC &key :arguments :scope)
+    (hook-info HOOK)
+    (all-hooks)
+    (hook-functions HOOK)
+    (run-hooks &rest HOOKS)
+    (run-hook-with-args HOOK &rest ARGS)
+    (run-hook-with-args-until-success HOOK &rest ARGS)
+    (run-hook-with-args-until-failure HOOK &rest ARGS)
     (define-minor-mode NAME LIGHTER DOC &rest BODY)
     (define-globalized-minor-mode GLOBAL MODE TURN-ON DOC &optional ON)
     (make-minor-mode NAME &optional LIGHTER)
@@ -453,7 +461,8 @@ HOOKS
     named by a string:
 
         pre-command-hook        before every command
-        post-command-hook       after every command that did not fail
+        post-command-hook       after every command, one that failed
+                                too
         post-self-insert-hook   after a key that types itself, before
                                 post-command-hook; not after a paste
         buffer-created-hook     a buffer has just been made
@@ -485,6 +494,48 @@ HOOKS
         kill-editor-hook        the editor is exiting, before the
                                 processes still running are stopped
 
+    The tabs have three of their own, after-make-tab-hook,
+    after-select-tab-hook and before-close-tab-hook, as `tabs' describes,
+    and window-size-change-functions runs when the terminal is resized, as
+    `windows' describes.
+
+    Every hook the editor runs is declared: (hook-info "after-save-hook")
+    says what it is for, the names of the arguments its functions are
+    called with, none for these, and its scope: buffer for one that runs
+    the functions of the buffer's modes, global for one that runs only
+    those added with nil, as kill-editor-hook, the tabs' and
+    window-size-change-functions do. (all-hooks)
+    lists the hooks declared, and (hook-functions "post-command-hook")
+    who is on one, as a list of (MODE FUNCTION...), MODE nil for those for
+    every mode. C-h v describes a hook as it does a variable.
+
+    A module runs a hook of its own with `run-hooks', which calls each
+    function with no arguments, or with `run-hook-with-args', which calls
+    each with the arguments that follow the hook's name. The functions are
+    those of the current buffer's modes and then those for every mode, as
+    for the editor's hooks, or those for every mode alone for a hook
+    declared global. `run-hook-with-args-until-success' stops at the first
+    function that returns something other than nil and returns it, nil
+    when none does; `run-hook-with-args-until-failure' stops at the first
+    that returns nil and returns nil, t when none does. A function that
+    fails is reported in the log and passed over: it neither answers nor
+    refuses.
+
+    The module declares the hook, so that it can be found the same way:
+
+        (define-hook "my-build-done-functions" "Run when a build ends."
+                     :arguments '(buffer status))
+        (run-hook-with-args "my-build-done-functions" "*build*" 0)
+
+    A name that ends in -hook is for a hook whose functions take no
+    arguments; one whose functions take them, or that stops at the first
+    function that answers, ends in -functions, as in Emacs. :scope is
+    buffer unless it says global. Declared again, as a module loaded
+    again does, a hook takes the new declaration; a hook of the editor's
+    own cannot be declared by a module, and a name that ends otherwise is
+    refused. The declared arguments say what the functions get: what a
+    hook is run with is up to who runs it.
+
     (add-hook 'rust-mode "find-file-hook" 'my-rust-setup) calls the function
     my-rust-setup, with no arguments, when a Rust file is opened; nil in
     place of the mode calls it whatever the mode. FUNCTION is the name of a
@@ -500,8 +551,15 @@ HOOKS
 
     `remove-hook' takes the same arguments: with a mode it takes the
     function off that mode's hook, and with nil off the one for every mode.
+    `add-hook' says in the log when HOOK is not declared, a misspelling
+    most of the time, and when it is given a mode for a global hook, which
+    would never call the function: it adds the function all the same.
     A function that fails is reported in the log, and the others still run,
-    except in before-save-hook, where the first error aborts the save.
+    except in before-save-hook, where the first error aborts the save. In
+    pre-command-hook and post-command-hook, which run at every key, a
+    function that fails is also taken off the hook, for the mode it was
+    added for, as in Emacs: the echo area says which, and the log has the
+    error. Fixed, it goes back on with `add-hook'.
     The first *scratch* is made before init.lisp is read, so the hooks of
     a new buffer that init.lisp adds do not run for it.
 
@@ -514,9 +572,6 @@ HOOKS
     editor exits by a crash.
 
 LIMITS
-    Loading a mode's file again makes the mode again, empty: the keys and
-    hooks other files gave it go, electric-pair's among them.
-
     A minor mode is on in one buffer at a time. One that holds everywhere,
     asked for with `minor-mode-enable' or made global with
     `define-globalized-minor-mode', is still turned on buffer by buffer:

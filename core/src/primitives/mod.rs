@@ -46,6 +46,7 @@ pub(crate) mod fill;
 mod fuzzy;
 mod grammar;
 mod help;
+mod hooks;
 mod indentation;
 mod isearch;
 mod keymaps;
@@ -168,6 +169,7 @@ pub fn install_primitives<B: BufferTrait>(
     match_data::install(&into);
     minibuffer::install(&into);
     modes::install(&into);
+    hooks::install(&into);
     menus::install(&into);
     mouse::install(&into);
     movement::install(&into);

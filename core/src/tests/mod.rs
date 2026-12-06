@@ -60,6 +60,7 @@ mod history_tests;
 mod host_boundary_tests;
 mod host_tests;
 mod home_guard;
+mod hook_registry_tests;
 mod hooks_tests;
 mod indent_tests;
 mod isearch_count_tests;

@@ -6,7 +6,20 @@
 
 use super::*;
 use crate::buffer::BufferRole;
-use crate::managers::{Admission, AutoMode, PolicyOrigin, Refusal};
+use crate::managers::{Admission, AutoMode, HookScope, PolicyOrigin, Refusal};
+
+/// How far [`EditorState::run_hook_with`] goes through the functions of a
+/// hook, and what it answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HookRun {
+    /// Every function, whatever each returns; the answer is nil.
+    All,
+    /// Until one returns something other than nil, which is the answer; nil
+    /// when none does.
+    UntilSuccess,
+    /// Until one returns nil, which is the answer; t when none does.
+    UntilFailure,
+}
 
 /// The hook a minor mode runs, with the buffer current, each time it is
 /// turned on or off there.
@@ -504,16 +517,110 @@ impl<B: BufferTrait> EditorState<B> {
         // before any of them runs: a hook may add a hook or define a key, which
         // needs the write lock this thread would otherwise be holding.
         let hooks = self.modes(|modes| modes.hooks_for(mode_name, minors, hook_name));
+        self.call_hook_functions(hook_name, hooks, &[], HookRun::All, env);
+    }
 
-        for hook in hooks {
-            let hook_call = ELispExp::form(vec![hook.clone()]);
+    /// Runs the hook HOOK_NAME, `pre-command-hook` or `post-command-hook`,
+    /// as [`Self::run_hook`] does, except that a function that fails is
+    /// taken off the hook, for the mode it was added for or for every mode,
+    /// as Emacs does: these run at every key, and a function that fails once
+    /// would most likely fail at every key after. The echo area says which,
+    /// and the log has the whole error.
+    pub(crate) fn run_command_hook(
+        &self,
+        mode_name: &str,
+        hook_name: &str,
+        env: &Arc<Env<EditorState<B>>>,
+    ) {
+        let minors = self.with_current_buffer(|buf| {
+            buf.minor_modes
+                .iter()
+                .map(|on| on.name.clone())
+                .collect::<Vec<_>>()
+        });
+        // Each with the mode it was added for: what taking it off needs.
+        let entries = self.modes(|modes| modes.hook_entries(mode_name, &minors, hook_name));
+        for (added_for, function) in entries {
             let _command = self.begin_command();
-            if let Err(e) = eval(&hook_call, env.clone(), self) {
-                self.log_diagnostic(&format!(
+            let Err(e) = eval(&ELispExp::form(vec![function.clone()]), env.clone(), self) else {
+                continue;
+            };
+            self.modes_mut(|modes| modes.remove_hook(added_for.as_deref(), hook_name, &function));
+            let name = match &function {
+                ELispExp::Symbol(name) => name.to_string(),
+                other => format!("{other:?}"),
+            };
+            self.log_diagnostic(&format!(
+                "Hook {hook_name} ({name}) failed, and is taken off it: {e:?}"
+            ));
+            self.set_echo_message(&format!(
+                "Error in {hook_name} ({name}): {}; taken off the hook",
+                super::log::error_text(&e)
+            ));
+        }
+    }
+
+    /// Runs the hook HOOK_NAME for the current buffer as `run-hooks` and its
+    /// kin do: the functions of the buffer's modes and then those of every
+    /// mode, or those of every mode alone for a hook declared
+    /// [`HookScope::Global`], each called with ARGS, as far as HOW says.
+    /// Returns what HOW says: nil for [`HookRun::All`].
+    pub(crate) fn run_hook_with(
+        &self,
+        hook_name: &str,
+        args: &[ELispExp<B>],
+        how: HookRun,
+        env: &Arc<Env<EditorState<B>>>,
+    ) -> ELispExp<B> {
+        let global = self
+            .hook_declaration(hook_name)
+            .is_some_and(|declared| declared.scope == HookScope::Global);
+        let (mode, minors) = if global {
+            (String::new(), Vec::new())
+        } else {
+            self.with_current_buffer(|buf| {
+                let minors = buf.minor_modes.iter().map(|on| on.name.clone()).collect();
+                (buf.current_mode.clone(), minors)
+            })
+        };
+        let hooks = self.modes(|modes| modes.hooks_for(&mode, &minors, hook_name));
+        self.call_hook_functions(hook_name, hooks, args, how, env)
+    }
+
+    /// Calls each of HOOKS, the functions of the hook HOOK_NAME, with ARGS,
+    /// each in a scope of [`Self::begin_command`], as far as HOW says. One
+    /// that fails is logged and passed over: it neither answers nor refuses.
+    fn call_hook_functions(
+        &self,
+        hook_name: &str,
+        hooks: Vec<ELispExp<B>>,
+        args: &[ELispExp<B>],
+        how: HookRun,
+        env: &Arc<Env<EditorState<B>>>,
+    ) -> ELispExp<B> {
+        for hook in hooks {
+            // Quoted: the arguments are values already, not forms to evaluate.
+            let mut call = vec![hook.clone()];
+            call.extend(
+                args.iter()
+                    .map(|arg| ELispExp::form(vec![ELispExp::symbol("quote".into()), arg.clone()])),
+            );
+            let _command = self.begin_command();
+            match eval(&ELispExp::form(call), env.clone(), self) {
+                Err(e) => self.log_diagnostic(&format!(
                     "Hook {hook_name} ({:?}) execution failed: {:?}",
                     hook, e
-                ));
+                )),
+                Ok(answer) => match how {
+                    HookRun::UntilSuccess if !answer.is_nil() => return answer,
+                    HookRun::UntilFailure if answer.is_nil() => return answer,
+                    _ => {}
+                },
             }
+        }
+        match how {
+            HookRun::UntilFailure => ELispExp::t(),
+            HookRun::All | HookRun::UntilSuccess => ELispExp::nil(),
         }
     }
 

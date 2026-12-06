@@ -572,6 +572,48 @@ mod tests {
     }
 
     #[test]
+    fn apropos_finds_hooks_by_pattern() {
+        let (ctx, env) = editor();
+        run(
+            r#"(define-hook "apropos-probe-hook" "A hook to find.")
+               (help-apropos "apropos-probe")"#,
+            &env,
+            &ctx,
+        );
+        let page = page(&ctx);
+        assert_says(&page, "Hooks");
+        assert_says(&page, "A hook to find.");
+    }
+
+    #[test]
+    fn describe_variable_on_a_hook_says_what_it_is_and_who_is_on_it() {
+        let (ctx, env) = editor();
+        run(
+            r#"(define-hook "probe-done-functions" "Run when the probe ends."
+                            :arguments '(buffer status))
+               (make-mode 'probe-mode)
+               (defun probe-said () nil)
+               (add-hook 'probe-mode "probe-done-functions" 'probe-said)
+               (help-variable "probe-done-functions")"#,
+            &env,
+            &ctx,
+        );
+        let told = page(&ctx);
+        assert_says(
+            &told,
+            "A hook. Its functions are called with buffer status.",
+        );
+        assert_says(&told, "Run when the probe ends.");
+        assert_says(&told, "probe-mode");
+        assert_says(&told, "probe-said");
+
+        run(r#"(help-variable "kill-editor-hook")"#, &env, &ctx);
+        let told = page(&ctx);
+        assert_says(&told, "called with no arguments");
+        assert_says(&told, "only the functions added for every mode");
+    }
+
+    #[test]
     fn apropos_says_when_nothing_matches() {
         let (ctx, env) = editor();
         run(r#"(help-apropos "zzz-nothing-like-this")"#, &env, &ctx);

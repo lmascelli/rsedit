@@ -396,47 +396,19 @@ impl<B: BufferTrait> EditorState<B> {
 
     /// Tells the editor that the screen is now NEW_SCREEN_WIDTH by
     /// NEW_SCREEN_HEIGHT cells: sets `frame-width` and `frame-height`, and
-    /// calls each function of `after-resize-hook` with the two, each with a
-    /// budget of its own (`begin_command`). One that fails is logged.
+    /// runs `window-size-change-functions` with the two, each function with
+    /// a budget of its own (`begin_command`). One that fails is logged.
     pub fn resize(&self, env: Arc<Env<Self>>, new_screen_width: usize, new_screen_height: usize) {
-        env.set_variable(
-            "frame-width".into(),
-            ELispExp::number(new_screen_width as f64),
+        let width = ELispExp::number(new_screen_width as f64);
+        let height = ELispExp::number(new_screen_height as f64);
+        env.set_variable("frame-width".into(), width.clone());
+        env.set_variable("frame-height".into(), height.clone());
+        self.run_hook_with(
+            "window-size-change-functions",
+            &[width, height],
+            HookRun::All,
+            &env,
         );
-        env.set_variable(
-            "frame-height".into(),
-            ELispExp::number(new_screen_height as f64),
-        );
-        if let Some(callback_list) = env.get_variable(AFTER_RESIZE_HOOK) {
-            for el in callback_list.iter() {
-                let _command = self.begin_command();
-                match &el {
-                    ELispExp::Lambda(_) | ELispExp::Symbol(_) => {
-                        if let Err(err) = eval(
-                            &ELispExp::form(vec![
-                                el.clone(),
-                                ELispExp::number(new_screen_width as f64),
-                                ELispExp::number(new_screen_height as f64),
-                            ]),
-                            env.clone(),
-                            self,
-                        ) {
-                            self.log_diagnostic(&format!("[ERROR] resize: {:?}", err));
-                        }
-                    }
-                    _ => {
-                        self.log_diagnostic(&format!(
-                            "[WARNING] not a valid lambda for after-resize-hook {:?}",
-                            el
-                        ));
-                    }
-                }
-            }
-        } else {
-            self.log_diagnostic(
-                "[WARNING] there is not after-resize-hook variable bound or it's not a list",
-            );
-        }
     }
 
     /// Returns the echo area's text as stored, whether or not it is still

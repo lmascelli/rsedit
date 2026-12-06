@@ -46,7 +46,7 @@ DESCRIPTION
 
         C-h k           press a key, and be told what it runs
         C-h f           a function, command or macro, by name
-        C-h v           a variable, by name, and its value
+        C-h v           a variable, by name, and its value, or a hook
         C-h b           every key in effect in this buffer, by keymap
         C-h M           this buffer's mode, and the keys it binds
         C-h a           every name that matches a pattern
@@ -59,7 +59,10 @@ DESCRIPTION
     binding came from and what the command does, so a key that does
     something surprising says which mode took it. C-h f on a command adds
     the keys that run it and the arguments it asks for, and C-h f and C-h v
-    end with the page of this manual that documents the name.
+    end with the page of this manual that documents the name. C-h v on a
+    hook, such as after-save-hook, says what it is for, the arguments its
+    functions are called with and which functions are on it, as `modes'
+    describes.
 
 THE HELP BUFFER
     Answers go in one buffer, *Help*, which remembers the pages you went
@@ -71,17 +74,17 @@ THE HELP BUFFER
         q               close it
 
     Return on a name describes it as a function if it is one, as a variable
-    if not; on the Manual: line it opens that page. l goes back as many as
-    `help-history-length' pages. So C-h f on a command, Return on a function
-    it mentions, l to come back.
+    or a hook if not; on the Manual: line it opens that page. l goes back
+    as many as `help-history-length' pages. So C-h f on a command, Return
+    on a function it mentions, l to come back.
 
 WHEN YOU DO NOT KNOW THE NAME
-    C-h a takes a regular expression and lists every function and variable
-    whose name matches it, with the first line of what each says: C-h a
-    rectangle lists the rectangle commands, C-h a ^kill- the names that
-    begin with kill-. It searches the names, not what they say. The prompts
-    of C-h f, C-h v and C-h w complete over every name there is, matching
-    anywhere in it, and so does M-x.
+    C-h a takes a regular expression and lists every function, variable
+    and hook whose name matches it, with the first line of what each says:
+    C-h a rectangle lists the rectangle commands, C-h a ^kill- the names
+    that begin with kill-. It searches the names, not what they say. The
+    prompts of C-h f, C-h v and C-h w complete over every name there is,
+    matching anywhere in it, and so does M-x.
 
 PART WAY THROUGH A KEY
     The help key after a prefix lists where the prefix goes: C-x C-h

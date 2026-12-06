@@ -27,7 +27,6 @@ SYNOPSIS
     (close-floating-window)
     scroll-conservatively
     window-separator
-    after-resize-hook
 
 DESCRIPTION
     A window is a view onto a buffer. Two windows may show one buffer, each
@@ -139,9 +138,11 @@ FLOATING WINDOWS
 THE FRAME
     The variables frame-width and frame-height hold the terminal's size,
     and the editor keeps them up to date. When the terminal is resized,
-    each function in `after-resize-hook' is called with the new width and
-    height. `window-separator' is the character drawn between windows side
-    by side; nil draws a space.
+    the hook window-size-change-functions runs, each function called with
+    the new width and height: added with nil in place of the mode in
+    `add-hook', as it is global, the way `modes' describes. A function that
+    fails is reported in the log. `window-separator' is the character
+    drawn between windows side by side; nil draws a space.
 
 EXAMPLES
     Split off a window of about 30 columns on the right, and go to it:
@@ -180,9 +181,9 @@ EXAMPLES
 
     Say the new size whenever the terminal is resized:
 
-        (setq after-resize-hook
-              (list (lambda (width height)
-                      (message "%dx%d" width height))))
+        (defun my-new-size (width height)
+          (message "%dx%d" width height))
+        (add-hook nil "window-size-change-functions" 'my-new-size)
 
 KEYS
     C-x 2                   split-window-below
