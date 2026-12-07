@@ -11605,6 +11605,9 @@ lettura.
 `Palette`, in `style.rs`, ha i 16 colori del tema, il primo piano e lo
 sfondo, e dà l'RGB di ognuno dei 256 di xterm; la dà al terminale
 `Terminal::set_palette`, e per default è quella di xterm, chiaro su nero.
+`term-start` gli dà i 16 del tema, o quelli di `term-palette` al loro posto,
+con il colore 7 per primo piano e lo 0 per sfondo, come in xterm
+(@term-editor).
 
 #ref-table(
   columns: (2.4cm, 2.2cm, 1fr),
@@ -11613,7 +11616,7 @@ sfondo, e dà l'RGB di ognuno dei 256 di xterm; la dà al terminale
   [`Directory`], [OSC 7], [l'host e il percorso, decodificato, di un URI `file://`],
   [`Hyperlink`], [OSC 8], [l'URI del collegamento che comincia; le celle scritte finché non finisce lo portano in `CellStyle::link`, e `Terminal::link` ne dà l'URI],
   [`Clipboard`], [OSC 52], [i destinatari, come `c` o `p`, e il testo decodificato dal base64; `None` se il programma chiede gli appunti],
-  [`Prompt`], [OSC 133], [`A`, `B`, `C`, o `D` con lo stato del comando],
+  [`Prompt`], [OSC 133], [`A`, `B`, `C`, o `D` con lo stato del comando; dopo `A` la prima cella scritta porta `CellStyle::prompt`],
   [`Bell`], [BEL], [],
   [`Eval`], [OSC 51 `E`], [la chiamata, come in vterm],
   [`Sequence`], [gli altri OSC e DCS], [`]` e la stringa di un OSC, `P` e il resto di un DCS; anche OSC 4, 10 e 11 che cambiano un colore],
@@ -11622,7 +11625,7 @@ sfondo, e dà l'RGB di ognuno dei 256 di xterm; la dà al terminale
 Che cosa l'editor fa di un evento, e quali appunti e quali chiamate permette,
 non è di `term/`.
 
-Cinque decisioni:
+Sei decisioni:
 
 + *Le risposte in una coda.* Il programma aspetta la risposta, e ConPTY
   chiede `ESC[6n` all'avvio: non può aspettare il Lisp. `Terminal` scrive le
@@ -11646,6 +11649,14 @@ Cinque decisioni:
   anche se l'evento arriva. Scartato: un campo nella cella, che la farebbe più
   grande per tutte; tratti per riga, come i segni combinanti, che lo
   scorrimento e il reflow dovrebbero spostare.
++ *Il prompt nello stile, come il collegamento.* Il modo copia va da un
+  prompt all'altro, e i prompt salgono nello scrollback e si spostano con il
+  reflow. Dopo OSC 133 `A` la prima cella scritta ha lo stile della penna
+  con `CellStyle::prompt`; la penna resta com'era, e SGR non c'entra.
+  Costo: uno stile in più per ogni prompt sullo schermo; un prompt che
+  comincia senza scrivere, solo spostando il cursore, si segna dove scrive.
+  Scartato: un elenco di righe nel `Terminal`, che lo scorrimento, il taglio
+  dello scrollback e il reflow dovrebbero tenere al passo.
 + *Gli appunti con un limite loro.* Il parser accetta stringhe fino a un
   megabyte, per tutti gli OSC. Il testo di OSC 52, decodificato, ne ha al più
   `CLIPBOARD_LIMIT`, 512 KB: oltre, la sequenza si scarta intera, senza
@@ -11823,8 +11834,10 @@ Cinque decisioni:
 `editor/terminals.rs` tiene i terminali per nome, accanto ai processi
 dialoganti (@processi-dialoganti); le primitive stanno in
 `primitives/terminals.rs`. `term-start NAME PROGRAM ARGS FUNCTION` apre un pty
-di 80 per 24 (@term-pty), vi avvia il programma con `TERM=xterm-256color`
-sopra l'ambiente di `setenv`, e fa il buffer NAME, con il ruolo `terminal` e
+di 80 per 24 (@term-pty), vi avvia il programma con `TERM` uguale a
+`term-name`, `xterm-256color` per default, sopra l'ambiente di `setenv`, con
+uno scrollback di `term-scrollback-lines` righe e la palette del tema o di
+`term-palette` (@term-eventi), letti alla partenza, e fa il buffer NAME, con il ruolo `terminal` e
 il modo `term-mode`. Il buffer porta il nome del suo terminale tra i suoi dati,
 sotto `terminal`, e il testo del buffer non è una copia dello schermo: la
 finestra disegna la griglia (@term-disegno). Il pty sta nella `Console`, che
@@ -11854,7 +11867,8 @@ legge ha già messo in coda tutti i suoi.
 `term-send-key` legge un tasto come lo scrive `define-key`, ne fa un `Key` di
 `term/input.rs` con i suoi modificatori e lo codifica con i modi del
 programma, letti sotto il lock; `term-send-string` manda un incolla con
-`input::paste`. Nessuna delle due aspetta: con la coda piena rispondono
+`input::paste`; `term-answer-clipboard` risponde alla domanda di OSC 52 con
+`input::clipboard`, il testo in base64 chiuso da ST. Nessuna delle due aspetta: con la coda piena rispondono
 `nil`, come `process-send`. `term-stop` ferma il programma come
 `process-stop`, e il buffer resta.
 
@@ -11910,7 +11924,7 @@ foglia (@ordine-lock).
   [La misura], [La finestra con il focus, se mostra il terminale, o la prima composta, scrive la sua misura nella `Cell`. Dopo i lock `follow_terminal_windows` fa la griglia di quella misura, con il reflow (dello scrollback soltanto su Windows), e la dice al pty, cioè al programma; se è cambiata chiede un'altra fotografia presto. In modalità server la finestra ha la misura dello schermo dell'ultimo client attivo, e il pty la segue.],
   [La rotella], [Sopra un terminale il cui programma ha chiesto il mouse, `handle_mouse_event` gli manda la rotella codificata come xterm (`wheel_to_terminal`); con Shift, o se non l'ha chiesto, `mouse-scroll` scorre lo scrollback (`scroll_terminal_window`).],
   [Il ridisegno], [Il thread che legge passa ogni pezzo a `terminal_output`. Se il programma non sta disegnando un frame suo (2026), `raise_soon` chiede una fotografia entro `TERMINAL_INTERVAL` (8 ms) dall'ultima. Durante l'output sincronizzato la `Console` segna da quando e non chiede nulla: chiede alla fine, o dopo `SYNC_LIMIT` (150 ms); quella scadenza la conta anche `next_redraw_in`, per un programma che tace a metà.],
-  [`term-copy`], [Copia scrollback e schermo nel buffer `NAME copy`, di ruolo `view`: le righe tagliate dal margine di nuovo una, senza gli spazi in fondo --- ma non quelli prima del cursore --- né le righe vuote dopo il cursore; gli stili come overlay con lo stile scritto dentro (`OverlayTable::add_styled`, categoria `term-copy`); il punto dove era il cursore. Una copia nuova riempie di nuovo lo stesso buffer (`adopt_text`).],
+  [`term-copy`], [Copia scrollback e schermo nel buffer `NAME copy`, di ruolo `view`: le righe tagliate dal margine di nuovo una, senza gli spazi in fondo --- ma non quelli prima del cursore --- né le righe vuote dopo il cursore; gli stili come overlay con lo stile scritto dentro (`OverlayTable::add_styled`, categoria `term-copy`); il punto dove era il cursore; dagli stili delle celle, dove cominciano i prompt e i collegamenti con il loro URI, tra i dati Lisp del buffer (`term-copy-prompts` e `term-copy-links`, per `buffer-get`). Una copia nuova riempie di nuovo lo stesso buffer (`adopt_text`).],
 )
 
 Cinque decisioni:
@@ -14002,6 +14016,62 @@ finestra. Gli agganci per i moduli sono altrove (@agganci-tab).
   diversi.
 + *I tasti di Emacs.* `C-x t` è libero, e chi viene da Emacs lo conosce; in
   Vim, quelli di Vim (@mod-vim).
+
+=== `term` <mod-term>
+
+`M-x term` apre un terminale (@term-editor) con la shell predefinita, o con
+`C-u` una delle shell installate di `term-shells`, e gli dà una funzione per
+gli eventi; il modulo dà a `term-mode` i suoi tasti e fa il modo copia, con
+`C-c C-p` e `C-c C-n` da un prompt all'altro e Invio sul collegamento. È
+tutto in Lisp, sopra le primitive del terminale, e si carica all'avvio, non
+alla prima chiamata: senza, in un terminale ogni tasto, `C-x` e `M-x`
+compresi, andrebbe al programma. Che cosa vede chi lo usa lo dice la pagina
+`term`.
+
++ *Un'eccezione è un prefisso.* Il ripiego di `term-mode` prende ogni tasto
+  che la sua keymap non lega né comincia (@keymap). Per ogni tasto di
+  `term-keymap-exceptions` il modulo lega in `term-mode` la sequenza del tasto
+  e di `<f35>`, che nessuna tastiera manda: il tasto diventa un prefisso, e le
+  sequenze che comincia si cercano nelle mappe sotto, la globale com'è in quel
+  momento. Costo: un legame finto per eccezione, che `C-h b` mostra.
+  Scartato: copiare in `term-mode` i legami globali di `C-x`, che
+  nasconderebbero quelli cambiati dopo; un comando su `C-x` che legga da sé il
+  resto della sequenza, fuori dalla risoluzione dei tasti.
++ *`C-q` sotto una mappa transitoria che rifiuta.* `read-key-sequence`
+  aspetta il resto di un prefisso, e `C-x` lo è. Sotto una mappa transitoria
+  che rifiuta ciò che non lega, nessun tasto comincia una sequenza: `C-x`
+  arriva da solo, e va al programma. Costo: `C-q-` nell'area dell'eco mentre
+  si aspetta.
++ *Il buffer si ritrova dal terminale.* Il titolo rinomina il buffer, ma la
+  funzione degli eventi riceve il nome del terminale: il buffer lo porta tra
+  i suoi dati Lisp, sotto `term--name`, e si cerca tra i buffer. Costo: una
+  scansione dei buffer per evento, e gli eventi sono pochi. Scartato: un nome
+  fisso per il buffer, che con più terminali non dice quale è quale.
++ *OSC 51 non valuta.* La chiamata si legge come dati, e gli argomenti
+  restano quelli scritti: un programma sceglie al più una funzione di
+  `term-eval-functions` e le dà stringhe e numeri. Il nome della funzione può
+  essere tra virgolette, come lo scrivono le funzioni di shell di vterm. Da
+  un terminale aperto in una directory remota la chiamata si rifiuta.
+  Scartato: valutare la forma, che darebbe al programma tutto il Lisp.
++ *Gli appunti si leggono solo chiedendo.* Per la stessa ragione di
+  `clipboard` (@mod-clipboard): chiunque scriva sul terminale potrebbe
+  leggerli. `term-clipboard` sceglie tra scrivere, chiedere ogni volta,
+  anche per leggere, e niente; a un sì il programma riceve l'ultima
+  uccisione, perché l'editor non legge gli appunti di sistema. Costo: la
+  risposta si chiude con ST anche a una domanda chiusa da BEL. Scartato:
+  leggere senza chiedere, anche come scelta.
++ *Prompt e collegamenti dai dati della copia.* `term-copy` lascia nel
+  buffer le posizioni dei prompt e i collegamenti (@term-disegno); il
+  modulo ci cammina sopra. Un collegamento `file://` si apre con
+  `find-file`, gli altri con il programma del sistema (`xdg-open`, `open`,
+  `explorer.exe`). Costo: l'URI di un file non si decodifica dai `%`.
+  Scartato: overlay per i collegamenti, che non portano l'URI.
++ *Il rilevamento delle shell in comune.* `term-installed-shells` tiene le
+  shell di una lista il cui programma sta nel `PATH` della macchina, secondo
+  `host-executables`; `C-u M-x eshell` offre così le sue, e `eshell`
+  richiede `term`. `term-shells` resta separata da `eshell-shells`: in un
+  terminale una shell non ha bisogno degli accorgimenti con cui eshell la fa
+  girare su una pipe. Costo: senza risposta dalla macchina si offrono tutte.
 
 === `theme` <mod-theme>
 

@@ -144,6 +144,7 @@ mod term_editor_tests;
 mod term_events_tests;
 mod term_grid_tests;
 mod term_input_tests;
+mod term_lisp_tests;
 mod term_parser_tests;
 mod term_terminal_tests;
 mod theme_system_tests;

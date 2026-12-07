@@ -1,8 +1,9 @@
 //! Running a program in a terminal: a pty opened and the program started on
 //! it, with a buffer of the terminal role; a thread of its own that reads
 //! what it writes into the terminal, and one that writes its input; the
-//! editor's keys made the bytes xterm would send, pastes, stopping it; the
-//! copy of its scrollback and screen in a buffer of its own.
+//! editor's keys made the bytes xterm would send, pastes, the clipboard it
+//! asked for, stopping it; the copy of its scrollback and screen, with its
+//! prompts and links, in a buffer of its own.
 //!
 //! Design: `doc/architettura-editor.typ, <term-editor>`.
 use super::*;
@@ -17,8 +18,9 @@ use crate::host::process::{
 use crate::host::pty::{Input, Output, Pty};
 use crate::input::KeyCode;
 use crate::term::input::{self, Key, Modifiers};
+use crate::term::style::Palette;
 use crate::term::terminal::Terminal;
-use crate::ui::{Style, cell_style};
+use crate::ui::{Color, Style, Theme, cell_style};
 use crate::work::Stop;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,20 +30,75 @@ use std::sync::mpsc::Receiver;
 const COLUMNS: u16 = 80;
 const ROWS: u16 = 24;
 
-/// The most lines a terminal's scrollback keeps.
-const SCROLLBACK_LINES: usize = 10_000;
+/// The most lines a terminal's scrollback keeps, unless
+/// `term-scrollback-lines` says otherwise.
+pub(crate) const SCROLLBACK_LINES: usize = 10_000;
 
-/// What the program is told the terminal is, in `TERM`.
-const TERM_NAME: &str = "xterm-256color";
+/// The name of the Lisp variable with the most lines the scrollback of a new
+/// terminal keeps.
+pub(crate) const TERM_SCROLLBACK_LINES: &str = "term-scrollback-lines";
+
+/// What the program is told the terminal is, in `TERM`, unless `term-name`
+/// says otherwise.
+pub(crate) const DEFAULT_TERM_NAME: &str = "xterm-256color";
+
+/// The name of the Lisp variable with what a new terminal's program is told
+/// the terminal is.
+pub(crate) const TERM_NAME: &str = "term-name";
+
+/// The name of the Lisp variable with the 16 colors of a new terminal's
+/// palette.
+pub(crate) const TERM_PALETTE: &str = "term-palette";
+
+/// Returns how many lines a new terminal's scrollback keeps, as
+/// `term-scrollback-lines` says: a number of 0 or more, or else
+/// `SCROLLBACK_LINES`.
+fn scrollback_lines<B: BufferTrait>(env: &Env<EditorState<B>>) -> usize {
+    env.number_at_least(TERM_SCROLLBACK_LINES, 0.0)
+        .map_or(SCROLLBACK_LINES, |lines| lines as usize)
+}
+
+/// Returns what a new terminal's program is told the terminal is, as
+/// `term-name` says: a string not empty, or else `DEFAULT_TERM_NAME`.
+fn term_name<B: BufferTrait>(env: &Env<EditorState<B>>) -> String {
+    match env.get_variable(TERM_NAME) {
+        Some(ELispExp::String(name)) if !name.is_empty() => name.to_string(),
+        _ => DEFAULT_TERM_NAME.to_string(),
+    }
+}
+
+/// Returns the colors a new terminal answers OSC 4, 10 and 11 with: the 16
+/// of THEME, each that `term-palette`, a list of colors written as faces
+/// write them, gives in its place; the foreground is color 7 and the
+/// background color 0, as in xterm.
+fn palette<B: BufferTrait>(env: &Env<EditorState<B>>, theme: &Theme) -> Palette {
+    let mut base = *theme.palette();
+    if let Some(colors) = env.get_variable(TERM_PALETTE) {
+        for (slot, color) in base.iter_mut().zip(colors.iter()) {
+            if let ELispExp::String(text) = &color
+                && let Some(color) = Color::parse(text)
+            {
+                *slot = theme.rgb(color);
+            }
+        }
+    }
+    Palette {
+        base,
+        fg: base[7],
+        bg: base[0],
+    }
+}
 
 /// Opens a pty and starts PROGRAM with ARGUMENTS on it, in DIRECTORY, with
-/// the environment of CTX, `TERM` and VARIABLES over it. Returns them, or
-/// what to say when it could not be done: on another machine, not yet.
+/// the environment of CTX, `TERM` set to TERM and VARIABLES over it. Returns
+/// them, or what to say when it could not be done: on another machine, not
+/// yet.
 fn open<B: BufferTrait>(
     ctx: &EditorState<B>,
     program: &str,
     arguments: &[String],
     directory: &str,
+    term: &str,
     mut variables: Variables,
 ) -> Result<(Pty, Process), String> {
     let (_, host, there) = super::files::connected_host(ctx, directory)
@@ -52,7 +109,7 @@ fn open<B: BufferTrait>(
         ));
     }
     let mut environment = ctx.apply_environment();
-    environment.push(("TERM".to_string(), Some(TERM_NAME.to_string())));
+    environment.push(("TERM".to_string(), Some(term.to_string())));
     environment.append(&mut variables);
     let spec = Spec {
         program: program.to_string(),
@@ -182,8 +239,9 @@ primitive!(term_start, args, env, ctx, {
         )));
     }
     let directory = ctx.default_directory();
+    let term = term_name(&env);
     let opened =
-        open(ctx, program, &arguments, &directory, variables).and_then(|(pty, process)| {
+        open(ctx, program, &arguments, &directory, &term, variables).and_then(|(pty, process)| {
             ctx.remember_child_process(&process);
             match (pty.output(), pty.input()) {
                 (Ok(output), Ok(input)) => Ok((pty, process, output, input)),
@@ -201,7 +259,8 @@ primitive!(term_start, args, env, ctx, {
         }
     };
     let (sender, queued) = std::sync::mpsc::sync_channel(INPUT_QUEUE);
-    let terminal = Terminal::new(COLUMNS.into(), ROWS.into(), SCROLLBACK_LINES);
+    let mut terminal = Terminal::new(COLUMNS.into(), ROWS.into(), scrollback_lines(&env));
+    terminal.set_palette(palette(&env, &ctx.theme()));
     let console = Arc::new(Console::new(terminal, process.clone(), Some(pty), sender));
     let term = ctx.add_terminal(&name, console.clone(), function);
     let thread_name = name.clone();
@@ -359,6 +418,25 @@ primitive!(term_stop, args, _env, ctx, {
 /// What the overlays of a copy are filed under.
 const COPY_CATEGORY: &str = "term-copy";
 
+/// Where a copy keeps, for `buffer-get`, the positions its prompts start at,
+/// and its links.
+const COPY_PROMPTS: &str = "term-copy-prompts";
+const COPY_LINKS: &str = "term-copy-links";
+
+/// What `term-copy` puts in a copy, by characters.
+struct Copied {
+    /// A line for each line of the terminal.
+    text: String,
+    /// The runs of characters in a style other than the default, with it.
+    runs: Vec<(usize, usize, Style)>,
+    /// Where the cursor was.
+    point: usize,
+    /// Where the prompts OSC 133 marked start.
+    prompts: Vec<usize>,
+    /// The links of OSC 8: where each starts and ends, and its URI.
+    links: Vec<(usize, usize, String)>,
+}
+
 /// Takes back the spaces at the end of TEXT, after START, a byte offset, and
 /// before KEEP, as many as there are, and the runs they leave empty; returns
 /// how many characters are left.
@@ -387,8 +465,9 @@ fn trim_line(
 /// Returns the text of TERMINAL's scrollback and screen, a line for each of
 /// their lines, those the margin cut joined again, without the spaces at
 /// their ends nor the empty lines after the cursor; the runs of characters
-/// in a style other than the default, with it; and the cursor's offset.
-fn copy_text(terminal: &Terminal) -> (String, Vec<(usize, usize, Style)>, usize) {
+/// in a style other than the default, with it; the cursor's offset; and
+/// where the prompts and the links are, as the cells' styles say.
+fn copy_text(terminal: &Terminal) -> Copied {
     let grid = terminal.grid();
     let scrollback = grid.scrollback();
     let cursor = grid.cursor();
@@ -442,6 +521,22 @@ fn copy_text(terminal: &Terminal) -> (String, Vec<(usize, usize, Style)>, usize)
     let kept = text.trim_end().len().max(point_bytes);
     text.truncate(kept);
     let chars = text.chars().count();
+    let mut prompts = Vec::new();
+    let mut links: Vec<(usize, usize, String)> = Vec::new();
+    for &(start, end, index) in runs.iter().filter(|run| run.0 < chars) {
+        let style = grid.style(index);
+        let end = end.min(chars);
+        if style.prompt {
+            prompts.push(start);
+        }
+        // A link in several styles is one link still.
+        if let Some(uri) = terminal.link(style.link) {
+            match links.last_mut() {
+                Some(last) if last.1 == start && last.2 == uri => last.1 = end,
+                _ => links.push((start, end, uri.to_string())),
+            }
+        }
+    }
     let mut styles: HashMap<u16, Style> = HashMap::new();
     let runs = runs
         .into_iter()
@@ -453,14 +548,22 @@ fn copy_text(terminal: &Terminal) -> (String, Vec<(usize, usize, Style)>, usize)
             (start, end.min(chars), style)
         })
         .collect();
-    (text, runs, point)
+    Copied {
+        text,
+        runs,
+        point,
+        prompts,
+        links,
+    }
 }
 
 pub const TERM_COPY_DOC: &str = "(term-copy &optional NAME): Copy the scrollback and the screen \
          of the terminal NAME, or of the current buffer's terminal, into the buffer \"NAME copy\", \
          of role view, and return its name. The colours of the cells become overlays, point goes \
-         where the cursor is, and the lines the margin cut are joined again. The program goes on; \
-         the copy stays as it was. nil when there is no such terminal.\n\n\
+         where the cursor is, and the lines the margin cut are joined again; `buffer-get' reads \
+         where prompts start under term-copy-prompts, and the links, (START END URI), under \
+         term-copy-links. The program goes on; the copy stays as it was. nil when there is no \
+         such terminal.\n\n\
          Example:\n\
          (switch-to-buffer (term-copy \"*sh*\"))";
 
@@ -474,7 +577,13 @@ primitive!(term_copy, args, env, ctx, {
     else {
         return Ok(ELispExp::nil());
     };
-    let (text, runs, point) = copy_text(&term.console.screen());
+    let Copied {
+        text,
+        runs,
+        point,
+        prompts,
+        links,
+    } = copy_text(&term.console.screen());
     let copy = format!("{name} copy");
     if ctx.with_buffer(&copy, |_| ()).is_none() {
         ctx.new_buffer_as(&copy, None, None, BufferRole::View, &env);
@@ -490,6 +599,26 @@ primitive!(term_copy, args, env, ctx, {
                 .add_styled(start, end, style, 0, category.clone());
         }
         super::movement::goto_offset(&mut buf.text, point);
+        let number = |n: usize| ELispExp::<B>::number(n as f64);
+        buf.put_data(
+            &super::buffers::lisp_key(COPY_PROMPTS),
+            ELispExp::proper_list(prompts.into_iter().map(number).collect()),
+        );
+        buf.put_data(
+            &super::buffers::lisp_key(COPY_LINKS),
+            ELispExp::proper_list(
+                links
+                    .into_iter()
+                    .map(|(start, end, uri)| {
+                        ELispExp::proper_list(vec![
+                            number(start),
+                            number(end),
+                            ELispExp::string(uri),
+                        ])
+                    })
+                    .collect(),
+            ),
+        );
         true
     });
     if filled != Some(true) {
@@ -498,6 +627,26 @@ primitive!(term_copy, args, env, ctx, {
         )));
     }
     Ok(ELispExp::string(copy))
+});
+
+pub const TERM_ANSWER_CLIPBOARD_DOC: &str = "(term-answer-clipboard TARGETS TEXT &optional NAME): \
+         Answer the program of the terminal NAME, or of the current buffer's terminal, which asked \
+         with OSC 52 what the selections TARGETS hold, as its clipboard event named them: they \
+         hold TEXT. Return t; nil when there is no such terminal running, or the program is not \
+         reading.\n\n\
+         Example:\n\
+         (term-answer-clipboard \"c\" (or (current-kill) \"\") \"*sh*\")";
+
+primitive!(term_answer_clipboard, args, _env, ctx, {
+    arity(args, 2, 3)?;
+    let targets = args::text(args.first())?;
+    let text = args::text(args.get(1))?;
+    let Some(term) = terminal_named(ctx, args.get(2))? else {
+        return Ok(ELispExp::nil());
+    };
+    Ok(ELispExp::boolean(
+        term.console.send(input::clipboard(&targets, &text)),
+    ))
 });
 
 pub const TERM_LIST_DOC: &str = "(term-list): Return the names of the terminals, in order: \
@@ -525,5 +674,10 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("term-send-string", term_send_string, TERM_SEND_STRING_DOC);
     into.function("term-stop", term_stop, TERM_STOP_DOC);
     into.function("term-copy", term_copy, TERM_COPY_DOC);
+    into.function(
+        "term-answer-clipboard",
+        term_answer_clipboard,
+        TERM_ANSWER_CLIPBOARD_DOC,
+    );
     into.function("term-list", term_list, TERM_LIST_DOC);
 }

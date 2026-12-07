@@ -2,17 +2,13 @@
 #+title: rsedit
 
 * Work in progress
+- [ ] Integrated terminal emulation
 
 --------------------------------------------------
 * Fixes todo
-- [ ] A more complete and coherent hook system, which order of execution is clear
-      in the manuals. Add hook that lacks to provide eventual additional
-      functionalities.
 
 --------------------------------------------------
 * Macro todo
-- [ ] Integrated terminal emulation
-- [ ] multiple cursors
 - [ ] Macros are not listed in describe-function and not documented. (risp)
 - [ ] Comandi di testo
       - sort-lines, spostare una riga su o giù, align-regexp.

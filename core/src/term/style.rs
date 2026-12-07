@@ -50,6 +50,9 @@ pub(crate) struct CellStyle {
     /// The OSC 8 link the cell is part of, as `Terminal::link` gives its
     /// URI; 0 for none.
     pub(crate) link: u16,
+    /// Whether a prompt starts at the cell: the first written after OSC 133
+    /// `A`.
+    pub(crate) prompt: bool,
 }
 
 /// The colors a program can ask for: the theme's 16, the foreground and the

@@ -447,6 +447,20 @@ pub fn create_global_env<B: BufferTrait>()
         ELispExp::nil(),
     );
     env.set_variable(crate::primitives::fill::FILL_COMMENTS.into(), ELispExp::t());
+
+    // What a new terminal keeps, says it is and answers for its colors.
+    env.set_variable(
+        crate::primitives::terminals::TERM_SCROLLBACK_LINES.into(),
+        ELispExp::number(crate::primitives::terminals::SCROLLBACK_LINES as f64),
+    );
+    env.set_variable(
+        crate::primitives::terminals::TERM_NAME.into(),
+        ELispExp::string(crate::primitives::terminals::DEFAULT_TERM_NAME.to_string()),
+    );
+    env.set_variable(
+        crate::primitives::terminals::TERM_PALETTE.into(),
+        ELispExp::nil(),
+    );
     env.set_variable(crate::ui::fill_column::SHOW_GUIDE.into(), ELispExp::t());
     env.set_variable(
         crate::ui::fill_column::GUIDE_CHARACTER.into(),

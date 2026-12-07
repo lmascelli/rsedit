@@ -78,7 +78,7 @@ pub(crate) mod shell;
 mod subword;
 mod syntax_table;
 mod tabs;
-mod terminals;
+pub(crate) mod terminals;
 mod theme;
 mod undo;
 pub(crate) mod verbs;

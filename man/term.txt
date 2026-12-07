@@ -2,30 +2,52 @@ NAME
     term - a program in a terminal of its own
 
 SYNOPSIS
+    (term &optional ARG)
+    (term-interrupt)
+    (term-send-next-key)
+    (term-enter-copy-mode)
+    (term-copy-quit)
+    (term-previous-prompt)
+    (term-next-prompt)
+    (term-open-link)
+    (term-installed-shells SHELLS)
     (term-start NAME PROGRAM ARGS FUNCTION &key :environment)
     (term-send-key KEY &optional NAME)
     (term-send-string STRING &optional NAME)
     (term-stop &optional NAME)
     (term-copy &optional NAME)
+    (term-answer-clipboard TARGETS TEXT &optional NAME)
     (term-list)
+    term-shells
+    term-keymap-exceptions
+    term-eval-functions
+    term-clipboard
+    term-scrollback-lines
+    term-name
+    term-palette
 
 DESCRIPTION
     Some programs want a terminal: a shell with its line editing, vim,
     less, htop. These functions run one in a terminal of the editor's own,
     which reads what the program writes as xterm would, and hand your keys
-    to it.
+    to it. M-x term opens one with a shell; `term-start' with any
+    program.
 
     `term-start' runs PROGRAM with the strings of ARGS, as they are, in
     the working directory, with the environment `setenv' gave, TERM set to
-    xterm-256color, and over them the strings of :environment, each
-    "NAME=VALUE", or "NAME" to unset one. The terminal starts at 80
-    columns by 24 rows, and keeps 10000 lines that scroll off its top. It
-    makes the
-    buffer NAME, of the terminal role and in term-mode, and returns NAME
-    at once. A NAME that a terminal or a buffer has already is an error;
-    a PROGRAM that cannot be started is said in the echo area, and nil
-    returned. A working directory on another machine is not supported
-    yet.
+    `term-name', xterm-256color unless you change it, and over them the
+    strings of :environment, each "NAME=VALUE", or "NAME" to unset one.
+    The terminal starts at 80 columns by 24 rows, and keeps
+    `term-scrollback-lines' lines that scroll off its top, 10000 unless
+    you change it. When the program asks for its colours, with OSC 4, 10
+    and 11, it is told the theme's 16, or those `term-palette' gives in
+    their place, a list of colours as faces write them; the foreground
+    is colour 7, the background colour 0. These three are read when a
+    terminal starts. It makes the buffer NAME, of the terminal role and
+    in term-mode, and returns NAME at once. A NAME that a terminal or a
+    buffer has already is an error; a PROGRAM that cannot be started is
+    said in the echo area, and nil returned. A working directory on
+    another machine is not supported yet.
 
     FUNCTION is called between commands with three arguments: NAME, a
     kind, and a value, for each thing the program tells the editor rather
@@ -61,6 +83,87 @@ DESCRIPTION
     `set-minor-mode-policy' says: it would take the keys the program
     waits for.
 
+THE SHELLS
+    M-x term starts a shell in a terminal, in the buffer *term*, or
+    *term<2>* and on when that is taken, and shows it. The shell is the
+    default one: on Windows the first of pwsh, powershell.exe and
+    cmd.exe that is installed; elsewhere the one $SHELL names, started
+    as a login shell on macOS, as Terminal.app starts it, so that the
+    PATH the system's login files make is there. C-u M-x term asks which
+    shell to start, offering those of `term-shells' that are installed.
+
+    `term-shells' lists the shells of each system, under the name
+    `host-system-type' gives it, or t for any other; each is a name and
+    a property list, :program and :args.
+
+        windows-nt   pwsh, powershell, cmd, wsl, git-bash
+        darwin       zsh, bash, fish, sh, each started with -l
+        t            bash, zsh, fish, sh
+
+    `term-installed-shells' keeps the shells of a list whose program is
+    on the PATH of the machine of the working directory, or is there,
+    when it is a path; C-u M-x eshell offers its shells through it too.
+
+THE KEYS
+    In term-mode the keys go to the program, C-g, C-a and the arrows
+    included, but those of `term-keymap-exceptions', which stay with
+    the editor:
+
+        C-c          the prefix of the terminal's commands; a sequence
+                     they do not take, as C-c c, is the editor's
+        C-x          the editor's: C-x b, C-x o, C-x C-f
+        M-x          the editor's
+
+    The commands:
+
+        C-c C-c      term-interrupt         send C-c, ^C
+        C-c C-t      term-enter-copy-mode   the copy, as COPY MODE says
+        C-q          term-send-next-key     send the next key as it is
+
+    C-q sends the next key even when it is one of the exceptions: C-q
+    C-x sends C-x. A key a minor mode binds stays with it. A change of
+    `term-keymap-exceptions' takes effect at the next M-x term.
+
+WHAT THE PROGRAM TELLS
+    A terminal M-x term opens has a function of the module, which does
+    this with each event:
+
+        title      the buffer takes it as its name, made unique as
+                   `rename-buffer' makes it; an empty title gives the
+                   buffer the terminal's name again
+        directory  the buffer's directory: C-x C-f from the terminal
+                   starts there
+        bell       Bell in the echo area
+        clipboard  what `term-clipboard' allows, as OSC 52 says below
+        eval       what `term-eval-functions' allows, as OSC 51 says
+                   below
+        exit       how the program ended, in the echo area; the buffer
+                   stays
+
+    The cells keep the links and where the prompts start: the copy finds
+    them again, as COPY MODE says. sequence does nothing.
+
+OSC 51 AND 52
+    A shell function can ask the editor to call a Lisp function, with
+    OSC 51 as in vterm: ESC ] 51 ; E, the function and its arguments as
+    Lisp writes them, the function's name quoted or not, then ESC \.
+    The arguments are taken as they are written, not evaluated. Only the
+    functions of `term-eval-functions', find-file and message by
+    default, are called; any other is refused, and so is any call from a
+    terminal on another machine, which would let whoever controls that
+    machine choose what the editor runs. A refusal is said in the echo
+    area.
+
+    A program puts text in the clipboard with OSC 52, as vim and tmux do
+    over ssh. `term-clipboard' says what is done with it: write, the
+    default, puts it on the kill ring, and so in the system clipboard
+    while `clipboard-sync' is on; ask asks each time; nil ignores it. A
+    program can also ask what the clipboard holds: under write, as under
+    nil, it is not told, since any program writing to the terminal could
+    read the clipboard; under ask, a yes tells it the latest kill, with
+    `term-answer-clipboard', which answers a question of OSC 52 with
+    TEXT for the selections TARGETS the question named.
+
 THE WINDOW
     A window that shows the buffer draws the terminal's screen, in the
     colours the program asked for, with its cursor, and the terminal takes
@@ -87,6 +190,22 @@ COPY MODE
     running; the copy does not change. A new copy fills the same buffer
     again.
 
+    The copy knows where the prompts start, as a shell that marks them
+    with OSC 133 says, and where the links of OSC 8 are: `buffer-get'
+    reads the positions of the prompts under term-copy-prompts, and the
+    links, each (START END URI), under term-copy-links.
+
+    In term-mode C-c C-t, `term-enter-copy-mode', makes the copy of the
+    buffer's terminal and shows it, in term-copy-mode:
+
+        q            term-copy-quit         back to the terminal
+        C-c C-p      term-previous-prompt   the prompt before point
+        C-c C-n      term-next-prompt       the prompt after point
+        <ret>        term-open-link         the link point is on
+
+    A file:// link opens with `find-file'; any other as the system opens
+    it, with xdg-open, open on macOS, or explorer.exe on Windows.
+
 EXAMPLES
     A shell in a terminal, shown in the window:
 
@@ -96,3 +215,41 @@ EXAMPLES
     Its screen and what went off the top, to search and copy from:
 
         (switch-to-buffer (term-copy "*sh*"))
+
+    The shells C-u M-x term offers on Linux, those installed:
+
+        (mapcar 'car (term-installed-shells (cdr (assq t term-shells))))
+
+    In ~/.bashrc, a function that opens a file in the editor from the
+    terminal, as `ff notes.txt':
+
+        ff() { printf '\033]51;Efind-file "%s"\033\\' "$(realpath "$1")"; }
+
+    And one more function a shell may call, with the clipboard asked
+    for each time:
+
+        (setq term-eval-functions '(find-file message dired))
+        (setq term-clipboard 'ask)
+
+    C-x and M-x to the program too, C-c alone staying with the editor:
+
+        (setq term-keymap-exceptions '("C-c"))
+
+    In ~/.bashrc, the marks of OSC 133 around the prompt, for C-c C-p and
+    C-c C-n in the copy:
+
+        PS1='\[\e]133;A\e\\\]'$PS1'\[\e]133;B\e\\\]'
+
+    A longer scrollback, and the colours of the palette a program is told:
+
+        (setq term-scrollback-lines 50000)
+        (setq term-palette '("#1d1f21" "#cc6666" "#b5bd68" "#f0c674"))
+
+LIMITS
+    The terminal needs a pty. On Windows that is the ConPTY, which
+    Windows 10 has from version 1809: below it the editor starts all the
+    same, and the terminal says there is none and points to eshell.
+    ConPTY does not pass the program's bytes as they are: it keeps a
+    screen of its own and draws it again for the editor, above all on
+    Windows 10, so what a program shows is as faithful as the ConPTY of
+    that Windows lets it be.

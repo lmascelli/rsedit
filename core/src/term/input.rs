@@ -1,5 +1,6 @@
-//! The bytes a program reads for a key, a paste, the mouse and the focus, as
-//! xterm sends them, by the modes the program asked for. The keys and the
+//! The bytes a program reads for a key, a paste, the mouse, the focus and the
+//! clipboard it asked for, as xterm sends them, by the modes the program
+//! asked for. The keys and the
 //! mouse events are this module's own: the editor's become these where it
 //! runs a terminal.
 //!
@@ -216,6 +217,33 @@ pub(crate) fn paste(text: &str, modes: &Modes) -> Vec<u8> {
     let mut bytes = b"\x1b[200~".to_vec();
     bytes.extend(text.bytes().filter(|&b| b != 0x1B));
     bytes.extend_from_slice(b"\x1b[201~");
+    bytes
+}
+
+/// Returns the answer to OSC 52's question of what the selections TARGETS
+/// hold: TEXT, in base64, closed by ST. Of TARGETS only letters and digits
+/// are kept, so that it cannot end the sequence.
+pub(crate) fn clipboard(targets: &str, text: &str) -> Vec<u8> {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let targets: String = targets
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    let mut bytes = format!("\x1b]52;{targets};").into_bytes();
+    for chunk in text.as_bytes().chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | (u32::from(b) << (16 - 8 * i)));
+        for i in 0..4 {
+            bytes.push(if i <= chunk.len() {
+                DIGITS[((n >> (18 - 6 * i)) & 0x3F) as usize]
+            } else {
+                b'='
+            });
+        }
+    }
+    bytes.extend_from_slice(b"\x1b\\");
     bytes
 }
 

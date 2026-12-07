@@ -60,8 +60,10 @@ DESCRIPTION
         $ _
 
     M-x eshell again goes back to *eshell*, and starts a shell in it when
-    the one there has ended. C-u M-x eshell asks which shell to run, and
-    opens a buffer of its own for it: *eshell*<2>, *eshell*<3>.
+    the one there has ended. C-u M-x eshell asks which shell to run,
+    offering those of `eshell-shells' installed on the machine, as
+    `term-installed-shells' finds them, and opens a buffer of its own for
+    it: *eshell*<2>, *eshell*<3>.
 
 TYPING A COMMAND
     What you type after the last prompt is the command. Return sends it,

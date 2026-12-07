@@ -1,7 +1,8 @@
 //! The answers a terminal gives to the program's questions, DSR, DA, DECRQM,
 //! XTVERSION and the colors, and the events it keeps for the editor: the
 //! title, the directory, the links on the cells, the clipboard and its limit,
-//! the marks of the prompt, the bell, OSC 51 and the other sequences.
+//! the marks of the prompt, and the cell a prompt starts at, the bell, OSC 51
+//! and the other sequences.
 //!
 //! Design: `doc/architettura-editor.typ, <term-eventi>`.
 #[cfg(test)]
@@ -267,6 +268,22 @@ mod tests {
                 Event::Prompt(PromptMark::Done(None)),
             ]
         );
+    }
+
+    #[test]
+    fn term_events_osc_133_a_marks_the_cell_the_prompt_starts_at_and_the_scrollback_keeps_it() {
+        let terminal = term("x\r\n\x1b]133;A\x07\x1b[31m$ a\r\n\r\n\r\n\r\n\r\n");
+        let grid = terminal.grid();
+        let prompts: Vec<bool> = grid.scrollback()[1].cells()[..3]
+            .iter()
+            .map(|cell| grid.style(cell.style()).prompt)
+            .collect();
+        assert_eq!(prompts, [true, false, false]);
+        assert!(!grid.style(grid.scrollback()[0].cells()[0].style()).prompt);
+        // The pen is the program's on the cell the prompt starts at too.
+        let first = grid.style(grid.scrollback()[1].cells()[0].style());
+        let second = grid.style(grid.scrollback()[1].cells()[1].style());
+        assert_eq!(first.fg, second.fg);
     }
 
     #[test]

@@ -10,6 +10,7 @@
 (require 'debug)
 (require 'completion-at-point)
 (require 'remote)
+(require 'term)
 
 (make-mode 'eshell-mode)
 
@@ -538,8 +539,9 @@ when none is, the one it ran last or the default when SHELL is nil."
           handle))))
 
 (defun eshell--shell-candidates (input)
-  "The names of the shells in `eshell-shells' that INPUT matches."
-  (fuzzy-filter input (mapcar (lambda (entry) (symbol-name (car entry))) eshell-shells)))
+  "The names of the installed shells of `eshell-shells' that INPUT matches."
+  (fuzzy-filter input (mapcar (lambda (entry) (symbol-name (car entry)))
+                              (term-installed-shells eshell-shells))))
 
 (defun eshell--remote-buffer-name (prefix)
   "The default Eshell buffer name for the SSH PREFIX."
@@ -602,7 +604,7 @@ Use Tab to complete an SSH host. TARGET supplies the destination from Lisp."
 (defcommand eshell (&optional arg) ("P")
   "Switch to the Eshell for this host and start a shell if needed.
 Use `eshell-remote' to choose an SSH host directly. With a prefix argument,
-ask which shell to start in a new buffer. Return the shell's handle when
+ask which of the installed shells to start in a new buffer. Return the shell's handle when
 available immediately.
 Without one, the functions on eshell-open-functions are asked first, and the
 one that answers non-nil has opened the shell where it wants."

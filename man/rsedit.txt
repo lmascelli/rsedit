@@ -57,6 +57,7 @@ MODULES
     tabs                 C-x t, layouts of windows, one in view at a time
     recent-files         M-g r, a file opened before
     shell                M-! and its output buffer
+    term                 M-x term, a shell in a terminal of its own
     eshell               M-x eshell, a shell in a buffer, Lisp at its prompt
     remote               M-x remote-list, the connections to other machines
     manpage              this

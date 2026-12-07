@@ -18,6 +18,7 @@ use crate::jobs::watcher::WATCH_FILE_INTERVAL;
 use crate::primitives::fill::{
     FILL_COLUMN, FILL_COMMENTS, FILL_SEPARATE_COMMENTS, FILL_SEPARATE_LIST_ITEMS,
 };
+use crate::primitives::terminals::{TERM_NAME, TERM_PALETTE, TERM_SCROLLBACK_LINES};
 use crate::primitives::verbs::DELETE_TRAILING_LINES;
 use risp::VARIABLE_DOCUMENTATION;
 
@@ -620,6 +621,30 @@ pub const SETTINGS: &[Setting] = &[
               connection opened. See the `remote' page.\n\n\
               Example:\n\
               \x20 (setq remote-host-agent-directories '((\"lab\" . \"/opt/me\")))",
+    },    Setting {
+        name: TERM_SCROLLBACK_LINES,
+        doc: "How many lines that scroll off the top of a terminal's screen it keeps, for the \
+              window and the copy to go back to: 10000 unless you change it. Read when a \
+              terminal starts. See the `term' page.\n\n\
+              Example:\n\
+              \x20 (setq term-scrollback-lines 50000)",
+    },
+    Setting {
+        name: TERM_NAME,
+        doc: "What a terminal's program is told the terminal is, in TERM: \"xterm-256color\" \
+              unless you change it. Read when a terminal starts. See the `term' page.\n\n\
+              Example:\n\
+              \x20 (setq term-name \"xterm\")",
+    },
+    Setting {
+        name: TERM_PALETTE,
+        doc: "The 16 colours a terminal tells its program when it asks for them with OSC 4, a \
+              list of colours written as faces write them, by index; a colour left out, or \
+              not a colour, is the theme's, and nil, the default, gives all the theme's. \
+              Colour 7 is the foreground the program is told, colour 0 the background. Read \
+              when a terminal starts. See the `term' page.\n\n\
+              Example:\n\
+              \x20 (setq term-palette '(\"#1d1f21\" \"#cc6666\" \"#b5bd68\"))",
     },
 ];
 

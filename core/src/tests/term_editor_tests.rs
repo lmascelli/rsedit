@@ -211,5 +211,65 @@ mod tests {
             assert!(!run(r#"(term-stop "*sleep*")"#, &env, &ctx).is_truthy());
             assert!(!run(r#"(term-send-string "x" "*sleep*")"#, &env, &ctx).is_truthy());
         }
+
+        #[test]
+        fn term_name_and_term_scrollback_lines_are_read_when_a_terminal_starts() {
+            let (ctx, env) = editor();
+            run(
+                r#"(setq term-name "vt100")
+                   (setq term-scrollback-lines 3)
+                   (term-start "*seq*" "sh" '("-c" "echo $TERM; seq 40") 'record)"#,
+                &env,
+                &ctx,
+            );
+            tick_until("(assq 'exit (mapcar 'cdr events))", &env, &ctx);
+            let term = terminal(&ctx, "*seq*");
+            let screen = term.console.screen();
+            let grid = screen.grid();
+            let kept: Vec<String> = grid
+                .scrollback()
+                .iter()
+                .map(|row| row.text().trim_end().to_string())
+                .collect();
+            assert_eq!(kept, ["15", "16", "17"]);
+            assert_eq!(grid.row(grid.rows() - 2).text().trim_end(), "40");
+            drop(screen);
+            run(
+                r#"(setq term-scrollback-lines 10000)
+                   (term-start "*term*" "sh" '("-c" "echo $TERM") 'record)"#,
+                &env,
+                &ctx,
+            );
+            shows(&ctx, "*term*", "vt100");
+        }
+
+        #[test]
+        fn term_palette_gives_the_colors_osc_4_answers_with() {
+            let (ctx, env) = editor();
+            run(
+                r##"(setq term-palette '("#000000" "#ff8000"))
+                   (term-start "*pal*" "sh"
+                               '("-c" "stty -icanon -echo; printf '\\033]4;1;?\\033\\\\'; cat -v")
+                               'record)"##,
+                &env,
+                &ctx,
+            );
+            shows(&ctx, "*pal*", "^[]4;1;rgb:ffff/8080/0000^[\\");
+            stop("*pal*", &env, &ctx);
+        }
+
+        #[test]
+        fn term_answer_clipboard_tells_the_program_the_text_in_base64() {
+            let (ctx, env) = editor();
+            run(
+                r#"(term-start "*clip*" "sh" '("-c" "stty -icanon -echo; echo ready; cat -v") 'record)"#,
+                &env,
+                &ctx,
+            );
+            shows(&ctx, "*clip*", "ready");
+            assert!(run(r#"(term-answer-clipboard "c" "hi" "*clip*")"#, &env, &ctx).is_truthy());
+            shows(&ctx, "*clip*", "^[]52;c;aGk=^[\\");
+            stop("*clip*", &env, &ctx);
+        }
     }
 }

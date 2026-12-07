@@ -204,6 +204,8 @@ pub(crate) struct Terminal {
     /// of each id and URI.
     links: Vec<String>,
     link_ids: HashMap<(String, String), u16>,
+    /// OSC 133 `A` came, and the next cell written starts a prompt.
+    prompt_pending: bool,
 }
 
 impl Terminal {
@@ -228,6 +230,7 @@ impl Terminal {
             event_bytes: 0,
             links: Vec::new(),
             link_ids: HashMap::new(),
+            prompt_pending: false,
         }
     }
 
@@ -796,6 +799,9 @@ impl Terminal {
             ),
             _ => return false,
         };
+        if matches!(mark, PromptMark::Prompt) {
+            self.prompt_pending = true;
+        }
         self.event(Event::Prompt(mark));
         true
     }
@@ -806,11 +812,28 @@ impl Perform for Terminal {
         if let Some(c) = text.chars().rev().find(|&c| char_cells(c) > 0) {
             self.last = Some(c);
         }
-        if self.charsets[self.shift] == Charset::DecGraphics {
-            let mapped: String = text.chars().map(dec_graphic).collect();
-            self.grid.print(&mapped);
+        let mapped: String;
+        let text = if self.charsets[self.shift] == Charset::DecGraphics {
+            mapped = text.chars().map(dec_graphic).collect();
+            &mapped
         } else {
-            self.grid.print(text);
+            text
+        };
+        match text.chars().next() {
+            // The cell a prompt starts at carries it in its style, which the
+            // scrollback and the reflow keep with it.
+            Some(first) if self.prompt_pending => {
+                self.prompt_pending = false;
+                let (head, rest) = text.split_at(first.len_utf8());
+                self.grid.set_style(CellStyle {
+                    prompt: true,
+                    ..self.pen
+                });
+                self.grid.print(head);
+                self.grid.set_style(self.pen);
+                self.grid.print(rest);
+            }
+            _ => self.grid.print(text),
         }
     }
 

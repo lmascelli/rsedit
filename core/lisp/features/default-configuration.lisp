@@ -164,6 +164,9 @@
     :bind (("M-!" . shell-command) ("M-|" . shell-command-on-region)
            ("C-c !" . shell-command-on-region))
     :commands (shell-execute-region shell-command-kill))
+  ;; Loaded at once: without it a terminal's keys, C-x and M-x too, all go
+  ;; to its program.
+  (use-package term)
   (use-package eshell
     :commands (eshell eshell-remote)
     :autoload eshell-start)

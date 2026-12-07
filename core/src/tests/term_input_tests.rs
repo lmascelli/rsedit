@@ -1,6 +1,7 @@
 //! The bytes of the input as xterm sends them: each key with the modifiers,
 //! the arrows with and without DECCKM, the keypad, the paste with and
-//! without 2004, the mouse in the forms of SGR and of X10, the focus.
+//! without 2004, the mouse in the forms of SGR and of X10, the focus, the
+//! answer of the clipboard.
 //!
 //! Design: `doc/architettura-editor.typ, <term-input>`.
 #[cfg(test)]
@@ -226,5 +227,15 @@ mod tests {
         let focus = modes("\x1b[?1004h");
         assert_eq!(input::focus(true, &focus), b"\x1b[I");
         assert_eq!(input::focus(false, &focus), b"\x1b[O");
+    }
+
+    #[test]
+    fn term_input_clipboard_answers_in_base64_closed_by_st() {
+        assert_eq!(input::clipboard("c", "hi"), b"\x1b]52;c;aGk=\x1b\\");
+        assert_eq!(input::clipboard("p", "a"), b"\x1b]52;p;YQ==\x1b\\");
+        assert_eq!(input::clipboard("c", "abc"), b"\x1b]52;c;YWJj\x1b\\");
+        assert_eq!(input::clipboard("c", ""), b"\x1b]52;c;\x1b\\");
+        // Targets cannot end the sequence.
+        assert_eq!(input::clipboard("c\x07\x1b", "a"), b"\x1b]52;c;YQ==\x1b\\");
     }
 }
