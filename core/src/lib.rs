@@ -32,7 +32,10 @@
 //!                controls and sequences; grid.rs keeps the cells they are
 //!                written into, the screens and the scrollback, with the
 //!                styles of style.rs; terminal.rs does to the grid what they
-//!                say, as xterm. Knows nothing of editors.
+//!                say, as xterm, answers the program and keeps the events
+//!                for the editor; input.rs makes keys, pastes, the mouse
+//!                and the focus bytes for the program. Knows nothing of
+//!                editors.
 //!   host/        the machine a file is on, Host, and what is done to the
 //!                user's files there: local.rs, and disk.rs for the files
 //!                visited, are where this machine's disk is asked about

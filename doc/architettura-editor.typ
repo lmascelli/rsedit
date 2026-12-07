@@ -11267,8 +11267,8 @@ terminale: i byte che scrivono una shell, vim o less diventano testo in una
 griglia, colori, movimenti del cursore, risposte. Il meccanismo sta in
 `term/`, che come `text/` e `host/` non sa nulla dell'editor e non usa nulla
 di ciò che viene dopo nella mappa (@panoramica-editor). Per ora `term/` ha il
-parser, la griglia e la semantica di xterm, che fuori dai test nessuno usa
-ancora.
+parser, la griglia, la semantica di xterm, le risposte e gli eventi, e la
+codifica dell'input, che fuori dai test nessuno usa ancora.
 
 == Il parser <term-parser>
 
@@ -11446,17 +11446,17 @@ di meno di due righe.
   columns: (2.6cm, 1fr),
   header: ([Famiglia], [Che cosa]),
   [C0], [BS, HT, LF, VT e FF, CR, SO e SI],
-  [ESC], [DECSC e DECRC, IND, NEL, RI, HTS, RIS, DECALN; G0 e G1 con `ESC (` e `ESC )`: ASCII (`B`) o la grafica DEC per le linee (`0`)],
+  [ESC], [DECSC e DECRC, IND, NEL, RI, HTS, RIS, DECALN; DECKPAM e DECKPNM (`ESC =` e `ESC >`); G0 e G1 con `ESC (` e `ESC )`: ASCII (`B`) o la grafica DEC per le linee (`0`)],
   [CSI], [CUU, CUD, CUF, CUB, CNL, CPL, CHA, HPA, HPR, VPA, VPR, CUP e HVP; ED (con 3 svuota lo scrollback), EL, ECH; ICH, DCH, IL, DL; SU e SD; DECSTBM; TBC, CHT, CBT; REP],
   [SGR], [gli attributi e i loro contrari; 16 colori, 256 e il truecolor, con `;` (`38;5;208`) o con i sottoparametri (`38:2::255:128:0`); la sottolineatura, da `4:0` a `4:5` e 21, e il suo colore con 58 e 59],
-  [I modi], [IRM (4) e LNM (20); DECCKM (1), DECOM (6), DECAWM (7), DECTCEM (25); gli schermi alternativi 47, 1047 e 1049; il mouse 1000, 1002, 1003, con 1006; il focus 1004; l'incolla tra parentesi 2004; l'output sincronizzato 2026],
+  [I modi], [IRM (4) e LNM (20); DECCKM (1), DECOM (6), DECAWM (7), DECTCEM (25), DECNKM (66); gli schermi alternativi 47, 1047 e 1049; il mouse 1000, 1002, 1003, con 1006; il focus 1004; l'incolla tra parentesi 2004; l'output sincronizzato 2026],
   [Il cursore], [DECSCUSR: blocco, sottolineatura o barra, fisso o lampeggiante],
 )
 
 I modi che l'input e il disegno leggono sono in `Modes`, che dà
 `Terminal::modes`: DECCKM, LNM, DECTCEM, la forma del cursore, 2004, 1004, il
-mouse e 2026. Le risposte (DSR, DA, DECRQM), BEL e gli OSC non cambiano la
-griglia, e per ora cadono. Fuori: gli altri insiemi di caratteri, i margini
+mouse, 2026 e il tastierino. Le risposte, BEL, gli OSC e i DCS non cambiano la
+griglia, se non per i collegamenti di OSC 8 (@term-eventi). Fuori: gli altri insiemi di caratteri, i margini
 sinistro e destro, DECCOLM, `CSI s` e `CSI u`.
 
 I test d'oro sono in `tests/term_golden/`, uno per famiglia: i byte in
@@ -11507,6 +11507,127 @@ Sei decisioni:
   `.grid` si scrivono a mano, da ciò che farebbe xterm, e nessun comando li
   riscrive. Costo: un flusso nuovo vuole la sua griglia scritta a mano.
   Scartato: un modo che rigenera le griglie dal codice.
+
+== Risposte ed eventi <term-eventi>
+
+Certe sequenze sono domande, e il programma aspetta la risposta prima di
+andare avanti; altre sono notizie per l'editor, non per lo schermo.
+`Terminal` risponde da sé, in una coda di byte che `Terminal::take_responses`
+dà da scrivere al programma; le notizie le mette in una coda di `Event`, che
+dà `Terminal::take_events`. Chi legge il pty svuota l'una e l'altra dopo ogni
+lettura.
+
+#ref-table(
+  columns: (3.4cm, 1fr),
+  header: ([Domanda], [Risposta]),
+  [DSR 5 e 6], [`CSI 0 n`; `CSI riga ; colonna R`, da 1, con DECOM la riga dalla regione; `CSI ? 6 n` risponde con `?`],
+  [DA1, `CSI c`], [`CSI ? 62 ; 22 c`: un VT220 con i colori],
+  [DA2, `CSI > c`], [`CSI > 1 ; versione ; 0 c`, la versione di `rsedit_core` come `MMmmpp`],
+  [DECRQM, `CSI ? n $ p`], [`CSI ? n ; s $ y`, con 1 acceso, 2 spento, 0 sconosciuto; lo stesso senza `?` per IRM e LNM],
+  [XTVERSION, `CSI > q`], [`DCS > | rsedit(versione) ST`],
+  [OSC 4, 10 e 11 con `?`], [`rgb:rrrr/gggg/bbbb` dalla `Palette`, chiusa come la domanda, da BEL o da ST],
+)
+
+`Palette`, in `style.rs`, ha i 16 colori del tema, il primo piano e lo
+sfondo, e dà l'RGB di ognuno dei 256 di xterm; la dà al terminale
+`Terminal::set_palette`, e per default è quella di xterm, chiaro su nero.
+
+#ref-table(
+  columns: (2.4cm, 2.2cm, 1fr),
+  header: ([Evento], [Sequenza], [Che cosa porta]),
+  [`Title`], [OSC 0 e 2], [il titolo],
+  [`Directory`], [OSC 7], [l'host e il percorso, decodificato, di un URI `file://`],
+  [`Hyperlink`], [OSC 8], [l'URI del collegamento che comincia; le celle scritte finché non finisce lo portano in `CellStyle::link`, e `Terminal::link` ne dà l'URI],
+  [`Clipboard`], [OSC 52], [i destinatari, come `c` o `p`, e il testo decodificato dal base64; `None` se il programma chiede gli appunti],
+  [`Prompt`], [OSC 133], [`A`, `B`, `C`, o `D` con lo stato del comando],
+  [`Bell`], [BEL], [],
+  [`Eval`], [OSC 51 `E`], [la chiamata, come in vterm],
+  [`Sequence`], [gli altri OSC e DCS], [`]` e la stringa di un OSC, `P` e il resto di un DCS; anche OSC 4, 10 e 11 che cambiano un colore],
+)
+
+Che cosa l'editor fa di un evento, e quali appunti e quali chiamate permette,
+non è di `term/`.
+
+Cinque decisioni:
+
++ *Le risposte in una coda.* Il programma aspetta la risposta, e ConPTY
+  chiede `ESC[6n` all'avvio: non può aspettare il Lisp. `Terminal` scrive le
+  risposte in una coda di byte, nell'ordine delle domande, e chi legge il pty
+  le scrive subito, dallo stesso thread. Costo: il terminale non scrive da sé,
+  e chi lo usa deve svuotare la coda a ogni lettura. Scartato: un `Write`
+  dentro `Terminal`, che lo legherebbe al pty e ai suoi errori.
++ *La coda degli eventi perde i più vecchi.* Un programma può mandare eventi
+  più in fretta di quanto l'editor li prenda, come un ciclo di `printf '\a'`.
+  La coda tiene al più `EVENT_LIMIT` eventi, 1024, e `EVENT_BYTES` di testo,
+  4 MB; oltre, i più vecchi si perdono: il titolo e la directory che contano
+  sono gli ultimi. Costo: un evento perso non torna, anche un appunto dietro
+  mille campanelli. Scartato: perdere i nuovi, che lascerebbe all'editor un
+  titolo vecchio; una coda senza limite.
++ *Il collegamento nello stile.* Una cella ha un carattere, l'indice del suo
+  stile e tre bit. Il collegamento di OSC 8 è `CellStyle::link`, un numero da
+  1; gli URI stanno in una tabella del terminale, uno per id e URI, al più
+  4096, di al più 2083 byte. Il collegamento non è un attributo di SGR: SGR 0
+  e DECRC lo lasciano com'è. Costo: uno stile in più per ogni collegamento
+  usato; la tabella non si svuota, e oltre il 4096° le celle non si segnano,
+  anche se l'evento arriva. Scartato: un campo nella cella, che la farebbe più
+  grande per tutte; tratti per riga, come i segni combinanti, che lo
+  scorrimento e il reflow dovrebbero spostare.
++ *Gli appunti con un limite loro.* Il parser accetta stringhe fino a un
+  megabyte, per tutti gli OSC. Il testo di OSC 52, decodificato, ne ha al più
+  `CLIPBOARD_LIMIT`, 512 KB: oltre, la sequenza si scarta intera, senza
+  evento, come una che non è base64. Costo: un appunto più lungo non arriva,
+  e il programma non lo sa. Scartato: troncarlo, che metterebbe negli appunti
+  un testo che nessuno ha copiato.
++ *Le sequenze non gestite sono OSC e DCS.* Il modulo può volere ciò che il
+  nucleo non conosce, come le notifiche di OSC 9 e 777. Ogni OSC e DCS non
+  gestito è un `Sequence`, con il suo testo; un CSI o un ESC sconosciuto
+  cade. Costo: dei CSI sconosciuti il Lisp non sa nulla; i parametri mancanti
+  di un DCS tornano come 0. Scartato: anche i CSI, molti e frequenti, che
+  riempirebbero la coda.
+
+== L'input <term-input>
+
+`term/input.rs` fa dei tasti, dell'incolla, del mouse e del focus i byte che
+il programma legge, come xterm, secondo i `Modes` del terminale: `key`,
+`paste`, `mouse` e `focus` danno i byte, nessuno se il modo non li vuole.
+
+#ref-table(
+  columns: (3.4cm, 1fr),
+  header: ([Ingresso], [Byte]),
+  [Un carattere], [il suo UTF-8; con Ctrl il controllo di xterm: da `@` a `_`, le lettere, lo spazio e `2` danno da NUL a US, da `3` a `7` da ESC a US, `8` e `?` DEL, `/` US; gli altri restano],
+  [Return, Tab, Backspace, Esc], [CR, CR LF con LNM; HT, `CSI Z` con Shift; DEL, BS con Ctrl; ESC],
+  [Alt], [un ESC davanti ai byte di un carattere e dei quattro tasti sopra],
+  [Frecce, Home, End], [`CSI` e la lettera, `ESC O` con DECCKM; con i modificatori `CSI 1 ; m` e la lettera, dove m è 1, più 1 per Shift, 2 per Alt e 4 per Ctrl: Ctrl con la freccia su è `ESC[1;5A`],
+  [Ins, Canc, Pag], [`CSI 2 ~`, `3`, `5`, `6`; con i modificatori `CSI n ; m ~`],
+  [F1–F12], [F1–F4 `ESC O P`–`S`, con i modificatori `CSI 1 ; m P`; F5–F12 `CSI 15 ~`–`24 ~`; da F13 a F63, F1–F12 con Shift, Ctrl, Ctrl e Shift, Alt, Alt e Shift, come nel terminfo di xterm],
+  [Il tastierino], [i suoi caratteri; con DECKPAM, senza modificatori, `ESC O` e una lettera, `ESC O M` il suo Return],
+  [L'incolla], [il testo con gli a capo come CR; con 2004 tra `ESC[200~` e `ESC[201~`, senza ESC],
+  [Il mouse], [con 1000 premere, rilasciare e la rotella; con 1002 anche il trascinamento; con 1003 ogni movimento. Con 1006 `CSI < b ; x ; y M`, `m` al rilascio; senza, `CSI M` e tre byte, come X10],
+  [Il focus], [con 1004 `ESC[I` e `ESC[O`],
+)
+
+Quattro decisioni:
+
++ *Tipi propri.* `term/` non usa nulla dell'editor, e il terminale distingue
+  tasti che l'editor non distingue, come quelli del tastierino. `Key`,
+  `Modifiers`, `Mouse`, `MouseAction` e `Button` sono di `input.rs`; chi
+  esegue il terminale converte in essi `KeyEvent` e `MouseEvent`. Costo: due
+  tipi per la stessa cosa, e una conversione. Scartato: `KeyEvent` in
+  `term/`, contro la mappa dei moduli (`layering_tests`).
++ *L'incolla senza ESC.* Un testo incollato che contiene `ESC[201~`
+  chiuderebbe l'incolla, e il resto il programma lo prenderebbe per tasti
+  battuti. Con 2004 ogni ESC del testo si toglie. Costo: un ESC incollato non
+  arriva. Scartato: togliere solo `ESC[201~`, che lascerebbe passare le altre
+  sequenze.
++ *Gli a capo come CR.* Un a capo incollato è un Return: `\n` e `\r\n`
+  diventano CR, con 2004 e senza, come in xterm. Costo: un programma non
+  riceve mai un LF incollato. Scartato: il testo com'è, che un programma in
+  modo raw, senza ICRNL, non prenderebbe per un Return.
++ *X10 tace oltre la cella 223.* X10 dice la cella in un byte, 32 più la
+  cella da 1. Oltre la 223, il mouse non dà nulla. Costo: in un terminale
+  largo, senza 1006, il programma non sente i clic oltre la colonna 223.
+  Scartato: fermarli all'ultima cella, che darebbe un clic nel posto
+  sbagliato; la codifica UTF-8 di 1005, che pochi programmi capiscono.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

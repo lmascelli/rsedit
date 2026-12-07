@@ -40,6 +40,7 @@ mod tests {
     const TERM: &[(&str, &str)] = &[
         ("term/mod.rs", include_str!("../term/mod.rs")),
         ("term/grid.rs", include_str!("../term/grid.rs")),
+        ("term/input.rs", include_str!("../term/input.rs")),
         ("term/parser.rs", include_str!("../term/parser.rs")),
         ("term/style.rs", include_str!("../term/style.rs")),
         ("term/terminal.rs", include_str!("../term/terminal.rs")),

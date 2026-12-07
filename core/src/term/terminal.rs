@@ -1,17 +1,31 @@
 //! The semantics of xterm: what the text, controls and sequences the parser
 //! reads do to a terminal's grid. A `Terminal` is a terminal without a
-//! process: bytes go in; the grid and the modes the input and the drawing
-//! read come out.
+//! process: bytes go in; the grid, the modes the input and the drawing read,
+//! the answers for the program and the events for the editor come out.
 //!
 //! Design: `doc/architettura-editor.typ, <term-semantica>`.
+use std::collections::{HashMap, VecDeque};
 use std::mem;
 
 use crate::term::grid::{Cursor, Erase, Grid, Reflow, char_cells};
 use crate::term::parser::{Params, Parser, Perform};
-use crate::term::style::{CellStyle, Color, Underline};
+use crate::term::style::{CellStyle, Color, Palette, Underline};
 
 /// A tab stop every so many columns, until a program sets its own.
 const TAB_WIDTH: usize = 8;
+
+/// The most events the queue holds, and the most bytes of text: past
+/// either, the oldest go.
+pub(crate) const EVENT_LIMIT: usize = 1024;
+pub(crate) const EVENT_BYTES: usize = 4 << 20;
+
+/// The longest text OSC 52 puts in the clipboard, decoded; a longer one is
+/// dropped.
+pub(crate) const CLIPBOARD_LIMIT: usize = 1 << 19;
+
+/// The most links of OSC 8 the cells can carry, and the longest URI of one.
+const LINK_LIMIT: usize = 4096;
+const URI_LIMIT: usize = 2083;
 
 /// What the mouse reports, as a program asked with modes 1000, 1002 and 1003.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,6 +69,9 @@ pub(crate) struct Modes {
     pub(crate) mouse_sgr: bool,
     /// 2026: the program is drawing a frame, not to be shown half done.
     pub(crate) synchronized: bool,
+    /// DECKPAM, or 66: the keypad sends `ESC O` and a letter rather than its
+    /// characters.
+    pub(crate) keypad: bool,
 }
 
 impl Default for Modes {
@@ -70,8 +87,68 @@ impl Default for Modes {
             mouse: MouseMode::Off,
             mouse_sgr: false,
             synchronized: false,
+            keypad: false,
         }
     }
+}
+
+/// What a program tells the editor rather than the screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Event {
+    /// OSC 0 and 2: the title.
+    Title(String),
+    /// OSC 7, `file://HOST/PATH`: the working directory, its host perhaps
+    /// empty and its path decoded.
+    Directory { host: String, path: String },
+    /// OSC 8: the URI of a link that starts. The cells written until it ends
+    /// carry it.
+    Hyperlink(String),
+    /// OSC 52: the selections named, as `c` or `p`, and the text to put in
+    /// them; `None` when the program asks what they hold.
+    Clipboard {
+        targets: String,
+        text: Option<String>,
+    },
+    /// OSC 133: a mark of the prompt or of a command.
+    Prompt(PromptMark),
+    /// BEL.
+    Bell,
+    /// OSC 51 `E`, as vterm's: the call a shell function asks for.
+    Eval(String),
+    /// Any other OSC or DCS, as it came between its start and its end: `]`
+    /// and the string of an OSC, `P` and the rest of a DCS, whose missing
+    /// parameters are 0.
+    Sequence(String),
+}
+
+impl Event {
+    /// The bytes of text the event holds.
+    fn size(&self) -> usize {
+        match self {
+            Event::Title(text)
+            | Event::Hyperlink(text)
+            | Event::Eval(text)
+            | Event::Sequence(text) => text.len(),
+            Event::Directory { host, path } => host.len() + path.len(),
+            Event::Clipboard { targets, text } => {
+                targets.len() + text.as_ref().map_or(0, String::len)
+            }
+            Event::Prompt(_) | Event::Bell => 0,
+        }
+    }
+}
+
+/// A mark of OSC 133, as a shell sets them around its prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PromptMark {
+    /// `A`: the prompt starts.
+    Prompt,
+    /// `B`: the prompt ends, and the command the user writes starts.
+    Command,
+    /// `C`: the command runs, and its output starts.
+    Output,
+    /// `D`: the command is over, with its status if the shell gave it.
+    Done(Option<i32>),
 }
 
 /// What G0 or G1 holds.
@@ -115,6 +192,18 @@ pub(crate) struct Terminal {
     /// The last character written, as it came, before G0 or G1 made it
     /// another: REP repeats it in the set in use. A control forgets it.
     last: Option<char>,
+    /// The colors OSC 4, 10 and 11 answer with.
+    palette: Palette,
+    /// The answers to the program's questions, to be written to it at once.
+    responses: Vec<u8>,
+    /// The events for the editor, the oldest first, and the bytes of text
+    /// they hold.
+    events: VecDeque<Event>,
+    event_bytes: usize,
+    /// The URIs of the links of OSC 8, the first being link 1, and the link
+    /// of each id and URI.
+    links: Vec<String>,
+    link_ids: HashMap<(String, String), u16>,
 }
 
 impl Terminal {
@@ -133,6 +222,12 @@ impl Terminal {
             shift: 0,
             saved: [SavedCursor::default(); 2],
             last: None,
+            palette: Palette::default(),
+            responses: Vec::new(),
+            events: VecDeque::new(),
+            event_bytes: 0,
+            links: Vec::new(),
+            link_ids: HashMap::new(),
         }
     }
 
@@ -150,6 +245,30 @@ impl Terminal {
 
     pub(crate) fn modes(&self) -> &Modes {
         &self.modes
+    }
+
+    /// Makes PALETTE the colors OSC 4, 10 and 11 answer with.
+    pub(crate) fn set_palette(&mut self, palette: Palette) {
+        self.palette = palette;
+    }
+
+    /// Returns the answers to the program's questions since the last call,
+    /// to be written to it.
+    pub(crate) fn take_responses(&mut self) -> Vec<u8> {
+        mem::take(&mut self.responses)
+    }
+
+    /// Returns the events for the editor since the last call, the oldest
+    /// first.
+    pub(crate) fn take_events(&mut self) -> Vec<Event> {
+        self.event_bytes = 0;
+        self.events.drain(..).collect()
+    }
+
+    /// Returns the URI of LINK, as `CellStyle::link` names it.
+    pub(crate) fn link(&self, link: u16) -> Option<&str> {
+        let n = usize::from(link).checked_sub(1)?;
+        self.links.get(n).map(String::as_str)
     }
 
     /// Makes the terminal COLS by ROWS, as `Grid::resize` does. The new
@@ -270,7 +389,10 @@ impl Terminal {
     /// suspense included.
     fn restore_cursor(&mut self) {
         let saved = self.saved[usize::from(self.grid.is_alternate())];
-        self.set_pen(saved.pen);
+        self.set_pen(CellStyle {
+            link: self.pen.link,
+            ..saved.pen
+        });
         self.origin = saved.origin;
         self.charsets = saved.charsets;
         self.shift = saved.shift;
@@ -366,6 +488,7 @@ impl Terminal {
             25 => self.modes.cursor_visible = on,
             47 | 1047 if on => self.grid.enter_alternate(),
             47 | 1047 => self.grid.leave_alternate(),
+            66 => self.modes.keypad = on,
             1049 if on => {
                 self.save_cursor();
                 if self.grid.is_alternate() {
@@ -410,15 +533,20 @@ impl Terminal {
     }
 
     /// SGR: changes the pen as PARAMS say, one after the other; none is 0.
+    /// The link of OSC 8 stays.
     fn set_rendition(&mut self, params: &Params) {
         let mut pen = self.pen;
+        let plain = CellStyle {
+            link: pen.link,
+            ..CellStyle::default()
+        };
         let mut params = params.iter().peekable();
         if params.peek().is_none() {
-            pen = CellStyle::default();
+            pen = plain;
         }
         while let Some(param) = params.next() {
             match param[0] {
-                0 => pen = CellStyle::default(),
+                0 => pen = plain,
                 1 => pen.bold = true,
                 2 => pen.dim = true,
                 3 => pen.italic = true,
@@ -463,6 +591,209 @@ impl Terminal {
         }
         self.set_pen(pen);
     }
+
+    /// Puts EVENT in the queue, after dropping the oldest ones if it is full.
+    fn event(&mut self, event: Event) {
+        let size = event.size();
+        while self.events.len() >= EVENT_LIMIT || self.event_bytes + size > EVENT_BYTES {
+            let Some(old) = self.events.pop_front() else {
+                break;
+            };
+            self.event_bytes -= old.size();
+        }
+        self.event_bytes += size;
+        self.events.push_back(event);
+    }
+
+    /// DSR 5 and 6, and DECXCPR if DEC: the status, and where the cursor is,
+    /// from 1, its row counted from the region with DECOM.
+    fn report_status(&mut self, what: usize, dec: bool) {
+        match what {
+            5 if !dec => self.responses.extend_from_slice(b"\x1b[0n"),
+            6 => {
+                let Cursor { row, col, .. } = self.grid.cursor();
+                let top = if self.origin {
+                    self.grid.scroll_region().0
+                } else {
+                    0
+                };
+                let marker = if dec { "?" } else { "" };
+                let row = row.saturating_sub(top) + 1;
+                let report = format!("\x1b[{marker}{row};{}R", col + 1);
+                self.responses.extend_from_slice(report.as_bytes());
+            }
+            _ => {}
+        }
+    }
+
+    /// DECRQM: whether the mode the first of PARAMS names, of DEC or of
+    /// ANSI, is set (1), reset (2) or not known (0).
+    fn report_mode(&mut self, params: &Params, dec: bool) {
+        let mode = arg(params, 0);
+        let set = if dec {
+            match mode {
+                1 => self.modes.cursor_keys,
+                6 => self.origin,
+                7 => self.grid.autowrap,
+                25 => self.modes.cursor_visible,
+                47 | 1047 | 1049 => self.grid.is_alternate(),
+                66 => self.modes.keypad,
+                1000 => self.modes.mouse == MouseMode::Click,
+                1002 => self.modes.mouse == MouseMode::Drag,
+                1003 => self.modes.mouse == MouseMode::Motion,
+                1004 => self.modes.focus,
+                1006 => self.modes.mouse_sgr,
+                2004 => self.modes.bracketed_paste,
+                2026 => self.modes.synchronized,
+                _ => return self.mode_report(mode, dec, 0),
+            }
+        } else {
+            match mode {
+                4 => self.grid.insert,
+                20 => self.modes.newline,
+                _ => return self.mode_report(mode, dec, 0),
+            }
+        };
+        self.mode_report(mode, dec, if set { 1 } else { 2 });
+    }
+
+    fn mode_report(&mut self, mode: usize, dec: bool, state: u8) {
+        let marker = if dec { "?" } else { "" };
+        let report = format!("\x1b[{marker}{mode};{state}$y");
+        self.responses.extend_from_slice(report.as_bytes());
+    }
+
+    /// Answers WHAT, as `4;1` or `10`, with the color RGB, the answer ended
+    /// by END as the question was.
+    fn report_color(&mut self, what: &str, (r, g, b): (u8, u8, u8), end: &[u8]) {
+        let report = format!("\x1b]{what};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}");
+        self.responses.extend_from_slice(report.as_bytes());
+        self.responses.extend_from_slice(end);
+    }
+
+    /// OSC 4 with only questions, `1;?;2;?`: the colors of the palette.
+    fn query_palette(&mut self, rest: &[u8], end: &[u8]) -> bool {
+        let fields: Vec<&[u8]> = rest.split(|&b| b == b';').collect();
+        let indexes: Option<Vec<u8>> = fields
+            .chunks(2)
+            .map(|pair| match pair {
+                [index, b"?"] => str::from_utf8(index).ok()?.parse().ok(),
+                _ => None,
+            })
+            .collect();
+        let Some(indexes) = indexes else {
+            return false;
+        };
+        for index in indexes {
+            let rgb = self.palette.rgb(index);
+            self.report_color(&format!("4;{index}"), rgb, end);
+        }
+        true
+    }
+
+    /// OSC 10 and 11 with only questions: the foreground, then the
+    /// background, from FIRST on.
+    fn query_colors(&mut self, first: usize, rest: &[u8], end: &[u8]) -> bool {
+        let questions = rest.split(|&b| b == b';').count();
+        if first + questions > 12 || rest.split(|&b| b == b';').any(|spec| spec != b"?") {
+            return false;
+        }
+        for n in first..first + questions {
+            let rgb = if n == 10 {
+                self.palette.fg
+            } else {
+                self.palette.bg
+            };
+            self.report_color(&n.to_string(), rgb, end);
+        }
+        true
+    }
+
+    /// OSC 7: the directory of a `file://` URI.
+    fn directory(&mut self, rest: &[u8]) -> bool {
+        let Some(uri) = rest.strip_prefix(b"file://") else {
+            return false;
+        };
+        let Some(at) = uri.iter().position(|&b| b == b'/') else {
+            return false;
+        };
+        let (host, path) = uri.split_at(at);
+        self.event(Event::Directory {
+            host: lossy(host),
+            path: lossy(&percent_decoded(path)),
+        });
+        true
+    }
+
+    /// OSC 8, `PARAMS;URI`: the cells written from now on carry the link,
+    /// one for each `id=` and URI; an empty URI ends it.
+    fn hyperlink(&mut self, rest: &[u8]) -> bool {
+        let Some((params, uri)) = split_field(rest) else {
+            return false;
+        };
+        let mut link = 0;
+        if !uri.is_empty() && uri.len() <= URI_LIMIT {
+            let id = params
+                .split(|&b| b == b':')
+                .find_map(|param| param.strip_prefix(b"id="))
+                .unwrap_or_default();
+            let uri = lossy(uri);
+            let key = (lossy(id), uri.clone());
+            link = match self.link_ids.get(&key) {
+                Some(&link) => link,
+                None if self.links.len() < LINK_LIMIT => {
+                    self.links.push(uri.clone());
+                    let link = self.links.len() as u16;
+                    self.link_ids.insert(key, link);
+                    link
+                }
+                None => 0,
+            };
+            self.event(Event::Hyperlink(uri));
+        }
+        self.set_pen(CellStyle { link, ..self.pen });
+        true
+    }
+
+    /// OSC 52, `TARGETS;DATA`: DATA in base64 for the clipboard, or `?` to
+    /// ask for it. A text past `CLIPBOARD_LIMIT`, or not in base64, is
+    /// dropped.
+    fn clipboard(&mut self, rest: &[u8]) -> bool {
+        let Some((targets, data)) = split_field(rest) else {
+            return false;
+        };
+        let text = if data == b"?" {
+            None
+        } else {
+            match base64_decoded(data) {
+                Some(bytes) if bytes.len() <= CLIPBOARD_LIMIT => Some(lossy(&bytes)),
+                _ => return true,
+            }
+        };
+        self.event(Event::Clipboard {
+            targets: lossy(targets),
+            text,
+        });
+        true
+    }
+
+    /// OSC 133: `A`, `B`, `C`, or `D` and the status.
+    fn prompt_mark(&mut self, rest: &[u8]) -> bool {
+        let mut fields = rest.split(|&b| b == b';');
+        let mark = match fields.next() {
+            Some(b"A") => PromptMark::Prompt,
+            Some(b"B") => PromptMark::Command,
+            Some(b"C") => PromptMark::Output,
+            Some(b"D") => PromptMark::Done(
+                fields
+                    .next()
+                    .and_then(|status| str::from_utf8(status).ok()?.parse().ok()),
+            ),
+            _ => return false,
+        };
+        self.event(Event::Prompt(mark));
+        true
+    }
 }
 
 impl Perform for Terminal {
@@ -489,6 +820,7 @@ impl Perform for Terminal {
                 }
                 self.grid.linefeed();
             }
+            0x07 => self.event(Event::Bell),
             0x0D => self.grid.carriage_return(),
             0x0E => self.shift = 1,
             0x0F => self.shift = 0,
@@ -510,6 +842,8 @@ impl Perform for Terminal {
                 self.tabs[col] = true;
             }
             ([], b'M') => self.grid.reverse_index(),
+            ([], b'=') => self.modes.keypad = true,
+            ([], b'>') => self.modes.keypad = false,
             ([], b'c') => self.reset(),
             ([b'#'], b'8') => self.align(),
             ([b'('], set) => self.designate(0, set),
@@ -567,6 +901,15 @@ impl Perform for Terminal {
                 self.reset_wrap();
             }
             ([], b'Z') => self.tab_backward(n),
+            ([], b'c') if arg(params, 0) == 0 => self.responses.extend_from_slice(b"\x1b[?62;22c"),
+            ([b'>'], b'c') if arg(params, 0) == 0 => {
+                let version = |part: &str| part.parse::<u32>().unwrap_or(0);
+                let number = version(env!("CARGO_PKG_VERSION_MAJOR")) * 10000
+                    + version(env!("CARGO_PKG_VERSION_MINOR")) * 100
+                    + version(env!("CARGO_PKG_VERSION_PATCH"));
+                let report = format!("\x1b[>1;{number};0c");
+                self.responses.extend_from_slice(report.as_bytes());
+            }
             ([], b'b') => {
                 if let Some(c) = self.last {
                     self.print(&c.to_string().repeat(n));
@@ -595,24 +938,131 @@ impl Perform for Terminal {
                 }
             }
             ([], b'm') => self.set_rendition(params),
+            ([], b'n') => self.report_status(arg(params, 0), false),
+            ([b'?'], b'n') => self.report_status(arg(params, 0), true),
+            ([b'$'], b'p') => self.report_mode(params, false),
+            ([b'?', b'$'], b'p') => self.report_mode(params, true),
+            ([b'>'], b'q') if arg(params, 0) == 0 => {
+                let report = format!("\x1bP>|rsedit({})\x1b\\", env!("CARGO_PKG_VERSION"));
+                self.responses.extend_from_slice(report.as_bytes());
+            }
             ([], b'r') => self.set_region(params),
             ([b' '], b'q') => self.set_cursor_style(arg(params, 0)),
             _ => {}
         }
     }
 
-    /// No OSC changes the grid.
-    fn osc_dispatch(&mut self, _data: &[u8], _bell: bool) {}
-
-    /// No DCS changes the grid.
-    fn dcs_dispatch(
-        &mut self,
-        _params: &Params,
-        _intermediates: &[u8],
-        _final_byte: u8,
-        _data: &[u8],
-    ) {
+    /// The questions of OSC 4, 10 and 11 have their answer, ended as they
+    /// were; the others are events.
+    fn osc_dispatch(&mut self, data: &[u8], bell: bool) {
+        let end: &[u8] = if bell { b"\x07" } else { b"\x1b\\" };
+        let (number, rest) = split_field(data).unwrap_or((data, &[]));
+        let handled = match number {
+            b"0" | b"2" => {
+                self.event(Event::Title(lossy(rest)));
+                true
+            }
+            b"4" => self.query_palette(rest, end),
+            b"7" => self.directory(rest),
+            b"8" => self.hyperlink(rest),
+            b"10" => self.query_colors(10, rest, end),
+            b"11" => self.query_colors(11, rest, end),
+            b"51" => match rest.split_first() {
+                Some((b'E', call)) => {
+                    self.event(Event::Eval(lossy(call)));
+                    true
+                }
+                _ => false,
+            },
+            b"52" => self.clipboard(rest),
+            b"133" => self.prompt_mark(rest),
+            _ => false,
+        };
+        if !handled {
+            self.event(Event::Sequence(format!("]{}", lossy(data))));
+        }
     }
+
+    /// No DCS is handled: each is an event.
+    fn dcs_dispatch(&mut self, params: &Params, intermediates: &[u8], final_byte: u8, data: &[u8]) {
+        let (markers, others): (Vec<u8>, Vec<u8>) = intermediates
+            .iter()
+            .partition(|&&b| (0x3C..=0x3F).contains(&b));
+        let params: Vec<String> = params
+            .iter()
+            .map(|param| {
+                let subs: Vec<String> = param.iter().map(u16::to_string).collect();
+                subs.join(":")
+            })
+            .collect();
+        self.event(Event::Sequence(format!(
+            "P{}{}{}{}{}",
+            lossy(&markers),
+            params.join(";"),
+            lossy(&others),
+            final_byte as char,
+            lossy(data)
+        )));
+    }
+}
+
+/// Returns BYTES as text, an invalid one as U+FFFD.
+fn lossy(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Returns what of BYTES comes before the first `;` and what after it; `None`
+/// without one.
+fn split_field(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let at = bytes.iter().position(|&b| b == b';')?;
+    Some((&bytes[..at], &bytes[at + 1..]))
+}
+
+/// Returns BYTES with each `%` and two hex digits made the byte they say.
+fn percent_decoded(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut n = 0;
+    while n < bytes.len() {
+        let hex = bytes
+            .get(n + 1..n + 3)
+            .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|hex| u8::from_str_radix(str::from_utf8(hex).ok()?, 16).ok());
+        match (bytes[n], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                n += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                n += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Returns the bytes TEXT says in base64, up to its first `=`; `None` if a
+/// character is not of base64.
+fn base64_decoded(text: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut held) = (0u32, 0);
+    for &byte in text.iter().take_while(|&&b| b != b'=') {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = (bits << 6 | u32::from(value)) & 0xFFFF;
+        held += 6;
+        if held >= 8 {
+            held -= 8;
+            out.push((bits >> held) as u8);
+        }
+    }
+    Some(out)
 }
 
 /// Returns parameter N of PARAMS, 0 if it is missing.

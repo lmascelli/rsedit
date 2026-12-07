@@ -47,6 +47,64 @@ pub(crate) struct CellStyle {
     pub(crate) reverse: bool,
     pub(crate) hidden: bool,
     pub(crate) strike: bool,
+    /// The OSC 8 link the cell is part of, as `Terminal::link` gives its
+    /// URI; 0 for none.
+    pub(crate) link: u16,
+}
+
+/// The colors a program can ask for: the theme's 16, the foreground and the
+/// background. The default is xterm's 16, light on black.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Palette {
+    pub(crate) base: [(u8, u8, u8); 16],
+    pub(crate) fg: (u8, u8, u8),
+    pub(crate) bg: (u8, u8, u8),
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Palette {
+            base: [
+                (0x00, 0x00, 0x00),
+                (0xcd, 0x00, 0x00),
+                (0x00, 0xcd, 0x00),
+                (0xcd, 0xcd, 0x00),
+                (0x00, 0x00, 0xee),
+                (0xcd, 0x00, 0xcd),
+                (0x00, 0xcd, 0xcd),
+                (0xe5, 0xe5, 0xe5),
+                (0x7f, 0x7f, 0x7f),
+                (0xff, 0x00, 0x00),
+                (0x00, 0xff, 0x00),
+                (0xff, 0xff, 0x00),
+                (0x5c, 0x5c, 0xff),
+                (0xff, 0x00, 0xff),
+                (0x00, 0xff, 0xff),
+                (0xff, 0xff, 0xff),
+            ],
+            fg: (0xe5, 0xe5, 0xe5),
+            bg: (0x00, 0x00, 0x00),
+        }
+    }
+}
+
+impl Palette {
+    /// Returns the RGB of color INDEX of xterm's 256: the theme's 16, then
+    /// the cube of 6 by 6 by 6, then 24 grays.
+    pub(crate) fn rgb(&self, index: u8) -> (u8, u8, u8) {
+        let level = |n: u8| if n == 0 { 0 } else { 55 + 40 * n };
+        match index {
+            0..=15 => self.base[usize::from(index)],
+            16..=231 => {
+                let n = index - 16;
+                (level(n / 36), level(n / 6 % 6), level(n % 6))
+            }
+            _ => {
+                let gray = 8 + 10 * (index - 232);
+                (gray, gray, gray)
+            }
+        }
+    }
 }
 
 /// The styles of a terminal's cells, each once, by index. Index 0 is the
