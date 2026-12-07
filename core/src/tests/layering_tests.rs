@@ -39,7 +39,9 @@ mod tests {
     /// Every file under `term/`.
     const TERM: &[(&str, &str)] = &[
         ("term/mod.rs", include_str!("../term/mod.rs")),
+        ("term/grid.rs", include_str!("../term/grid.rs")),
         ("term/parser.rs", include_str!("../term/parser.rs")),
+        ("term/style.rs", include_str!("../term/style.rs")),
     ];
 
     /// Every file under `host/`.

@@ -29,7 +29,9 @@
 //!                places.
 //!   term/        the terminal emulator's mechanism: what the bytes a program
 //!                writes to a terminal mean. parser.rs reads them into text,
-//!                controls and sequences. Knows nothing of editors.
+//!                controls and sequences; grid.rs keeps the cells they are
+//!                written into, the screens and the scrollback, with the
+//!                styles of style.rs. Knows nothing of editors.
 //!   host/        the machine a file is on, Host, and what is done to the
 //!                user's files there: local.rs, and disk.rs for the files
 //!                visited, are where this machine's disk is asked about

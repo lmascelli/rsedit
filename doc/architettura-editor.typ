@@ -11267,7 +11267,7 @@ terminale: i byte che scrivono una shell, vim o less diventano testo in una
 griglia, colori, movimenti del cursore, risposte. Il meccanismo sta in
 `term/`, che come `text/` e `host/` non sa nulla dell'editor e non usa nulla
 di ciò che viene dopo nella mappa (@panoramica-editor). Per ora `term/` ha il
-parser, che fuori dai test nessuno usa ancora.
+parser e la griglia, che fuori dai test nessuno usa ancora.
 
 == Il parser <term-parser>
 
@@ -11353,6 +11353,80 @@ Sette decisioni:
   tra i byte casuali: dove chiudono una stringa i due parser differiscono per
   decisione, e dopo un ESC gli eventi da soli non distinguono i casi. `vte` è
   solo una dipendenza dei test.
+
+== La griglia <term-griglia>
+
+`term/grid.rs` tiene le celle in cui il programma scrive: lo schermo
+principale, quello alternativo, su cui disegnano i programmi a tutto schermo,
+e lo scrollback, le righe uscite dall'alto dello schermo principale,
+`SCROLLBACK_LINES` (10~000) se non si dice altro. `Grid` ha il cursore, la
+regione di scorrimento e ciò che la semantica di xterm chiederà: scrivere un
+tratto di testo, andare a capo, scorrere, inserire e cancellare caratteri e
+righe, cancellare una parte della riga o dello schermo, passare all'altro
+schermo, cambiare misura. Lo schermo alternativo si apre vuoto, e mentre si
+vede lo scrollback non cambia. `term/style.rs` ha gli stili delle celle:
+`Color`, il colore del terminale, uno dei 256 di xterm per indice o un RGB, e
+`CellStyle`, con gli attributi dello schermo --- grassetto, attenuato, corsivo,
+lampeggio, inverso, invisibile, barrato, lo stile della sottolineatura e il suo
+colore. `StyleTable` tiene ogni stile una volta, per indice; lo 0 è quello
+predefinito. Una cella cancellata prende lo sfondo dello stile in uso.
+
+Sette decisioni:
+
++ *Celle di 8 byte.* Uno scrollback pieno a 200 colonne ha due milioni di
+  celle: con lo stile in ogni cella, una ventina di byte, passerebbe i 40 MB.
+  Una cella tiene il carattere, l'indice del suo stile in 16 bit e tre bit: la
+  testa di un carattere largo, la sua coda, l'a capo morbido. Le prime due
+  insieme segnano la cella che un carattere largo lascia vuota in fondo a una
+  riga, quando non ci sta e va alla seguente. Un test vuole che una cella
+  stia in 8 byte. Costo: la tabella si riempie a 65~536 stili; allora si
+  tolgono quelli che nessuna cella usa e si rinumerano gli altri, con una
+  passata su tutte le celle, e se li usano tutti lo stile nuovo diventa quello
+  predefinito. Scartato: lo stile in ogni cella.
++ *I caratteri combinanti fuori dalla cella.* Un carattere di larghezza zero
+  si attacca alla cella prima del cursore, o alla coda di un carattere largo
+  la sua testa, e sta nella riga, in un elenco per colonna, al più 64 byte per
+  cella perché un flusso di accenti non faccia crescere la memoria. Una riga
+  che non ne ha non paga nulla. Costo: inserire, cancellare e ricomporre le
+  righe spostano anche l'elenco. Scartato: una stringa per cella, un'allocazione
+  dove quasi sempre basta un carattere.
++ *L'a capo morbido quando arriva il carattere dopo.* Scrivere nell'ultima
+  colonna lascia il cursore lì, con l'a capo in sospeso; il bit sull'ultima
+  cella si mette solo se arriva un altro carattere, come in xterm: un
+  programma che scrive fino al margine e poi va a capo da sé non ha diviso
+  nulla. Costo: come in Alacritty, riscrivere l'ultima cella toglie il bit, e
+  la riga non si ricompone più con la seguente.
++ *Lo scrollback ad anello.* Una `VecDeque` di righe: a ogni riga che esce
+  dall'alto, se lo scrollback è pieno, la più vecchia se ne va. Esce dall'alto
+  una riga dello schermo principale quando la regione di scorrimento comincia
+  dalla prima riga; lo schermo alternativo e le regioni più basse non tengono
+  nulla. La riga entra copiata senza gli spazi finali nello stile
+  predefinito, e quella dello schermo si svuota e resta. Costo: un'allocazione
+  per riga uscita. Scartato: un anello di righe larghe quanto lo schermo,
+  allocato una volta, che terrebbe dall'inizio i 16 MB e gli spazi.
++ *Le righe danneggiate.* Ogni riga ha un bit che si accende quando cambia, e
+  `take_damage` dà le righe accese e le spegne: la fotografia rilegge solo
+  quelle. Costo: scorrere accende tutta la regione, anche se le righe si sono
+  solo spostate.
++ *Il reflow.* Quando la larghezza cambia, le righe dello scrollback e dello
+  schermo principale unite da un a capo morbido tornano linee, e si tagliano
+  di nuovo alla larghezza nuova; il cursore segue la sua cella, o resta tante
+  colonne oltre la fine della linea quante ne era. Le righe vuote sotto il
+  cursore e sotto l'ultima scritta si perdono; lo schermo mostra le ultime
+  righe e quella del cursore, e uno schermo più alto riprende righe dallo
+  scrollback. Lo schermo alternativo si taglia o si allunga, e il programma
+  lo ridisegna. `Reflow::ScrollbackOnly` è la forma per Windows: le righe
+  sopra uno schermo più basso vanno nello scrollback come sono, lo scrollback
+  si ricompone e lo schermo si taglia o si allunga, perché lo ridisegna
+  ConPTY. Costo: un cambio di larghezza passa tutto lo scrollback, al più due
+  milioni di celle; un cambio d'altezza sposta solo le righe. Scartato: come
+  xterm, nessun reflow.
++ *La larghezza come lo schermo.* `char_cells` di `term/grid.rs` ripete la
+  regola di quella di `ui/width.rs`: due celle per un ideogramma, nessuna per
+  un accento combinante, una per il resto. `term/` non usa `ui/`, che viene
+  dopo nella mappa; un test confronta le due su ogni carattere stampabile. La
+  griglia ha almeno due colonne, perché un carattere largo ci stia.
+  Scartato: `term/` che chiama `ui/width.rs`, contro la mappa.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>
