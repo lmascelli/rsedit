@@ -20,11 +20,14 @@ DESCRIPTION
     session is running under is refused, before any editor starts.
 
     Several clients can be attached at once, and they all see the same
-    screen. It has the size of the client that last sent something -- a
-    key, a click, a paste, its own size -- and the others draw it cut, or
-    with a margin. A client on a slow line is sent the screen as it is now,
-    not every screen in between: it skips states, but never falls behind.
-    What it types is never lost.
+    screen: the same tab, the same windows, the same prompt. A client that
+    selects another tab selects it for all of them; to work in two views
+    at once, open two sessions, or two windows in one tab. The screen has
+    the size of the client that last sent something -- a key, a click, a
+    paste, its own size -- and the others draw it cut, or with a margin. A
+    client on a slow line is sent the screen as it is now, not every
+    screen in between: it skips states, but never falls behind. What it
+    types is never lost.
 
     The session ends with the editor. C-x C-c asks about the buffers to
     save on the screen of the clients attached, as in the terminal, then

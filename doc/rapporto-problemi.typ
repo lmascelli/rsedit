@@ -790,14 +790,9 @@
     id: "REM-3",
     gravita: "bassa",
     verificato: false,
-    stato: "aperto",
+    stato: "risolto",
+    commit: "COMMIT-REM-3",
     titolo: [Due client sulla stessa sessione vedono la stessa tab scelta],
-    breve: [Due client remoti: una tab scelta per tutti e due],
-    dove: [`managers/tabs.rs` (`Tabs::selected`), `managers/windows.rs` (un solo albero in vista)],
-    verifica: [Dalla lettura del codice: la tab scelta e l'albero in vista sono uno per l'editor, e la fotografia che va ai client è una.],
-    cosa: [Con il taglio allo schermo due client possono guardare la stessa sessione. La tab scelta è dell'editor, non del client: quando uno la cambia, cambia anche lo schermo dell'altro.],
-    effetto: [Due persone, o due finestre, sulla stessa sessione non possono lavorare in due tab diverse.],
-    correzione: [Una tab scelta per client chiederebbe due alberi in vista, cioè due frame: da vedere se serve.],
   ),
   // ------------------------------------------------------------------ HOOK
   (

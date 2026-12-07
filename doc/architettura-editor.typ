@@ -6067,7 +6067,7 @@ un buffer rinominato o chiuso si aggiorna nelle tab nascoste nello stesso passo
 
 Le flottanti, il trascinamento e l'ultimo clic sono del frame, non di una tab;
 la tab scelta è dell'editor, la stessa per i client che guardano la stessa
-sessione #rapporto("REM-3").
+sessione: una vista per sessione (@remoto-schermo).
 Il cambio chiude le flottanti prima di cominciare, e interrompe un
 trascinamento a metà, che nomina una finestra o una divisione dell'albero che
 se ne va. Le primitive delle finestre --- `select-window`, `window-buffer`,
@@ -10943,6 +10943,18 @@ Dieci decisioni:
   scritto per ultimo; gli altri la disegnano tagliata o con un margine. Il
   costo è un `resize` ogni volta che scrive un client diverso. Scartato: la
   dimensione del client più piccolo, che stringe tutti gli altri.
++ *Una vista per sessione, tab comprese.* Per la stessa ragione la tab
+  scelta, le finestre, il focus e il prompt aperto sono della sessione, non
+  del client: quando un client cambia tab, la cambia anche lo schermo degli
+  altri (REM-3). Due client sulla stessa sessione sono due schermi della
+  stessa persona, o una persona che ne guarda lavorare un'altra; chi vuole
+  lavorare in due viste apre due sessioni, o due finestre nella stessa tab.
+  Scartati: una tab per client nel server, alternando la vista a ogni evento
+  e a ogni fotografia, che chiederebbe una fotografia per client, eseguirebbe
+  gli hook delle finestre a ogni alternanza e resterebbe comunque bloccata dal
+  prompt, che è uno per l'editor; e frame veri nel nucleo, con finestre,
+  focus e buffer corrente per client, un rifacimento di tutto ciò che oggi
+  legge «la finestra con il focus».
 + *Un lettore e uno scrittore per client.* Un client che non legge riempie il
   suo socket, e una scrittura fatta dal ciclo fermerebbe l'editor per tutti.
   Ogni client ha quindi uno scrittore suo, a cui il ciclo passa byte già
