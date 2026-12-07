@@ -140,6 +140,7 @@ mod tab_tests;
 mod tables_tests;
 mod term_grid_tests;
 mod term_parser_tests;
+mod term_terminal_tests;
 mod theme_system_tests;
 mod theme_tests;
 mod top_level_tests;

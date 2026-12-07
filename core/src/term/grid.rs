@@ -367,6 +367,9 @@ pub(crate) struct Grid {
     bottom: usize,
     /// Whether a character past the last column goes to the next row.
     pub(crate) autowrap: bool,
+    /// Whether a character written moves the rest of its row to the right,
+    /// rather than taking the place of what is there.
+    pub(crate) insert: bool,
 }
 
 /// The smallest grid is 2 by 1, so that a wide character fits in a row; the
@@ -395,6 +398,7 @@ impl Grid {
             top: 0,
             bottom: rows,
             autowrap: true,
+            insert: false,
         }
     }
 
@@ -508,6 +512,11 @@ impl Grid {
                     self.cursor.col -= 1;
                 }
             }
+            if self.insert {
+                let Cursor { row, col, .. } = self.cursor;
+                let n = width.min(self.cols - col);
+                self.screen[row].insert(col, n, Cell::blank(self.blank));
+            }
             self.put(c, width);
         }
     }
@@ -574,6 +583,13 @@ impl Grid {
         };
     }
 
+    /// Moves the cursor to CURSOR's row and column, within the screen, with
+    /// its wrap in suspense: what a saved cursor gives back.
+    pub(crate) fn set_cursor(&mut self, cursor: Cursor) {
+        self.goto(cursor.row, cursor.col);
+        self.cursor.pending_wrap = cursor.pending_wrap;
+    }
+
     pub(crate) fn carriage_return(&mut self) {
         self.cursor.col = 0;
         self.cursor.pending_wrap = false;
@@ -604,6 +620,11 @@ impl Grid {
         } else if self.cursor.row > 0 {
             self.cursor.row -= 1;
         }
+    }
+
+    /// Returns the scrolling region: its first row, and the one after its last.
+    pub(crate) fn scroll_region(&self) -> (usize, usize) {
+        (self.top, self.bottom)
     }
 
     /// Makes rows TOP to BOTTOM, BOTTOM excluded, the scrolling region; the

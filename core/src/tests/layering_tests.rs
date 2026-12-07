@@ -42,6 +42,7 @@ mod tests {
         ("term/grid.rs", include_str!("../term/grid.rs")),
         ("term/parser.rs", include_str!("../term/parser.rs")),
         ("term/style.rs", include_str!("../term/style.rs")),
+        ("term/terminal.rs", include_str!("../term/terminal.rs")),
     ];
 
     /// Every file under `host/`.

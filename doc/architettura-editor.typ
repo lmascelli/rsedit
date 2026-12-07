@@ -11267,15 +11267,16 @@ terminale: i byte che scrivono una shell, vim o less diventano testo in una
 griglia, colori, movimenti del cursore, risposte. Il meccanismo sta in
 `term/`, che come `text/` e `host/` non sa nulla dell'editor e non usa nulla
 di ciò che viene dopo nella mappa (@panoramica-editor). Per ora `term/` ha il
-parser e la griglia, che fuori dai test nessuno usa ancora.
+parser, la griglia e la semantica di xterm, che fuori dai test nessuno usa
+ancora.
 
 == Il parser <term-parser>
 
 `term/parser.rs` è la macchina a stati che Paul Williams ha disegnato per i
 terminali DEC, scritta a mano. `Parser::advance` riceve i byte di una lettura,
 che continuano quelli della precedente, e consegna a un `Perform` ciò che
-dicono, nell'ordine in cui lo dicono. Lo implementerà la semantica di xterm;
-oggi lo implementano i test.
+dicono, nell'ordine in cui lo dicono. Lo implementano `Terminal`, la
+semantica di xterm (@term-semantica), e i test.
 
 #ref-table(
   columns: (3.2cm, 1fr),
@@ -11360,8 +11361,8 @@ Sette decisioni:
 principale, quello alternativo, su cui disegnano i programmi a tutto schermo,
 e lo scrollback, le righe uscite dall'alto dello schermo principale,
 `SCROLLBACK_LINES` (10~000) se non si dice altro. `Grid` ha il cursore, la
-regione di scorrimento e ciò che la semantica di xterm chiederà: scrivere un
-tratto di testo, andare a capo, scorrere, inserire e cancellare caratteri e
+regione di scorrimento e ciò che la semantica di xterm chiede: scrivere un
+tratto di testo, sopra ciò che c'è o spingendolo a destra (`insert`), andare a capo, scorrere, inserire e cancellare caratteri e
 righe, cancellare una parte della riga o dello schermo, passare all'altro
 schermo, cambiare misura. Lo schermo alternativo si apre vuoto, e mentre si
 vede lo scrollback non cambia. `term/style.rs` ha gli stili delle celle:
@@ -11427,6 +11428,85 @@ Sette decisioni:
   dopo nella mappa; un test confronta le due su ogni carattere stampabile. La
   griglia ha almeno due colonne, perché un carattere largo ci stia.
   Scartato: `term/` che chiama `ui/width.rs`, contro la mappa.
+
+== La semantica <term-semantica>
+
+`term/terminal.rs` fa sulla griglia ciò che i byte dicono, come xterm.
+`Terminal` è un terminale senza processo: tiene il parser, la griglia, lo
+stile in uso, le tabulazioni, G0 e G1 e i modi, ed è il `Perform` del suo
+parser; `Terminal::advance` riceve i byte di una lettura. Dove i terminali non
+sono d'accordo si fa come xterm: CUU e CUD si fermano al margine della regione
+di scorrimento se il cursore parte dentro di essa o oltre quel margine, IL e
+DL fuori dalla regione non fanno nulla e dentro portano il cursore alla prima
+colonna, ED, EL ed ECH tolgono l'a capo in sospeso, HT nell'ultima colonna
+non lo tocca, DECSTBM porta il cursore all'origine e lascia stare una regione
+di meno di due righe.
+
+#ref-table(
+  columns: (2.6cm, 1fr),
+  header: ([Famiglia], [Che cosa]),
+  [C0], [BS, HT, LF, VT e FF, CR, SO e SI],
+  [ESC], [DECSC e DECRC, IND, NEL, RI, HTS, RIS, DECALN; G0 e G1 con `ESC (` e `ESC )`: ASCII (`B`) o la grafica DEC per le linee (`0`)],
+  [CSI], [CUU, CUD, CUF, CUB, CNL, CPL, CHA, HPA, HPR, VPA, VPR, CUP e HVP; ED (con 3 svuota lo scrollback), EL, ECH; ICH, DCH, IL, DL; SU e SD; DECSTBM; TBC, CHT, CBT; REP],
+  [SGR], [gli attributi e i loro contrari; 16 colori, 256 e il truecolor, con `;` (`38;5;208`) o con i sottoparametri (`38:2::255:128:0`); la sottolineatura, da `4:0` a `4:5` e 21, e il suo colore con 58 e 59],
+  [I modi], [IRM (4) e LNM (20); DECCKM (1), DECOM (6), DECAWM (7), DECTCEM (25); gli schermi alternativi 47, 1047 e 1049; il mouse 1000, 1002, 1003, con 1006; il focus 1004; l'incolla tra parentesi 2004; l'output sincronizzato 2026],
+  [Il cursore], [DECSCUSR: blocco, sottolineatura o barra, fisso o lampeggiante],
+)
+
+I modi che l'input e il disegno leggono sono in `Modes`, che dà
+`Terminal::modes`: DECCKM, LNM, DECTCEM, la forma del cursore, 2004, 1004, il
+mouse e 2026. Le risposte (DSR, DA, DECRQM), BEL e gli OSC non cambiano la
+griglia, e per ora cadono. Fuori: gli altri insiemi di caratteri, i margini
+sinistro e destro, DECCOLM, `CSI s` e `CSI u`.
+
+I test d'oro sono in `tests/term_golden/`, uno per famiglia: i byte in
+`NOME.bytes` e la griglia attesa in `NOME.grid`, un dump che si legge. La
+prima riga dà la misura del terminale; seguono il cursore, con l'a capo in
+sospeso e la forma, i modi accesi, lo schermo mostrato, le righe dello
+scrollback e dello schermo tra due `|`, con `+` dopo quelle che il margine ha
+tagliato, e gli stili, a tratti di celle. Il formato è descritto da `dump`, in
+`term_terminal_tests`. I byte si leggono tutti insieme e poi uno alla volta, e
+il dump dev'essere lo stesso.
+
+Sei decisioni:
+
++ *Il parser dentro il terminale.* `Parser::advance` vuole un `Perform`
+  mutabile, e il `Perform` è il terminale che tiene il parser. Per una
+  lettura `advance` toglie il parser dal terminale, con `mem::take`, e ce lo
+  rimette dopo. Costo: lo spostamento di un parser a ogni lettura, qualche
+  centinaio di byte. Scartato: il parser fuori dal terminale, che ogni
+  chiamante dovrebbe portarsi dietro; la semantica in una struttura a parte,
+  un passaggio in più per ogni campo.
++ *DECAWM e IRM nella griglia.* In xterm un carattere che arriva con l'a capo
+  in sospeso va alla riga seguente, e con IRM spinge a destra ciò che trova
+  lì; l'a capo lo fa solo `Grid::print`. Per questo IRM è `insert`, un campo
+  di `Grid` come `autowrap`, e `print` inserisce da sé, dopo l'a capo. Costo:
+  due modi stanno nella griglia, gli altri in `Terminal`. Scartato: un ICH
+  prima di ogni carattere, che toglie l'a capo in sospeso e scriverebbe
+  sull'ultima colonna invece che sulla riga dopo.
++ *DECSC per schermo, con l'a capo in sospeso.* DECSC tiene il cursore, l'a
+  capo in sospeso, lo stile, DECOM, G0 e G1 e quale dei due è in uso; come in
+  xterm ce n'è una copia per schermo, e 1049 usa quella dello schermo
+  principale: un programma a tutto schermo che usa DECSC non tocca il cursore
+  della shell. DECRC senza un DECSC va all'origine, nello stile predefinito.
+  Costo: `Grid::set_cursor`, che rimette anche l'a capo in sospeso. Scartato:
+  una copia sola.
++ *REP ripete il carattere com'è arrivato.* Come in xterm, REP passa l'ultimo
+  carattere scritto per l'insieme in uso adesso: `ESC ( 0`, `q`, `ESC ( B`,
+  `CSI 3 b` scrivono `─qqq`. Un controllo C0 lo dimentica; una sequenza no,
+  perché tra il carattere e REP può venire un SGR. Costo: un carattere da
+  cercare in fondo a ogni tratto di testo. Scartato: ECMA-48 alla lettera,
+  che vuole REP subito dopo il carattere.
++ *RIS lascia lo scrollback.* RIS riporta all'inizio lo schermo, i modi, lo
+  stile, la regione, le tabulazioni, G0 e G1 e i cursori salvati, ma non lo
+  scrollback: è la storia dell'utente, e chi la vuole togliere ha
+  `CSI 3 J`. Costo: dopo `reset` lo scrollback ha ancora ciò che c'era.
+  Scartato: svuotarlo.
++ *Le griglie d'oro scritte a mano.* Una griglia attesa che scrive il codice
+  che la controlla conferma ciò che il codice fa, giusto o sbagliato. I file
+  `.grid` si scrivono a mano, da ciò che farebbe xterm, e nessun comando li
+  riscrive. Costo: un flusso nuovo vuole la sua griglia scritta a mano.
+  Scartato: un modo che rigenera le griglie dal codice.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

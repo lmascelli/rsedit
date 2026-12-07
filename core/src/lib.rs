@@ -31,7 +31,8 @@
 //!                writes to a terminal mean. parser.rs reads them into text,
 //!                controls and sequences; grid.rs keeps the cells they are
 //!                written into, the screens and the scrollback, with the
-//!                styles of style.rs. Knows nothing of editors.
+//!                styles of style.rs; terminal.rs does to the grid what they
+//!                say, as xterm. Knows nothing of editors.
 //!   host/        the machine a file is on, Host, and what is done to the
 //!                user's files there: local.rs, and disk.rs for the files
 //!                visited, are where this machine's disk is asked about
@@ -109,8 +110,8 @@ pub(crate) mod text;
 
 // -- the terminal emulator, which knows nothing of the editor ----------------
 // Design: `doc/architettura-editor.typ, <terminale>`. Without the allow, the
-// compiler would call dead code what only the tests use until a terminal is
-// built on the parser.
+// compiler would call dead code what only the tests use until the editor runs
+// a terminal.
 #[allow(dead_code)]
 pub(crate) mod term;
 
