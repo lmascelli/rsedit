@@ -1,17 +1,17 @@
-//! The processes the agent starts for the editor, with `local::spawn`: for
-//! each, a thread for each of its outputs, one that writes its input and one
-//! that waits for it; the window of each channel; `Signal`, `Stop`, and the
-//! end of them all when the editor goes.
+//! The processes the agent starts for the editor, with `local::spawn` or on
+//! a `Pty`: for each, a thread for each of its outputs, one that writes its
+//! input and one that waits for it; the window of each channel; `Signal`,
+//! `Resize`, `Stop`, and the end of them all when the editor goes.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-agente>`.
 use super::ops;
 use super::writer::{PIECE, Queues};
 use crate::host::local::{self, Spec};
 use crate::host::process::{self, Ended, GRACE, Process, Signal};
+use crate::host::pty::Pty;
 use crate::wire::{Failure, Frame, Kind, Reader, Writer};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, ErrorKind, Read, Write};
-use std::process::ChildStdin;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -35,6 +35,9 @@ pub(super) struct Processes {
 /// A process started, and what its threads share.
 struct Running {
     process: Process,
+    /// The pty it runs on, told its size: none for one on pipes, and once it
+    /// has ended.
+    pty: Mutex<Option<Pty>>,
     /// The bytes come for its input and not yet written, and whether the
     /// input ends after them.
     input: Mutex<(VecDeque<Vec<u8>>, bool)>,
@@ -67,13 +70,17 @@ impl Running {
 
     /// Whether the process has ended, waited for here or by its own thread.
     fn ended(&self) -> bool {
-        // The agent's processes are all of its own machine.
-        let Process::Local(process) = &self.process else {
-            return true;
-        };
-        lock(process)
-            .as_mut()
-            .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
+        match &self.process {
+            Process::Local(process) => lock(process)
+                .as_mut()
+                .is_none_or(|child| !matches!(child.try_wait(), Ok(None))),
+            #[cfg(windows)]
+            Process::Job(job) => lock(job)
+                .as_mut()
+                .is_none_or(|job| !matches!(job.try_wait(), Ok(None))),
+            // The agent's processes are all of its own machine.
+            Process::Remote(_) => true,
+        }
     }
 }
 
@@ -94,26 +101,91 @@ impl Processes {
         let (program, directory) = (spec.program.clone(), spec.directory.clone());
         let (mut child, merged) = match local::spawn(spec) {
             Ok(started) => started,
-            Err(why) => {
-                let mut failure = Failure::from(&why);
-                failure.message = process::cannot_run(&program, &directory, &why);
-                return queues.send(ops::failed(number, &failure));
-            }
+            Err(why) => return queues.send(cannot_run(number, &program, &directory, &why)),
         };
-        let id = self.next.fetch_add(CHANNELS, Ordering::Relaxed);
-        let input = child.stdin.take();
+        let input = child
+            .stdin
+            .take()
+            .map(|input| Box::new(input) as Box<dyn Write + Send>);
         let mut outputs: Vec<(u32, Box<dyn Read + Send>)> = Vec::new();
         if let Some(merged) = merged {
-            outputs.push((id + 1, Box::new(merged)));
+            outputs.push((1, Box::new(merged)));
         }
         if let Some(output) = child.stdout.take() {
-            outputs.push((id + 1, Box::new(output)));
+            outputs.push((1, Box::new(output)));
         }
         if let Some(errors) = child.stderr.take() {
-            outputs.push((id + 2, Box::new(errors)));
+            outputs.push((2, Box::new(errors)));
         }
+        self.started(
+            number,
+            Process::local(Some(child)),
+            None,
+            input,
+            outputs,
+            queues,
+        );
+    }
+
+    /// Opens a pty of SIZE, its columns and rows, starts on it the process
+    /// SPEC describes, for the request NUMBER, and answers it as `spawn`
+    /// does. Its input is the pty's, and so are its output and its errors,
+    /// on one channel.
+    pub(super) fn spawn_pty(
+        &self,
+        number: u32,
+        spec: Spec,
+        size: (u16, u16),
+        queues: &Arc<Queues>,
+    ) {
+        let opened = Pty::open(size.0, size.1).and_then(|mut pty| {
+            let process = pty.spawn(&spec)?;
+            match (pty.output(), pty.input()) {
+                (Ok(output), Ok(input)) => Ok((pty, process, output, input)),
+                (Err(why), _) | (_, Err(why)) => {
+                    process::abandon(&process);
+                    Err(why)
+                }
+            }
+        });
+        let (pty, process, output, input) = match opened {
+            Ok(opened) => opened,
+            Err(why) => {
+                return queues.send(cannot_run(number, &spec.program, &spec.directory, &why));
+            }
+        };
+        let outputs: Vec<(u32, Box<dyn Read + Send>)> = vec![(1, Box::new(output))];
+        self.started(
+            number,
+            process,
+            Some(pty),
+            Some(Box::new(input)),
+            outputs,
+            queues,
+        );
+    }
+
+    /// Answers the request NUMBER with the number of PROCESS, started on
+    /// PTY if on one, and starts its threads: one that writes INPUT, one for
+    /// each of OUTPUTS, by which of its channels it is, and one that waits
+    /// for it.
+    fn started(
+        &self,
+        number: u32,
+        process: Process,
+        pty: Option<Pty>,
+        input: Option<Box<dyn Write + Send>>,
+        outputs: Vec<(u32, Box<dyn Read + Send>)>,
+        queues: &Arc<Queues>,
+    ) {
+        let id = self.next.fetch_add(CHANNELS, Ordering::Relaxed);
+        let outputs = outputs
+            .into_iter()
+            .map(|(offset, output)| (id + offset, output))
+            .collect();
         let running = Arc::new(Running {
-            process: Process::local(Some(child)),
+            process,
+            pty: Mutex::new(pty),
             input: Mutex::default(),
             windows: Mutex::new([WINDOW; 2]),
             changed: Condvar::new(),
@@ -193,6 +265,21 @@ impl Processes {
         Ok(w.into_bytes())
     }
 
+    /// Makes the pty of the process NUMBER COLUMNS by ROWS, and returns
+    /// whether it had one to resize, a `bool`: not one on pipes, nor one
+    /// that has ended.
+    pub(super) fn resize(&self, number: u32, columns: u16, rows: u16) -> Vec<u8> {
+        let resized = match self.find(number) {
+            Some((running, 0)) => lock(&running.pty)
+                .as_ref()
+                .is_some_and(|pty| pty.resize(columns, rows).is_ok()),
+            _ => false,
+        };
+        let mut w = Writer::new();
+        w.bool(resized);
+        w.into_bytes()
+    }
+
     /// Asks the process NUMBER to stop, as `stop_process` does: `TERM` and
     /// `CONT` to its group, and `KILL` after `GRACE`, counted here.
     pub(super) fn stop(&self, number: u32) {
@@ -225,7 +312,7 @@ impl Processes {
 fn follow(
     running: &Arc<Running>,
     number: u32,
-    input: Option<ChildStdin>,
+    input: Option<Box<dyn Write + Send>>,
     outputs: Vec<(u32, Box<dyn Read + Send>)>,
     queues: &Arc<Queues>,
 ) -> io::Result<()> {
@@ -255,6 +342,7 @@ fn follow(
                 let _ = reader.join();
             }
             let status = process::reap(&waiting.process);
+            lock(&waiting.pty).take();
             waiting.close_input();
             queues.send(exit(number, status));
         }),
@@ -265,7 +353,7 @@ fn follow(
 /// Writes to INPUT what comes for the input of the process NUMBER, granting
 /// as much again on its channel once written, until the input ends or a
 /// write fails.
-fn write_input(running: &Running, queues: &Queues, number: u32, mut input: ChildStdin) {
+fn write_input(running: &Running, queues: &Queues, number: u32, mut input: impl Write) {
     loop {
         let (pieces, ended) = {
             let mut state = lock(&running.input);
@@ -326,6 +414,14 @@ fn read_output(running: &Running, queues: &Queues, channel: u32, mut output: imp
         number: channel,
         body: Vec::new(),
     });
+}
+
+/// Returns the `Fail` of the request NUMBER, whose PROGRAM could not be
+/// started in DIRECTORY, as WHY says.
+fn cannot_run(number: u32, program: &str, directory: &str, why: &io::Error) -> Frame<Kind> {
+    let mut failure = Failure::from(why);
+    failure.message = process::cannot_run(program, directory, why);
+    ops::failed(number, &failure)
 }
 
 /// Returns the `Exit` of the process NUMBER, which ended with STATUS: a

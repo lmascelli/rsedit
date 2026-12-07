@@ -212,7 +212,9 @@ enum Asked {
     Index(PathBuf, Rules),
     Grep(ops::Grep),
     Spawn(Spec),
+    Pty(Spec, u16, u16),
     Signal(u32, u8),
+    Resize(u32, u16, u16),
     Stop(u32),
     Env,
     Executables,
@@ -287,8 +289,9 @@ fn dispatch(
 }
 
 /// Hands ASKED, the request NUMBER, to a thread of POOL; a walk or a search
-/// with a flag in STOPS, which its `Cancel` raises. A `Signal` or a `Stop`
-/// is done here, a `kill` of the shell that touches no disk of the user's;
+/// with a flag in STOPS, which its `Cancel` raises. A `Signal`, a `Resize`
+/// or a `Stop` is done here, a `kill` of the shell or a call to the system
+/// that touches no disk of the user's;
 /// so are a `Watch` and an `Unwatch`, given to WATCHES, and an `Install`,
 /// whose agent is returned once written.
 fn start(
@@ -354,6 +357,16 @@ fn start(
                 spec.variables = environment::with_login(spec.variables);
                 processes.spawn(number, spec, &queues)
             })
+        }
+        Asked::Pty(mut spec, columns, rows) => {
+            let processes = Arc::clone(processes);
+            pool.run(move || {
+                spec.variables = environment::with_login(spec.variables);
+                processes.spawn_pty(number, spec, (columns, rows), &queues)
+            })
+        }
+        Asked::Resize(process, columns, rows) => {
+            queues.send(ops::reply(number, processes.resize(process, columns, rows)))
         }
         Asked::Signal(process, signal) => {
             queues.send(ops::answer(number, processes.signal(process, signal)))
@@ -480,8 +493,10 @@ fn request(body: &[u8]) -> Result<Asked, Failure> {
 ///   a `bool` and the value, a text, if it is given rather than taken away;
 ///   the errors merged with the output, a `bool`; a session of its own, a
 ///   `bool`, else a group.
+/// - `Pty`: the program, its arguments, the directory and the variables, as
+///   for `Spawn`; the columns and the rows of the pty, `u16`s.
 /// - `Signal`: the process, a `u32`, and the signal, a `u8`. `Stop`: the
-///   process.
+///   process. `Resize`: the process, the columns and the rows, `u16`s.
 /// - `Env`, `Executables`: nothing.
 /// - `Watch`: a path; the stamp there, a `bool` and the stamp if there is a
 ///   file; how often to look, in milliseconds, a `u32`. `Unwatch`: the
@@ -550,7 +565,21 @@ fn arguments(op: Op, r: &mut Reader) -> Result<Option<Asked>, WireError> {
                 Leads::Group
             },
         }),
+        Op::Pty => Asked::Pty(
+            Spec {
+                program: r.text()?,
+                arguments: texts(r)?,
+                directory: r.text()?,
+                variables: variables(r)?,
+                input: true,
+                merged: true,
+                leads: Leads::Session,
+            },
+            r.u16()?,
+            r.u16()?,
+        ),
         Op::Signal => Asked::Signal(r.u32()?, r.u8()?),
+        Op::Resize => Asked::Resize(r.u32()?, r.u16()?, r.u16()?),
         Op::Stop => Asked::Stop(r.u32()?),
         Op::Env => Asked::Env,
         Op::Executables => Asked::Executables,

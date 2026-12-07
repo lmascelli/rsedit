@@ -46,8 +46,8 @@ DESCRIPTION
     terminal starts. It makes the buffer NAME, of the terminal role and
     in term-mode, and returns NAME at once. A NAME that a terminal or a
     buffer has already is an error; a PROGRAM that cannot be started is
-    said in the echo area, and nil returned. A working directory on
-    another machine is not supported yet.
+    said in the echo area, and nil returned. In a working directory on
+    another machine the program runs over there: see ON ANOTHER MACHINE.
 
     FUNCTION is called between commands with three arguments: NAME, a
     kind, and a value, for each thing the program tells the editor rather
@@ -180,6 +180,21 @@ THE WINDOW
     mouse, as vim or htop do, gets the wheel instead; with Shift held,
     the wheel scrolls the window all the same.
 
+ON ANOTHER MACHINE
+    In a directory of another machine, as /ssh:dev:~/src, `term-start'
+    and M-x term run the program over there, on a pty that the agent of
+    that machine opens -- the ConPTY, when it is Windows -- as a process
+    started there runs (see the remote page). M-x term offers the shells
+    of that machine, and starts the one its login names. The program has
+    the login environment of that machine, with TERM and :environment
+    over it; what `setenv' changed stays here. Only the program's bytes
+    and your keys cross the connection: the screen is kept and drawn
+    here, and the window's size reaches the program as it does here. A
+    connection that drops ends the terminal, and its exit says lost.
+
+    A shell function over there cannot call the editor with OSC 51:
+    whoever controls that machine would choose what the editor runs.
+
 COPY MODE
     The program's screen is not text you can search or select. `term-copy'
     copies the lines that went off the top and the screen, as they are at
@@ -239,6 +254,10 @@ EXAMPLES
     C-c C-n in the copy:
 
         PS1='\[\e]133;A\e\\\]'$PS1'\[\e]133;B\e\\\]'
+
+    A shell on the machine dev, in a terminal here:
+
+        (with-directory "/ssh:dev:~/" (lambda () (term)))
 
     A longer scrollback, and the colours of the palette a program is told:
 

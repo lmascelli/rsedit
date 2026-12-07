@@ -155,8 +155,39 @@ pub(crate) fn spawn_remote(
     connection: &Arc<Connection>,
     spec: &Spec,
 ) -> Result<(Process, Channels), String> {
+    start_remote(connection, spec, Op::Spawn, spec.merged, |w| {
+        w.bool(spec.merged).bool(spec.leads == Leads::Session);
+    })
+}
+
+/// Starts on CONNECTION's machine, by its agent, the process SPEC describes
+/// as [`spawn_remote`] does, but on a pty of COLUMNS by ROWS that the agent
+/// opens there: its output and its errors are one channel, and it has a
+/// session of its own whatever SPEC says.
+pub(crate) fn spawn_remote_pty(
+    connection: &Arc<Connection>,
+    spec: &Spec,
+    columns: u16,
+    rows: u16,
+) -> Result<(Process, Channels), String> {
+    start_remote(connection, spec, Op::Pty, true, |w| {
+        w.u16(columns).u16(rows);
+    })
+}
+
+/// Asks CONNECTION's agent for OP, with the program, the arguments, the
+/// directory and the variables of SPEC and then what MORE writes, and
+/// returns the process it started, with its channels: the errors on the
+/// output's when MERGED.
+fn start_remote(
+    connection: &Arc<Connection>,
+    spec: &Spec,
+    op: Op,
+    merged: bool,
+    more: impl FnOnce(&mut Writer),
+) -> Result<(Process, Channels), String> {
     let answer = connection.call(
-        Op::Spawn,
+        op,
         |w| {
             w.text(&spec.program).count(spec.arguments.len());
             for argument in &spec.arguments {
@@ -169,7 +200,7 @@ pub(crate) fn spawn_remote(
                     w.text(value);
                 }
             }
-            w.bool(spec.merged).bool(spec.leads == Leads::Session);
+            more(w);
         },
         connection.timeout(),
     );
@@ -188,7 +219,7 @@ pub(crate) fn spawn_remote(
     let channels = Channels {
         input: connection.writer(number),
         output: connection.reader(number + 1),
-        errors: (!spec.merged).then(|| connection.reader(number + 2)),
+        errors: (!merged).then(|| connection.reader(number + 2)),
     };
     let remote = Remote {
         connection: Arc::downgrade(connection),
@@ -455,6 +486,18 @@ pub(crate) fn signal(process: &Process, signal: Signal) -> bool {
             true
         }
         Signal::Interrupt | Signal::Quit | Signal::Hangup => false,
+    }
+}
+
+/// Tells the agent of PROCESS, on another machine, to make its pty COLUMNS
+/// by ROWS, as `Resize`, without waiting for the answer; returns whether it
+/// went. A process of this machine is not on a pty its agent has: false.
+pub(crate) fn resize_remote(process: &Process, columns: u16, rows: u16) -> bool {
+    match process {
+        Process::Remote(remote) => remote.ask(Op::Resize, |w| {
+            w.u16(columns).u16(rows);
+        }),
+        _ => false,
     }
 }
 

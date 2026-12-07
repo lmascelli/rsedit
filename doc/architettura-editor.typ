@@ -9396,7 +9396,9 @@ Un campo tagliato è `Truncated`, uno che contiene ciò che non può --- un
 `bool` che vale 2, un testo non UTF-8 --- è `Invalid`, e `finish` rifiuta i
 byte che avanzano. `wire/agent.rs` ha i tredici tipi dell'agente, `Kind`, le
 operazioni di una richiesta in un `u8`, `Op`, e le due forme stabili: il
-saluto, `Hello`, e gli argomenti di `Install`.
+saluto, `Hello`, e gli argomenti di `Install`. `PROTOCOL`, la versione che il
+saluto porta, cresce quando cambia ciò che le due parti si dicono: è 2 da
+quando l'agente apre i pty, con `Pty` e `Resize` (@term-remoto).
 
 `screen/` scrive una `FrameSnapshot` con `write_snapshot` e la rilegge con
 `read_snapshot`, intera o come differenza da una fotografia che l'altra parte
@@ -9519,9 +9521,9 @@ saluto non lo aspetta. Su Windows toglie anche il `rsedit-agent.old` che un
   `Pong` dei suoi `Ping`, raccoglie i pezzi di una `Write`, passa ogni
   richiesta completa al pool, alza il flag della visita o della ricerca che
   un `Cancel` ferma, e dà ai processi i loro `Data`, `Eof` e `Window`. Non
-  tocca mai il disco, così un `Ping` ha sempre risposta. `Signal` e `Stop` li
-  fa lui: sono un `kill` della shell, come per l'editor sul thread dei
-  comandi. La lettura ha un thread suo perché chi smista possa smettere di
+  tocca mai il disco, così un `Ping` ha sempre risposta. `Signal`, `Resize`
+  e `Stop` li fa lui: sono un `kill` della shell o un `ioctl`, come per
+  l'editor sul thread dei comandi. La lettura ha un thread suo perché chi smista possa smettere di
   aspettare: una lettura bloccata non si interrompe.
 - *Il pool.* Quattro thread (`agent/ops.rs`) eseguono le operazioni: una
   `stat` appesa su un disco di rete ferma un thread, non l'agente.
@@ -9573,7 +9575,9 @@ numero di ogni cornice è quello della richiesta:
   [`Index`], [una radice; le `Rules`: le righe, i nomi dei file di ignore, quanti e i testi, il limite, `u64`], [Nel grosso, mentre visita: ogni blocco che `local::walk` mostra, 512 nomi o 20 ms, in `Part` di percorsi relativi scritti con `/`; una `Reply` con un `u8`: 0 completa, 1 al limite, 2 fermata, 3 la radice non è una directory.],
   [`Grep`], [una radice; il pattern, testo; `regexp` e maiuscole ignorate, `bool`; i nomi delle directory in cui non entra; il massimo dei file e quello delle righe, `u64`], [Nel grosso: `Part` di circa 16 KiB, o di ciò che 20 ms hanno trovato, ognuno righe trovate fino alla fine: il percorso relativo, testo; inizio e fine nel testo intero, riga da 1 e colonna da 0, in caratteri, `u64`; la riga, testo; i gruppi, quanti e ognuno `bool` e testo. Una `Reply` con un `bool`, se si è fermata prima. Un pattern che non si compila è un `Fail` `InvalidInput`.],
   [`Spawn`], [il programma, testo; gli argomenti, quanti e i testi; la directory, testo; le variabili, quante e ognuna il nome, testo, e un `bool` con il valore, testo, se si dà invece di togliere; gli errori uniti all'uscita, `bool`; una sessione propria, `bool`, altrimenti un gruppo], [Dal pool: `Reply` con il numero del processo, `u32`, o un `Fail` con il messaggio di `cannot_run`. Poi `Data`, `Eof` ed `Exit` (più sotto).],
+  [`Pty`], [il programma, gli argomenti, la directory e le variabili, come per `Spawn`; le colonne e le righe, `u16`], [Dal pool: come per `Spawn`, ma su un pty di quella misura, in una sessione propria e con un canale solo per l'uscita e gli errori.],
   [`Signal`], [il processo, `u32`; il segnale, `u8`: 0 `INT`, 1 `QUIT`, 2 `HUP`, 3 `TERM`, 4 `KILL`], [`Reply` con un `bool`: se c'era a chi mandarlo, al gruppo. Un segnale che non c'è è un `Fail` `InvalidInput`.],
+  [`Resize`], [il processo, `u32`; le colonne e le righe, `u16`], [`Reply` con un `bool`: se il processo aveva un pty da ridimensionare. Non uno su pipe, né uno finito.],
   [`Stop`], [il processo, `u32`], [`Reply` vuota: è `stop_process`, `TERM` e `CONT`, e `KILL` dopo `GRACE` contati dall'agente.],
   [`Env`], [niente], [Dal pool: `Reply` con l'ambiente di login, quante variabili e ognuna il nome e il valore, byte.],
   [`Executables`], [niente], [Dal pool: `Reply` con i nomi dei programmi nelle directory del `PATH` di login, quanti e i testi, ordinati e ognuno una volta: `local::executables`.],
@@ -9622,7 +9626,10 @@ nulla. Uno scrittore chiuso ferma la `Index` allo stesso modo.
 *I processi.* `Spawn` avvia con `local::spawn`, l'ingresso sempre in una
 pipe, e risponde con il numero del processo, `P`: i numeri vanno a passi di
 quattro, e `P` ha tre canali, `P` il suo ingresso, `P + 1` l'uscita e `P + 2`
-gli errori, se non sono uniti all'uscita. La risposta parte prima dei thread
+gli errori, se non sono uniti all'uscita. `Pty` apre un `Pty` della misura
+data e vi avvia il programma: ingresso e uscita sono il pty, sui canali `P` e
+`P + 1`, e il pty resta nel processo, per `Resize`, finché il terzo thread
+non l'ha aspettato. La risposta parte prima dei thread
 del processo, così nessun suo byte arriva prima del suo numero. `Data` porta
 i byte di un canale, `Eof` ne dice la fine, `Window`, con un `u64`, quanti
 byte in più l'altra parte può mandarvi; ogni canale comincia con `WINDOW`,
@@ -10597,6 +10604,10 @@ aspetta: `connected_host` lo dice, e il processo non parte.
 - *L'ambiente* è quello di login della macchina remota, che l'agente chiede
   alla sua shell (@remoto-agente), con sopra le variabili di `:environment`;
   ciò che `apply_environment` elenca resta qui.
+- *Il terminale.* `term-start` in una directory remota chiede all'agente,
+  con `spawn_remote_pty`, una `Pty` con la misura del terminale invece di
+  una `Spawn`, e `resize_remote` gli manda le misure dopo; i canali, il
+  processo e la sua fine sono questi (@term-remoto).
 - *La password.* `process-send-password` mette in coda per l'input i byte del
   segreto, come per un processo di qui, e il `ChannelWriter` li manda in una
   cornice `Data` senza farne una stringa; ssh li cifra.
@@ -11842,7 +11853,8 @@ il modo `term-mode`. Il buffer porta il nome del suo terminale tra i suoi dati,
 sotto `terminal`, e il testo del buffer non è una copia dello schermo: la
 finestra disegna la griglia (@term-disegno). Il pty sta nella `Console`, che
 gli dice la misura della finestra e lo chiude quando il programma è finito;
-in una directory remota `term-start` dice che non si può ancora.
+in una directory remota il pty è dell'agente di là, e la `Console` non ne ha
+(@term-remoto).
 
 #ref-table(
   columns: (3.4cm, 1fr),
@@ -11958,6 +11970,73 @@ Cinque decisioni:
   un lavoro --- lo mostra com'è. Costo: di rado, per un fotogramma, un frame
   a metà. Scartato: tenere una copia dell'ultimo schermo finito, una copia
   per ogni pezzo d'output.
+
+== Il terminale remoto <term-remoto>
+
+In una directory `/ssh:` il pty lo apre l'agente di quella macchina, e se
+quella macchina è Windows è la ConPTY; parser, griglia, eventi e disegno
+restano nell'editor (@term-editor). `open`, in `primitives/terminals.rs`,
+chiede a `connected_host` la macchina della directory corrente, come per un
+processo (@remoto-processi): su un'altra, `spawn_remote_pty`
+(`host/process.rs`) manda all'agente una `Pty` con il programma, gli
+argomenti, la directory, le variabili --- `TERM` e quelle di
+`:environment` --- e la misura, 80 per 24. L'agente apre un `Pty` di quella
+misura (@term-pty), vi avvia il programma con l'ambiente di login sotto le
+variabili, e risponde come a `Spawn`: il numero del processo, che è il
+canale del suo ingresso; l'uscita, con gli errori, è il canale seguente
+(@remoto-agente).
+
+- *I canali al posto del pty.* Il thread del nome legge il `ChannelReader`
+  invece dell'`Output` del pty, e il thread dell'ingresso scrive nel
+  `ChannelWriter` invece dell'`Input`: sono gli stessi thread, con un `Read`
+  e un `Write` qualunque, e la finestra di un canale ferma il programma
+  quando la coda dell'editor è piena, come per un processo remoto.
+- *La misura.* La `Console` non ha un pty: `resize` manda all'agente una
+  `Resize` con `resize_remote`, e non ne aspetta la risposta. L'agente la fa
+  sul thread che smista, con il pty che tiene nel processo finché non l'ha
+  aspettato.
+- *Il processo* è `Process::Remote`, come quello di `process-start`:
+  `term-stop` manda `Stop`, `term-interrupt` scrive `^C` nel canale
+  dell'ingresso, e la fine è l'`Exit`. Una connessione che cade finisce
+  l'uscita senza un errore nel log, e lo stato è `lost`.
+- *OSC 51* da un terminale remoto lo rifiuta il modulo `term`: il buffer
+  ricorda il prefisso della macchina sotto `term--remote`, e `term--eval`
+  non chiama nulla quando c'è.
+
+`remote_term_tests` lo prova con `sh`, attraverso un agente servito nel
+processo del test: l'output nella griglia, `stty size` prima e dopo un
+`resize`, l'uscita con il suo codice.
+
+Tre decisioni:
+
++ *Il pty di là, lo schermo di qua.* Un programma di un'altra macchina vuole
+  un terminale di quella macchina --- `stty`, i segnali della disciplina di
+  linea, `SIGWINCH` --- e lo schermo deve restare quello dell'editor, con le
+  sue fotografie e il modo copia. L'agente apre il pty, e sulla connessione
+  passano solo i byte del programma e i tasti, sui canali dei processi e con
+  le loro finestre. Costo: ogni tasto, e ogni risposta a una domanda del
+  programma, fa un giro della rete; un programma che all'avvio chiede la
+  posizione del cursore aspetta quel giro. Scartato: `ssh -t` per ogni
+  terminale, un secondo processo ssh con la sua password, fuori dalla
+  connessione dell'agente; il parser nell'agente, che manderebbe la griglia
+  invece dei byte e farebbe crescere l'agente.
++ *La misura come richiesta.* La misura deve arrivare al pty prima dei tasti
+  battuti dopo, e chi la applica non deve aspettare la rete. `Resize` è una
+  richiesta: va nella corsia di controllo, che passa prima dei dati dei
+  canali, e l'agente la fa sul thread che smista, prima di dare al thread
+  dell'ingresso i `Data` venuti dopo; nessuno ne aspetta la risposta.
+  Costo: una misura che di là non si applica non si sa qui, e la griglia ha
+  comunque quella nuova. Scartato: un tipo di cornice nuovo per i canali,
+  per un uso solo; aspettare la risposta, che fermerebbe la fotografia per
+  un giro della rete.
++ *`Pty` un'operazione a sé.* Un processo su un pty ha una misura, un canale
+  solo per l'uscita e gli errori, e sempre una sessione sua. `Pty` ha gli
+  argomenti di `Spawn`, senza i suoi due `bool` e con la misura, e
+  `PROTOCOL` passa a 2. Costo: un agente vecchio, rimasto perché l'editor
+  non ne ha uno per quel sistema, risponde con un `Fail` `Unsupported`, e il
+  terminale non parte, dicendolo. Scartato: un campo in più in `Spawn`, che
+  un agente vecchio leggerebbe come byte in avanzo, rifiutando anche i
+  processi che oggi avvia.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

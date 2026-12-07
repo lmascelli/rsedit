@@ -10,7 +10,7 @@ use std::time::SystemTime;
 /// The version of the agent's protocol, which the hello carries. An editor
 /// speaks only to the agent it carries, so a change asks for no
 /// compatibility, but in the hello and in `Install`.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// The types of the agent's frames. The codes of `Hello`, `Request`, `Part`
 /// and `Fail` never change: they are what a newer editor installs an older
@@ -101,11 +101,13 @@ pub enum Op {
     Executables = 18,
     Watch = 19,
     Unwatch = 20,
+    Pty = 21,
+    Resize = 22,
 }
 
 impl Op {
     /// Every operation, in the order of the codes.
-    pub const ALL: [Op; 21] = [
+    pub const ALL: [Op; 23] = [
         Op::Install,
         Op::Stat,
         Op::StatMany,
@@ -127,6 +129,8 @@ impl Op {
         Op::Executables,
         Op::Watch,
         Op::Unwatch,
+        Op::Pty,
+        Op::Resize,
     ];
 
     /// Returns the byte this operation is written as.

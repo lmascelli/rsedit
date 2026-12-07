@@ -49,6 +49,10 @@ SHELLS
     M-x eshell-remote asks for an SSH host or remote directory. See the
     `eshell' page for examples.
 
+    M-x term in a directory of the machine, or `term-start', runs the
+    program over there in a terminal: the agent opens the pty, or the
+    ConPTY on Windows, and the screen is drawn here. See the `term' page.
+
 FILES
     C-x C-f opens a remote name as any other. When its machine is not
     connected yet, it connects first, as remote-connect does, and opens the
@@ -464,9 +468,16 @@ EXAMPLES
         (setq remote-host-systems '(("winbox" . windows)
                                     ("vm#2222" . posix)))
 
+    A shell of the machine dev in a terminal, and htop there:
+
+        (with-directory "/ssh:dev:~/" (lambda () (term)))
+        (with-directory "/ssh:dev:~/"
+          (lambda () (term-start "*htop*" "htop" nil 'ignore)))
+
     Connections that never ask, for a session nobody is there to answer:
 
         (setq remote-batch t)
 
 SEE ALSO
-    files, server, configuration, diagnostics, background, passwords
+    files, server, configuration, diagnostics, background, passwords,
+    term

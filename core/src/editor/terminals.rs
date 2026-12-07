@@ -8,7 +8,7 @@
 //! Design: `doc/architettura-editor.typ, <term-editor>`.
 use super::processes::{Status, status_value};
 use super::*;
-use crate::host::process::Process;
+use crate::host::process::{Process, resize_remote};
 use crate::host::pty::Pty;
 use crate::term::grid::Reflow;
 use crate::term::input::{self, Modifiers, Mouse, MouseAction};
@@ -49,7 +49,8 @@ pub(crate) struct Console {
     /// snapshot, which reads the rows its windows show.
     screen: Arc<Mutex<Terminal>>,
     process: Process,
-    /// The pty, told the size of the window: none once the program has gone.
+    /// The pty, told the size of the window: none once the program has gone,
+    /// and none on another machine, where its agent has it.
     pty: Mutex<Option<Pty>>,
     /// Since when the program has been drawing a frame that is not shown
     /// yet: none when nothing is held back.
@@ -123,7 +124,8 @@ impl Console {
     }
 
     /// Makes the terminal COLS by ROWS, as near as a grid can be, and tells
-    /// the program through the pty; returns whether its size changed.
+    /// the program through the pty, or its agent's on another machine;
+    /// returns whether its size changed.
     pub(crate) fn resize(&self, cols: usize, rows: usize) -> bool {
         let size = {
             let mut screen = self.screen();
@@ -135,10 +137,15 @@ impl Console {
             }
             after
         };
-        if let Some(pty) = locked(&self.pty).as_ref() {
-            let narrow = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        let narrow = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        match locked(&self.pty).as_ref() {
             // A pty already hung up on has no program left to tell.
-            let _ = pty.resize(narrow(size.0), narrow(size.1));
+            Some(pty) => {
+                let _ = pty.resize(narrow(size.0), narrow(size.1));
+            }
+            None => {
+                resize_remote(&self.process, narrow(size.0), narrow(size.1));
+            }
         }
         true
     }

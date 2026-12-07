@@ -234,7 +234,9 @@ runs on this machine; say why when not. The arguments are not evaluated."
           ((eq kind 'eval) (term--eval name buffer value))
           ((eq kind 'exit)
            (message "%s %s" (or buffer name)
-                    (if (consp value) (format "exited %s" (nth 1 value)) "was killed"))))))
+                    (cond ((consp value) (format "exited %s" (nth 1 value)))
+                          ((eq value 'lost) "lost its connection")
+                          (t "was killed")))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Keys

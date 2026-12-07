@@ -1,5 +1,6 @@
 //! Running a program in a terminal: a pty opened and the program started on
-//! it, with a buffer of the terminal role; a thread of its own that reads
+//! it, here or by the agent of another machine, with a buffer of the
+//! terminal role; a thread of its own that reads
 //! what it writes into the terminal, and one that writes its input; the
 //! editor's keys made the bytes xterm would send, pastes, the clipboard it
 //! asked for, stopping it; the copy of its scrollback and screen, with its
@@ -13,9 +14,9 @@ use crate::editor::terminals::{Console, TERM_MODE, TERMINAL, Term};
 use crate::host::Host;
 use crate::host::local::{Leads, Spec, Variables};
 use crate::host::process::{
-    BATCH, Ended, Process, abandon, cannot_run, read_some, reap, stop_process,
+    BATCH, Ended, Process, abandon, cannot_run, read_some, reap, spawn_remote_pty, stop_process,
 };
-use crate::host::pty::{Input, Output, Pty};
+use crate::host::pty::Pty;
 use crate::input::KeyCode;
 use crate::term::input::{self, Key, Modifiers};
 use crate::term::style::Palette;
@@ -23,6 +24,7 @@ use crate::term::terminal::Terminal;
 use crate::ui::{Color, Style, Theme, cell_style};
 use crate::work::Stop;
 use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
@@ -89,10 +91,19 @@ fn palette<B: BufferTrait>(env: &Env<EditorState<B>>, theme: &Theme) -> Palette 
     }
 }
 
+/// A program started in a terminal: its pty, none on another machine, whose
+/// agent has it; the program; its output and its input.
+type Opened = (
+    Option<Pty>,
+    Process,
+    Box<dyn Read + Send>,
+    Box<dyn Write + Send>,
+);
+
 /// Opens a pty and starts PROGRAM with ARGUMENTS on it, in DIRECTORY, with
-/// the environment of CTX, `TERM` set to TERM and VARIABLES over it. Returns
-/// them, or what to say when it could not be done: on another machine, not
-/// yet.
+/// `TERM` set to TERM and VARIABLES over the environment: here that of CTX;
+/// on another machine, by its agent, the login environment there. Returns
+/// them, or what to say when it could not be done.
 fn open<B: BufferTrait>(
     ctx: &EditorState<B>,
     program: &str,
@@ -100,18 +111,12 @@ fn open<B: BufferTrait>(
     directory: &str,
     term: &str,
     mut variables: Variables,
-) -> Result<(Pty, Process), String> {
+) -> Result<Opened, String> {
     let (_, host, there) = super::files::connected_host(ctx, directory)
         .map_err(|why| format!("Cannot run {program}: {why}"))?;
-    if let Host::Remote(_) = host {
-        return Err(format!(
-            "Cannot run {program} in a terminal on another machine"
-        ));
-    }
-    let mut environment = ctx.apply_environment();
-    environment.push(("TERM".to_string(), Some(term.to_string())));
+    let mut environment = vec![("TERM".to_string(), Some(term.to_string()))];
     environment.append(&mut variables);
-    let spec = Spec {
+    let mut spec = Spec {
         program: program.to_string(),
         arguments: arguments.to_vec(),
         directory: there,
@@ -120,10 +125,28 @@ fn open<B: BufferTrait>(
         merged: true,
         leads: Leads::Session,
     };
+    if let Host::Remote(connection) = &host {
+        let (process, channels) = spawn_remote_pty(connection, &spec, COLUMNS, ROWS)?;
+        return Ok((
+            None,
+            process,
+            Box::new(channels.output),
+            Box::new(channels.input),
+        ));
+    }
+    let mut environment = ctx.apply_environment();
+    environment.append(&mut spec.variables);
+    spec.variables = environment;
     let fail = |why: std::io::Error| cannot_run(program, directory, &why);
     let mut pty = Pty::open(COLUMNS, ROWS).map_err(fail)?;
     let process = pty.spawn(&spec).map_err(fail)?;
-    Ok((pty, process))
+    match (pty.output(), pty.input()) {
+        (Ok(output), Ok(input)) => Ok((Some(pty), process, Box::new(output), Box::new(input))),
+        (Err(why), _) | (_, Err(why)) => {
+            abandon(&process);
+            Err(fail(why))
+        }
+    }
 }
 
 /// Reads the program's output into the terminal, a piece at a time, until it
@@ -133,13 +156,16 @@ fn read_output<B: BufferTrait>(
     stop: &Stop,
     name: &str,
     console: &Console,
-    mut output: Output,
+    mut output: impl Read,
 ) {
     let mut batch = vec![0; BATCH];
     while !stop.is_cancelled() {
         match read_some(&mut output, &mut batch) {
             Ok(0) => break,
             Ok(read) => state.terminal_output(console, &batch[..read]),
+            // On another machine whose connection has ended: the exit
+            // says it.
+            Err(_) if console.process().lost() => break,
             Err(why) => {
                 state.log_diagnostic(&format!(
                     "[ERROR] the output of terminal {name} could not be read: {why}"
@@ -158,7 +184,7 @@ fn run<B: BufferTrait>(
     stop: &Stop,
     name: &str,
     console: Arc<Console>,
-    pipes: (Output, Input),
+    pipes: (Box<dyn Read + Send>, Box<dyn Write + Send>),
     queued: Receiver<Vec<u8>>,
 ) {
     stop.on_cancel({
@@ -203,8 +229,8 @@ fn run<B: BufferTrait>(
 }
 
 pub const TERM_START_DOC: &str = "(term-start NAME PROGRAM ARGS FUNCTION &key :environment): \
-         Start PROGRAM with ARGS, a list of strings passed as they are, in a terminal of its own \
-         in `working-directory', and return NAME. The buffer NAME, of role terminal and in \
+         Start PROGRAM with ARGS, strings passed as they are, in a terminal of its own in \
+         `working-directory', on its machine, and return NAME. The buffer NAME, of role terminal and in \
          term-mode, shows it. Between commands FUNCTION is called with NAME, a kind and a value \
          for each event: title, directory, bell, prompt and the others, and last exit. \
          :environment is a list of \"NAME=VALUE\", or \"NAME\" to unset one. A NAME in use is an \
@@ -240,17 +266,7 @@ primitive!(term_start, args, env, ctx, {
     }
     let directory = ctx.default_directory();
     let term = term_name(&env);
-    let opened =
-        open(ctx, program, &arguments, &directory, &term, variables).and_then(|(pty, process)| {
-            ctx.remember_child_process(&process);
-            match (pty.output(), pty.input()) {
-                (Ok(output), Ok(input)) => Ok((pty, process, output, input)),
-                (Err(why), _) | (_, Err(why)) => {
-                    abandon(&process);
-                    Err(cannot_run(program, &directory, &why))
-                }
-            }
-        });
+    let opened = open(ctx, program, &arguments, &directory, &term, variables);
     let (pty, process, output, input) = match opened {
         Ok(opened) => opened,
         Err(why) => {
@@ -258,10 +274,11 @@ primitive!(term_start, args, env, ctx, {
             return Ok(ELispExp::nil());
         }
     };
+    ctx.remember_child_process(&process);
     let (sender, queued) = std::sync::mpsc::sync_channel(INPUT_QUEUE);
     let mut terminal = Terminal::new(COLUMNS.into(), ROWS.into(), scrollback_lines(&env));
     terminal.set_palette(palette(&env, &ctx.theme()));
-    let console = Arc::new(Console::new(terminal, process.clone(), Some(pty), sender));
+    let console = Arc::new(Console::new(terminal, process.clone(), pty, sender));
     let term = ctx.add_terminal(&name, console.clone(), function);
     let thread_name = name.clone();
     let worker = ctx.spawn_work(&name, move |state, stop, _| {
