@@ -95,6 +95,14 @@ IN A WINDOW
     rsedit runs in the terminal it is started from. With --gui, or when its
     standard input is not a terminal, it opens a window of its own instead,
     drawn with the monospace font file --font names, or a built-in one.
+    A character that font has no glyph for is looked for in the fallback
+    fonts: first the files --fallback-font names, which may be given more
+    than once, in the order given; then the fonts for CJK and for symbols
+    that Linux, macOS and Windows are known to have, where they are; then
+    the built-in ones. Only fonts of glyphs in one colour are drawn, so no
+    emoji in colour:
+
+        rsedit --gui --font Iosevka.ttf --fallback-font NotoSansCJK.ttc
 
     The window is the same editor: keys go through the same keymaps. While
     `menu-bar-mode' is on, its menu bar holds the menus the `menus' page

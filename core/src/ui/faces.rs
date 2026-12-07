@@ -231,18 +231,39 @@ impl Face {
 }
 
 /// A colour a face asks for: a request, which the front end draws as near as
-/// it can.
+/// it can. An index is a slot of xterm's 256, which a terminal draws in its
+/// own palette; where an RGB is needed, [`Theme::rgb`] gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Color {
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
+pub enum Color {
+    Rgb(u8, u8, u8),
+    /// Slot N of xterm's 256: the sixteen of the palette, the cube of 6 by 6
+    /// by 6, then 24 greys.
+    Indexed(u8),
 }
 
 impl Color {
     /// Returns the colour R, G, B.
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
-        Self { r, g, b }
+        Self::Rgb(r, g, b)
+    }
+
+    /// Returns the RGB of this colour, BASE being the RGB of the sixteen of
+    /// the palette: its own for an RGB; for an index, BASE's below 16, then
+    /// xterm's cube and greys.
+    pub fn to_rgb(self, base: &[(u8, u8, u8); 16]) -> (u8, u8, u8) {
+        let level = |n: u8| if n == 0 { 0 } else { 55 + 40 * n };
+        match self {
+            Color::Rgb(r, g, b) => (r, g, b),
+            Color::Indexed(index @ 0..=15) => base[usize::from(index)],
+            Color::Indexed(index @ 16..=231) => {
+                let n = index - 16;
+                (level(n / 36), level(n / 6 % 6), level(n % 6))
+            }
+            Color::Indexed(index) => {
+                let grey = 8 + 10 * (index - 232);
+                (grey, grey, grey)
+            }
+        }
     }
 
     pub const BLACK: Color = Color::rgb(0, 0, 0);
@@ -294,11 +315,35 @@ impl Color {
     }
 
     /// Returns this colour as `#rrggbb`, which [`Self::parse`] reads back: what
-    /// `face-style` answers and `set-face` takes.
+    /// `face-style` answers and `set-face` takes. An index is written as the
+    /// RGB xterm gives it.
     pub fn to_text(&self) -> String {
-        format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
+        let (r, g, b) = self.to_rgb(&XTERM_COLORS);
+        format!("#{r:02x}{g:02x}{b:02x}")
     }
 }
+
+/// The RGB xterm gives the sixteen colours of its palette, by index: what an
+/// index below 16 is drawn in where an RGB is needed, unless the theme
+/// redefines it.
+pub const XTERM_COLORS: [(u8, u8, u8); 16] = [
+    (0x00, 0x00, 0x00),
+    (0xcd, 0x00, 0x00),
+    (0x00, 0xcd, 0x00),
+    (0xcd, 0xcd, 0x00),
+    (0x00, 0x00, 0xee),
+    (0xcd, 0x00, 0xcd),
+    (0x00, 0xcd, 0xcd),
+    (0xe5, 0xe5, 0xe5),
+    (0x7f, 0x7f, 0x7f),
+    (0xff, 0x00, 0x00),
+    (0x00, 0xff, 0x00),
+    (0xff, 0xff, 0x00),
+    (0x5c, 0x5c, 0xff),
+    (0xff, 0x00, 0xff),
+    (0x00, 0xff, 0xff),
+    (0xff, 0xff, 0xff),
+];
 
 /// The colour names Lisp understands, and what they conventionally mean, in
 /// the order of the sixteen slots of a terminal's palette: a renderer finds
@@ -322,6 +367,17 @@ pub const NAMED_COLORS: [(&str, Color); 16] = [
     ("bright-white", Color::BRIGHT_WHITE),
 ];
 
+/// How an underline is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum UnderlineStyle {
+    #[default]
+    Single,
+    Double,
+    Curly,
+    Dotted,
+    Dashed,
+}
+
 /// How a face is drawn. A colour of `None` leaves the front end's own, so
 /// that a face can set only a background, or only an attribute.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -331,8 +387,19 @@ pub struct Style {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    /// How the underline is drawn, when there is one.
+    pub underline_style: UnderlineStyle,
+    /// The colour of the underline, or the text's when `None`.
+    pub underline_color: Option<Color>,
     /// Foreground and background swapped: legible whatever the colours are.
     pub reverse: bool,
+    /// The text fainter.
+    pub dim: bool,
+    /// A line through the text.
+    pub strike: bool,
+    pub blink: bool,
+    /// The text in the colour of its background: there, but not seen.
+    pub hidden: bool,
 }
 
 impl Style {
@@ -344,7 +411,13 @@ impl Style {
             bold: false,
             italic: false,
             underline: false,
+            underline_style: UnderlineStyle::Single,
+            underline_color: None,
             reverse: false,
+            dim: false,
+            strike: false,
+            blink: false,
+            hidden: false,
         }
     }
 
@@ -370,6 +443,10 @@ impl Style {
             "italic" => self.italic = on,
             "underline" => self.underline = on,
             "reverse" => self.reverse = on,
+            "dim" => self.dim = on,
+            "strike" => self.strike = on,
+            "blink" => self.blink = on,
+            "hidden" => self.hidden = on,
             _ => return false,
         }
         true
@@ -384,6 +461,10 @@ impl Style {
             (self.italic, "italic"),
             (self.underline, "underline"),
             (self.reverse, "reverse"),
+            (self.dim, "dim"),
+            (self.strike, "strike"),
+            (self.blink, "blink"),
+            (self.hidden, "hidden"),
         ] {
             if on {
                 names.push(name);
@@ -393,11 +474,13 @@ impl Style {
     }
 }
 
-/// The style bound to each face, indexed by the face's id. A face past the
-/// end is drawn plain.
+/// The style bound to each face, indexed by the face's id, and the RGB of the
+/// sixteen colours of the palette. A face past the end is drawn plain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Theme {
     styles: Vec<Style>,
+    /// By index: xterm's, unless redefined.
+    palette: [(u8, u8, u8); 16],
 }
 
 impl Theme {
@@ -432,10 +515,32 @@ impl Theme {
         &self.styles
     }
 
-    /// Returns the theme of STYLES, in the order of the ids: one read from
-    /// the wire.
+    /// Returns the theme of STYLES, in the order of the ids, with xterm's
+    /// sixteen colours: one read from the wire.
     pub(crate) fn from_styles(styles: Vec<Style>) -> Theme {
-        Theme { styles }
+        Theme {
+            styles,
+            palette: XTERM_COLORS,
+        }
+    }
+
+    /// Returns the RGB COLOR is drawn in where an index will not do, with
+    /// this theme's sixteen colours: see [`Color::to_rgb`].
+    pub fn rgb(&self, color: Color) -> (u8, u8, u8) {
+        color.to_rgb(&self.palette)
+    }
+
+    /// Returns the RGB of the sixteen colours of the palette, by index.
+    pub fn palette(&self) -> &[(u8, u8, u8); 16] {
+        &self.palette
+    }
+
+    /// Sets the RGB of colour INDEX of the palette to RGB; an index past 15
+    /// changes nothing.
+    pub fn set_palette(&mut self, index: usize, rgb: (u8, u8, u8)) {
+        if let Some(slot) = self.palette.get_mut(index) {
+            *slot = rgb;
+        }
     }
 }
 
@@ -446,6 +551,7 @@ impl Default for Theme {
     fn default() -> Self {
         let mut theme = Theme {
             styles: vec![Style::plain(); Face::BUILT_IN.len()],
+            palette: XTERM_COLORS,
         };
         theme.set(
             Face::REGION,

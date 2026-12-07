@@ -275,6 +275,7 @@ impl Row {
             start_col: *start,
             end_col: *end,
             face: *face,
+            style: None,
         })
     }
 }
@@ -390,6 +391,7 @@ impl Layout {
                     start_col: col,
                     end_col: col + 1,
                     face: Face::TRUNCATION_INDICATOR,
+                    style: None,
                 };
                 let left = left && width > 0;
                 let right = right && width > usize::from(left);
@@ -543,6 +545,7 @@ pub fn place(
                             start_col: line.to_screen(highlight.start),
                             end_col: line.to_screen(highlight.end),
                             face: highlight.face,
+                            style: None,
                         },
                         scroll_x,
                         if line.last {

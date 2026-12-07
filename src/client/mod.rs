@@ -40,13 +40,15 @@ const LEAVE_WAIT: Duration = Duration::from_secs(2);
 const LEAVE_POLL: Duration = Duration::from_millis(10);
 
 /// Attaches to the session NAME, on HOST through ssh when one is given, in
-/// a window when GUI asks for one, drawn with FONT, or else in the
-/// terminal, until the client leaves it or it ends, which is said.
+/// a window when GUI asks for one, drawn with FONT and FALLBACK_FONTS, or
+/// else in the terminal, until the client leaves it or it ends, which is
+/// said.
 pub fn attach_main(
     host: Option<&SshHost>,
     name: &str,
     gui: bool,
     font: Option<PathBuf>,
+    fallback_fonts: Vec<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (remote, ssh) = match host {
         Some(host) => {
@@ -57,7 +59,7 @@ pub fn attach_main(
     };
     let link = remote.link.clone();
     if gui {
-        gui_main(remote, font)?;
+        gui_main(remote, font, fallback_fonts)?;
     } else {
         tui_main(&remote)?;
         drop(remote);

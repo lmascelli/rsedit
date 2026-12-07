@@ -71,6 +71,7 @@ impl FillColumnGuide {
                 start_col: column,
                 end_col: column + 1,
                 face: Face::FILL_COLUMN_INDICATOR,
+                style: None,
             });
         }
     }

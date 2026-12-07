@@ -68,10 +68,10 @@ static TERMINAL_TAKEN: AtomicBool = AtomicBool::new(false);
 static SCREEN_SPOILED: AtomicBool = AtomicBool::new(false);
 
 /// Gives the terminal back as the shell expects it, once: the mouse and
-/// bracketed paste off, the cursor shown, the main screen back with what was
-/// on it before the editor started, raw mode left. Every step is tried
-/// whatever the one before did, since there is nobody left to tell of a
-/// failure.
+/// bracketed paste off, the cursor shown in its own shape, the main screen
+/// back with what was on it before the editor started, raw mode left. Every
+/// step is tried whatever the one before did, since there is nobody left to
+/// tell of a failure.
 fn restore_terminal() {
     if !TERMINAL_TAKEN.swap(false, Ordering::SeqCst) {
         return;
@@ -81,6 +81,7 @@ fn restore_terminal() {
         DisableMouseCapture,
         DisableBracketedPaste,
         DisableFocusChange,
+        cursor::SetCursorStyle::DefaultUserShape,
         cursor::Show,
         terminal::LeaveAlternateScreen
     );

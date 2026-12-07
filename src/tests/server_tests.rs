@@ -1,5 +1,6 @@
-//! The session server: a key gives a snapshot; two clients see the same one,
-//! at the size of the last that wrote; a client that does not confirm skips
+//! The session server: a key gives a snapshot; a client of another screen
+//! protocol is closed without a snapshot; two clients see the same one, at the
+//! size of the last that wrote; a client that does not confirm skips
 //! to the latest, its events kept; a session outlives its clients and ends
 //! with `quit`, its socket gone; `--sessions` lists it; the runtime directory
 //! is the user's alone.
@@ -186,6 +187,54 @@ fn a_key_gives_a_snapshot() {
     assert!(shows(&frame, "Q"), "the key's snapshot shows it");
     assert!(client.state.is_some(), "the front end's state came first");
     client.send(FromClient::Ack(number));
+    quit(&mut client, &ended);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_client_of_the_screen_protocol_before_is_closed_without_a_snapshot() {
+    let dir = socket_dir("old-client");
+    let (path, ended) = start(&dir, "old-client");
+    let mut stream = UnixStream::connect(&path).expect("the session listens");
+    stream.set_read_timeout(Some(DEADLINE)).unwrap();
+    FromClient::Hello(ScreenHello {
+        protocol: SCREEN_PROTOCOL - 1,
+        version: "old".into(),
+    })
+    .write_to(&mut stream)
+    .unwrap();
+    FromClient::Input(Input::Resize {
+        width: 80,
+        height: 24,
+    })
+    .write_to(&mut stream)
+    .unwrap();
+    // The session's hello may or may not have gone out before the close.
+    let mut heard = Vec::new();
+    let end = loop {
+        match FromServer::read_from(&mut stream, None) {
+            Ok(Some(message)) => heard.push(message),
+            end => break end,
+        }
+    };
+    let timed_out = |error: &std::io::Error| {
+        matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        )
+    };
+    assert!(
+        !matches!(&end, Err(rsedit_core::WireError::Io(error)) if timed_out(error)),
+        "closed, not left waiting"
+    );
+    assert!(
+        heard
+            .iter()
+            .all(|message| matches!(message, FromServer::Hello(_))),
+        "nothing but the session's hello: {heard:?}"
+    );
+    let mut client = TestClient::attach(&path, 80, 24);
+    client.until(|_| true);
     quit(&mut client, &ended);
     let _ = std::fs::remove_dir_all(&dir);
 }

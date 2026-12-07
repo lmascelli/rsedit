@@ -188,9 +188,10 @@ pub use crate::{
     },
     shipped_data::restore_data,
     ui::{
-        Color, Face, FrameSnapshot, GutterCell, Highlight, MENU_SEPARATOR, Menu, MenuItem,
-        MenuItemId, MenuKind, MenuRequest, NAMED_COLORS, Rect, RenderableWindowView, Separator,
-        Style, TabBar, TabBarAction, TabBarFaces, TabId, TabLabel, Theme, is_menu_separator, width,
+        Color, CursorShape, Face, FrameSnapshot, GutterCell, Highlight, MENU_SEPARATOR, Menu,
+        MenuItem, MenuItemId, MenuKind, MenuRequest, NAMED_COLORS, Rect, RenderableWindowView,
+        Separator, Style, TabBar, TabBarAction, TabBarFaces, TabId, TabLabel, Theme,
+        UnderlineStyle, XTERM_COLORS, is_menu_separator, width,
     },
     wire::{
         Greeting, MAX_PREAMBLE, SshHost, Unheard, WireError, attach_script, read_greeting,

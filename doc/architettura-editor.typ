@@ -4594,13 +4594,20 @@ predefinite, nell'ordine di `Face::BUILT_IN` (`default`, `region`, `mode-line`,
 crea una faccia nuova semplicemente nominandola (`'doc-comment` in
 `rust-mode.lisp`) e le dà un aspetto con `set-face`. Il `Theme` in `Runtime`
 associa a ogni faccia uno `Style` (colori di primo piano e sfondo, grassetto,
-corsivo, sottolineato, inverso), in un vettore indicizzato dalla faccia: una
-faccia oltre la fine si disegna semplice. I colori sono richieste --- un nome o
-`#rrggbb` (`Color::parse`, che accetta solo cifre esadecimali prima di
-tagliare la stringa) --- e il front-end decide come
-approssimarli (@tui); i sedici nomi
+attenuato, corsivo, sottolineato --- con il suo stile, `UnderlineStyle`, e il
+suo colore ---, inverso, barrato, lampeggiante, invisibile), in un vettore
+indicizzato dalla faccia: una faccia oltre la fine si disegna semplice. I
+colori sono richieste --- un nome o `#rrggbb` (`Color::parse`, che accetta
+solo cifre esadecimali prima di tagliare la stringa) --- e il front-end decide
+come approssimarli (@tui); i sedici nomi
 convenzionali stanno in `NAMED_COLORS`, nell'ordine della tavolozza dei
-terminali. Il tema predefinito usa quei colori, il video inverso dove una cosa
+terminali. Un `Color` è un RGB o un indice dei 256 di xterm,
+`Color::Indexed`, che il Lisp non scrive: dove serve un RGB, `Theme::rgb` dà
+per un indice quello dei sedici colori del tema --- per default quelli di
+xterm, `XTERM_COLORS`, che `set_palette` ridefinisce --- poi quello del cubo e
+dei grigi di xterm. Un'evidenziazione può portare uno stile scritto dentro,
+`Highlight::style`, che si disegna al posto di quello della faccia senza
+passare dal registro (@term-schermo). Il tema predefinito usa quei colori, il video inverso dove una cosa
 deve vedersi su ogni sfondo (la regione, la riga di stato, `replace-match`),
 numeri di riga attenuati e una riga di stato inattiva grigia; le
 corrispondenze di una ricerca su fondo ciano, le parentesi su fondo blu, o
@@ -7083,7 +7090,14 @@ I colori sono risolti dal front-end secondo la profondità del terminale:
 24 bit con `COLORTERM` che contiene `truecolor` o `24bit`; il cubo a 256 colori
 (o la scala di grigi, se più vicina) con `TERM` che contiene `256color`;
 altrimenti la voce più vicina dei 16 colori della tavolozza, nell'ordine di
-`NAMED_COLORS`.
+`NAMED_COLORS`. Un indice passa com'è a 256 colori e a 24 bit, così il
+terminale lo mostra con la sua tavolozza; a 16 colori passano com'è i primi
+sedici, e degli altri si prende la voce più vicina all'RGB di xterm. Oltre a
+grassetto, corsivo, sottolineato e inverso, `apply_style` scrive attenuato,
+barrato, lampeggiante e invisibile, la sottolineatura nel suo stile (da `4:2`
+a `4:5`) e nel suo colore (SGR 58). `finish` dà al cursore la forma che la
+vista a fuoco chiede (DECSCUSR); senza una richiesta, quella che l'utente ha
+dato al terminale, che `restore_terminal` rimette all'uscita.
 
 Gli appunti in uscita passano da OSC 52 perché l'editor non sa di avere un
 terminale e un programma esterno (`xclip`, `pbcopy`) non funzionerebbe via SSH.
@@ -7095,7 +7109,7 @@ l'incolla «bracketed», che diventa `insert-pasted-text`.
 `gui_main` (`src/gui/mod.rs`) apre una finestra con eframe, la libreria di
 applicazioni di egui, quando lo standard input non è un terminale o quando la
 riga di comando chiede `--gui`; `--font` le dà un file di caratteri a larghezza
-fissa. Come `tui_main`, disegna un `Backend` (@remoto-schermo): `Local`,
+fissa, e `--fallback-font`, che si può ripetere, i font di riserva. Come `tui_main`, disegna un `Backend` (@remoto-schermo): `Local`,
 l'editor del processo, o `Remote`, una sessione. Ciò che la finestra vi
 aggiunge è `Core`, un trait realizzato per ogni `Backend`: i tasti, il testo
 scritto e i comandi delle scorciatoie della piattaforma, che passano da dove
@@ -7148,7 +7162,21 @@ Il disegno usa una griglia di celle come il terminale, un carattere per cella;
 gli stili delle evidenziazioni si fondono con quelli del testo sotto, dove la
 TUI ridisegna sopra. Il testo che un metodo di input sta componendo si disegna
 al cursore, e il rettangolo del cursore passa a egui, che vi apre la finestra
-del metodo di input.
+del metodo di input. Il cursore ha la forma che la vista chiede; senza una
+richiesta, un riquadro nel modo normale di vim e una barra altrimenti.
+
+Gli attributi si disegnano come nella TUI, con ciò che egui sa fare: un indice
+con l'RGB del tema, l'attenuato a metà strada verso lo sfondo, l'invisibile
+nel colore dello sfondo, il barrato con la riga di egui, le sottolineature
+come forme sotto il testo (`underline`): una o due righe, un'onda, punti o
+trattini. Il lampeggio si disegna fermo (@term-schermo). Un glifo che il font
+non ha si cerca nei font di riserva, in quest'ordine (`fallback_paths`,
+`font_definitions`): i file di `--fallback-font`, nell'ordine dato; per ogni
+genere di `SYSTEM_FONTS` --- CJK, poi simboli --- il primo dei file noti su
+Linux, macOS e Windows che c'è; poi gli altri font di egui. Solo font di
+glifi monocromatici: egui non disegna quelli a colori, come le emoji. Un file
+di `--fallback-font` che non si legge è un errore, come quello di `--font`;
+uno del sistema è un font in meno.
 
 == Il mouse <mouse>
 
@@ -9347,7 +9375,14 @@ diversa. Le facce viaggiano come id: le disegna il tema della stessa
 fotografia, che viene dallo stesso processo (`Face::from_id`,
 `Theme::styles`, `Theme::from_styles`, visibili solo nel crate). Gli eventi
 del front-end sono `Input` --- un tasto, un incolla, il mouse, la dimensione,
-il focus (dalla versione 4 di `SCREEN_PROTOCOL`) --- e la conferma di una fotografia è una cornice `Ack` con il suo numero. Il
+il focus (dalla versione 4 di `SCREEN_PROTOCOL`) --- e la conferma di una fotografia è una cornice `Ack` con il suo numero.
+Dalla versione 5 la fotografia porta ciò che un terminale usa (@term-schermo):
+uno stile ha tre colori facoltativi --- primo piano, sfondo, sottolineatura,
+ognuno con un `u8` che dice se è un RGB o un indice ---, otto attributi in un
+`u8` e lo stile della sottolineatura; un'evidenziazione ha il suo stile
+scritto dentro, facoltativo; la testata di una vista la forma del cursore; il
+tema, dopo gli stili, i sedici colori della sua tavolozza. Un client di una
+versione prima è rifiutato al saluto. Il
 saluto dello schermo, `ScreenHello`, dice `SCREEN_PROTOCOL` e la versione di
 rsedit. Le richieste del client, i menu, lo stato del front-end e quello della
 sessione sono le cornici `Request`, `Menu`, `State` e `Status`
@@ -11271,7 +11306,8 @@ griglia, colori, movimenti del cursore, risposte. Il meccanismo sta in
 di ciò che viene dopo nella mappa (@panoramica-editor). Per ora `term/` ha il
 parser, la griglia, la semantica di xterm, le risposte e gli eventi, e la
 codifica dell'input, che fuori dai test nessuno usa ancora. Il pty su cui
-gira il programma sta in `host/` (@term-pty).
+gira il programma sta in `host/` (@term-pty), e ciò che il programma disegna
+lo schermo dell'editor lo sa dire (@term-schermo).
 
 == Il parser <term-parser>
 
@@ -11693,6 +11729,59 @@ Quattro decisioni:
 I test (`pty_tests`) girano nel workflow di rilascio anche sui runner
 `macos-15` e `windows-2022`: la compilazione incrociata prova che il codice
 compila, non che un pty si apre.
+
+== Lo schermo del terminale <term-schermo>
+
+Un programma in un terminale usa più di ciò che lo schermo dell'editor sapeva
+dire: l'attenuato, il barrato, il lampeggio, l'invisibile, cinque
+sottolineature con il loro colore, 256 colori per indice, la forma del
+cursore. Lo schermo li ha per tutti i buffer, non solo per il terminale, e la
+fotografia li porta a ogni front-end (@facce, @tui, @gui):
+
+#ref-table(
+  columns: (3.4cm, 1fr),
+  header: ([Dove], [Che cosa]),
+  [`Style`], [`dim`, `strike`, `blink`, `hidden`, che `set-face` nomina; `underline_style`, un `UnderlineStyle` --- singola, doppia, ondulata, a punti, a trattini --- e `underline_color`.],
+  [`Color`], [`Rgb` o `Indexed`, uno dei 256 di xterm. `Theme::rgb` dà l'RGB di un indice: i sedici del tema, per default `XTERM_COLORS`, poi il cubo di 6 per 6 per 6 e 24 grigi.],
+  [`Highlight::style`], [Uno stile scritto dentro, disegnato al posto di quello della faccia.],
+  [`cursor_shape`], [La forma che una vista chiede per il cursore, un `CursorShape`: blocco, sottolineatura o barra; `None` lascia quella del front-end.],
+  [`SCREEN_PROTOCOL`], [5, con tutto questo sul filo (@remoto-protocollo).],
+)
+
+Cinque decisioni:
+
++ *Gli stili scritti dentro.* Un programma a 24 bit usa quante combinazioni
+  di colori e attributi vuole, e farne facce farebbe crescere senza fine il
+  registro, che cresce soltanto. Un'evidenziazione porta quindi uno stile
+  suo, oltre alla faccia, e il tema non lo vede. Costo: un campo facoltativo
+  in ogni evidenziazione, e uno stile intero sul filo per ogni tratto che lo
+  porta. Scartato: una faccia per stile; un registro che dimentica, con id di
+  faccia non più stabili.
++ *L'indice fino al terminale esterno.* Un colore per indice resta un indice
+  fino al front-end, e la TUI lo passa com'è, come tmux: il programma ha i
+  colori del tema di chi guarda. L'RGB serve solo dove la profondità non
+  basta, e nella GUI, che non ha tavolozza: lì i sedici sono quelli del tema.
+  Costo: un byte di genere per ogni colore sul filo. Scartato: risolvere
+  l'indice nell'editor, che mostrerebbe i colori di xterm in un terminale che
+  ne ha altri.
++ *Una forma del cursore facoltativa.* Senza richiesta il cursore resta
+  quello del front-end: nella TUI quello che l'utente ha scelto per il suo
+  terminale, nella GUI il riquadro o la barra secondo vim. Così il blocco che
+  un programma chiede non si confonde con nessuna richiesta. Costo: la TUI
+  rimette la forma dell'utente all'uscita. Scartato: il blocco per default,
+  che cambierebbe il cursore a chi ne ha scelto un altro.
++ *Il lampeggio fermo nella GUI.* Far lampeggiare il testo vorrebbe
+  ridisegnare la finestra due volte al secondo anche quando è ferma, che
+  oggi non si aggiorna (@gui). La TUI lo chiede al terminale, che lo fa da sé.
+  Costo: nella GUI un testo che lampeggia non si distingue. Scartato: un
+  timer della finestra per il testo che lampeggia.
++ *I font di riserva del client.* In modalità server disegna il client, con i
+  font della sua macchina: `--fallback-font` è un'opzione del client, e
+  `--attach` la accetta. Dopo i file dati, dei font di sistema noti si prende
+  il primo che c'è di ogni genere, perché un font CJK occupa decine di MB in
+  memoria. Costo: un elenco di percorsi per sistema, che non trova un font
+  installato altrove. Scartato: cercare tra tutti i font del sistema, che
+  vorrebbe una dipendenza per leggerli e un avvio che cresce con loro.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

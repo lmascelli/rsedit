@@ -1,21 +1,22 @@
 //! The window front end: egui's keys, text and IME turned into the
 //! editor's keys and text, the shortcuts the platform takes for itself, and
-//! the commands the platform's shortcuts run through the core, and the
-//! menus.
+//! the commands the platform's shortcuts run through the core, the menus,
+//! the attributes of a style as they are drawn, and the order of the fonts.
 //!
 //! Design: `doc/architettura-editor.typ, <gui>`.
 use super::Core;
 use crate::backend::{Backend, Local};
-use super::app::EditorApp;
+use super::app::{EditorApp, fallback_paths, font_definitions};
 use super::keys::{character_shortcut, special_key};
 use super::menus::beside_in_bar;
-use super::paint::Grid;
+use super::paint::{Grid, colors, text_format, underline};
 use super::tabs::{CLOSE, PADDING, show_tab_bar};
-use eframe::egui::{self, Pos2, Rect, Vec2};
+use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use rsedit_core::{
-    ELispExp, FrameSnapshot, GapBuffer, KeyCode, KeyModifiers, Parser, TabBar, TabBarAction,
-    TabId, Theme, create_global_env, eval,
+    Color, ELispExp, FrameSnapshot, GapBuffer, KeyCode, KeyModifiers, Parser, Style, TabBar,
+    TabBarAction, TabId, Theme, UnderlineStyle, create_global_env, eval,
 };
+use std::path::PathBuf;
 
 /// Returns an editor with the shipped modules the window relies on loaded,
 /// vim among them, kept for the rest of the test run as `EditorApp`
@@ -1196,4 +1197,129 @@ fn the_wheel_on_the_tab_bar_goes_along_the_tabs() {
     assert_eq!(up, Some(TabBarAction::Select(TabId(1))));
     let (half, _) = tab_frame(&ctx, &bar, &mut wheel, vec![moved, turn(0.5)]);
     assert_eq!(half, None, "half a line is kept for the next");
+}
+
+#[test]
+fn gui_dim_and_hidden_text_take_their_colour_from_the_background_and_an_index_from_the_theme() {
+    let mut theme = Theme::default();
+    theme.set_palette(1, (200, 100, 0));
+    let page = Style {
+        fg: Some(Color::rgb(200, 200, 200)),
+        bg: Some(Color::rgb(0, 0, 0)),
+        ..Style::plain()
+    };
+    let indexed = Style {
+        fg: Some(Color::Indexed(1)),
+        ..Style::plain()
+    };
+    assert_eq!(
+        colors(indexed, page, &theme),
+        (Color32::from_rgb(200, 100, 0), Color32::BLACK)
+    );
+    let dim = Style { dim: true, ..page };
+    assert_eq!(
+        colors(dim, page, &theme).0,
+        Color32::from_rgb(100, 100, 100)
+    );
+    let hidden = Style {
+        hidden: true,
+        ..page
+    };
+    assert_eq!(colors(hidden, page, &theme).0, Color32::BLACK);
+    let hidden_reversed = Style {
+        reverse: true,
+        ..hidden
+    };
+    assert_eq!(
+        colors(hidden_reversed, page, &theme),
+        (
+            Color32::from_rgb(200, 200, 200),
+            Color32::from_rgb(200, 200, 200)
+        )
+    );
+}
+
+#[test]
+fn gui_strike_and_italic_are_in_the_text_and_each_underline_has_its_shape() {
+    let theme = Theme::default();
+    let font = FontId::monospace(16.);
+    let struck = Style {
+        strike: true,
+        italic: true,
+        ..Style::plain()
+    };
+    let format = text_format(&font, struck, Style::plain(), &theme);
+    assert!(format.italics);
+    assert_eq!(format.strikethrough, Stroke::new(1_f32, format.color));
+    let format = text_format(&font, Style::plain(), Style::plain(), &theme);
+    assert!(!format.italics);
+    assert_eq!(format.strikethrough, Stroke::NONE);
+
+    let from = Pos2::new(10., 20.);
+    let shapes = |style| underline(style, from, 40., Color32::RED);
+    assert!(matches!(
+        shapes(UnderlineStyle::Single).as_slice(),
+        [egui::Shape::LineSegment { .. }]
+    ));
+    assert!(matches!(
+        shapes(UnderlineStyle::Double).as_slice(),
+        [
+            egui::Shape::LineSegment { .. },
+            egui::Shape::LineSegment { .. }
+        ]
+    ));
+    assert!(matches!(
+        shapes(UnderlineStyle::Curly).as_slice(),
+        [egui::Shape::Path(wave)] if wave.points.len() > 2
+    ));
+    let dotted = shapes(UnderlineStyle::Dotted);
+    assert!(
+        dotted.len() > 2
+            && dotted
+                .iter()
+                .all(|dot| matches!(dot, egui::Shape::Circle(_))),
+        "{dotted:?}"
+    );
+    let dashed = shapes(UnderlineStyle::Dashed);
+    assert!(
+        dashed.len() > 2
+            && dashed
+                .iter()
+                .all(|dash| matches!(dash, egui::Shape::LineSegment { .. })),
+        "{dashed:?}"
+    );
+}
+
+#[test]
+fn gui_fallback_fonts_follow_the_main_one_in_their_order_then_the_systems() {
+    let system: &[&[&str]] = &[
+        &["/none/cjk.ttc", "/here/cjk.ttc", "/here/other-cjk.ttc"],
+        &["/none/symbols.ttf"],
+        &["/here/symbols.ttf"],
+    ];
+    let given = [PathBuf::from("b.ttf"), PathBuf::from("a.ttf")];
+    let paths = fallback_paths(&given, system, |path| path.starts_with("/here"));
+    assert_eq!(
+        paths,
+        ["b.ttf", "a.ttf", "/here/cjk.ttc", "/here/symbols.ttf"].map(PathBuf::from)
+    );
+
+    let egui_own = egui::FontDefinitions::default().families[&egui::FontFamily::Monospace].clone();
+    let fonts = font_definitions(Some(vec![0]), vec![vec![1], vec![2]]);
+    let mut wanted = vec![
+        "user-mono".to_string(),
+        "fallback-0".into(),
+        "fallback-1".into(),
+    ];
+    wanted.extend(egui_own.iter().cloned());
+    assert_eq!(fonts.families[&egui::FontFamily::Monospace], wanted);
+    assert!(
+        fonts.families[&egui::FontFamily::Proportional]
+            .ends_with(&["fallback-0".to_string(), "fallback-1".to_string()])
+    );
+
+    let fonts = font_definitions(None, vec![vec![1]]);
+    let mut wanted = vec![egui_own[0].clone(), "fallback-0".into()];
+    wanted.extend(egui_own[1..].iter().cloned());
+    assert_eq!(fonts.families[&egui::FontFamily::Monospace], wanted);
 }

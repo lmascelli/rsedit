@@ -24,8 +24,8 @@ DESCRIPTION
     Everything the editor colours, it colours by name: a keyword is drawn
     in the face keyword, the region in the face region, the status line in
     mode-line. A face says how its text is drawn -- a colour for the text, a
-    colour behind it, bold, italic, underline, reverse video -- and a theme
-    says it for many faces at once.
+    colour behind it, bold, italic, underline, reverse video, dim, struck
+    through, blinking, hidden -- and a theme says it for many faces at once.
 
     C-c t lists the themes, and Return on one applies it. To keep a choice,
     put it in init.lisp, after the line that loads the module,
@@ -100,10 +100,12 @@ SETTING A FACE
 
     FOREGROUND and BACKGROUND are colours, and nil or "" leaves that side
     to the terminal. ATTRIBUTES is a list of the attributes to turn on:
-    "bold", "italic", "underline" and "reverse"; a name on its own, not in
-    a list, is refused. `set-face' replaces the whole face, so what it is
-    not given, the face loses. M-x set-face asks for the face and the two
-    colours.
+    "bold", "italic", "underline", "reverse", "dim" (fainter), "strike"
+    (a line through the text), "blink" and "hidden" (drawn in the colour
+    behind it); a name on its own, not in a list, is refused. The window
+    draws blinking text steady. `set-face' replaces the whole face, so what
+    it is not given, the face loses. M-x set-face asks for the face and the
+    two colours.
 
     A module that names a face of its own gives it its style with
     `define-face', which takes what `set-face' takes. That style is the
@@ -117,6 +119,28 @@ SETTING A FACE
     that says 256color in TERM, as the nearest of its 256; on any other, as
     the nearest of its sixteen, which are the terminal's own. A name always
     lands on the colour of the same name.
+
+THE SIXTEEN COLOURS
+    A program in a terminal may ask for one of the 256 colours of xterm by
+    its number. In a terminal rsedit passes the number on, so the colour is
+    the one the terminal's own palette gives it; on a terminal of sixteen
+    colours a number past 15 becomes the nearest of the sixteen. In the
+    window, and wherever a colour must be known, the sixteen are those of
+    xterm:
+
+        0  black    #000000      8  bright-black    #7f7f7f
+        1  red      #cd0000      9  bright-red      #ff0000
+        2  green    #00cd00     10  bright-green    #00ff00
+        3  yellow   #cdcd00     11  bright-yellow   #ffff00
+        4  blue     #0000ee     12  bright-blue     #5c5cff
+        5  magenta  #cd00cd     13  bright-magenta  #ff00ff
+        6  cyan     #00cdcd     14  bright-cyan     #00ffff
+        7  white    #e5e5e5     15  bright-white    #ffffff
+
+    16 to 231 are a cube of six levels of red, green and blue, and 232 to
+    255 a ramp of greys, as xterm has them. These numbers are not the
+    colours `set-face' takes by name, which are requests drawn as the
+    terminal can.
 
     `face-style' says how a face is drawn now, as (FOREGROUND BACKGROUND
     ATTRIBUTE...): each colour written "#rrggbb", or nil, and the
@@ -159,6 +183,11 @@ EXAMPLES
     And back as the editor ships it:
 
         (set-face 'region nil nil '("reverse"))
+
+    Comments fainter, and the text of a face struck through:
+
+        (set-face 'comment nil nil '("dim" "italic"))
+        (set-face 'trailing-whitespace nil nil '("strike"))
 
     How keywords are drawn now:
 

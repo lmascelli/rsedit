@@ -20,7 +20,7 @@ use crate::wire::{FrameKind, Reader, WireError, Writer};
 
 /// The version of the screen's protocol, apart from the agent's: a server
 /// outlives the client that updates, and the two may differ.
-pub const SCREEN_PROTOCOL: u32 = 4;
+pub const SCREEN_PROTOCOL: u32 = 5;
 
 /// The types of the screen's frames. The code of `Hello` never changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

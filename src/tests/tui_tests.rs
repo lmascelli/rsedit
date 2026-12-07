@@ -11,7 +11,10 @@ use rsedit_core::EditorState;
 use rsedit_core::Env;
 use rsedit_core::GapBuffer;
 use rsedit_core::KeyCode;
-use rsedit_core::{Color, Face, FrameSnapshot, Highlight, NAMED_COLORS, Rect, Style, Theme};
+use rsedit_core::{
+    Color, CursorShape, Face, FrameSnapshot, Highlight, NAMED_COLORS, Rect, Style, Theme,
+    UnderlineStyle,
+};
 use rsedit_core::{create_global_env, isolate_config_for_tests};
 use std::sync::Arc;
 
@@ -432,6 +435,7 @@ fn a_highlight_is_drawn_in_reverse_video_over_exactly_its_own_columns() {
             start_col: 0,
             end_col: 5,
             face: Face::REGION,
+            style: None,
         }],
     );
 
@@ -479,18 +483,21 @@ fn syntax_keeps_the_current_line_background_and_explicit_backgrounds_override_it
                 start_col: 0,
                 end_col: COLS as usize,
                 face: Face::HL_LINE,
+                style: None,
             },
             Highlight {
                 row: 0,
                 start_col: 0,
                 end_col: 3,
                 face: Face::KEYWORD,
+                style: None,
             },
             Highlight {
                 row: 0,
                 start_col: 4,
                 end_col: 9,
                 face: Face::REGION,
+                style: None,
             },
         ],
         theme,
@@ -522,6 +529,7 @@ fn a_highlight_over_a_wide_character_redraws_that_character() {
             start_col: 2,
             end_col: 4,
             face: Face::REGION,
+            style: None,
         }],
     );
     let run = reversed(&rendered);
@@ -544,6 +552,7 @@ fn a_highlight_past_the_end_of_a_line_is_padded_with_spaces() {
             start_col: 0,
             end_col: 5,
             face: Face::REGION,
+            style: None,
         }],
     );
 
@@ -682,6 +691,7 @@ fn a_restyled_face_is_drawn_with_its_new_colours() {
             start_col: 0,
             end_col: 5,
             face: Face::REGION,
+            style: None,
         }],
         theme,
     );
@@ -758,6 +768,7 @@ fn the_pages_colours_come_back_after_a_run_in_another_face() {
             start_col: 0,
             end_col: 5,
             face: Face::REGION,
+            style: None,
         }],
         theme,
     );
@@ -866,6 +877,7 @@ fn a_face_bound_to_nothing_is_not_redrawn() {
             start_col: 0,
             end_col: 5,
             face: Face::DEFAULT,
+            style: None,
         }],
         Theme::default(),
     );
@@ -930,6 +942,164 @@ fn an_exact_colour_is_used_as_is_only_where_it_can_be() {
     );
 }
 
+/// Returns the frame of one row, "alpha", its first five columns in STYLE,
+/// written in, for a terminal of DEPTH.
+fn frame_with_style(style: Style, depth: ColorDepth) -> String {
+    let run = Highlight {
+        row: 0,
+        start_col: 0,
+        end_col: 5,
+        face: Face::DEFAULT,
+        style: Some(style),
+    };
+    frame_at_depth(&["alpha"], vec![run], Theme::default(), depth)
+}
+
+#[test]
+fn every_attribute_of_a_written_in_style_reaches_the_terminal() {
+    let plain = frame_at_depth(&["alpha"], Vec::new(), Theme::default(), TrueColor);
+    let underline = |underline_style| Style {
+        underline: true,
+        underline_style,
+        ..Style::plain()
+    };
+    for (style, sgr) in [
+        (
+            Style {
+                bold: true,
+                ..Style::plain()
+            },
+            "\u{1b}[1m",
+        ),
+        (
+            Style {
+                dim: true,
+                ..Style::plain()
+            },
+            "\u{1b}[2m",
+        ),
+        (
+            Style {
+                italic: true,
+                ..Style::plain()
+            },
+            "\u{1b}[3m",
+        ),
+        (underline(UnderlineStyle::Single), "\u{1b}[4m"),
+        (underline(UnderlineStyle::Double), "\u{1b}[4:2m"),
+        (underline(UnderlineStyle::Curly), "\u{1b}[4:3m"),
+        (underline(UnderlineStyle::Dotted), "\u{1b}[4:4m"),
+        (underline(UnderlineStyle::Dashed), "\u{1b}[4:5m"),
+        (
+            Style {
+                blink: true,
+                ..Style::plain()
+            },
+            "\u{1b}[5m",
+        ),
+        (
+            Style {
+                reverse: true,
+                ..Style::plain()
+            },
+            "\u{1b}[7m",
+        ),
+        (
+            Style {
+                hidden: true,
+                ..Style::plain()
+            },
+            "\u{1b}[8m",
+        ),
+        (
+            Style {
+                strike: true,
+                ..Style::plain()
+            },
+            "\u{1b}[9m",
+        ),
+        (
+            Style {
+                underline_color: Some(Color::Indexed(196)),
+                ..underline(UnderlineStyle::Curly)
+            },
+            "\u{1b}[58;5;196m",
+        ),
+    ] {
+        assert!(!plain.contains(sgr), "{sgr:?} only where it is asked for");
+        let rendered = frame_with_style(style, TrueColor);
+        assert!(rendered.contains(sgr), "{style:?} is drawn with {sgr:?}");
+    }
+}
+
+#[test]
+fn an_indexed_colour_is_passed_as_its_index_where_the_depth_has_it() {
+    for depth in [TrueColor, Ansi256] {
+        assert_eq!(resolve(Color::Indexed(1), depth), CrossColor::AnsiValue(1));
+        assert_eq!(
+            resolve(Color::Indexed(208), depth),
+            CrossColor::AnsiValue(208)
+        );
+        let style = Style {
+            fg: Some(Color::Indexed(208)),
+            bg: Some(Color::Indexed(4)),
+            ..Style::plain()
+        };
+        let rendered = frame_with_style(style, depth);
+        assert!(rendered.contains("\u{1b}[38;5;208m"), "{depth:?}");
+        assert!(rendered.contains("\u{1b}[48;5;4m"), "{depth:?}");
+    }
+    // Sixteen colours: the sixteen as they are, the others as the nearest of
+    // them to the RGB xterm gives the index.
+    assert_eq!(resolve(Color::Indexed(9), Ansi16), CrossColor::AnsiValue(9));
+    assert_eq!(
+        resolve(Color::Indexed(231), Ansi16),
+        CrossColor::AnsiValue(15)
+    );
+    assert_eq!(
+        resolve(Color::Indexed(232), Ansi16),
+        CrossColor::AnsiValue(0)
+    );
+    let style = Style {
+        fg: Some(Color::Indexed(12)),
+        ..Style::plain()
+    };
+    assert!(frame_with_style(style, Ansi16).contains("\u{1b}[38;5;12m"));
+}
+
+#[test]
+fn the_cursor_takes_the_shape_asked_for_and_else_the_terminals_own() {
+    for (shape, escape) in [
+        (None, "\u{1b}[0 q"),
+        (Some(CursorShape::Block), "\u{1b}[2 q"),
+        (Some(CursorShape::Underline), "\u{1b}[4 q"),
+        (Some(CursorShape::Bar), "\u{1b}[6 q"),
+    ] {
+        let snapshot = FrameSnapshot {
+            views: vec![rsedit_core::RenderableWindowView {
+                rect: Rect {
+                    x: 0,
+                    y: 0,
+                    width: COLS as usize,
+                    height: 1,
+                },
+                is_focused: true,
+                cursor_rel_pos: Some((2, 0)),
+                cursor_shape: shape,
+                lines: vec!["alpha".into()],
+                ..Default::default()
+            }],
+            width: COLS as usize,
+            height: ROWS as usize,
+            ..Default::default()
+        };
+        let mut out: Vec<u8> = Vec::new();
+        render_to(&mut out, &snapshot, TrueColor).expect("rendering must succeed");
+        let rendered = String::from_utf8(out).expect("crossterm emits valid UTF-8");
+        assert!(rendered.contains(escape), "{shape:?}: {rendered:?}");
+    }
+}
+
 #[test]
 fn an_approximated_colour_lands_on_something_close() {
     // Pure red is in the palette exactly, so nothing else should win.
@@ -972,6 +1142,7 @@ fn the_same_face_renders_differently_on_different_terminals() {
         start_col: 0,
         end_col: 5,
         face: Face::REGION,
+        style: None,
     }];
 
     let truecolor = frame_at_depth(
@@ -1027,6 +1198,7 @@ fn a_highlight_outside_the_drawn_rows_is_ignored() {
             start_col: 0,
             end_col: 3,
             face: Face::REGION,
+            style: None,
         }],
     );
     assert!(!rendered.contains("\u{1b}[7m"));
@@ -1493,6 +1665,7 @@ fn frame_with_gutter(mode_line: Option<&str>) -> String {
                 cell("  2 ", Face::LINE_NUMBER),
             ],
             gutter_width: 4,
+            cursor_shape: None,
         }],
         theme: Arc::new(Theme::default()),
         width: COLS as usize,

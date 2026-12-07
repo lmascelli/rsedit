@@ -62,7 +62,8 @@ fn attributes_arg<B: BufferTrait>(
         // does nothing is a theme that quietly renders wrong.
         if !style.set_attribute(&name, true) {
             return Err(EvalError::RuntimeMessage(format!(
-                "Unknown face attribute: {name:?}. Known: bold, italic, underline, reverse"
+                "Unknown face attribute: {name:?}. Known: bold, italic, underline, reverse, \
+                 dim, strike, blink, hidden"
             )));
         }
     }
@@ -89,8 +90,9 @@ fn face_arg<B: BufferTrait>(arg: Option<&ELispExp<B>>) -> Result<Face, EvalError
 pub const SET_FACE_DOC: &str = "(set-face FACE &optional FOREGROUND BACKGROUND ATTRIBUTES): Draw \
          the face called FACE with FOREGROUND and BACKGROUND -- \"#rrggbb\", \"#rgb\" or a name \
          `list-colors' gives, and nil or \"\" for the terminal's own -- and ATTRIBUTES, a list of \
-         \"bold\", \"italic\", \"underline\" and \"reverse\". What FACE was is replaced whole, \
-         and a face no one has named is made. Return nil.\n\n\
+         \"bold\", \"italic\", \"underline\", \"reverse\", \"dim\", \"strike\", \"blink\" and \
+         \"hidden\". What FACE was is replaced whole, and a face no one has named is made. Return \
+         nil.\n\n\
          Example:\n\
          (set-face 'comment \"bright-black\" nil '(\"italic\"))";
 

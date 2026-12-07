@@ -14,8 +14,105 @@ use rsedit_core::{
     Face, FrameSnapshot, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest,
     MouseButton, MouseKind, TabBar, Theme, is_menu_separator,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// The fonts of the system known to have what a monospace font lacks, kind
+/// by kind -- CJK, then symbols -- each with the files it may be in, in
+/// order. Only fonts of monochrome glyphs, the only ones egui draws.
+#[cfg(all(unix, not(target_os = "macos")))]
+const SYSTEM_FONTS: &[&[&str]] = &[
+    &[
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
+    ],
+    &[
+        "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+        "/usr/share/fonts/google-noto/NotoSansSymbols2-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+    ],
+];
+#[cfg(target_os = "macos")]
+const SYSTEM_FONTS: &[&[&str]] = &[
+    &[
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+    ],
+    &["/System/Library/Fonts/AppleSDGothicNeo.ttc"],
+    &["/System/Library/Fonts/Apple Symbols.ttf"],
+];
+#[cfg(windows)]
+const SYSTEM_FONTS: &[&[&str]] = &[
+    &[
+        r"C:\Windows\Fonts\msyh.ttc",
+        r"C:\Windows\Fonts\msgothic.ttc",
+        r"C:\Windows\Fonts\simsun.ttc",
+    ],
+    &[r"C:\Windows\Fonts\malgun.ttf"],
+    &[r"C:\Windows\Fonts\seguisym.ttf"],
+];
+#[cfg(not(any(unix, windows)))]
+const SYSTEM_FONTS: &[&[&str]] = &[];
+
+/// Returns the fallback fonts, in their order: FILES, as `--fallback-font`
+/// gave them, then of each kind of SYSTEM the first file EXISTS finds.
+pub(super) fn fallback_paths(
+    files: &[PathBuf],
+    system: &[&[&str]],
+    exists: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let found = system
+        .iter()
+        .filter_map(|kind| kind.iter().map(Path::new).find(|path| exists(path)));
+    files
+        .iter()
+        .cloned()
+        .chain(found.map(Path::to_path_buf))
+        .collect()
+}
+
+/// Returns egui's fonts with the font of MAIN first among the monospace
+/// ones, when there is one, and those of FALLBACKS after it, or after egui's
+/// first, in their order and before egui's others; FALLBACKS also last among
+/// the proportional ones, for the menus.
+pub(super) fn font_definitions(
+    main: Option<Vec<u8>>,
+    fallbacks: Vec<Vec<u8>>,
+) -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    let monospace = fonts
+        .families
+        .entry(egui::FontFamily::Monospace)
+        .or_default();
+    if let Some(bytes) = main {
+        fonts
+            .font_data
+            .insert("user-mono".into(), egui::FontData::from_owned(bytes).into());
+        monospace.insert(0, "user-mono".into());
+    }
+    let after = monospace.len().min(1);
+    let mut names = Vec::new();
+    for (index, bytes) in fallbacks.into_iter().enumerate() {
+        let name = format!("fallback-{index}");
+        fonts
+            .font_data
+            .insert(name.clone(), egui::FontData::from_owned(bytes).into());
+        monospace.insert(after + index, name.clone());
+        names.push(name);
+    }
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .extend(names);
+    fonts
+}
 
 /// The editor in a window: what the window remembers between two updates.
 pub(super) struct EditorApp<K: Backend> {
@@ -67,11 +164,13 @@ pub(super) struct EditorApp<K: Backend> {
 
 impl<K: Backend> EditorApp<K> {
     /// Returns the application for CORE, its window dark and drawn with FONT
-    /// when one is given.
+    /// when one is given, then with FALLBACK_FONTS and the system's fonts for
+    /// CJK and symbols where it has no glyph.
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         core: K,
         font: Option<PathBuf>,
+        fallback_fonts: Vec<PathBuf>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         // What a job changes wakes the window, as it wakes the terminal's loop:
@@ -79,19 +178,18 @@ impl<K: Backend> EditorApp<K> {
         // window polled four times a second, still or not.
         let window = cc.egui_ctx.clone();
         core.on_background_change(move || window.request_repaint());
-        if let Some(path) = font {
-            let mut fonts = egui::FontDefinitions::default();
-            fonts.font_data.insert(
-                "user-mono".into(),
-                egui::FontData::from_owned(std::fs::read(path)?).into(),
-            );
-            fonts
-                .families
-                .entry(egui::FontFamily::Monospace)
-                .or_default()
-                .insert(0, "user-mono".into());
-            cc.egui_ctx.set_fonts(fonts);
+        let main = font.map(std::fs::read).transpose()?;
+        let mut fallbacks = Vec::new();
+        for path in fallback_paths(&fallback_fonts, SYSTEM_FONTS, Path::exists) {
+            // A file given that cannot be read is an error; one of the
+            // system's, one font less.
+            match std::fs::read(&path) {
+                Ok(bytes) => fallbacks.push(bytes),
+                Err(error) if fallback_fonts.contains(&path) => return Err(error.into()),
+                Err(_) => {}
+            }
         }
+        cc.egui_ctx.set_fonts(font_definitions(main, fallbacks));
         Ok(Self {
             core,
             font_size: 16.,
@@ -641,14 +739,15 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                 self.tab_bar = tab_bar.map(|bar| (bar, snapshot.theme.clone()));
                 self.pending = !snapshot.pending_input.is_empty();
                 let default = snapshot.theme.style(Face::DEFAULT);
-                let (_, background) = colors(default, default);
+                let theme = &snapshot.theme;
+                let (_, background) = colors(default, default, theme);
                 let painter = ui.painter().with_clip_rect(area);
                 painter.rect_filled(area, 0., background);
                 for separator in &snapshot.separators {
                     let style = snapshot.theme.style(separator.face);
                     let rect = separator.rect;
-                    let (_, bg) = colors(style, default);
-                    let (fg, _) = colors(style, default);
+                    let (_, bg) = colors(style, default, theme);
+                    let (fg, _) = colors(style, default, theme);
                     let area = grid.rect(rect.x, rect.y, rect.width, rect.height);
                     painter.rect_filled(area, 0., bg);
                     let ends = if rect.width > rect.height {
@@ -694,6 +793,7 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                         &[],
                         &font,
                         default,
+                        theme,
                     );
                 }
                 // An update when the editor says one is due -- a message

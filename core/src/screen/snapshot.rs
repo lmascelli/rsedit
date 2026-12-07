@@ -4,9 +4,9 @@
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-protocollo>`.
 use crate::ui::{
-    Color, Face, FrameSnapshot, GutterCell, Highlight, Menu, MenuItem, MenuItemId, MenuKind,
-    MenuRequest, Rect, RenderableWindowView, Separator, Style, TabBar, TabId, TabLabel, Theme,
-    WindowId,
+    Color, CursorShape, Face, FrameSnapshot, GutterCell, Highlight, Menu, MenuItem, MenuItemId,
+    MenuKind, MenuRequest, Rect, RenderableWindowView, Separator, Style, TabBar, TabId, TabLabel,
+    Theme, UnderlineStyle, WindowId,
 };
 use crate::wire::{Reader, WireError, Writer};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -21,6 +21,17 @@ const DIFFERENCE: u8 = 1;
 const SAME: u8 = 0;
 const NEW: u8 = 1;
 const ROWS: u8 = 2;
+
+/// The shapes of the cursor and the kinds of underline, each written as its
+/// index here.
+const CURSORS: [CursorShape; 3] = [CursorShape::Block, CursorShape::Underline, CursorShape::Bar];
+const UNDERLINES: [UnderlineStyle; 5] = [
+    UnderlineStyle::Single,
+    UnderlineStyle::Double,
+    UnderlineStyle::Curly,
+    UnderlineStyle::Dotted,
+    UnderlineStyle::Dashed,
+];
 
 /// How deep a menu read from the wire may nest: deeper is malformed, and
 /// would otherwise be read on as deep a stack.
@@ -231,6 +242,7 @@ fn write_view_head(w: &mut Writer, view: &RenderableWindowView) {
         title,
         is_focused,
         cursor_rel_pos,
+        cursor_shape,
         lines: _,
         mode_line,
         highlights: _,
@@ -247,6 +259,9 @@ fn write_view_head(w: &mut Writer, view: &RenderableWindowView) {
     write_option(w, cursor_rel_pos.as_ref(), |w, (column, row)| {
         w.count(*column).count(*row);
     });
+    write_option(w, cursor_shape.as_ref(), |w, shape| {
+        w.u8(index_of(&CURSORS, *shape));
+    });
     write_option(w, mode_line.as_ref(), |w, line| {
         w.text(line);
     });
@@ -260,6 +275,7 @@ fn read_view_head(r: &mut Reader) -> Result<RenderableWindowView, WireError> {
         title: read_option(r, Reader::text)?,
         is_focused: r.bool()?,
         cursor_rel_pos: read_option(r, |r| Ok((read_size(r)?, read_size(r)?)))?,
+        cursor_shape: read_option(r, |r| read_kind(r, &CURSORS, "a cursor of no known shape"))?,
         lines: Vec::new(),
         mode_line: read_option(r, Reader::text)?,
         highlights: Vec::new(),
@@ -438,26 +454,10 @@ fn row_runs(highlights: &[Highlight]) -> Vec<(usize, usize)> {
 fn write_theme(w: &mut Writer, theme: &Theme) {
     w.count(theme.styles().len());
     for style in theme.styles() {
-        let Style {
-            fg,
-            bg,
-            bold,
-            italic,
-            underline,
-            reverse,
-        } = *style;
-        for color in [fg, bg] {
-            write_option(w, color.as_ref(), |w, color| {
-                w.u8(color.r).u8(color.g).u8(color.b);
-            });
-        }
-        let mut bits = 0;
-        for (on, bit) in [(bold, 1), (italic, 2), (underline, 4), (reverse, 8)] {
-            if on {
-                bits |= bit;
-            }
-        }
-        w.u8(bits);
+        write_style(w, style);
+    }
+    for (red, green, blue) in theme.palette() {
+        w.u8(*red).u8(*green).u8(*blue);
     }
 }
 
@@ -465,26 +465,104 @@ fn read_theme(r: &mut Reader) -> Result<Theme, WireError> {
     let count = r.count()?;
     let mut styles = Vec::with_capacity(count);
     for _ in 0..count {
-        let fg = read_option(r, read_color)?;
-        let bg = read_option(r, read_color)?;
-        let bits = r.u8()?;
-        if bits & !0b1111 != 0 {
-            return Err(WireError::Invalid("an attribute of no known kind"));
-        }
-        styles.push(Style {
-            fg,
-            bg,
-            bold: bits & 1 != 0,
-            italic: bits & 2 != 0,
-            underline: bits & 4 != 0,
-            reverse: bits & 8 != 0,
-        });
+        styles.push(read_style(r)?);
     }
-    Ok(Theme::from_styles(styles))
+    let mut theme = Theme::from_styles(styles);
+    for index in 0..16 {
+        theme.set_palette(index, (r.u8()?, r.u8()?, r.u8()?));
+    }
+    Ok(theme)
+}
+
+fn write_style(w: &mut Writer, style: &Style) {
+    // Every field named, as in `write_head`.
+    let Style {
+        fg,
+        bg,
+        bold,
+        italic,
+        underline,
+        underline_style,
+        underline_color,
+        reverse,
+        dim,
+        strike,
+        blink,
+        hidden,
+    } = *style;
+    for color in [fg, bg, underline_color] {
+        write_option(w, color.as_ref(), write_color);
+    }
+    let mut bits = 0;
+    for (on, bit) in [
+        (bold, 1),
+        (italic, 2),
+        (underline, 4),
+        (reverse, 8),
+        (dim, 16),
+        (strike, 32),
+        (blink, 64),
+        (hidden, 128),
+    ] {
+        if on {
+            bits |= bit;
+        }
+    }
+    w.u8(bits).u8(index_of(&UNDERLINES, underline_style));
+}
+
+fn read_style(r: &mut Reader) -> Result<Style, WireError> {
+    let fg = read_option(r, read_color)?;
+    let bg = read_option(r, read_color)?;
+    let underline_color = read_option(r, read_color)?;
+    let bits = r.u8()?;
+    Ok(Style {
+        fg,
+        bg,
+        bold: bits & 1 != 0,
+        italic: bits & 2 != 0,
+        underline: bits & 4 != 0,
+        underline_style: read_kind(r, &UNDERLINES, "an underline of no known kind")?,
+        underline_color,
+        reverse: bits & 8 != 0,
+        dim: bits & 16 != 0,
+        strike: bits & 32 != 0,
+        blink: bits & 64 != 0,
+        hidden: bits & 128 != 0,
+    })
+}
+
+/// Writes COLOR: an RGB as 0 and its three bytes, an index as 1 and the
+/// index.
+fn write_color(w: &mut Writer, color: &Color) {
+    match *color {
+        Color::Rgb(red, green, blue) => w.u8(0).u8(red).u8(green).u8(blue),
+        Color::Indexed(index) => w.u8(1).u8(index),
+    };
 }
 
 fn read_color(r: &mut Reader) -> Result<Color, WireError> {
-    Ok(Color::rgb(r.u8()?, r.u8()?, r.u8()?))
+    match r.u8()? {
+        0 => Ok(Color::rgb(r.u8()?, r.u8()?, r.u8()?)),
+        1 => Ok(Color::Indexed(r.u8()?)),
+        _ => Err(WireError::Invalid("a colour of no known kind")),
+    }
+}
+
+/// Returns the index of KIND in KINDS, as it is written.
+fn index_of<T: PartialEq>(kinds: &[T], kind: T) -> u8 {
+    kinds
+        .iter()
+        .position(|k| *k == kind)
+        .expect("every kind is listed") as u8
+}
+
+/// Reads the index of one of KINDS; WHAT says what is wrong with any other.
+fn read_kind<T: Copy>(r: &mut Reader, kinds: &[T], what: &'static str) -> Result<T, WireError> {
+    kinds
+        .get(usize::from(r.u8()?))
+        .copied()
+        .ok_or(WireError::Invalid(what))
 }
 
 /// Writes FACE by its id: the theme it is drawn with comes from the same
@@ -515,6 +593,7 @@ fn read_cell(r: &mut Reader) -> Result<GutterCell, WireError> {
 fn write_run(w: &mut Writer, highlight: &Highlight) {
     w.count(highlight.start_col).count(highlight.end_col);
     write_face(w, highlight.face);
+    write_option(w, highlight.style.as_ref(), write_style);
 }
 
 fn read_run(r: &mut Reader, row: usize) -> Result<Highlight, WireError> {
@@ -523,6 +602,7 @@ fn read_run(r: &mut Reader, row: usize) -> Result<Highlight, WireError> {
         start_col: read_size(r)?,
         end_col: read_size(r)?,
         face: read_face(r)?,
+        style: read_option(r, read_style)?,
     })
 }
 

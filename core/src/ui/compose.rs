@@ -6,7 +6,6 @@ use crate::buffer::{BufferTrait, mark::region_bounds};
 use crate::managers::Buffers;
 use crate::text::rectangle::Rectangle;
 use crate::text::search::Pattern;
-use crate::ui::Face;
 use crate::ui::findings::{self, FindingMarks, SIGN_COLUMNS};
 use crate::ui::gutter::{
     self, GutterCell, GutterSpec, LineNumbers, MIN_TEXT_WIDTH_FOR_GUTTER, gutter_cells,
@@ -18,6 +17,7 @@ use crate::ui::visual_lines::{self, VisualLines, VisualPoint};
 use crate::ui::width::{cells, cut};
 use crate::ui::windows::WrappedWindow;
 use crate::ui::windows::{Focus, LayoutNode, Rect, Window, WindowId, split_rects};
+use crate::ui::{Face, Style};
 
 /// How many matches one window draws at most: a screenful of a pattern that
 /// matches every character is still a screenful, but the scan stops.
@@ -33,6 +33,18 @@ pub struct Highlight {
     pub start_col: usize,
     pub end_col: usize,
     pub face: Face,
+    /// A style written in, drawn in place of the face's: what a terminal's
+    /// cells ask for, which the registry of faces would grow without end to
+    /// hold.
+    pub style: Option<Style>,
+}
+
+/// The shape a cursor is asked to have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorShape {
+    Block,
+    Underline,
+    Bar,
 }
 
 /// A rule between windows side by side: where, drawn with which character,
@@ -111,6 +123,8 @@ pub struct RenderableWindowView {
     pub is_focused: bool,
     /// Where the cursor is, from the rectangle's corner, when it is drawn.
     pub cursor_rel_pos: Option<(usize, usize)>,
+    /// The shape the cursor is asked to have; `None` for the front end's own.
+    pub cursor_shape: Option<CursorShape>,
     /// The text of each row, scrolled and cut to the rectangle.
     pub lines: Vec<String>,
     /// The status line, drawn on the row below the rectangle; `None` for a
@@ -428,6 +442,7 @@ impl LayoutNode {
                     has_border: false,
                     gutter: gutter_cells,
                     gutter_width,
+                    cursor_shape: None,
                 });
             }
 
@@ -797,6 +812,7 @@ pub(crate) fn hl_line_highlights<B: BufferTrait>(
             start_col: 0,
             end_col: width,
             face: Face::HL_LINE,
+            style: None,
         })
         .collect()
 }

@@ -362,6 +362,7 @@ impl<B: BufferTrait> EditorState<B> {
                         // nothing, in a window only as wide as what it shows.
                         gutter: Vec::new(),
                         gutter_width: 0,
+                        cursor_shape: None,
                     });
                 }
 

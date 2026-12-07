@@ -23,11 +23,11 @@ pub(crate) use compose::hl_line_highlights;
 #[cfg(test)]
 pub(crate) use compose::region_highlights;
 pub use compose::{
-    ComposeSettings, Highlight, NEVER_RECENTER, RenderableWindowView, SearchMarks, Separator,
-    SpotMarks, compose_layout, window_highlights,
+    ComposeSettings, CursorShape, Highlight, NEVER_RECENTER, RenderableWindowView, SearchMarks,
+    Separator, SpotMarks, compose_layout, window_highlights,
 };
 pub use echo_area::echo_rows;
-pub use faces::{Color, Face, NAMED_COLORS, Style, Theme};
+pub use faces::{Color, Face, NAMED_COLORS, Style, Theme, UnderlineStyle, XTERM_COLORS};
 pub use fill_column::FillColumnGuide;
 pub use findings::{BufferFindings, FindingMark, FindingMarks, finding_message_at};
 pub use mode_line::{DirectoryStyle, ModeLineDirectory};

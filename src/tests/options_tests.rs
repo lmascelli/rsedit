@@ -19,6 +19,25 @@ fn cli_keeps_paths_and_handles_option_terminator() {
 }
 
 #[test]
+fn gui_fallback_fonts_are_kept_in_the_order_they_are_given() {
+    let args = [
+        "--fallback-font",
+        "cjk.ttc",
+        "--font",
+        "mono.ttf",
+        "--fallback-font",
+        "sym.ttf",
+    ];
+    let options = Options::parse(args.map(OsString::from)).unwrap();
+    assert_eq!(
+        options.fallback_fonts,
+        vec![PathBuf::from("cjk.ttc"), PathBuf::from("sym.ttf")]
+    );
+    assert!(options.files.is_empty());
+    assert!(Options::parse([OsString::from("--fallback-font")]).is_err());
+}
+
+#[test]
 fn restore_data_is_an_option_and_after_the_terminator_a_file() {
     let options = Options::parse([OsString::from("--restore-data")]).unwrap();
     assert!(options.restore_data);

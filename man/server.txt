@@ -4,8 +4,8 @@ NAME
 SYNOPSIS
     rsedit --server NAME
     rsedit --sessions
-    rsedit --attach NAME [--gui] [--font MONOSPACE.ttf]
-    rsedit --attach HOST:NAME [--gui] [--font MONOSPACE.ttf]
+    rsedit --attach NAME [--gui] [--font FILE] [--fallback-font FILE]...
+    rsedit --attach HOST:NAME [--gui] [--font FILE] [--fallback-font FILE]...
 
 DESCRIPTION
     rsedit --server NAME runs the editor with no terminal and no window:
@@ -47,7 +47,9 @@ ATTACHING
     what the session copies goes to the clipboard here, as in the
     terminal or the window; a file dropped on the window opens in the
     session. The configuration, the history and the recent files are the
-    session's.
+    session's. The window is drawn with the fonts of this machine: --font
+    and --fallback-font name files here, as they do for rsedit (see
+    `rsedit').
 
     Closing the terminal or the window leaves the session running, with
     every buffer as it was: rsedit --attach NAME again finds it there. C-x
@@ -123,6 +125,10 @@ EXAMPLES
 
         rsedit --attach work
         rsedit --attach work --gui
+
+    In a window, with a font for Chinese and Japanese of this machine:
+
+        rsedit --attach work --gui --fallback-font ~/fonts/NotoSansCJK.ttc
 
     The session work on the machine dev, and on another one as leo, on
     the port 2222, in a window:

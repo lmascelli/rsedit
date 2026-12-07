@@ -11,8 +11,8 @@ mod tests {
         input::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseKind},
         screen::{Input, Message, SCREEN_PROTOCOL, ScreenHello, read_snapshot, write_snapshot},
         ui::{
-            Face, FrameSnapshot, GutterCell, Highlight, Menu, MenuItem, MenuItemId, MenuKind,
-            MenuRequest, Rect, Style, Theme,
+            Color, CursorShape, Face, FrameSnapshot, GutterCell, Highlight, Menu, MenuItem,
+            MenuItemId, MenuKind, MenuRequest, Rect, Style, Theme, UnderlineStyle,
         },
         wire::{Frame, FrameKind, Reader, WireError, Writer, read_frame, write_frame},
     };
@@ -75,12 +75,14 @@ mod tests {
             start_col: 1,
             end_col: 4,
             face: Face::STRING,
+            style: None,
         });
         view.highlights.push(Highlight {
             row: 0,
             start_col: 0,
             end_col: 2,
             face: Face::LAZY_HIGHLIGHT,
+            style: None,
         });
         frame.clipboard = Some("copiato".into());
         frame.pending_input = "C-x".into();
@@ -154,6 +156,56 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_with_written_in_styles_indexes_and_a_cursor_shape_comes_back_as_it_went() {
+        let (old, _state, _env) = editor_snapshot();
+        let mut new = old.clone();
+        let view = &mut new.views[0];
+        view.cursor_shape = Some(CursorShape::Bar);
+        let underlines = [
+            UnderlineStyle::Single,
+            UnderlineStyle::Double,
+            UnderlineStyle::Curly,
+            UnderlineStyle::Dotted,
+            UnderlineStyle::Dashed,
+        ];
+        for (column, underline_style) in underlines.into_iter().enumerate() {
+            view.highlights.push(Highlight {
+                row: 1,
+                start_col: column,
+                end_col: column + 1,
+                face: Face::DEFAULT,
+                style: Some(Style {
+                    fg: Some(Color::Indexed(196)),
+                    bg: Some(Color::rgb(1, 2, 3)),
+                    underline: true,
+                    underline_style,
+                    underline_color: Some(Color::Indexed(column as u8)),
+                    dim: column % 2 == 0,
+                    strike: true,
+                    blink: column % 2 == 1,
+                    hidden: column == 4,
+                    ..Style::plain()
+                }),
+            });
+        }
+        let mut theme = Theme::clone(&old.theme);
+        theme.set(
+            Face::KEYWORD,
+            Style {
+                fg: Some(Color::Indexed(4)),
+                bold: true,
+                strike: true,
+                ..Style::plain()
+            },
+        );
+        theme.set_palette(4, (0x10, 0x20, 0x30));
+        new.theme = Arc::new(theme);
+        assert_eq!(read(&whole(&new), None), new);
+        assert_eq!(read(&difference(&new, &old), Some((5, &old))), new);
+        assert_eq!(read(&difference(&old, &new), Some((5, &new))), old);
+    }
+
+    #[test]
     fn the_difference_applied_to_the_old_snapshot_gives_the_new() {
         let (old, state, env) = editor_snapshot();
         let old = dressed(old);
@@ -173,6 +225,7 @@ mod tests {
             start_col: 0,
             end_col: 1,
             face: Face::from_id(4000),
+            style: None,
         });
 
         let mut one_more_view = old.clone();

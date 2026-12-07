@@ -77,10 +77,12 @@ trait Core: Backend {
 impl<K: Backend> Core for K {}
 
 /// Runs the editor CORE in a window until it quits, or until the window
-/// leaves the session CORE is, drawing with FONT when one is given.
+/// leaves the session CORE is, drawing with FONT when one is given, and
+/// with FALLBACK_FONTS where it has no glyph.
 pub fn gui_main<K: Backend>(
     core: K,
     font: Option<PathBuf>,
+    fallback_fonts: Vec<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Sized for a first frame.
     core.resize(100, 32);
@@ -98,7 +100,14 @@ pub fn gui_main<K: Backend>(
     eframe::run_native(
         "rsedit",
         native,
-        Box::new(move |cc| Ok(Box::new(app::EditorApp::new(cc, core, font)?))),
+        Box::new(move |cc| {
+            Ok(Box::new(app::EditorApp::new(
+                cc,
+                core,
+                font,
+                fallback_fonts,
+            )?))
+        }),
     )
     .map_err(|error| error.to_string().into())
 }

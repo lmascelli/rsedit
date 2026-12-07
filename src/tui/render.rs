@@ -8,12 +8,15 @@ use super::menu::{OpenMenus, draw_bar};
 use super::tab_bar::draw_tab_bar;
 use crossterm::{
     QueueableCommand, cursor, execute,
-    style::{Attribute, Print, SetAttribute, SetBackgroundColor, SetForegroundColor},
+    style::{
+        Attribute, Print, SetAttribute, SetBackgroundColor, SetForegroundColor, SetUnderlineColor,
+    },
     terminal,
 };
 use rsedit_core::width::{cells, cut, fit};
 use rsedit_core::{
-    Face, FrameSnapshot, Highlight, Rect, RenderableWindowView, Style, TabBar, Theme,
+    CursorShape, Face, FrameSnapshot, Highlight, Rect, RenderableWindowView, Style, TabBar, Theme,
+    UnderlineStyle,
 };
 use std::io::{Write, stdout};
 
@@ -268,7 +271,16 @@ pub(crate) fn finish<W: Write>(
     cursor_at: Option<(u16, u16)>,
 ) -> std::io::Result<()> {
     if let Some((x, y)) = cursor_at {
+        // With no shape asked for, the terminal's own, as its user chose it.
+        let asked = frame.views.iter().find(|view| view.is_focused);
+        let shape = match asked.and_then(|view| view.cursor_shape) {
+            Some(CursorShape::Block) => cursor::SetCursorStyle::SteadyBlock,
+            Some(CursorShape::Underline) => cursor::SetCursorStyle::SteadyUnderScore,
+            Some(CursorShape::Bar) => cursor::SetCursorStyle::SteadyBar,
+            None => cursor::SetCursorStyle::DefaultUserShape,
+        };
         out.queue(cursor::MoveTo(x, y))?;
+        out.queue(shape)?;
         out.queue(cursor::Show)?;
     }
     // The text owed to the clipboard, on the frames that carry it.
@@ -478,7 +490,9 @@ fn draw_highlight<W: Write>(
         return Ok(());
     };
     // A face bound to nothing looks as the row already does.
-    let mut style = theme.style(highlight.face);
+    let mut style = highlight
+        .style
+        .unwrap_or_else(|| theme.style(highlight.face));
     if style.bg.is_none()
         && !style.reverse
         && view.highlights.iter().any(|base| {
@@ -548,15 +562,29 @@ pub(crate) fn apply_style<W: Write>(
     style: &Style,
     depth: ColorDepth,
 ) -> std::io::Result<()> {
+    let underline = match style.underline_style {
+        UnderlineStyle::Single => Attribute::Underlined,
+        UnderlineStyle::Double => Attribute::DoubleUnderlined,
+        UnderlineStyle::Curly => Attribute::Undercurled,
+        UnderlineStyle::Dotted => Attribute::Underdotted,
+        UnderlineStyle::Dashed => Attribute::Underdashed,
+    };
     for (on, attribute) in [
         (style.reverse, Attribute::Reverse),
         (style.bold, Attribute::Bold),
+        (style.dim, Attribute::Dim),
         (style.italic, Attribute::Italic),
-        (style.underline, Attribute::Underlined),
+        (style.underline, underline),
+        (style.strike, Attribute::CrossedOut),
+        (style.blink, Attribute::SlowBlink),
+        (style.hidden, Attribute::Hidden),
     ] {
         if on {
             out.queue(SetAttribute(attribute))?;
         }
+    }
+    if let Some(color) = style.underline_color.filter(|_| style.underline) {
+        out.queue(SetUnderlineColor(resolve(color, depth)))?;
     }
     if let Some(color) = style.fg {
         out.queue(SetForegroundColor(resolve(color, depth)))?;

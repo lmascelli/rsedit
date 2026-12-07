@@ -88,6 +88,9 @@ struct Options {
     gui: bool,
     /// `--font FILE`: the monospace font the window draws with.
     font: Option<PathBuf>,
+    /// `--fallback-font FILE`, as many as given, in order: the fonts the
+    /// window draws with where `--font`'s has no glyph.
+    fallback_fonts: Vec<PathBuf>,
     /// `--help` or `-h`.
     help: bool,
     /// `--restore-data`: the editor's own modules, themes and pages written
@@ -146,6 +149,10 @@ impl Options {
                 Some("--font") if !positional => {
                     options.font = Some(args.next().ok_or("--font requires a font file")?.into());
                 }
+                Some("--fallback-font") if !positional => {
+                    let file = args.next().ok_or("--fallback-font requires a font file")?;
+                    options.fallback_fonts.push(file.into());
+                }
                 Some(flag) if !positional && flag.starts_with('-') => {
                     return Err(format!("Unknown option: {flag}"));
                 }
@@ -189,11 +196,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::parse(std::env::args_os().skip(1))?;
     if options.help {
         println!(
-            "rsedit [--gui] [--font MONOSPACE.ttf] [--] [FILES...]\n\
+            "rsedit [--gui] [--font MONOSPACE.ttf] [--fallback-font FONT.ttf]... [--] [FILES...]\n\
             rsedit --restore-data\n\
             rsedit --server NAME [--] [FILES...]\n\
             rsedit --sessions\n\
-            rsedit --attach [HOST:]NAME [--gui] [--font MONOSPACE.ttf]\n\
+            rsedit --attach [HOST:]NAME [--gui] [--font MONOSPACE.ttf] [--fallback-font FONT.ttf]...\n\
             rsedit --agents\n\
             In the terminal; in a window with --gui, or when stdin is not a terminal.\n\
             --restore-data writes the editor's own modules, themes and pages out again\n\
@@ -252,7 +259,13 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     // No editor here: the session's is drawn.
     if let Some(name) = &options.attach {
         let gui = !io::stdin().is_terminal() || options.gui;
-        return client::attach_main(options.host.as_ref(), name, gui, options.font);
+        return client::attach_main(
+            options.host.as_ref(),
+            name,
+            gui,
+            options.font,
+            options.fallback_fonts,
+        );
     }
     // Before any editor: a name in use costs none.
     #[cfg(unix)]
@@ -310,6 +323,10 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !is_gui {
         tui_main(&Local::new(&state, env.clone()))
     } else {
-        gui_main(Local::new(&state, env.clone()), options.font)
+        gui_main(
+            Local::new(&state, env.clone()),
+            options.font,
+            options.fallback_fonts,
+        )
     }
 }

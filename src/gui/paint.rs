@@ -7,7 +7,8 @@ use super::keys::mods;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use rsedit_core::width::{cells, char_cells, cut};
 use rsedit_core::{
-    Face, FrameSnapshot, MouseEvent, MouseKind, RenderableWindowView, Style,
+    CursorShape, Face, FrameSnapshot, MouseEvent, MouseKind, RenderableWindowView, Style, Theme,
+    UnderlineStyle,
 };
 
 /// The cells the window is drawn in: where the first is, how big one is, and
@@ -58,26 +59,39 @@ impl Grid {
     }
 }
 
-/// Returns COLOR as egui's.
-fn rgb(color: rsedit_core::Color) -> Color32 {
-    Color32::from_rgb(color.r, color.g, color.b)
+/// Returns COLOR as egui's, an index as THEME's palette has it.
+fn rgb(color: rsedit_core::Color, theme: &Theme) -> Color32 {
+    let (r, g, b) = theme.rgb(color);
+    Color32::from_rgb(r, g, b)
 }
 
 /// Returns the foreground and background STYLE draws in, DEFAULT's where it
-/// sets none, a dark scheme's where neither does, swapped when it is reverse.
-pub(super) fn colors(style: Style, default: Style) -> (Color32, Color32) {
+/// sets none, a dark scheme's where neither does, swapped when it is reverse;
+/// the foreground halfway to the background when dim, and the background
+/// when hidden. An index is THEME's.
+pub(super) fn colors(style: Style, default: Style, theme: &Theme) -> (Color32, Color32) {
     let mut foreground = style
         .fg
         .or(default.fg)
-        .map(rgb)
+        .map(|color| rgb(color, theme))
         .unwrap_or(Color32::from_rgb(215, 220, 229));
     let mut background = style
         .bg
         .or(default.bg)
-        .map(rgb)
+        .map(|color| rgb(color, theme))
         .unwrap_or(Color32::from_rgb(23, 26, 33));
     if style.reverse {
         std::mem::swap(&mut foreground, &mut background);
+    }
+    if style.hidden {
+        foreground = background;
+    } else if style.dim {
+        let half = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+        foreground = Color32::from_rgb(
+            half(foreground.r(), background.r()),
+            half(foreground.g(), background.g()),
+            half(foreground.b(), background.b()),
+        );
     }
     (foreground, background)
 }
@@ -90,13 +104,24 @@ fn merge(base: &mut Style, overlay: Style) {
     if overlay.bg.is_some() {
         base.bg = overlay.bg;
     }
+    if overlay.underline {
+        base.underline_style = overlay.underline_style;
+    }
+    if overlay.underline_color.is_some() {
+        base.underline_color = overlay.underline_color;
+    }
     base.bold |= overlay.bold;
     base.italic |= overlay.italic;
     base.underline |= overlay.underline;
     base.reverse |= overlay.reverse;
+    base.dim |= overlay.dim;
+    base.strike |= overlay.strike;
+    base.blink |= overlay.blink;
+    base.hidden |= overlay.hidden;
 }
 
 /// Draws TEXT at AT in STYLE; bold is the text drawn twice, a little apart.
+/// Blinking text is drawn steady.
 fn label(
     painter: &egui::Painter,
     at: Pos2,
@@ -104,28 +129,83 @@ fn label(
     font: &FontId,
     style: Style,
     default: Style,
+    theme: &Theme,
 ) {
-    let (color, _) = colors(style, default);
+    let format = text_format(font, style, default, theme);
+    let color = format.color;
     let mut job = egui::text::LayoutJob::default();
-    job.append(
-        text,
-        0.,
-        egui::TextFormat {
-            font_id: font.clone(),
-            color,
-            italics: style.italic,
-            underline: if style.underline {
-                Stroke::new(1_f32, color)
-            } else {
-                Stroke::NONE
-            },
-            ..Default::default()
-        },
-    );
+    job.append(text, 0., format);
     let galley = painter.layout_job(job);
+    if style.underline && !style.hidden {
+        let line = style.underline_color.map_or(color, |c| rgb(c, theme));
+        let from = at + Vec2::new(0., galley.size().y - 1.);
+        painter.extend(underline(
+            style.underline_style,
+            from,
+            galley.size().x,
+            line,
+        ));
+    }
     painter.galley(at, galley.clone(), color);
     if style.bold {
         painter.galley(at + Vec2::new(0.35, 0.), galley, color);
+    }
+}
+
+/// Returns how text in STYLE is laid out: its colour, italic, struck
+/// through. The underline is [`underline`]'s.
+pub(super) fn text_format(
+    font: &FontId,
+    style: Style,
+    default: Style,
+    theme: &Theme,
+) -> egui::TextFormat {
+    let (color, _) = colors(style, default, theme);
+    egui::TextFormat {
+        font_id: font.clone(),
+        color,
+        italics: style.italic,
+        strikethrough: if style.strike {
+            Stroke::new(1_f32, color)
+        } else {
+            Stroke::NONE
+        },
+        ..Default::default()
+    }
+}
+
+/// Returns the shapes of an underline of kind STYLE in COLOR, WIDTH long
+/// from FROM, its left end: two lines for double, a wave for curly.
+pub(super) fn underline(
+    style: UnderlineStyle,
+    from: Pos2,
+    width: f32,
+    color: Color32,
+) -> Vec<egui::Shape> {
+    let stroke = Stroke::new(1_f32, color);
+    let to = from + Vec2::new(width, 0.);
+    match style {
+        UnderlineStyle::Single => vec![egui::Shape::line_segment([from, to], stroke)],
+        UnderlineStyle::Double => {
+            let up = Vec2::new(0., 2.);
+            vec![
+                egui::Shape::line_segment([from, to], stroke),
+                egui::Shape::line_segment([from - up, to - up], stroke),
+            ]
+        }
+        UnderlineStyle::Curly => {
+            // Up and down every two pixels.
+            let steps = (width / 2.).ceil().max(1.) as usize;
+            let wave = (0..=steps)
+                .map(|step| {
+                    let rise = if step % 2 == 0 { 0. } else { 1.5 };
+                    from + Vec2::new((step as f32 * 2.).min(width), -rise)
+                })
+                .collect();
+            vec![egui::Shape::line(wave, stroke)]
+        }
+        UnderlineStyle::Dotted => egui::Shape::dotted_line(&[from, to], color, 2., 0.5),
+        UnderlineStyle::Dashed => egui::Shape::dashed_line(&[from, to], stroke, 3., 2.),
     }
 }
 
@@ -142,15 +222,16 @@ pub(super) fn row(
     styles: &[Style],
     font: &FontId,
     default: Style,
+    theme: &Theme,
 ) {
     // Cells as the editor counts them, so that a click, a highlight and the
     // cursor fall on the same ones: the backgrounds first, cell by cell, then
     // each character at the first of its cells.
-    let (_, base_background) = colors(default, default);
+    let (_, base_background) = colors(default, default, theme);
     painter.rect_filled(grid.rect(x, y, width, 1), 0., base_background);
     for column in 0..width {
         let style = styles.get(column).copied().unwrap_or(default);
-        let (_, background) = colors(style, default);
+        let (_, background) = colors(style, default, theme);
         if background != base_background {
             painter.rect_filled(grid.rect(x + column as isize, y, 1, 1), 0., background);
         }
@@ -178,6 +259,7 @@ pub(super) fn row(
                 font,
                 style,
                 default,
+                theme,
             );
         }
     }
@@ -185,7 +267,8 @@ pub(super) fn row(
 
 /// Draws VIEW of FRAME: its border and title, its rows with the highlights'
 /// styles merged, its gutter, its status line and, when it has focus, the
-/// cursor, a box when BLOCK and a bar otherwise, with PREEDIT after it.
+/// cursor, in the shape VIEW asks for, or else a box when BLOCK and a bar
+/// otherwise, with PREEDIT after it.
 /// Returns the cursor's rectangle, for the input method.
 pub(super) fn paint_view(
     painter: &egui::Painter,
@@ -197,12 +280,13 @@ pub(super) fn paint_view(
     preedit: &str,
 ) -> Option<Rect> {
     let rect = view.rect;
-    let default = frame.theme.style(Face::DEFAULT);
-    let (_, background) = colors(default, default);
+    let theme = &frame.theme;
+    let default = theme.style(Face::DEFAULT);
+    let (_, background) = colors(default, default, theme);
     if view.has_border {
         let outer = grid.rect(rect.x - 1, rect.y - 1, rect.width + 2, rect.height + 2);
         painter.rect_filled(outer, 3., background);
-        let (color, _) = colors(frame.theme.style(Face::WINDOW_SEPARATOR), default);
+        let (color, _) = colors(theme.style(Face::WINDOW_SEPARATOR), default, theme);
         painter.rect_stroke(
             outer.shrink(0.5),
             3.,
@@ -218,6 +302,7 @@ pub(super) fn paint_view(
             font,
             default,
             default,
+            theme,
         );
     }
     let text_area = grid
@@ -235,7 +320,12 @@ pub(super) fn paint_view(
             let end = highlight.end_col.min(styles.len());
             let start = highlight.start_col.min(end);
             for style in &mut styles[start..end] {
-                merge(style, frame.theme.style(highlight.face));
+                merge(
+                    style,
+                    highlight
+                        .style
+                        .unwrap_or_else(|| theme.style(highlight.face)),
+                );
             }
         }
         row(
@@ -248,6 +338,7 @@ pub(super) fn paint_view(
             &styles,
             font,
             default,
+            theme,
         );
     }
     for (line, cell) in view.gutter.iter().enumerate() {
@@ -266,6 +357,7 @@ pub(super) fn paint_view(
             &styles,
             font,
             default,
+            theme,
         );
     }
     if let Some(text) = &view.mode_line {
@@ -285,24 +377,40 @@ pub(super) fn paint_view(
             &vec![style; width],
             font,
             default,
+            theme,
         );
     }
     if view.is_focused {
         if let Some((column, line)) = view.cursor_rel_pos {
             let caret = grid.rect(rect.x + column as isize, rect.y + line as isize, 1, 1);
-            let (color, _) = colors(default, default);
-            if block {
-                clipped.rect_stroke(
-                    caret.shrink(0.5),
-                    0.,
-                    Stroke::new(1.5_f32, color),
-                    egui::StrokeKind::Inside,
-                );
+            let (color, _) = colors(default, default, theme);
+            let own = if block {
+                CursorShape::Block
             } else {
-                clipped.line_segment(
-                    [caret.left_top(), caret.left_bottom()],
-                    Stroke::new(1.5_f32, color),
-                );
+                CursorShape::Bar
+            };
+            match view.cursor_shape.unwrap_or(own) {
+                CursorShape::Block => {
+                    clipped.rect_stroke(
+                        caret.shrink(0.5),
+                        0.,
+                        Stroke::new(1.5_f32, color),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                CursorShape::Underline => {
+                    let bottom = caret.shrink(0.75);
+                    clipped.line_segment(
+                        [bottom.left_bottom(), bottom.right_bottom()],
+                        Stroke::new(1.5_f32, color),
+                    );
+                }
+                CursorShape::Bar => {
+                    clipped.line_segment(
+                        [caret.left_top(), caret.left_bottom()],
+                        Stroke::new(1.5_f32, color),
+                    );
+                }
             }
             if !preedit.is_empty() {
                 let composition = Rect::from_min_size(
@@ -314,7 +422,7 @@ pub(super) fn paint_view(
                     underline: true,
                     ..default
                 };
-                label(&clipped, caret.min, preedit, font, style, default);
+                label(&clipped, caret.min, preedit, font, style, default, theme);
             }
             return Some(caret);
         }

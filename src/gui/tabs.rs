@@ -40,9 +40,9 @@ pub(super) fn show_tab_bar(
 ) -> (Option<TabBarAction>, Vec<Rect>) {
     let faces = TabBarFaces::of(theme);
     let default = theme.style(Face::DEFAULT);
-    let (_, mut bar_bg) = colors(theme.style(faces.bar), default);
-    let selected = colors(theme.style(faces.selected), default);
-    let other = colors(theme.style(faces.other), default);
+    let (_, mut bar_bg) = colors(theme.style(faces.bar), default, theme);
+    let selected = colors(theme.style(faces.selected), default, theme);
+    let other = colors(theme.style(faces.other), default, theme);
     // The status lines' faces, which a theme with none for the bar gives
     // both the row and the other tabs: the row a shade darker, so that the
     // tabs stand on it.

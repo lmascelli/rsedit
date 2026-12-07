@@ -5,7 +5,7 @@
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
-    use crate::ui::{Color, Face, NAMED_COLORS, Style, Theme};
+    use crate::ui::{Color, Face, NAMED_COLORS, Style, Theme, XTERM_COLORS};
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
 
@@ -340,6 +340,40 @@ mod tests {
         assert!(
             matches!(refused, Err(EvalError::WrongNumberOfArguments { .. })),
             "got {refused:?}"
+        );
+    }
+
+    #[test]
+    fn an_index_is_the_themes_sixteen_then_xterms_cube_and_greys() {
+        let mut theme = Theme::default();
+        assert_eq!(theme.palette(), &XTERM_COLORS);
+        assert_eq!(theme.rgb(Color::Indexed(1)), (0xcd, 0x00, 0x00));
+        theme.set_palette(1, (0x12, 0x34, 0x56));
+        assert_eq!(theme.rgb(Color::Indexed(1)), (0x12, 0x34, 0x56));
+        theme.set_palette(16, (1, 1, 1));
+        assert_eq!(theme.rgb(Color::Indexed(16)), (0, 0, 0), "16 is the cube's");
+        assert_eq!(theme.rgb(Color::Indexed(196)), (0xff, 0x00, 0x00));
+        assert_eq!(theme.rgb(Color::Indexed(110)), (0x87, 0xaf, 0xd7));
+        assert_eq!(theme.rgb(Color::Indexed(232)), (0x08, 0x08, 0x08));
+        assert_eq!(theme.rgb(Color::Indexed(255)), (0xee, 0xee, 0xee));
+        assert_eq!(theme.rgb(Color::rgb(9, 8, 7)), (9, 8, 7));
+        assert_eq!(Color::Indexed(1).to_text(), "#cd0000");
+    }
+
+    #[test]
+    fn set_face_takes_dim_strike_blink_and_hidden_and_face_style_reads_them_back() {
+        let (ctx, env) = editor();
+        eval_str(
+            "(set-face 'region nil nil '(\"dim\" \"strike\" \"blink\" \"hidden\"))",
+            &env,
+            &ctx,
+        )
+        .expect("set-face");
+        let style = ctx.face_style(Face::REGION);
+        assert!(style.dim && style.strike && style.blink && style.hidden);
+        assert_eq!(
+            strings(&eval_str("(face-style 'region)", &env, &ctx).expect("face-style")),
+            vec!["dim", "strike", "blink", "hidden"]
         );
     }
 
