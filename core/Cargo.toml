@@ -8,5 +8,8 @@ risp = { git = "https://github.com/lmascelli/risp.git", branch = "main" }
 regex = "*"
 unicode-width = "0.2"
 
+[dev-dependencies]
+vte = { version = "0.15", default-features = false, features = ["std"] }
+
 [build-dependencies]
 risp = { git = "https://github.com/lmascelli/risp.git", branch = "main" }

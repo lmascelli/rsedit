@@ -36,6 +36,12 @@ mod tests {
         ("text/search.rs", include_str!("../text/search.rs")),
     ];
 
+    /// Every file under `term/`.
+    const TERM: &[(&str, &str)] = &[
+        ("term/mod.rs", include_str!("../term/mod.rs")),
+        ("term/parser.rs", include_str!("../term/parser.rs")),
+    ];
+
     /// Every file under `host/`.
     const HOST: &[(&str, &str)] = &[
         ("host/mod.rs", include_str!("../host/mod.rs")),
@@ -224,6 +230,7 @@ mod tests {
             ],
         ),
         ("text/", TEXT, &[]),
+        ("term/", TERM, &[]),
         ("host/", HOST, &[]),
         ("host/", REMOTE, &[]),
         ("agent/", AGENT, &[]),
@@ -457,6 +464,7 @@ mod tests {
             (WORK, "work", &[] as &[&str]),
             (BUFFER, "buffer", &[] as &[&str]),
             (TEXT, "text", &[] as &[&str]),
+            (TERM, "term", &[] as &[&str]),
             (HOST, "host", &["remote"] as &[&str]),
             (REMOTE, "host/remote", &[] as &[&str]),
             (MANAGERS, "managers", &[] as &[&str]),

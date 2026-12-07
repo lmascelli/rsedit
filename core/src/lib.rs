@@ -27,6 +27,9 @@
 //!                BufferTrait: searching and the sessions of incremental
 //!                search and replace, rectangles, the kill ring, lists of
 //!                places.
+//!   term/        the terminal emulator's mechanism: what the bytes a program
+//!                writes to a terminal mean. parser.rs reads them into text,
+//!                controls and sequences. Knows nothing of editors.
 //!   host/        the machine a file is on, Host, and what is done to the
 //!                user's files there: local.rs, and disk.rs for the files
 //!                visited, are where this machine's disk is asked about
@@ -101,6 +104,13 @@
 // -- the text, and what can be worked out about it ---------------------------
 pub(crate) mod buffer;
 pub(crate) mod text;
+
+// -- the terminal emulator, which knows nothing of the editor ----------------
+// Design: `doc/architettura-editor.typ, <terminale>`. Without the allow, the
+// compiler would call dead code what only the tests use until a terminal is
+// built on the parser.
+#[allow(dead_code)]
+pub(crate) mod term;
 
 // -- the machine a file is on, and its disk -----------------------------------
 pub(crate) mod host;

@@ -11259,6 +11259,102 @@ Ciò che non è ancora provato, o non è ancora deciso.
   stesso agente.
 
 // ===========================================================================
+= Il terminale <terminale>
+// ===========================================================================
+
+Un emulatore di terminale fa dell'output di un programma ciò che ne farebbe un
+terminale: i byte che scrivono una shell, vim o less diventano testo in una
+griglia, colori, movimenti del cursore, risposte. Il meccanismo sta in
+`term/`, che come `text/` e `host/` non sa nulla dell'editor e non usa nulla
+di ciò che viene dopo nella mappa (@panoramica-editor). Per ora `term/` ha il
+parser, che fuori dai test nessuno usa ancora.
+
+== Il parser <term-parser>
+
+`term/parser.rs` è la macchina a stati che Paul Williams ha disegnato per i
+terminali DEC, scritta a mano. `Parser::advance` riceve i byte di una lettura,
+che continuano quelli della precedente, e consegna a un `Perform` ciò che
+dicono, nell'ordine in cui lo dicono. Lo implementerà la semantica di xterm;
+oggi lo implementano i test.
+
+#ref-table(
+  columns: (3.2cm, 1fr),
+  header: ([Metodo], [Che cosa riceve]),
+  [`print`], [un tratto di testo, intero: i caratteri tra due controlli, fin dove la lettura li ha portati; nessuno è un controllo],
+  [`execute`], [un controllo C0 tranne ESC: BEL, BS, HT, LF, CR e gli altri; anche CAN e SUB, dopo che hanno annullato la sequenza in corso],
+  [`esc_dispatch`], [`ESC` intermedi finale, come `ESC ( B`; anche il `\` di ST, dopo la stringa che chiude],
+  [`csi_dispatch`], [`CSI` parametri intermedi finale; il segno privato, come il `?` di `CSI ? 1049 h`, è tra gli intermedi],
+  [`osc_dispatch`], [la stringa di un OSC, intera e come è arrivata (`0;titolo`), e se l'ha chiusa BEL o ESC],
+  [`dcs_dispatch`], [l'intestazione di un DCS e la sua stringa, intera],
+)
+
+Gli stati sono quelli di Williams: il testo (_ground_), ESC e i suoi
+intermedi, l'intestazione di un CSI o di un DCS --- all'inizio, nei
+parametri, negli intermedi, o malformata, letta fino alla fine e lasciata
+cadere ---, la stringa di un DCS, quella di un OSC, e quella di SOS, PM e APC,
+letta fino alla fine e ignorata. Ciò che fanno tutti è in un posto solo: CAN e
+SUB annullano, ESC chiude la stringa in corso e ricomincia. DEL si ignora,
+tranne nella stringa di un OSC, dove è un byte come gli altri. I parametri
+sono `Params`: numeri tra `;`, ciascuno con i suoi sottoparametri dopo `:`
+(`38:2::255:128:0` è un parametro di sei numeri); un numero che manca vale 0,
+e uno oltre 65535 vale 65535.
+
+Sette decisioni:
+
++ *A mano.* Un parser fatto c'era: `vte`, quello di Alacritty. Consegna però
+  un carattere alla volta, e non lascia decidere che cosa fare di un C1, di
+  CAN in una stringa, di una stringa troppo lunga. Costo: il parser e i suoi
+  test sono codice nostro. Scartato: `vte` a runtime, un `print` per
+  carattere e meno controllo, per circa 830 righe risparmiate.
++ *Il testo a tratti interi.* Il testo semplice è quasi tutto ciò che arriva,
+  e un `print` per carattere costerebbe una chiamata per byte. Il testo si
+  legge fino al primo byte che non può esserne parte --- un C0, DEL, o 0xC2
+  quando apre un C1 --- con una tabella di 256 voci, si controlla con
+  `str::from_utf8` e va alla semantica come una `&str`: così la larghezza dei
+  caratteri si potrà calcolare nello stesso passaggio che li scrive nella
+  griglia. Misurato in release: circa 800 MB/s sul testo semplice, contro i
+  100 MB/s che servono a parser, semantica e griglia insieme. Costo: un
+  tratto spezzato tra due letture arriva in due `print`.
++ *L'UTF-8 spezzato.* Una lettura può finire a metà di un carattere: i suoi
+  primi byte, al più tre, aspettano la lettura seguente, come fa
+  `incomplete_tail` per i processi. Un carattere interrotto da un controllo,
+  e ogni pezzo non valido, diventano un U+FFFD, come in
+  `String::from_utf8_lossy`.
++ *I C1 non sono controlli.* In UTF-8 un byte da 0x80 a 0x9F è un pezzo di
+  carattere: da solo si ignora, come i C1 scritti in UTF-8 (da U+0080 a
+  U+009F), e non apre né chiude una sequenza; dentro una sequenza si salta.
+  Scartato: eseguirli, come fa `vte`, che chiude un DCS a 0x9C, il terzo byte
+  di `“`.
++ *Le stringhe intere, con un limite.* OSC e DCS arrivano interi: il parser
+  tiene la stringa e la consegna alla fine, perché ciò che la semantica ne fa
+  --- un titolo, gli appunti, una risposta a DECRQSS --- vuole tutta la
+  stringa. Una stringa oltre `STRING_LIMIT`, un mega, si legge fino alla fine
+  e si lascia cadere: un mega tiene gli appunti di OSC 52 fino a circa
+  750 KB, e una stringa che non finisce non fa crescere la memoria; finita,
+  il buffer torna a 4 KB. I parametri hanno un limite dello stesso genere: 32
+  numeri, sottoparametri compresi, e due intermedi; una sequenza con di più
+  si lascia cadere. L'OSC arriva com'è, senza dividerlo ai `;`: l'URI di
+  OSC 8 ne può contenere. Costo: un DCS non arriva a pezzi, e sixel, che ne
+  avrebbe bisogno, è fuori. Scartato: `hook`, `put` e `unhook` un byte alla
+  volta, come in `vte`.
++ *CAN e SUB annullano.* In qualunque sequenza o stringa: non si consegna
+  nulla, il controllo arriva a `execute` --- che cosa mostrare per SUB lo
+  decide la semantica --- e si torna al testo. Scartato: consegnare l'OSC o
+  il DCS che CAN interrompe, come fa `vte`.
++ *Il confronto con `vte`.* Un parser scritto a mano sbaglia nei casi che
+  nessuno scrive a mano. `term_parser_tests` dà a tutti e due lo stesso mega
+  di byte casuali da un seme fisso, uno su quattro scelto tra quelli delle
+  sequenze, e vuole gli stessi eventi; questo parser li legge a pezzi di
+  lunghezza casuale, `vte` in una volta. Prima del confronto si tolgono le
+  differenze decise qui sopra: i `print` di seguito diventano uno; di `vte`
+  si tolgono DEL come carattere, i C1 e le sequenze che segna da ignorare; di
+  questo parser l'OSC si divide come lo divide `vte`, in al più 16
+  parametri, e del DCS si tolgono i byte a 8 bit. CAN, SUB e 0x9C non sono
+  tra i byte casuali: dove chiudono una stringa i due parser differiscono per
+  decisione, e dopo un ESC gli eventi da soli non distinguono i casi. `vte` è
+  solo una dipendenza dei test.
+
+// ===========================================================================
 = I moduli Lisp <moduli-lisp>
 // ===========================================================================
 
