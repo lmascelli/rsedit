@@ -131,6 +131,12 @@
   (use-package auto-revert)
   (use-package fill)
   (use-package visual-line)
+  (use-package multiple-cursors
+    :bind (("C-c m n" . mc/mark-next-like-this)
+           ("C-c m p" . mc/mark-previous-like-this)
+           ("C-c m a" . mc/mark-all-like-this)
+           ("C-c m l" . mc/edit-lines)
+           ("C-c m e" . mc/clear)))
 
   (use-package tables
     :bind ("C-c |" . table-align)

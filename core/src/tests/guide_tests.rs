@@ -88,11 +88,10 @@ mod tests {
         if keys.is_empty() || command.is_empty() {
             return None;
         }
-        // A command name, and nothing else: lower case, letters, digits and
-        // dashes. That rules out prose, which has capitals and punctuation.
+        // A command name, and nothing else.
         let is_name = command
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '/'));
         if !is_name {
             return None;
         }

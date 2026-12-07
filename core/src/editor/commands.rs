@@ -24,18 +24,12 @@ impl<B: BufferTrait> EditorState<B> {
         // names a command that may declare some, and goes through
         // `call-interactively`, which collects them. One that supplies its own,
         // `(self-insert "a")` as every ordinary key does, runs as it is.
-        let bound_command = match &ast {
-            ELispExp::Symbol(name) => Some(name.to_string()),
-            ELispExp::Form(items) if items.len() == 1 => match &items[0] {
-                ELispExp::Symbol(name) => Some(name.to_string()),
-                _ => None,
-            },
-            _ => None,
-        };
+        let collects_arguments = matches!(&ast, ELispExp::Symbol(_))
+            || matches!(&ast, ELispExp::Form(items) if items.len() == 1);
         // The command the binding names, whether or not it supplies the
         // arguments: `(self-insert "a")` names `self-insert` as much as
         // `next-line` does, and the undo group and `last-command` want it.
-        let this_command = match &ast {
+        let mut this_command = match &ast {
             ELispExp::Symbol(name) => Some(name.clone()),
             ELispExp::Form(items) => items.first().and_then(|head| match head {
                 ELispExp::Symbol(name) => Some(name.clone()),
@@ -43,15 +37,6 @@ impl<B: BufferTrait> EditorState<B> {
             }),
             _ => None,
         };
-        // Told to the undo history before the command runs, so that all of its
-        // edits land in one group: a thread-local stamp and an atomic, nothing
-        // for the keys that edit nothing.
-        crate::buffer::undo::begin_command(
-            this_command.as_deref().map(String::as_str) == Some("self-insert"),
-        );
-        // Before the command, which asks these about its predecessor; and so a
-        // command that fails cannot leave its flag up for the next one.
-        self.roll_over_command_flags();
         // A typed character runs as it is, so the prefix argument is handed to
         // it here: `C-u 3 x` inserts three, as in Emacs. Only to the form a key
         // runs, never to a `self-insert` some other command calls, which a
@@ -65,12 +50,28 @@ impl<B: BufferTrait> EditorState<B> {
             items.push(ELispExp::number(arg.count() as f64));
             ast = ELispExp::form(items);
         }
-        if let Some(name) = bound_command {
+        if let Some(name) = this_command
+            .as_ref()
+            .and_then(|name| self.remapped_command(name))
+        {
+            if !collects_arguments && let ELispExp::Form(items) = &ast {
+                let mut items = items.to_vec();
+                items[0] = ELispExp::Symbol(name.clone());
+                ast = ELispExp::form(items);
+            }
+            this_command = Some(name);
+        }
+        // All edits of the command land in one group.
+        crate::buffer::undo::begin_command(
+            this_command.as_deref().map(String::as_str) == Some("self-insert"),
+        );
+        self.roll_over_command_flags();
+        if collects_arguments && let Some(name) = &this_command {
             // The name as a string, which evaluates to itself: no `quote`, and
             // no chance of its being read as a variable.
             ast = ELispExp::form(vec![
                 ELispExp::symbol("call-interactively".into()),
-                ELispExp::string(name),
+                ELispExp::String(name.clone()),
             ]);
         }
 
@@ -178,6 +179,25 @@ impl<B: BufferTrait> EditorState<B> {
         // For the next command: during this one, `last-command` names the one
         // before, which is what lets a command ask whether it repeats itself.
         self.set_last_command(this_command);
+    }
+
+    /// Returns the target of NAME in the current buffer's command remappings.
+    fn remapped_command(&self, name: &str) -> Option<Arc<String>> {
+        self.with_current_buffer(|buf| {
+            buf.data::<ELispExp<B>>("lisp:command-remapping")?
+                .iter()
+                .find_map(|entry| match entry {
+                    ELispExp::Cons(pair) => match (&pair.car, &pair.cdr) {
+                        (ELispExp::Symbol(from), ELispExp::Symbol(to))
+                            if from.as_str() == name && !pair.cdr.is_nil() =>
+                        {
+                            Some(to.clone())
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+        })
     }
 
     /// Runs command NAME as a key bound to it would, for a host that has the

@@ -1,0 +1,53 @@
+NAME
+    multiple-cursors - edit several occurrences or lines together
+
+SYNOPSIS
+    (mc/mark-next-like-this)
+    (mc/mark-previous-like-this)
+    (mc/mark-all-like-this)
+    (mc/edit-lines)
+    (mc/clear)
+
+SELECTING OCCURRENCES
+    Select some text or put point on a symbol. C-c m n adds the next
+    occurrence and C-c m p the previous one. Repeat to extend the set in
+    either direction. C-c m a selects all occurrences. The original
+    occurrence stays primary. Matching uses literal text and follows
+    case-fold-search. Matches do not wrap or overlap.
+
+EDITING LINES
+    Select a region and press C-c m l to place a cursor at point's character
+    column on every line it reaches. Short and empty lines get a cursor at
+    their end. A region ending at the start of a line excludes that line.
+
+EDITING TOGETHER
+    Typing, paste, C-y, Return, Backspace and Delete act at every cursor.
+    Typing and pasting replace the active selections. The arrow keys,
+    Home and End, and the usual character, word and line motions move the
+    whole set. Line motions use logical lines. Coincident cursors merge.
+    Each simultaneous edit takes one undo step. Return inserts literal
+    newlines, and typing has no automatic pairing, indentation or filling
+    while multiple cursors are active.
+
+    C-g or C-c m e ends the session. The cursor set belongs to its buffer.
+    A command outside the supported set runs as usual and ends the session
+    if it moves point, changes the primary selection or edits that buffer.
+    Undo and redo change the text and end the session. Each buffer can
+    have up to 256 cursors.
+
+EXAMPLES
+    After opening a file, search for copies of the symbol at point and
+    replace them by typing the new name:
+
+        (require 'multiple-cursors)
+        (mc/mark-all-like-this)
+
+KEYS
+    C-c m n                 mc/mark-next-like-this
+    C-c m p                 mc/mark-previous-like-this
+    C-c m a                 mc/mark-all-like-this
+    C-c m l                 mc/edit-lines
+    C-c m e                 mc/clear
+
+SEE ALSO
+    editing, killing, keymaps, rectangles

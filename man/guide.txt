@@ -54,6 +54,7 @@ THE REFERENCE
         tables            tables of text, kept aligned in any buffer
         macros            record what you pressed, press it again
         rectangles        blocks of text, cut by column
+        multiple-cursors  edit several occurrences or lines together
         overlays          a face on one particular span
         markers           a place in the text that moves with it
         virtual-text      text shown and not in the buffer

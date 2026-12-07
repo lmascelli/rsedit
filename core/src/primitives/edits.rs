@@ -224,7 +224,7 @@ pub(crate) fn edited<B: BufferTrait>(ctx: &EditorState<B>, happened: bool) -> EL
 ///
 /// On every system: the clipboard of Windows hands over CRLF, and a buffer
 /// counts its lines on `\n` there too.
-fn normalize_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn normalize_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
     if text.contains('\r') {
         std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
     } else {

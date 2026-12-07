@@ -561,6 +561,10 @@ impl<B: BufferTrait> EditorState<B> {
             crate::feature::password::wipe_string(&mut text);
             return;
         }
+        let text = match crate::primitives::edits::normalize_line_endings(&text) {
+            std::borrow::Cow::Owned(normalized) => normalized,
+            std::borrow::Cow::Borrowed(_) => text,
+        };
         self.run_command_form(
             ELispExp::form(vec![
                 ELispExp::symbol("insert-pasted-text".into()),

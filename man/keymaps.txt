@@ -142,6 +142,14 @@ MOVING A KEY YOU DISLIKE
     Return, the arrows and the characters that type themselves. A
     `define-key' rebinds those as well.
 
+COMMAND REMAPPING
+    A buffer can remap an interactive command by putting an association
+    list of (ORIGINAL . REPLACEMENT) symbol pairs in the buffer property
+    command-remapping. Bindings and pasted text keep their explicit
+    arguments. For a binding with no arguments, the replacement command
+    supplies the interactive argument specification. Commands called
+    directly from Lisp or with M-x use their own names.
+
 EXAMPLES
     A key for a command, in every buffer:
 
