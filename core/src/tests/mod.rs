@@ -139,6 +139,7 @@ mod tab_bar_tests;
 mod tab_commands_tests;
 mod tab_tests;
 mod tables_tests;
+mod term_editor_tests;
 mod term_events_tests;
 mod term_grid_tests;
 mod term_input_tests;

@@ -4,7 +4,7 @@
 //! decides which minor modes the buffer admits: see
 //! `MinorPolicies`, in `managers/minor_policies.rs`.
 //!
-//! The five roles the editor ships are variants; one a configuration defines
+//! The six roles the editor ships are variants; one a configuration defines
 //! with `define-buffer-role` is a [`BufferRole::Defined`], which carries its
 //! name and its parent, so that the lineage of any role is read off the role
 //! itself, with no registry to ask and no lock to take. Which names an editor
@@ -31,6 +31,9 @@ pub enum BufferRole {
     /// A text to read -- a manual page, a help page: a [`BufferRole::View`],
     /// whose rules it inherits where it has none of its own.
     DocumentView,
+    /// A terminal's: the keys go to its program. A closed root, where the
+    /// core keeps `vim-mode` out whatever the rules say.
+    Terminal,
     /// A role a configuration defined: see [`DefinedRole`].
     Defined(&'static DefinedRole),
 }
@@ -75,12 +78,13 @@ impl DefinedRole {
 
 impl BufferRole {
     /// The roles the editor ships, the roots before what derives from them.
-    pub const ALL: [BufferRole; 5] = [
+    pub const ALL: [BufferRole; 6] = [
         BufferRole::Editing,
         BufferRole::Prompt,
         BufferRole::Completion,
         BufferRole::View,
         BufferRole::DocumentView,
+        BufferRole::Terminal,
     ];
 
     /// Returns the name Lisp sees.
@@ -91,6 +95,7 @@ impl BufferRole {
             BufferRole::Completion => "completion",
             BufferRole::View => "view",
             BufferRole::DocumentView => "document-view",
+            BufferRole::Terminal => "terminal",
             BufferRole::Defined(defined) => defined.name,
         }
     }

@@ -1166,7 +1166,10 @@ valutarne le condizioni (@menu). Anche `connections` è una foglia: `host_of`
 ne clona l'`Arc` della connessione e lo rilascia prima di ogni richiesta, e
 nessun lock di una connessione si prende mentre lo si tiene. E lo è `tabs`:
 il cambio di tab prende `windows` e poi `tabs`, uno alla volta, e i dati di
-una tab escono copiati (@le-tab).
+una tab escono copiati (@le-tab). Sono foglie anche la tabella dei terminali
+e il lock del `Terminal` di ognuno: il thread che legge lo tiene per un pezzo
+di output, un comando per prenderne gli eventi o leggerne i modi, e nessuno
+prende altro mentre lo tiene (@term-editor).
 
 #canvas(height: 3.4cm)[
   #node(1.4cm, 1.0cm, 2.4cm, 0.8cm, [ambiente Lisp\ (`Env`)], fill: paper)
@@ -1534,6 +1537,7 @@ pub struct Keymap<B: BufferTrait> {
     bindings: HashMap<Vec<KeyEvent>, ELispExp<B>>,  // la sequenza intera
     prefixes: HashSet<Vec<KeyEvent>>,               // ogni prefisso proprio
     character_handler: Option<ELispExp<B>>,         // il ripiego dei caratteri
+    key_handler: Option<ELispExp<B>>,               // il ripiego di ogni tasto
 }
 pub fn insert(&mut self, keys: Vec<KeyEvent>, ast: ELispExp<B>) {
     for len in 1..keys.len() {
@@ -1551,7 +1555,12 @@ hash: `insert` registra i prefissi propri della sequenza insieme al legame, e
 ripiego: un carattere senza modificatori che non è un legame né l'inizio di
 uno va al `character_handler`, se c'è; un simbolo diventa `(simbolo "c")`,
 ogni altra funzione `(funcall 'f "c")`. `set_character_handler` lo installa,
-ed è ciò che fa `(define-key MAPPA "<char>" ...)`; con `nil` lo toglie.
+ed è ciò che fa `(define-key MAPPA "<char>" ...)`; con `nil` lo toglie. Un
+secondo ripiego, il `key_handler`, prende ogni altro tasto solo, con o senza
+modificatori, che non è un legame né l'inizio di uno, e lo riceve come lo
+scrive `describe_keys`: `(term-send-key "C-<up>")`. Per un carattere senza
+modificatori il `character_handler`, se c'è, viene prima. Lo installa
+`set_key_handler`, e oggi lo ha solo `term-mode` (@term-editor).
 
 Le keymap stanno nel compartimento `Modes`: la globale, quella di ogni modo e
 la #emph[transitoria], consultata prima delle altre finché resta installata.
@@ -1595,6 +1604,14 @@ eredita il gruppo di undo e gli hook, invece di aprirne altri dentro i suoi.
   sessione si chiude dopo il tasto, fuori dalla risoluzione, quando la sua
   mappa non è più quella in cima (`end_replace_left_behind`): è il caso della
   domanda di `query-replace`, un'offerta che un altro tasto può lasciare.
++ *Un ripiego per ogni tasto, accanto a quello dei caratteri.* Nel
+  terminale ogni tasto non legato va al programma, `C-a` e le frecce
+  comprese, e il `character_handler` copre solo i caratteri senza
+  modificatori. Il secondo ripiego sta nella keymap del modo: i suoi legami e
+  i suoi prefissi, come `C-c`, e i modi minori vengono prima, la mappa
+  globale dopo. Costo: un campo in ogni keymap, quasi sempre vuoto.
+  Scartato: legare in `term-mode` ogni tasto possibile, una mappa enorme che
+  non coprirebbe un tasto nuovo.
 
 == `handle_key_event`
 
@@ -4275,8 +4292,8 @@ globale, che la funzione non la chiamerebbe mai.
 == I ruoli dei buffer <ruoli>
 
 Un buffer ha, oltre al modo maggiore, un ruolo (`buffer/role.rs`,
-`BufferRole`): `editing`, `prompt`, `completion`, `view` e `document-view`,
-che deriva da `view`. Il ruolo è indipendente dal modo maggiore: lo si dà con
+`BufferRole`): `editing`, `prompt`, `completion`, `view`, `document-view`,
+che deriva da `view`, e `terminal`. Il ruolo è indipendente dal modo maggiore: lo si dà con
 `Buffer::with_role`, che prende il buffer per valore e quindi solo prima che
 entri nella tabella, cioè prima di ogni suo hook (`new_buffer_as`), e resta
 lo stesso per tutta la vita del buffer. Il campo è privato; `buffer-role` lo
@@ -4290,7 +4307,7 @@ ognuna `Permit` o `Revoke`.
 #ref-table(
   columns: (3.8cm, 1fr),
   header: ([Dove conta], [Come]),
-  [La risposta], [`MinorPolicies::decide` cerca la regola nel ruolo e poi in quelli da cui deriva (`BufferRole::lineage`): vince il ruolo più vicino che ne ha una, e in quel ruolo la regola dell'utente su quella distribuita. Senza regole decide la radice: `editing` è aperto, gli altri ammettono solo ciò che è permesso. `read-only-mode` è sempre ammesso (`DecidedBy::Core`).],
+  [La risposta], [`MinorPolicies::decide` cerca la regola nel ruolo e poi in quelli da cui deriva (`BufferRole::lineage`): vince il ruolo più vicino che ne ha una, e in quel ruolo la regola dell'utente su quella distribuita. Senza regole decide la radice: `editing` è aperto, gli altri ammettono solo ciò che è permesso. Prima delle regole decide il nucleo (`DecidedBy::Core`): `read-only-mode` è sempre ammesso, `vim-mode` mai in `terminal` e in ciò che ne deriva.],
   [Il controllo], [Solo `EditorState::minor_mode_on`, che legge il ruolo sotto il lock del buffer e poi, rilasciato, la decisione sotto quello di `modes`, e risponde con `MinorModeOn`: `TurnedOn`, `AlreadyOn`, `Refused(Refusal)` o `Missing`. La primitiva `minor-mode-on` risponde ancora `t` o `nil`; `minor-mode-refusal` dà il motivo.],
   [Le richieste automatiche], [`apply_minor_rules` passa oltre un rifiuto senza messaggi, in `initialize_buffer` e in `change_major_mode`. `define-globalized-minor-mode` chiede `minor-mode-refusal` prima di TURN-ON, nei buffer aperti (`NOME--apply`) e in quelli nuovi (`NOME--enter-buffer`); lo spegnimento globale resta in tutti i buffer.],
   [I comandi], [Il comando di `define-minor-mode`, se il ruolo rifiuta, scrive il motivo nell'area dell'eco e salta il corpo; spegnere non è mai rifiutato.],
@@ -4309,6 +4326,13 @@ Le decisioni:
   non si annidano (@ordine-lock).
 + *`read-only-mode` fuori dalle regole.* Protegge il buffer e non è una
   funzione del buffer: una vista lo deve poter avere senza permessi.
++ *`vim-mode` fuori dal terminale, per il nucleo.* Nel terminale i tasti sono
+  del programma (@term-editor), e `vim-mode` prenderebbe quelli che aspetta;
+  chi vuole i tasti di vim per muoversi e copiare li avrà nel modo copia.
+  Lo rifiuta il nucleo, prima delle regole, e nemmeno
+  `set-minor-mode-policy` con `allow` lo riapre. Costo: il nome di un modo
+  del Lisp scritto nel nucleo. Scartato: una regola distribuita `Revoke`,
+  che una regola dell'utente rovescerebbe.
 
 === Dove nasce il ruolo <ruoli-creazione>
 
@@ -4325,7 +4349,7 @@ comprese, prima di fare qualsiasi cosa.
   [`buffer-create`], [`:mode` e `:role`, `editing` per difetto. Un buffer che esiste è reso com'è, modo compreso, se `:role` manca o è il suo ruolo o uno da cui deriva (`BufferRole::derives_from`); altrimenti è un errore, perché il ruolo non può cambiare.],
   [`make-floating-window`], [`:title`, `:mode` e `:role`, `editing` per difetto; `open_floating_window` prende il ruolo.],
   [`minibuffer-read`], [`:on-change`, `:on-cancel`, `:mode`, `:key` e `:role`, `prompt` per difetto, che deve essere `prompt` o derivarne (`prompt_role`). Il reader di `*minibuffer-read-function*` è chiamato per posizione, con almeno quattro argomenti; il ruolo gli arriva come settimo solo se il suo simbolo ha la proprietà `minibuffer-reader-role`, che i due reader distribuiti hanno. Un `:role` per un reader che non la ha è un errore, prima di chiamarlo.],
-  [Rust], [`open_prompt_window` dà `prompt`; `prepare_results_buffer`, e quindi occur, grep, compilazione e output della shell con produttore, `view`, e riusa solo un buffer `view`; l'output della shell senza produttore è `view`. File, `*scratch*` e `new_file_buffer` restano `editing`.],
+  [Rust], [`open_prompt_window` dà `prompt`; `prepare_results_buffer`, e quindi occur, grep, compilazione e output della shell con produttore, `view`, e riusa solo un buffer `view`; l'output della shell senza produttore è `view`; `term-start` dà `terminal`. File, `*scratch*` e `new_file_buffer` restano `editing`.],
   [Lisp distribuito], [`completion` per `*Completions*`, anche da `completion-at-point`; `document-view` per help e manpage; `view` per Dired, buffer-list, theme-list, findings-list, log e locations di LSP, `*Messages*` e `*Backtrace*`; `editing`, esplicito, per il REPL di Risp.],
 )
 
@@ -11305,9 +11329,10 @@ griglia, colori, movimenti del cursore, risposte. Il meccanismo sta in
 `term/`, che come `text/` e `host/` non sa nulla dell'editor e non usa nulla
 di ciò che viene dopo nella mappa (@panoramica-editor). Per ora `term/` ha il
 parser, la griglia, la semantica di xterm, le risposte e gli eventi, e la
-codifica dell'input, che fuori dai test nessuno usa ancora. Il pty su cui
-gira il programma sta in `host/` (@term-pty), e ciò che il programma disegna
-lo schermo dell'editor lo sa dire (@term-schermo).
+codifica dell'input. Il pty su cui gira il programma sta in `host/`
+(@term-pty), ciò che il programma disegna lo schermo dell'editor lo sa dire
+(@term-schermo), e l'editor vi fa girare un programma con `term-start`
+(@term-editor), per ora senza disegnarlo.
 
 == Il parser <term-parser>
 
@@ -11782,6 +11807,77 @@ Cinque decisioni:
   memoria. Costo: un elenco di percorsi per sistema, che non trova un font
   installato altrove. Scartato: cercare tra tutti i font del sistema, che
   vorrebbe una dipendenza per leggerli e un avvio che cresce con loro.
+
+== Il terminale nell'editor <term-editor>
+
+`editor/terminals.rs` tiene i terminali per nome, accanto ai processi
+dialoganti (@processi-dialoganti); le primitive stanno in
+`primitives/terminals.rs`. `term-start NAME PROGRAM ARGS FUNCTION` apre un pty
+di 80 per 24 (@term-pty), vi avvia il programma con `TERM=xterm-256color`
+sopra l'ambiente di `setenv`, e fa il buffer NAME, con il ruolo `terminal` e
+il modo `term-mode`. Il buffer porta il nome del suo terminale tra i suoi dati,
+sotto `terminal`, e il testo del buffer non è una copia dello schermo: la
+finestra disegnerà la griglia. Per ora il pty vive nel thread che legge e
+resta della sua misura; in una directory remota `term-start` dice che non si
+può ancora.
+
+#ref-table(
+  columns: (3.4cm, 1fr),
+  header: ([Dove], [Che cosa]),
+  [`Console`], [Ciò che un terminale divide con i suoi thread: il `Terminal` sotto un `Mutex` suo, il `Process`, la coda dell'ingresso, lo stato, e due segnali atomici: eventi in attesa, uscita da consegnare.],
+  [`Term`], [La voce della tabella: la `Console`, la FUNCTION, la directory di `with-directory` in cui è partito, il `WorkId` del thread che legge.],
+  [Il thread del nome], [Legge l'uscita a pezzi di `BATCH`; per ogni pezzo, sotto il lock del terminale, fa il parsing nella griglia, ne prende le risposte e segna se ci sono eventi; poi aspetta il programma, lascia andare il pty e registra come è finito.],
+  [Il thread `NOME input`], [Scrive al programma, in ordine, ciò che trova in coda: tasti, incolla e risposte, con `write_input`, lo stesso dei processi.],
+  [`term-mode`], [Registrato all'avvio, con il ripiego di ogni tasto a `term-send-key` (@keymap).],
+)
+
+Gli eventi --- titolo, directory, collegamento, appunti, segni del prompt,
+campanello, `eval`, le altre sequenze --- restano nella coda limitata del
+`Terminal` (@term-eventi). `callbacks_owed` vede il segnale, e `tick` chiama
+`run_terminal_events`, che prende gli eventi sotto il lock e li consegna come
+le callback dovute (@callback-dovute): `(FUNCTION NAME KIND VALUE)`, ognuna
+con un budget suo, senza lock, l'errore nel log, nella directory del
+terminale. L'uscita viene per ultima, con lo stato come lo dà
+`process-status`: si legge prima degli eventi, e quando c'è il thread che
+legge ha già messo in coda tutti i suoi.
+
+`term-send-key` legge un tasto come lo scrive `define-key`, ne fa un `Key` di
+`term/input.rs` con i suoi modificatori e lo codifica con i modi del
+programma, letti sotto il lock; `term-send-string` manda un incolla con
+`input::paste`. Nessuna delle due aspetta: con la coda piena rispondono
+`nil`, come `process-send`. `term-stop` ferma il programma come
+`process-stop`, e il buffer resta.
+
+Quattro decisioni:
+
++ *Il parsing nel thread che legge.* Il thread dei comandi non deve vedere i
+  byte, né aspettare il parsing di un output lungo mentre l'utente scrive. Il
+  thread che legge fa il parsing, un pezzo alla volta, sotto un lock che è
+  solo del terminale. Costo: un lock in più, che chi legge la griglia prende
+  e che un pezzo grande tiene per il tempo del suo parsing. Scartato: passare
+  i byte al thread dei comandi, come l'output dei processi, che li farebbe
+  aspettare il Lisp.
++ *Le risposte nella coda dell'ingresso.* Il programma aspetta la risposta
+  prima di andare avanti, e la risposta non passa dal Lisp: il thread che
+  legge la mette subito in coda per il thread che scrive, dietro i tasti già
+  in coda, senza aspettare. Così un programma che non legge l'ingresso mentre
+  scrive un output lungo non ferma chi lo legge. Costo: un thread per
+  terminale, fermo quando non c'è nulla da scrivere. Scartato: scrivere dal
+  thread che legge, che si fermerebbe su un ingresso pieno mentre il
+  programma aspetta che si legga il suo output; scrivere i tasti dal thread
+  dei comandi, che fermerebbe l'editor.
++ *Gli eventi nella coda del `Terminal`.* Una raffica di notizie, mille
+  campanelli, non deve far crescere la memoria se il Lisp non tiene il passo.
+  Restano nella coda limitata del `Terminal`, che perde le più vecchie, e il
+  thread dei comandi le prende quando paga; un segnale atomico dice che ci
+  sono, così che `callbacks_owed` non aspetti il lock. Costo: le notizie più
+  vecchie di una raffica si perdono. Scartato: un `owe_callback` per evento
+  dal thread che legge, in una lista senza limite.
++ *Il nome del terminale nel buffer.* Il titolo potrà rinominare il buffer, e
+  il buffer deve restare del suo terminale: lo porta tra i suoi dati, e
+  `term-send-key` senza NAME lo legge dal buffer corrente. Costo: una voce in
+  più nei dati del buffer. Scartato: cercare il terminale per nome di buffer,
+  che un cambio di nome romperebbe.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

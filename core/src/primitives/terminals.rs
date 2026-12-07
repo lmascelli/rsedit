@@ -1,0 +1,391 @@
+//! Running a program in a terminal: a pty opened and the program started on
+//! it, with a buffer of the terminal role; a thread of its own that reads
+//! what it writes into the terminal, and one that writes its input; the
+//! editor's keys made the bytes xterm would send, pastes, stopping it.
+//!
+//! Design: `doc/architettura-editor.typ, <term-editor>`.
+use super::*;
+use crate::buffer::BufferRole;
+use crate::editor::processes::{INPUT_QUEUE, Status};
+use crate::editor::terminals::{Console, TERM_MODE, TERMINAL, Term};
+use crate::host::Host;
+use crate::host::local::{Leads, Spec, Variables};
+use crate::host::process::{
+    BATCH, Ended, Process, abandon, cannot_run, read_some, reap, stop_process,
+};
+use crate::host::pty::{Input, Output, Pty};
+use crate::input::KeyCode;
+use crate::term::input::{self, Key, Modifiers};
+use crate::term::terminal::Terminal;
+use crate::work::Stop;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+
+/// The size a terminal opens at.
+const COLUMNS: u16 = 80;
+const ROWS: u16 = 24;
+
+/// The most lines a terminal's scrollback keeps.
+const SCROLLBACK_LINES: usize = 10_000;
+
+/// What the program is told the terminal is, in `TERM`.
+const TERM_NAME: &str = "xterm-256color";
+
+/// Opens a pty and starts PROGRAM with ARGUMENTS on it, in DIRECTORY, with
+/// the environment of CTX, `TERM` and VARIABLES over it. Returns them, or
+/// what to say when it could not be done: on another machine, not yet.
+fn open<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    program: &str,
+    arguments: &[String],
+    directory: &str,
+    mut variables: Variables,
+) -> Result<(Pty, Process), String> {
+    let (_, host, there) = super::files::connected_host(ctx, directory)
+        .map_err(|why| format!("Cannot run {program}: {why}"))?;
+    if let Host::Remote(_) = host {
+        return Err(format!(
+            "Cannot run {program} in a terminal on another machine"
+        ));
+    }
+    let mut environment = ctx.apply_environment();
+    environment.push(("TERM".to_string(), Some(TERM_NAME.to_string())));
+    environment.append(&mut variables);
+    let spec = Spec {
+        program: program.to_string(),
+        arguments: arguments.to_vec(),
+        directory: there,
+        variables: environment,
+        input: true,
+        merged: true,
+        leads: Leads::Session,
+    };
+    let fail = |why: std::io::Error| cannot_run(program, directory, &why);
+    let mut pty = Pty::open(COLUMNS, ROWS).map_err(fail)?;
+    let process = pty.spawn(&spec).map_err(fail)?;
+    Ok((pty, process))
+}
+
+/// Reads the program's output into the terminal, a piece at a time, until it
+/// ends, cannot be read or the terminal is stopped.
+fn read_output<B: BufferTrait>(
+    state: &EditorState<B>,
+    stop: &Stop,
+    name: &str,
+    console: &Console,
+    mut output: Output,
+) {
+    let mut batch = vec![0; BATCH];
+    while !stop.is_cancelled() {
+        match read_some(&mut output, &mut batch) {
+            Ok(0) => break,
+            Ok(read) => console.advance(&batch[..read]),
+            Err(why) => {
+                state.log_diagnostic(&format!(
+                    "[ERROR] the output of terminal {name} could not be read: {why}"
+                ));
+                break;
+            }
+        }
+        state.changed_in_background();
+    }
+}
+
+/// The life of a terminal, on the thread that has its name: reads the output
+/// here and writes the input on a thread of its own, scoped to this one;
+/// then waits for the program, lets the pty go, and records how it ended.
+fn run<B: BufferTrait>(
+    state: &EditorState<B>,
+    stop: &Stop,
+    name: &str,
+    console: Arc<Console>,
+    pty: Pty,
+    pipes: (Output, Input),
+    queued: Receiver<Vec<u8>>,
+) {
+    stop.on_cancel({
+        let console = console.clone();
+        move || stop_process(console.process())
+    });
+    let (output, input) = pipes;
+    let status = std::thread::scope(|scope| {
+        let writing = std::thread::Builder::new()
+            .name(format!("{name} input"))
+            .spawn_scoped(scope, move || super::processes::write_input(input, queued));
+        if writing.is_err() {
+            state.log_diagnostic(&format!(
+                "[ERROR] terminal {name}: the system gave no thread for the input"
+            ));
+            stop_process(console.process());
+        }
+        read_output(state, stop, name, &console, output);
+        let status = reap(console.process());
+        // The program is gone: what is still queued for it goes nowhere,
+        // and the writing thread, finding the queue closed, ends.
+        console.close_input();
+        if let Ok(writing) = writing {
+            let _ = writing.join();
+        }
+        status
+    });
+    drop(pty);
+    let status = match status {
+        Ok(Ended::Exited(code)) => Status::Exited(code),
+        Ok(Ended::Killed(_)) => Status::Killed,
+        Ok(Ended::Lost) => Status::Lost,
+        Err(why) => {
+            state.log_diagnostic(&format!(
+                "[ERROR] the program of terminal {name} could not be waited for: {why}"
+            ));
+            Status::Killed
+        }
+    };
+    console.finish(status);
+    state.changed_in_background();
+}
+
+pub const TERM_START_DOC: &str = "(term-start NAME PROGRAM ARGS FUNCTION &key :environment): \
+         Start PROGRAM with ARGS, a list of strings passed as they are, in a terminal of its own \
+         in `working-directory', and return NAME. The buffer NAME, of role terminal and in \
+         term-mode, shows it. Between commands FUNCTION is called with NAME, a kind and a value \
+         for each event: title, directory, bell, prompt and the others, and last exit. \
+         :environment is a list of \"NAME=VALUE\", or \"NAME\" to unset one. A NAME in use is an \
+         error; nil, saying why, when PROGRAM cannot be started.\n\n\
+         Example:\n\
+         (term-start \"*sh*\" \"/bin/sh\" nil 'ignore)";
+
+/// The keywords `term-start` takes.
+const TERM_START_KEYWORDS: &[&str] = &[":environment"];
+
+primitive!(term_start, args, env, ctx, {
+    let (args, keywords) = args::with_keywords("term-start", args, 4, 4, TERM_START_KEYWORDS)?;
+    let name = args::name(args.first())?;
+    let Some(ELispExp::String(program)) = args.get(1) else {
+        return Err(EvalError::WrongArgumentType {
+            expected: "String".into(),
+            got: args[1].clone(),
+        });
+    };
+    let arguments = super::processes::arguments(args.get(2))?;
+    let function = args[3].clone();
+    if !super::workers::is_callable(&function) {
+        return Err(EvalError::WrongArgumentType {
+            expected: "a function to call".into(),
+            got: function,
+        });
+    }
+    let variables = super::processes::environment(keywords.get(":environment"))?;
+    if !ctx.terminal_name_free(&name) || ctx.with_buffer(&name, |_| ()).is_some() {
+        return Err(EvalError::RuntimeMessage(format!(
+            "term-start: {name} is in use"
+        )));
+    }
+    let directory = ctx.default_directory();
+    let opened =
+        open(ctx, program, &arguments, &directory, variables).and_then(|(pty, process)| {
+            ctx.remember_child_process(&process);
+            match (pty.output(), pty.input()) {
+                (Ok(output), Ok(input)) => Ok((pty, process, output, input)),
+                (Err(why), _) | (_, Err(why)) => {
+                    abandon(&process);
+                    Err(cannot_run(program, &directory, &why))
+                }
+            }
+        });
+    let (pty, process, output, input) = match opened {
+        Ok(opened) => opened,
+        Err(why) => {
+            ctx.set_echo_message(&why);
+            return Ok(ELispExp::nil());
+        }
+    };
+    let (sender, queued) = std::sync::mpsc::sync_channel(INPUT_QUEUE);
+    let terminal = Terminal::new(COLUMNS.into(), ROWS.into(), SCROLLBACK_LINES);
+    let console = Arc::new(Console::new(terminal, process.clone(), sender));
+    let term = ctx.add_terminal(&name, console.clone(), function);
+    let thread_name = name.clone();
+    let worker = ctx.spawn_work(&name, move |state, stop, _| {
+        run(
+            state,
+            stop,
+            &thread_name,
+            console,
+            pty,
+            (output, input),
+            queued,
+        )
+    });
+    let Some(id) = worker else {
+        ctx.forget_terminal(&name);
+        abandon(&process);
+        ctx.set_echo_message(&super::shell::cannot_start_thread(ctx, "the terminal"));
+        return Ok(ELispExp::nil());
+    };
+    let _ = term.worker.set(id);
+    ctx.new_buffer_as(
+        &name,
+        None,
+        Some(TERM_MODE.to_string()),
+        BufferRole::Terminal,
+        &env,
+    );
+    ctx.with_buffer_mut(&name, |buf| buf.put_data(TERMINAL, name.clone()));
+    Ok(ELispExp::string(name))
+});
+
+/// Returns the terminal NAME names, or the current buffer's when it is
+/// absent or nil.
+fn terminal_named<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    name: Option<&ELispExp<B>>,
+) -> Result<Option<Arc<Term<B>>>, EvalError<EditorState<B>>> {
+    let name = match name {
+        Some(name) if !name.is_nil() => Some(args::name(Some(name))?),
+        _ => ctx.current_terminal(),
+    };
+    Ok(name.and_then(|name| ctx.terminal(&name)))
+}
+
+/// Checks that ARGS are between LEAST and MOST.
+fn arity<B: BufferTrait>(
+    args: &[ELispExp<B>],
+    least: usize,
+    most: usize,
+) -> Result<(), EvalError<EditorState<B>>> {
+    if (least..=most).contains(&args.len()) {
+        Ok(())
+    } else {
+        Err(EvalError::WrongNumberOfArguments {
+            expected: most,
+            got: args.len(),
+        })
+    }
+}
+
+/// Returns EVENT as a terminal tells keys apart: `None` for no key.
+fn term_key(event: &KeyEvent) -> Option<(Key, Modifiers)> {
+    let key = match event.code {
+        KeyCode::None => return None,
+        KeyCode::Char(c) => Key::Char(c),
+        KeyCode::Backspace => Key::Backspace,
+        KeyCode::Enter => Key::Enter,
+        KeyCode::Esc => Key::Escape,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::Left => Key::Left,
+        KeyCode::Right => Key::Right,
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
+        KeyCode::Delete => Key::Delete,
+        KeyCode::Insert => Key::Insert,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::F(n) => Key::F(n),
+    };
+    let modifiers = Modifiers {
+        shift: event.modifiers.shift,
+        alt: event.modifiers.alt,
+        ctrl: event.modifiers.ctrl,
+    };
+    Some((key, modifiers))
+}
+
+pub const TERM_SEND_KEY_DOC: &str = "(term-send-key KEY &optional NAME): Send KEY, written as \
+         `define-key' takes it, to the program of the terminal NAME, or of the current buffer's \
+         terminal, as xterm would by the modes the program asked for, and return t. nil when \
+         there is no such terminal running, or the program is not reading. term-mode calls it \
+         with every key its keymap leaves unbound.\n\n\
+         Example:\n\
+         (term-send-key \"C-<up>\" \"*sh*\")";
+
+primitive!(term_send_key, args, _env, ctx, {
+    arity(args, 1, 2)?;
+    let Some(ELispExp::String(key)) = args.first() else {
+        return Err(EvalError::WrongArgumentType {
+            expected: "String".into(),
+            got: args[0].clone(),
+        });
+    };
+    let Some(keys) = parse_key_sequence(key) else {
+        return Err(EvalError::RuntimeMessage(format!(
+            "term-send-key: {key} is not a key"
+        )));
+    };
+    let Some(term) = terminal_named(ctx, args.get(1))? else {
+        return Ok(ELispExp::nil());
+    };
+    let bytes: Vec<u8> = {
+        let screen = term.console.screen();
+        keys.iter()
+            .filter_map(term_key)
+            .flat_map(|(key, modifiers)| input::key(key, modifiers, screen.modes()))
+            .collect()
+    };
+    Ok(ELispExp::boolean(term.console.send(bytes)))
+});
+
+pub const TERM_SEND_STRING_DOC: &str = "(term-send-string STRING &optional NAME): Send STRING to \
+         the program of the terminal NAME, or of the current buffer's terminal, as a paste: \
+         marked as one when the program asked, its ends of line as Return. Return t; nil when \
+         there is no such terminal running, or the program is not reading.\n\n\
+         Example:\n\
+         (term-send-string \"ls\\n\" \"*sh*\")";
+
+primitive!(term_send_string, args, _env, ctx, {
+    arity(args, 1, 2)?;
+    let Some(ELispExp::String(text)) = args.first() else {
+        return Err(EvalError::WrongArgumentType {
+            expected: "String".into(),
+            got: args[0].clone(),
+        });
+    };
+    let Some(term) = terminal_named(ctx, args.get(1))? else {
+        return Ok(ELispExp::nil());
+    };
+    let bytes = input::paste(text, term.console.screen().modes());
+    Ok(ELispExp::boolean(term.console.send(bytes)))
+});
+
+pub const TERM_STOP_DOC: &str = "(term-stop &optional NAME): Stop the program of the terminal \
+         NAME, or of the current buffer's terminal, and return t; nil when there is no such \
+         terminal running. Its function is still called with exit, and killed; the buffer \
+         stays.\n\n\
+         Example:\n\
+         (term-stop \"*sh*\")";
+
+primitive!(term_stop, args, _env, ctx, {
+    arity(args, 0, 1)?;
+    let stopped = terminal_named(ctx, args.first())?.is_some_and(|term| {
+        term.console.status() == Status::Running
+            && term.worker.get().is_some_and(|&id| ctx.work().cancel(id))
+    });
+    Ok(ELispExp::boolean(stopped))
+});
+
+pub const TERM_LIST_DOC: &str = "(term-list): Return the names of the terminals, in order: \
+         those whose program runs, and those whose program has ended, until their name is used \
+         again.\n\n\
+         Example:\n\
+         (member \"*sh*\" (term-list))";
+
+primitive!(term_list, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    Ok(ELispExp::proper_list(
+        ctx.terminal_names()
+            .into_iter()
+            .map(ELispExp::string)
+            .collect(),
+    ))
+});
+
+/// Registers the primitives of the terminal.
+///
+/// Called by [`super::install_primitives`].
+pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
+    into.function("term-start", term_start, TERM_START_DOC);
+    into.function("term-send-key", term_send_key, TERM_SEND_KEY_DOC);
+    into.function("term-send-string", term_send_string, TERM_SEND_STRING_DOC);
+    into.function("term-stop", term_stop, TERM_STOP_DOC);
+    into.function("term-list", term_list, TERM_LIST_DOC);
+}

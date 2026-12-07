@@ -363,7 +363,7 @@ fn read_errors<B: BufferTrait>(
 
 /// Writes what is queued for the input, in order, until the input is closed
 /// or the process stops reading it.
-fn write_input(mut input: impl Write, queued: Receiver<Vec<u8>>) {
+pub(super) fn write_input(mut input: impl Write, queued: Receiver<Vec<u8>>) {
     for bytes in queued {
         if input
             .write_all(&bytes)
@@ -452,7 +452,7 @@ fn converse<B: BufferTrait>(
 
 /// Returns the strings of the list ARGUMENTS, or the error for one that is not
 /// a string.
-fn arguments<B: BufferTrait>(
+pub(super) fn arguments<B: BufferTrait>(
     arguments: Option<&ELispExp<B>>,
 ) -> Result<Vec<String>, EvalError<EditorState<B>>> {
     let Some(list) = arguments else {
@@ -513,7 +513,7 @@ fn merged<B: BufferTrait>(errors: Option<&ELispExp<B>>) -> Result<bool, EvalErro
 
 /// Returns the variables of ENVIRONMENT, the value of `:environment`: a list
 /// of strings, each `NAME=VALUE` to set NAME, or `NAME` to take it away.
-fn environment<B: BufferTrait>(
+pub(super) fn environment<B: BufferTrait>(
     environment: Option<&ELispExp<B>>,
 ) -> Result<Variables, EvalError<EditorState<B>>> {
     let refused = |got: ELispExp<B>| EvalError::WrongArgumentType {

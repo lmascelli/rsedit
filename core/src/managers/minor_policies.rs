@@ -8,6 +8,10 @@
 use crate::buffer::{BufferRole, READ_ONLY_MODE};
 use std::collections::HashMap;
 
+/// The minor mode the terminal role keeps out: it would take the keys the
+/// program waits for.
+const VIM_MODE: &str = "vim-mode";
+
 /// Who wrote a rule. Of two rules for the same role and minor mode, the
 /// user's wins over the one the editor ships with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -40,8 +44,10 @@ pub enum Admission {
 /// What settled whether a role admits a minor mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecidedBy {
-    /// The core's own minor mode, `read-only-mode`, which every role admits:
-    /// it protects a buffer, and is no feature of one.
+    /// The core, whatever the rules say: its own minor mode,
+    /// `read-only-mode`, which every role admits, since it protects a buffer
+    /// and is no feature of one; and `vim-mode`, which the terminal role
+    /// refuses, since the keys are the program's.
     Core,
     /// The rule of ORIGIN for ROLE, the nearest role with one.
     Rule {
@@ -90,9 +96,13 @@ impl Refusal {
                 origin.described(),
                 at.name()
             ),
-            DecidedBy::Default { .. } | DecidedBy::Core => format!(
+            DecidedBy::Default { .. } => format!(
                 "{minor} is not admitted in {buffer}: the {name} role admits only the \
                  minor modes permitted for it"
+            ),
+            DecidedBy::Core => format!(
+                "{minor} is not admitted in {buffer}: in the {name} role the keys go to \
+                 the program"
             ),
         }
     }
@@ -169,10 +179,18 @@ impl MinorPolicies {
     /// Returns whether a buffer of ROLE admits MINOR: the rule of the nearest
     /// role, ROLE itself first and then those it derives from, the user's
     /// where both origins have one; with no rule, what the root role does.
+    /// The core decides first, for `read-only-mode` and for `vim-mode` in a
+    /// terminal: no rule reopens what it closes.
     pub fn decide(&self, role: BufferRole, minor: &str) -> Decision {
         if minor == READ_ONLY_MODE {
             return Decision {
                 admitted: true,
+                by: DecidedBy::Core,
+            };
+        }
+        if minor == VIM_MODE && role.derives_from(BufferRole::Terminal) {
+            return Decision {
+                admitted: false,
                 by: DecidedBy::Core,
             };
         }
@@ -195,7 +213,7 @@ impl MinorPolicies {
     }
 }
 
-/// The roles an editor knows by name: the five it ships and those its
+/// The roles an editor knows by name: the six it ships and those its
 /// configuration defined with `define-buffer-role`. Kept in
 /// [`super::Modes`] beside the rules that speak of them.
 #[derive(Debug, Default)]

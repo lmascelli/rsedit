@@ -67,6 +67,7 @@ THE REFERENCE
         lsp               language servers, and what they say about the code
         shell             running a command, and reading what it printed
         processes         talking with a program that keeps running
+        term              a program in a terminal of its own
         eshell            a shell in a buffer, and Lisp at its prompt
         server            the editor with no screen, as a session to attach to
         remote            files on other machines, through ssh

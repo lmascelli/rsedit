@@ -81,6 +81,7 @@ pub(crate) mod session;
 mod settings;
 mod state_changes;
 mod tabs;
+pub(crate) mod terminals;
 mod visits;
 mod visual_lines;
 mod window_changes;
@@ -280,6 +281,10 @@ pub struct EditorState<B: BufferTrait> {
     /// The processes the editor talks with, by name, and the output each has
     /// waiting. See [`processes`].
     processes: Arc<processes::Processes<B>>,
+
+    /// The terminals the editor runs, by name, and the events each has
+    /// waiting. See [`terminals`].
+    terminals: Arc<terminals::Terminals<B>>,
 
     /// The buffer whose results `next-error` walks, if any.
     ///

@@ -1,0 +1,60 @@
+NAME
+    term - a program in a terminal of its own
+
+SYNOPSIS
+    (term-start NAME PROGRAM ARGS FUNCTION &key :environment)
+    (term-send-key KEY &optional NAME)
+    (term-send-string STRING &optional NAME)
+    (term-stop &optional NAME)
+    (term-list)
+
+DESCRIPTION
+    Some programs want a terminal: a shell with its line editing, vim,
+    less, htop. These functions run one in a terminal of the editor's own,
+    which reads what the program writes as xterm would, and hand your keys
+    to it.
+
+    `term-start' runs PROGRAM with the strings of ARGS, as they are, in
+    the working directory, with the environment `setenv' gave, TERM set to
+    xterm-256color, and over them the strings of :environment, each
+    "NAME=VALUE", or "NAME" to unset one. The terminal is 80 columns by 24
+    rows, and keeps 10000 lines that scroll off its top. It makes the
+    buffer NAME, of the terminal role and in term-mode, and returns NAME
+    at once. A NAME that a terminal or a buffer has already is an error;
+    a PROGRAM that cannot be started is said in the echo area, and nil
+    returned. A working directory on another machine is not supported
+    yet.
+
+    FUNCTION is called between commands with three arguments: NAME, a
+    kind, and a value, for each thing the program tells the editor rather
+    than the screen:
+
+        title      STRING        the title it set
+        directory  STRING        the directory it says it is in
+        hyperlink  URI           a link that starts
+        clipboard  (WHICH TEXT)  text for the selections WHICH, c or p;
+                                 TEXT nil when it asks what they hold
+        prompt     MARK          a mark the shell sets: prompt, command,
+                                 output, done or (done STATUS)
+        bell       nil           the bell
+        eval       STRING        a call a shell function asks for
+        sequence   STRING        any other sequence, as it came
+        exit       STATUS        how it ended, as process-status says it
+
+    exit always comes, once, and last. What the program asks the terminal
+    -- where the cursor is, which terminal it is, its colours -- is
+    answered at once, without FUNCTION.
+
+    In term-mode every key the buffer's keymaps leave unbound goes to the
+    program, through `term-send-key', which sends KEY, written as
+    `define-key' takes it, as xterm would by the modes the program asked
+    for: C-<up> is ESC [ 1 ; 5 A. `term-send-string' sends STRING as a
+    paste. `term-stop' stops the program; its exit says killed, and the
+    buffer stays. Each takes NAME, or the current buffer's terminal when
+    it is not given, and returns nil when there is no such terminal
+    running. `term-list' returns the names of the terminals, those whose
+    program has ended included.
+
+    vim-mode never goes in a buffer of the terminal role, whatever
+    `set-minor-mode-policy' says: it would take the keys the program
+    waits for.

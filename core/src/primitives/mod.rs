@@ -78,6 +78,7 @@ pub(crate) mod shell;
 mod subword;
 mod syntax_table;
 mod tabs;
+mod terminals;
 mod theme;
 mod undo;
 pub(crate) mod verbs;
@@ -189,6 +190,7 @@ pub fn install_primitives<B: BufferTrait>(
     shell::install(&into);
     syntax_table::install(&into);
     tabs::install(&into);
+    terminals::install(&into);
     theme::install(&into);
     undo::install(&into);
     verbs::install(&into);

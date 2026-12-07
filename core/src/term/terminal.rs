@@ -258,6 +258,11 @@ impl Terminal {
         mem::take(&mut self.responses)
     }
 
+    /// Returns whether events for the editor are waiting.
+    pub(crate) fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     /// Returns the events for the editor since the last call, the oldest
     /// first.
     pub(crate) fn take_events(&mut self) -> Vec<Event> {

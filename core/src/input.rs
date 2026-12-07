@@ -269,7 +269,7 @@ fn function_key(name: &str) -> Option<u8> {
 }
 
 /// Key sequences bound to Lisp expressions, the prefixes that lead to them,
-/// and a fallback for plain characters.
+/// and two fallbacks: one for plain characters, one for any key.
 ///
 /// The prefixes are kept rather than searched for, since every key asks
 /// whether its sequence begins a binding; and one `insert` records both, so a
@@ -279,6 +279,7 @@ pub struct Keymap<B: BufferTrait> {
     bindings: HashMap<Vec<KeyEvent>, ELispExp<B>>,
     prefixes: HashSet<Vec<KeyEvent>>,
     character_handler: Option<ELispExp<B>>,
+    key_handler: Option<ELispExp<B>>,
 }
 
 impl<B: BufferTrait> Default for Keymap<B> {
@@ -287,6 +288,7 @@ impl<B: BufferTrait> Default for Keymap<B> {
             bindings: HashMap::new(),
             prefixes: HashSet::new(),
             character_handler: None,
+            key_handler: None,
         }
     }
 }
@@ -309,8 +311,24 @@ impl<B: BufferTrait> Keymap<B> {
         self.character_handler = (!handler.is_nil()).then_some(handler);
     }
 
-    /// Returns what KEYS runs: its binding or, for a single unmodified
-    /// character that begins no binding, the fallback called with it.
+    /// Returns the fallback for every key this map leaves unbound, if it has
+    /// one.
+    pub fn key_handler(&self) -> Option<&ELispExp<B>> {
+        self.key_handler.as_ref()
+    }
+
+    /// Sets the fallback for a single key, with or without modifiers, that
+    /// this map neither binds nor begins a binding with, or removes it when
+    /// HANDLER is nil. For an unmodified character the character handler,
+    /// when there is one, comes first.
+    pub fn set_key_handler(&mut self, handler: ELispExp<B>) {
+        self.key_handler = (!handler.is_nil()).then_some(handler);
+    }
+
+    /// Returns what KEYS runs: its binding or, for a single key that begins
+    /// no binding, a fallback called with it -- the character handler with
+    /// an unmodified character, the key handler with the key as
+    /// [`describe_keys`] writes it.
     pub fn binding(&self, keys: &[KeyEvent]) -> Option<ELispExp<B>> {
         if let Some(binding) = self.get(keys) {
             return Some(binding.clone());
@@ -318,22 +336,26 @@ impl<B: BufferTrait> Keymap<B> {
         let [event] = keys else {
             return None;
         };
-        let KeyCode::Char(c) = event.code else {
-            return None;
-        };
-        if event.modifiers.ctrl || event.modifiers.alt || self.is_prefix(keys) {
+        if self.is_prefix(keys) {
             return None;
         }
-        let handler = self.character_handler.as_ref()?;
+        let character = match event.code {
+            KeyCode::Char(c) if !event.modifiers.ctrl && !event.modifiers.alt => Some(c),
+            _ => None,
+        };
+        let (handler, argument) = match (character, &self.character_handler) {
+            (Some(c), Some(handler)) => (handler, c.to_string()),
+            _ => (self.key_handler.as_ref()?, describe_key(event)),
+        };
         Some(match handler {
             ELispExp::Symbol(name) => ELispExp::form(vec![
                 ELispExp::symbol(name.to_string()),
-                ELispExp::string(c.to_string()),
+                ELispExp::string(argument),
             ]),
             other => ELispExp::form(vec![
                 ELispExp::symbol("funcall".into()),
                 ELispExp::form(vec![ELispExp::symbol("quote".into()), other.clone()]),
-                ELispExp::string(c.to_string()),
+                ELispExp::string(argument),
             ]),
         })
     }

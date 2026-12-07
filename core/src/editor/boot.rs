@@ -145,6 +145,7 @@ impl<B: BufferTrait> EditorState<B> {
             focused: Arc::new(std::sync::Mutex::new(None)),
             child_processes: Arc::new(std::sync::Mutex::new(Vec::new())),
             processes: Arc::new(processes::Processes::default()),
+            terminals: Arc::new(terminals::Terminals::default()),
             restarts: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             environment: Arc::new(RwLock::new(std::collections::HashMap::new())),
             current_results: Arc::new(RwLock::new(None)),
@@ -680,6 +681,14 @@ pub fn create_global_env<B: BufferTrait>()
         "fundamental-mode",
         MajorMode::new("fundamental-mode".into()),
     );
+
+    // The mode of a terminal's buffer: the keys its keymap leaves unbound go
+    // to the program.
+    let mut term_mode = MajorMode::new(super::terminals::TERM_MODE.into());
+    term_mode
+        .keymaps
+        .set_key_handler(ELispExp::symbol("term-send-key".into()));
+    editor_state.set_mode(super::terminals::TERM_MODE, term_mode);
 
     // The minor mode of a buffer that refuses changes: the core's own, since
     // the core turns it on in the buffers it protects.
