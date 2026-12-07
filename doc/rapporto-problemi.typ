@@ -167,7 +167,7 @@
     gravita: "bassa",
     verificato: true,
     stato: "risolto",
-    commit: "COMMIT-BUF-5",
+    commit: "4a65c0e",
     titolo: [Elencare i buffer di un progetto chiede la radice di ogni buffer a ogni elenco],
   ),
   // ------------------------------------------------------------------ CMD
@@ -262,7 +262,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-CMD-11",
+    commit: "4a65c0e",
     titolo: [Le tab non si salvano nella sessione],
   ),
   (
@@ -270,7 +270,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-CMD-12",
+    commit: "4a65c0e",
     titolo: [Mancano `previous-buffer` e `next-buffer`, che percorrerebbero la storia di una finestra],
   ),
   (
@@ -278,7 +278,7 @@
     gravita: "bassa",
     verificato: true,
     stato: "risolto",
-    commit: "COMMIT-CMD-13",
+    commit: "4a65c0e",
     titolo: [In una tab di progetto `C-x b` non offre i buffer di nessun progetto che la tab mostra],
   ),
   // ------------------------------------------------------------------ MIN
@@ -287,7 +287,7 @@
     gravita: "alta",
     verificato: true,
     stato: "risolto",
-    commit: "b8829ad567399b388a0bc9dedf517a9718ac9b6b",
+    commit: "b8829ad",
     titolo: [Due domande aperte insieme condividono `*Minibuffer*` e lasciano una finestra fantasma],
     breve: [Prompt annidati: testo perso e finestra flottante fantasma],
     dove: [`primitives/minibuffer.rs` (`default-minibuffer-prompt`, che usa sempre il nome `*Minibuffer*`), `editor/windows.rs` (`EditorState::open_floating_window`), `editor/buffers.rs` (`EditorState::close_buffer`, che chiude la *prima* finestra flottante che mostra il buffer)],
@@ -334,7 +334,7 @@
     gravita: "alta",
     verificato: true,
     stato: "risolto",
-    commit: "7d922071baf5fa4d98fbf1c02654c1f137fc8796",
+    commit: "7d92207",
     titolo: [Un salvataggio fallito con `C-x C-s` non viene segnalato],
     breve: [`save-buffer` fallito: solo una riga nel registro],
     dove: [`primitives/files.rs` (`save-buffer`, `save-buffer--overwrite`, e `write_buffer`, con cui salvano anche `save-some-buffers` e l'uscita, in `primitives/quit.rs`); per confronto `write-file`],
@@ -450,7 +450,7 @@
     gravita: "media",
     verificato: true,
     stato: "risolto",
-    commit: "6f6a2b3",
+    commit: "53e4662",
     titolo: [Un percorso della configurazione che non è UTF-8, o un eseguibile senza percorso, mandano l'editor in panic all'avvio],
   ),
   // ------------------------------------------------------------------ BKG
@@ -634,7 +634,7 @@
     gravita: "media",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-RIC-11",
+    commit: "4a65c0e",
     titolo: [Due compilazioni insieme: `compile` segue solo l'ultima],
   ),
   // ------------------------------------------------------------------ SHL
@@ -680,7 +680,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-SHL-6",
+    commit: "4a65c0e",
     titolo: [In una tab di progetto `M-!` scrive nell'unico `*Shell Output*`],
   ),
   // ------------------------------------------------------------------ TUI
@@ -689,7 +689,7 @@
     gravita: "alta",
     verificato: true,
     stato: "risolto",
-    commit: "543ef5f737128145564112ee107c058f11835942",
+    commit: "543ef5f",
     titolo: [I caratteri di controllo del testo arrivano al terminale: un file può comandarlo],
     breve: [Caratteri di controllo stampati così come sono: iniezione di sequenze nel terminale],
     dove: [`ui/layout.rs` (`Row::plain`, `compose_row`, `Layout::visible_text`: copiano i caratteri senza filtrarli), `src/tui/render.rs` (`draw_clipped_row`, che li stampa con `Print`)],
@@ -703,7 +703,7 @@
     gravita: "alta",
     verificato: false,
     stato: "risolto",
-    commit: "67a6a1d7a4e09d2854c57137dcaa564cd3360de0",
+    commit: "67a6a1d",
     titolo: [Un panic o un errore di I/O lasciano il terminale in raw mode],
     breve: [Nessun ripristino del terminale su panic o errore],
     dove: [`src/tui/mod.rs` (`tui_main`), `src/main.rs` (`main`: nessun `panic::set_hook`, nessun `catch_unwind`; la guardia `ShutDownOnExit` ferma solo il lavoro in background)],
@@ -775,7 +775,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-REM-1",
+    commit: "4a65c0e",
     titolo: [Gli agenti delle versioni vecchie restano sulla macchina remota],
   ),
   (
@@ -783,7 +783,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-REM-2",
+    commit: "4a65c0e",
     titolo: [Su una macchina con la home `noexec` l'agente non parte, e non c'è un altro posto in cui metterlo],
   ),
   (
@@ -791,8 +791,8 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-REM-3",
-    titolo: [Due client sulla stessa sessione vedono la stessa tab scelta],
+    commit: "4a65c0e",
+    titolo: [Due client sulla stessa sessione vedono la stessa tab scelta (chiusa per scelta di progetto: una vista per sessione, vedi `architettura-editor.typ`)],
   ),
   // ------------------------------------------------------------------ HOOK
   (
@@ -800,7 +800,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-1",
+    commit: "e2450b2",
     titolo: [La pagina dei modi dice che `post-command-hook` salta i comandi falliti, e che ricaricare un modo ne toglie gli hook],
   ),
   (
@@ -808,7 +808,7 @@
     gravita: "media",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-2",
+    commit: "e2450b2",
     titolo: [Gli hook non sono dichiarati: un nome sbagliato non dice nulla, e non si vede che cosa c'è su un hook],
   ),
   (
@@ -816,7 +816,7 @@
     gravita: "media",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-3",
+    commit: "e2450b2",
     titolo: [Un modulo non può eseguire hook propri, e nessun hook passa argomenti],
   ),
   (
@@ -824,7 +824,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-4",
+    commit: "e2450b2",
     titolo: [`after-resize-hook` è una variabile di lambda con argomenti, diversa da ogni altro hook],
   ),
   (
@@ -832,7 +832,7 @@
     gravita: "media",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-5",
+    commit: "e2450b2",
     titolo: [Una funzione che fallisce in `pre-command-hook` o `post-command-hook` fallisce a ogni tasto],
   ),
   (
@@ -840,7 +840,7 @@
     gravita: "media",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-6",
+    commit: "22714ae",
     titolo: [Gli agganci dei moduli sono variabili a funzione singola, concatenate a mano],
   ),
   (
@@ -848,7 +848,7 @@
     gravita: "media",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-7",
+    commit: "22714ae",
     titolo: [Nessun hook alla fine dell'avvio],
   ),
   (
@@ -856,7 +856,7 @@
     gravita: "media",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-8",
+    commit: "22714ae",
     titolo: [Nessun hook quando una finestra cambia buffer, quando cambia la finestra scelta o la disposizione],
   ),
   (
@@ -864,7 +864,7 @@
     gravita: "media",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-9",
+    commit: "22714ae",
     titolo: [La fine di un comando di shell non chiama nulla, e `compile` guarda l'ultima riga ogni 250 ms],
   ),
   (
@@ -872,7 +872,7 @@
     gravita: "media",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-10",
+    commit: "22714ae",
     titolo: [L'uscita non chiede dei processi ancora vivi, e un modulo non può fermarla],
   ),
   (
@@ -880,7 +880,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-11",
+    commit: "b852af4",
     titolo: [Le modifiche fatte fuori da un comando si vedono solo al tasto dopo],
   ),
   (
@@ -888,7 +888,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-12",
+    commit: "b852af4",
     titolo: [Nessun hook prima della chiusura di un buffer, né per impedirla],
   ),
   (
@@ -896,7 +896,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-13",
+    commit: "b852af4",
     titolo: [Nessun hook all'apertura e alla chiusura del minibuffer],
   ),
   (
@@ -904,7 +904,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-14",
+    commit: "b852af4",
     titolo: [Nessun hook quando cambia la directory di un buffer, prima di scrivere la sessione, o quando cambia il focus],
   ),
   (
@@ -912,7 +912,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-15",
+    commit: "b852af4",
     titolo: [Mancano gli hook minori: ricerca, mark, tema, segnalazioni, connessioni remote, tab rinominate, primo cambiamento],
   ),
   (
@@ -920,7 +920,7 @@
     gravita: "bassa",
     verificato: false,
     stato: "risolto",
-    commit: "COMMIT-HOOK-16",
+    commit: "b852af4",
     titolo: [`buffer-created-hook` gira anche per i buffer dei prompt, fatti a ogni domanda],
   ),
   // ------------------------------------------------------------------ DOC
@@ -983,7 +983,7 @@ Ogni problema ha un identificativo stabile, formato dalla sigla dell'area e da u
 
 == Le schede dell'interprete
 
-Le schede delle aree LET (il lettore) e INT (il valutatore e la libreria di base) riguardano l'interprete, che da `6d30567` è il crate esterno `risp`. Sono passate nel rapporto del suo repository, `doc/rapporto-problemi.typ`, con gli stessi identificativi. Le schede di qui che vi rimandano lo dicono nel testo, per esempio «INT-2, nel rapporto di risp». rsedit usa la revisione di risp fissata nel suo `Cargo.lock`, oggi `b2d000b`: una scheda che risp risolve dopo quella revisione resta un difetto di rsedit finché la dipendenza non si aggiorna.
+Le schede delle aree LET (il lettore) e INT (il valutatore e la libreria di base) riguardano l'interprete, che da `6d30567` è il crate esterno `risp`. Sono passate nel rapporto del suo repository, `doc/rapporto-problemi.typ`, con gli stessi identificativi. Le schede di qui che vi rimandano lo dicono nel testo, per esempio «INT-2, nel rapporto di risp». rsedit usa la revisione di risp fissata nel suo `Cargo.lock`, oggi `78fe9ce`: una scheda che risp risolve dopo quella revisione resta un difetto di rsedit finché la dipendenza non si aggiorna.
 
 == Come leggere una scheda
 
@@ -1017,7 +1017,7 @@ I fuzzer del lettore e delle forme speciali, che hanno trovato le schede dell'in
 
 Ogni scheda è stata poi verificata sulla revisione `3d846f1`. Il codice che descrive è stato riletto, e la storia di git ha detto quale commit lo ha cambiato. Dove la scheda dice «verificato», la riproduzione è stata eseguita di nuovo, con lo stesso esecutore di scenari o con due editor veri in un terminale virtuale. Le misure di tempo e di memoria non sono state ripetute dove il codice misurato non è cambiato, e la scheda lo dice. Il campo *Dove* nomina ora file e funzioni, non righe.
 
-Delle 51 schede di rsedit, 11 sono risolte. Sette lo sono in parte e restano aperte con il testo aggiornato a ciò che manca: BUF-1, CMD-1, CMD-3, CMD-6, MIN-3, FIL-5 e DOC-1. La verifica ne ha trovate quattro nuove: AVV-6, BKG-2, RIC-7 e DOC-5. Le schede trovate dopo, nei passi della documentazione che riscrivono il codice, dicono nella verifica dove sono state riprodotte, o che vengono dalla lettura del codice: RIC-8, BUF-4, CMD-7, CMD-8, BKG-3, SHL-5, MIN-4, RIC-9, MIN-5, FIL-6, SIN-7, SIN-8, SIN-9, AVV-7, AVV-8, GUI-1 e CMD-9. RIC-10 è stata trovata, con un test, mentre si correggeva la visita dei risultati per la directory di lavoro, e risolta nello stesso commit: è tra le risolte. Così CMD-10, trovata con un test mentre si correggeva CMD-9: il confronto sul testo intero metteva una `a` scritta davanti a un'altra `a` dopo di essa, e `.` la ripeteva tanti caratteri più avanti; una sessione che non aveva scritto nulla, come `cw` ed Esc, risultava cambiata alla fine del buffer, e `.` portava il cursore lì. Anche AVV-9 è venuta dopo, ed è stata risolta con un test che riproduce il panic, su Unix: è tra le risolte. BUF-5, CMD-11, CMD-12, CMD-13, RIC-11, SHL-6 e REM-3 sono il lavoro rimandato quando si sono scritte le tab e le tab dei progetti: ciò che non fanno ancora, dalla lettura del codice, da un test o, per BUF-5, dalla misura della suite dell'editor.
+Delle 51 schede di rsedit, 11 sono risolte. Sette lo sono in parte e restano aperte con il testo aggiornato a ciò che manca: BUF-1, CMD-1, CMD-3, CMD-6, MIN-3, FIL-5 e DOC-1. La verifica ne ha trovate quattro nuove: AVV-6, BKG-2, RIC-7 e DOC-5. Le schede trovate dopo, nei passi della documentazione che riscrivono il codice, dicono nella verifica dove sono state riprodotte, o che vengono dalla lettura del codice: RIC-8, BUF-4, CMD-7, CMD-8, BKG-3, SHL-5, MIN-4, RIC-9, MIN-5, FIL-6, SIN-7, SIN-8, SIN-9, AVV-7, AVV-8, GUI-1 e CMD-9. RIC-10 è stata trovata, con un test, mentre si correggeva la visita dei risultati per la directory di lavoro, e risolta nello stesso commit: è tra le risolte. Così CMD-10, trovata con un test mentre si correggeva CMD-9: il confronto sul testo intero metteva una `a` scritta davanti a un'altra `a` dopo di essa, e `.` la ripeteva tanti caratteri più avanti; una sessione che non aveva scritto nulla, come `cw` ed Esc, risultava cambiata alla fine del buffer, e `.` portava il cursore lì. Anche AVV-9 è venuta dopo, ed è stata risolta con un test che riproduce il panic, su Unix: è tra le risolte. BUF-5, CMD-11, CMD-12, CMD-13, RIC-11, SHL-6 e REM-3 erano il lavoro rimandato quando si sono scritte le tab e le tab dei progetti, trovato dalla lettura del codice, da un test o, per BUF-5, dalla misura della suite dell'editor: sono state chiuse in `4a65c0e`, insieme a REM-1 e REM-2. REM-3 non è stata corretta ma chiusa per scelta di progetto: la tab scelta resta della sessione, non del client.
 
 Le schede HOOK vengono da un'analisi degli hook sulla revisione `93b48f4`, confrontata con ciò che Emacs offre: tutte dalla lettura del codice. HOOK-1 è stata risolta nello stesso commit che le ha aperte, perché era la sola pagina della documentazione in contrasto con il codice; HOOK-2…HOOK-5 sono la prima fase del piano degli hook, HOOK-6…HOOK-10 la seconda, le schede di gravità media, HOOK-11…HOOK-16 la terza: tutte risolte.
 
