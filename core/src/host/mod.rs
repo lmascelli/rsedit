@@ -1,17 +1,22 @@
 //! The machine a file is on, and what can be done to it there: `Host`. This
 //! one's operations are in `local.rs` and, for the files the user visits,
-//! `disk.rs`; the patterns of ignore files are read in `ignore.rs`, and what
-//! is done to a process started in `process.rs`. Another machine is reached
-//! through its agent, on the connection of `remote/`: each operation is a
-//! request, answered as this machine's is. A primitive that touches the
-//! user's files asks `EditorState::host_of` which host a name is on, and acts
-//! through what it answers; nothing here knows the editor.
+//! `disk.rs`; the patterns of ignore files are read in `ignore.rs`, what is
+//! done to a process started in `process.rs`, and a pty is opened in
+//! `pty.rs`. Another machine is reached through its agent, on the connection
+//! of `remote/`: each operation is a request, answered as this machine's is.
+//! A primitive that touches the user's files asks `EditorState::host_of`
+//! which host a name is on, and acts through what it answers; nothing here
+//! knows the editor.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
 pub mod disk;
 pub mod ignore;
 pub mod local;
 pub mod process;
+// Without the allow, the compiler would call dead code what only the tests use
+// until the editor runs a terminal.
+#[allow(dead_code)]
+pub mod pty;
 // The editor opens connections, but does not use all of one yet: the
 // channels of processes, for one. The expectation fails, and is taken away,
 // when it does.

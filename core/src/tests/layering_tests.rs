@@ -53,6 +53,14 @@ mod tests {
         ("host/ignore.rs", include_str!("../host/ignore.rs")),
         ("host/local.rs", include_str!("../host/local.rs")),
         ("host/process.rs", include_str!("../host/process.rs")),
+        ("host/pty.rs", include_str!("../host/pty.rs")),
+    ];
+
+    /// Every file under `host/pty/`, with `host/pty.rs`, which declares them.
+    const PTY: &[(&str, &str)] = &[
+        ("host/pty.rs", include_str!("../host/pty.rs")),
+        ("host/pty/unix.rs", include_str!("../host/pty/unix.rs")),
+        ("host/pty/windows.rs", include_str!("../host/pty/windows.rs")),
     ];
 
     /// Every file under `host/remote/`.
@@ -237,6 +245,7 @@ mod tests {
         ("term/", TERM, &[]),
         ("host/", HOST, &[]),
         ("host/", REMOTE, &[]),
+        ("host/", PTY, &[]),
         ("agent/", AGENT, &[]),
         ("input.rs", INPUT, &["crate::ELispExp"]),
         ("commands.rs", COMMANDS, &[]),
@@ -426,7 +435,7 @@ mod tests {
 
     #[test]
     fn the_host_knows_nothing_of_the_editor() {
-        for (files, forbidden) in [HOST, REMOTE].into_iter().flat_map(|files| {
+        for (files, forbidden) in [HOST, REMOTE, PTY].into_iter().flat_map(|files| {
             ["EditorState", "crate::editor", "crate::primitives"].map(|f| (files, f))
         }) {
             assert_never_names(
@@ -461,7 +470,9 @@ mod tests {
     /// file shows up here as a count that no longer matches, which is the
     /// reminder to add it.
     ///
-    /// A sub-directory with a list of its own is counted separately.
+    /// A sub-directory with a list of its own is counted separately; one
+    /// declared by the file beside it, as `host/pty/` by `host/pty.rs`, is
+    /// counted against that file.
     #[test]
     fn every_file_in_each_checked_directory_is_listed() {
         for (files, directory, sub_directories) in [
@@ -471,6 +482,7 @@ mod tests {
             (TERM, "term", &[] as &[&str]),
             (HOST, "host", &["remote"] as &[&str]),
             (REMOTE, "host/remote", &[] as &[&str]),
+            (PTY, "host/pty", &[] as &[&str]),
             (MANAGERS, "managers", &[] as &[&str]),
             (UI, "ui", &[] as &[&str]),
             (WIRE, "wire", &[] as &[&str]),
@@ -479,8 +491,10 @@ mod tests {
         ] {
             let (_, root) = files
                 .iter()
-                .find(|(path, _)| path.ends_with("mod.rs"))
-                .expect("each list must include its mod.rs");
+                .find(|(path, _)| {
+                    path.ends_with("mod.rs") || *path == format!("{directory}.rs")
+                })
+                .expect("each list must include its mod.rs, or the file beside its directory");
             let declared = root
                 .lines()
                 .filter(|line| {

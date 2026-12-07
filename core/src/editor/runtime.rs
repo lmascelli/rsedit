@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::host::local::Variables;
-use crate::host::process::{Process, kill};
+use crate::host::process::{Process, WeakProcess, kill};
 
 /// Takes one off COUNTER, and never goes below zero: a stray extra call leaves
 /// the count at zero, rather than at `usize::MAX` with the renderer waking for
@@ -22,8 +22,7 @@ fn finish_one(counter: &AtomicUsize) {
 
 /// The processes an editor remembers, by weak reference: see
 /// `EditorState::remember_child_process`.
-pub(crate) type ChildProcesses =
-    std::sync::Mutex<Vec<std::sync::Weak<std::sync::Mutex<Option<std::process::Child>>>>>;
+pub(crate) type ChildProcesses = std::sync::Mutex<Vec<WeakProcess>>;
 
 impl<B: BufferTrait> EditorState<B> {
     // ------------------------------------------------------------------
@@ -181,19 +180,19 @@ impl<B: BufferTrait> EditorState<B> {
             .collect()
     }
 
-    /// Remembers PROCESS, a shell command's or a dialogue's, until it ends:
-    /// see [`Self::child_processes`]. One on another machine is not: its
-    /// agent ends it when the connection closes.
+    /// Remembers PROCESS, a shell command's, a dialogue's or a pty's, until
+    /// it ends: see [`Self::child_processes`]. One on another machine is
+    /// not: its agent ends it when the connection closes.
     pub(crate) fn remember_child_process(&self, process: &Process) {
-        let Process::Local(process) = process else {
+        let Some(process) = process.downgrade() else {
             return;
         };
         let mut processes = self
             .child_processes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        processes.retain(|process| process.strong_count() > 0);
-        processes.push(Arc::downgrade(process));
+        processes.retain(|process| process.upgrade().is_some());
+        processes.push(process);
     }
 
     /// Returns the processes the editor started that have not ended.
@@ -202,8 +201,7 @@ impl<B: BufferTrait> EditorState<B> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
-            .filter_map(std::sync::Weak::upgrade)
-            .map(Process::Local)
+            .filter_map(WeakProcess::upgrade)
             .collect()
     }
 

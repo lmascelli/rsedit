@@ -143,17 +143,21 @@ jobs:
             pkg-config libxkbcommon-dev libwayland-dev libx11-dev \
             libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev
 
+      # Su Windows solo i test del pty, che la compilazione incrociata non
+      # prova: che un programma parta davvero su una ConPTY.
       - name: Run workspace tests
-        if: runner.os != 'Windows'
         env:
           NO_COLOR: ""
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             cargo test --locked --workspace --target "$TARGET"
+          elif [ "$RUNNER_OS" = Windows ]; then
+            cargo test --locked -p rsedit_core --target "$TARGET" -- \
+              pty_tests
           else
             cargo test --locked --workspace --target "$TARGET" -- \
               ssh_tests remote_tests remote_file_tests \
-              server_tests client_tests attach_tests
+              server_tests client_tests attach_tests pty_tests
           fi
 
       - name: Download agents

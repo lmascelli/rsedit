@@ -40,7 +40,8 @@
 //!                user's files there: local.rs, and disk.rs for the files
 //!                visited, are where this machine's disk is asked about
 //!                them, and where its processes start; process.rs is what is
-//!                done to one started; ignore.rs reads the patterns of ignore
+//!                done to one started; pty.rs opens a pty and starts a
+//!                program on it; ignore.rs reads the patterns of ignore
 //!                files; remote/ is the connection to an agent on another
 //!                machine, which Host::Remote sends each operation to, and
 //!                how ssh opens it and brings the agent up there. Knows

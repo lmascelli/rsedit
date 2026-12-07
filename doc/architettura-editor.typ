@@ -178,7 +178,7 @@ lì e nella mappa di `lib.rs`.
   [`shipped_data.rs`], [I moduli, i temi e le pagine che l'eseguibile porta con sé, e la loro scrittura nella directory dei dati: `ensure_in`, `restore_data` (@dati-distribuiti).],
   [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, undo, mark, overlay, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
   [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
-  [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento); un'altra macchina attraverso il suo agente, in `remote/`: la connessione, i suoi thread e le richieste in volo (`connection.rs`), i canali dei processi (`channel.rs`) (@remoto-connessione), la memoria breve delle sue risposte (`cache.rs`, @remoto-file).],
+  [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); un pty e il programma che vi gira (`pty.rs`, con `pty/unix.rs` e `pty/windows.rs`, @term-pty); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento); un'altra macchina attraverso il suo agente, in `remote/`: la connessione, i suoi thread e le richieste in volo (`connection.rs`), i canali dei processi (`channel.rs`) (@remoto-connessione), la memoria breve delle sue risposte (`cache.rs`, @remoto-file).],
   [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), i processi, i loro thread e le finestre dei loro canali (`processes.rs`), l'ambiente di login e `print_env` (`environment.rs`), la sorveglianza dei file (`watch.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
@@ -5529,6 +5529,9 @@ Ciò che vale per ogni processo che l'editor avvia sta in `host/`
 - *La lettura*: `read_some` legge ciò che c'è nella pipe, fino a `BATCH`
   byte, e riprova dopo un'interruzione; `incomplete_tail` dice quanti byte in
   fondo sono l'inizio di un carattere non ancora arrivato intero.
+- *Il pty*: un programma su un pty parte con `Pty::spawn` e non con `spawn`,
+  e poi si ferma, si aspetta e si registra come gli altri; su Windows è un
+  `Process::Job` (@term-pty).
 
 === I processi dialoganti <processi-dialoganti>
 
@@ -11267,7 +11270,8 @@ griglia, colori, movimenti del cursore, risposte. Il meccanismo sta in
 `term/`, che come `text/` e `host/` non sa nulla dell'editor e non usa nulla
 di ciò che viene dopo nella mappa (@panoramica-editor). Per ora `term/` ha il
 parser, la griglia, la semantica di xterm, le risposte e gli eventi, e la
-codifica dell'input, che fuori dai test nessuno usa ancora.
+codifica dell'input, che fuori dai test nessuno usa ancora. Il pty su cui
+gira il programma sta in `host/` (@term-pty).
 
 == Il parser <term-parser>
 
@@ -11627,6 +11631,68 @@ Quattro decisioni:
   largo, senza 1006, il programma non sente i clic oltre la colonna 223.
   Scartato: fermarli all'ultima cella, che darebbe un clic nel posto
   sbagliato; la codifica UTF-8 di 1005, che pochi programmi capiscono.
+
+== Il pty <term-pty>
+
+`host/pty.rs` apre un pty e vi fa girare un programma. `Pty::open` lo apre di
+una misura; `spawn` vi avvia uno `Spec` in una sessione sua, con il pty per
+terminale, e ne restituisce il `Process`; `output` e `input` sono ciò che il
+programma scrive e ciò che legge, `resize` cambia la misura. Dello `Spec` non
+legge `input`, `merged` e `leads`: le pipe e la sessione sono quelle del pty,
+che ha un programma solo. La fine si sa in due tempi, come per le pipe:
+`Output` dà 0 byte quando il terminale se n'è andato, poi `reap` dà lo stato.
+Il programma si ferma, si aspetta e si registra con `remember_child_process`
+come gli altri figli (@processi-figli). Due motori danno la stessa
+interfaccia, `pty/unix.rs` e `pty/windows.rs`, con le dichiarazioni di `libc`
+e di `windows-sys`, dipendenze di `rsedit_core` per sistema: costanti e
+prototipi cambiano tra glibc, musl e macOS.
+
+#ref-table(
+  columns: (2.2cm, 1fr, 1fr),
+  header: ([], [Unix], [Windows]),
+  [Apertura], [`posix_openpt`, `grantpt`, `unlockpt`, `ptsname`; su Linux `IUTF8`, perché la cancellazione tolga un carattere e non un byte], [`CreatePseudoConsole`, cercata a runtime in `kernel32`, tra due pipe; sotto Windows 10 1809 `open` risponde `Unsupported`],
+  [Avvio], [`Command`, con il lato del programma per stdin, stdout e stderr; nel figlio `setsid` e `TIOCSCTTY`], [`CreateProcessW` sospeso, con `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`, la riga di comando quotata per `CommandLineToArgvW`, l'ambiente in un blocco, nessun handle ereditato; nel Job Object, poi `ResumeThread`],
+  [Processo], [`Process::Local`, un `Child`], [`Process::Job`: il processo e il suo Job Object],
+  [Misura], [`TIOCSWINSZ`, che manda `SIGWINCH` al gruppo in primo piano], [`ResizePseudoConsole`],
+  [Fine], [`EIO`, o 0 byte, quando nessuno ha più il lato del programma], [la pipe rotta, quando la ConPTY si chiude],
+  [`^C` scritto], [`SIGINT` al gruppo in primo piano, dalla disciplina di linea], [`CTRL_C_EVENT`, da ConPTY],
+  [Arresto], [`TERM`, `CONT` e poi `KILL` al gruppo; chiudere il pty manda `SIGHUP`], [`TerminateJobObject`, con il codice 1: tutto l'albero, subito; chiudere il Job Object, quando `reap` lo toglie o l'editor finisce, fa lo stesso],
+)
+
+ConPTY non passa i byte così come sono: li interpreta e ridisegna il suo
+schermo verso l'editor, e gli spazi possono diventare movimenti del cursore.
+I test di Windows guardano il testo senza sequenze e senza spazi.
+
+Quattro decisioni:
+
++ *Su Windows il processo è un `Job`.* La libreria standard non avvia un
+  processo con l'attributo della ConPTY, e un processo avviato con
+  `CreateProcessW` non diventa un `Child`. `Process` ha una variante in più,
+  solo su Windows, che `reap`, `stop_process`, `signal`, `kill` e `abandon`
+  trattano accanto a `Local`; l'editor ricorda i suoi processi come
+  `WeakProcess`, che può essere l'uno o l'altro. Costo: un ramo in più in
+  ogni funzione di `process.rs`. Scartato: un tipo che imitasse `Child`
+  dentro `Local`, che avrebbe cambiato tutti i suoi clienti.
++ *Il thread `pty end`.* ConPTY sopravvive al suo programma, e la sua pipe
+  d'uscita finisce solo quando la si chiude; chiuderla aspetta che l'uscita
+  sia letta. Un thread per programma ne aspetta la fine e chiude la ConPTY:
+  l'uscita finisce come su Unix, e poi `reap` trova lo stato. Anche la
+  chiusura di un `Pty` lasciato va su un thread suo, `pty close`, mai su
+  uno che chi legge potrebbe aspettare. Costo: un thread fermo per ogni
+  programma su Windows. Scartato: chiudere in `reap`, che si chiama solo
+  dopo la fine dell'uscita.
++ *ConPTY a runtime.* Collegate, `CreatePseudoConsole` e le sue sorelle
+  impedirebbero all'editor di partire sotto Windows 10 1809. Si cercano una
+  volta con `GetProcAddress`. Costo: tre prototipi scritti a mano. Scartato:
+  quelli di `windows-sys`, che le collegano.
++ *`ptsname` a turno.* `ptsname` risponde in una memoria sua, che la
+  chiamata dopo sovrascrive, e `ptsname_r` non c'è su ogni Unix. Le chiamate
+  dell'editor si alternano sotto un lock. Costo: due aperture insieme
+  aspettano l'una l'altra, per un attimo. Scartato: `ptsname_r`.
+
+I test (`pty_tests`) girano nel workflow di rilascio anche sui runner
+`macos-15` e `windows-2022`: la compilazione incrociata prova che il codice
+compila, non che un pty si apre.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

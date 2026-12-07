@@ -8,6 +8,8 @@
 //!
 //! Design: `doc/architettura-editor.typ, <processi-figli>`.
 use super::local::{Leads, Spec};
+#[cfg(windows)]
+use super::pty::Job;
 use super::remote::channel::{ChannelReader, ChannelWriter};
 use super::remote::connection::{Connection, RemoteError};
 use crate::wire::{Frame, Kind, Op, Reader, WireError, Writer};
@@ -41,9 +43,32 @@ pub(crate) enum Process {
     /// given to another, and a signal sent to that number then would reach a
     /// stranger.
     Local(Arc<Mutex<Option<Child>>>),
+    /// On this machine, on a pty of Windows, where it is not a `Child`: see
+    /// [`Job`]. Under its lock as `Local` is.
+    #[cfg(windows)]
+    Job(Arc<Mutex<Option<Job>>>),
     /// On another, by its agent: stopping it is a `Stop`, a signal a
     /// `Signal`, and waiting for it waiting for its `Exit`.
     Remote(Arc<Remote>),
+}
+
+/// A [`Process`] of this machine, by weak reference: what is remembered of
+/// one without keeping it.
+pub(crate) enum WeakProcess {
+    Local(Weak<Mutex<Option<Child>>>),
+    #[cfg(windows)]
+    Job(Weak<Mutex<Option<Job>>>),
+}
+
+impl WeakProcess {
+    /// Returns the process, while somebody still has it.
+    pub(crate) fn upgrade(&self) -> Option<Process> {
+        match self {
+            WeakProcess::Local(local) => local.upgrade().map(Process::Local),
+            #[cfg(windows)]
+            WeakProcess::Job(job) => job.upgrade().map(Process::Job),
+        }
+    }
 }
 
 impl Process {
@@ -58,10 +83,22 @@ impl Process {
     pub(crate) fn lost(&self) -> bool {
         match self {
             Process::Local(_) => false,
+            #[cfg(windows)]
+            Process::Job(_) => false,
             Process::Remote(remote) => remote
                 .connection
                 .upgrade()
                 .is_none_or(|connection| connection.state().is_over()),
+        }
+    }
+
+    /// Returns it by weak reference: none for one on another machine.
+    pub(crate) fn downgrade(&self) -> Option<WeakProcess> {
+        match self {
+            Process::Local(local) => Some(WeakProcess::Local(Arc::downgrade(local))),
+            #[cfg(windows)]
+            Process::Job(job) => Some(WeakProcess::Job(Arc::downgrade(job))),
+            Process::Remote(_) => None,
         }
     }
 }
@@ -292,6 +329,12 @@ fn signal_group(group: u32, signals: &[&str]) {
 pub(crate) fn stop_process(process: &Process) {
     let local = match process {
         Process::Local(local) => local,
+        // No `TERM` to its tree: killed at once, with it.
+        #[cfg(windows)]
+        Process::Job(_) => {
+            kill(process);
+            return;
+        }
         Process::Remote(remote) => {
             remote.ask(Op::Stop, |_| {});
             return;
@@ -379,6 +422,17 @@ impl Signal {
 pub(crate) fn signal(process: &Process, signal: Signal) -> bool {
     let local = match process {
         Process::Local(local) => local,
+        #[cfg(windows)]
+        Process::Job(job) => {
+            let mut guard = lock(job);
+            let Some(job) = guard.as_mut() else {
+                return false;
+            };
+            return match signal {
+                Signal::Terminate | Signal::Kill => job.kill().is_ok(),
+                Signal::Interrupt | Signal::Quit | Signal::Hangup => false,
+            };
+        }
         Process::Remote(remote) => {
             return remote.ask(Op::Signal, |w| {
                 w.u8(signal.code());
@@ -408,6 +462,13 @@ pub(crate) fn signal(process: &Process, signal: Signal) -> bool {
 pub(crate) fn kill(process: &Process) {
     let local = match process {
         Process::Local(local) => local,
+        #[cfg(windows)]
+        Process::Job(job) => {
+            if let Some(job) = lock(job).as_mut() {
+                let _ = job.kill();
+            }
+            return;
+        }
         Process::Remote(_) => {
             signal(process, Signal::Kill);
             return;
@@ -431,6 +492,9 @@ pub(crate) fn abandon(process: &Process) {
                 let _ = child.wait();
             }
         }
+        // Closing the job ends what is left of it.
+        #[cfg(windows)]
+        Process::Job(job) => drop(lock(job).take()),
         Process::Remote(remote) => remote.forget(),
     }
 }
@@ -446,7 +510,9 @@ pub(crate) fn reap(process: &Process) -> std::io::Result<Ended> {
     let mut pause = Duration::from_millis(1);
     loop {
         let looked = match process {
-            Process::Local(local) => look(local),
+            Process::Local(local) => look(local, Child::try_wait),
+            #[cfg(windows)]
+            Process::Job(job) => look(job, Job::try_wait),
             Process::Remote(remote) => look_remote(remote),
         };
         if let Some(ended) = looked {
@@ -457,13 +523,17 @@ pub(crate) fn reap(process: &Process) -> std::io::Result<Ended> {
     }
 }
 
-/// Looks once whether the process of LOCAL has ended: `None` while it runs.
-fn look(local: &Mutex<Option<Child>>) -> Option<std::io::Result<Ended>> {
+/// Looks once, with TRY_WAIT, whether the process of LOCAL has ended: `None`
+/// while it runs.
+fn look<T>(
+    local: &Mutex<Option<T>>,
+    try_wait: fn(&mut T) -> std::io::Result<Option<ExitStatus>>,
+) -> Option<std::io::Result<Ended>> {
     let mut guard = lock(local);
     let Some(child) = guard.as_mut() else {
         return Some(Err(std::io::Error::other("it has already been waited for")));
     };
-    match child.try_wait() {
+    match try_wait(child) {
         Ok(Some(status)) => {
             guard.take();
             Some(Ok(status.into()))

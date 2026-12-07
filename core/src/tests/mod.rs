@@ -105,6 +105,7 @@ mod process_tests;
 mod project_tests;
 mod prompt_defaults_tests;
 mod prompt_layout_tests;
+mod pty_tests;
 mod quit_safety_tests;
 mod raw_string_tests;
 mod rectangle_tests;

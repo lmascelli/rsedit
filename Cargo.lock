@@ -1943,10 +1943,12 @@ dependencies = [
 name = "rsedit_core"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "regex",
  "risp",
  "unicode-width",
  "vte",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
