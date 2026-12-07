@@ -1,0 +1,11 @@
+size 10x5
+cursor 4,5
+screen
+|x         |
+|redT      |
+|          |
+|ind plain |
+|lasty     |
+styles
+1 0..3 fg=1 bold
+4 0..5 underline

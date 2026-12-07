@@ -1,0 +1,11 @@
+size 6x6
+cursor 5,0
+scrollback
+|ab cd |
+screen
+|      |
+|      |
+|4     |
+|x     |
+|6     |
+|      |

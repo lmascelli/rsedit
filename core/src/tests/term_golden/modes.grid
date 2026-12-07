@@ -1,0 +1,10 @@
+size 8x4
+cursor 3,2 hidden underline blinking
+modes cursor-keys insert bracketed-paste focus mouse=drag mouse-sgr synchronized
+scrollback
+|abcdefgj|
+screen
+|1abc345 |
+|x       |
+|y       |
+| z      |

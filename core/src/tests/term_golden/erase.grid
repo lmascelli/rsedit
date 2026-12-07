@@ -1,0 +1,11 @@
+size 8x6
+cursor 0,7 wrap
+screen
+|       !|
+|   bbbbb|
+|ccc     |
+|    dddd|
+|e   eeee|
+|ffff    |
+styles
+4 1..4 bg=4

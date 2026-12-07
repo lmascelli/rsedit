@@ -1,0 +1,12 @@
+size 8x3
+cursor 2,0
+scrollback
+|one     |
+|EEEEEEEE|
+screen
+|EEabqEEE|
+|EEEEEEEE|
+|        |
+styles
+0 2..5 bg=1
+2 0..8 bg=1

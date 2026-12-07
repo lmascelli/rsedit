@@ -1,0 +1,13 @@
+size 12x6
+cursor 5,1
+scrollback
+|one     tab |
+|Xc          |
+|vt          |
+screen
+|  ff        |
+|    bel!    |
+|lnm         |
+|next        |
+|0123456789ab|+
+|Z           |

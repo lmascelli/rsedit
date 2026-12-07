@@ -1,0 +1,7 @@
+size 20x4
+cursor 3,19 wrap
+screen
+|        A       B  C|+
+|D                   |
+|        b   a       |
+|            c      d|

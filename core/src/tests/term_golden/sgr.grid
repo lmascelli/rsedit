@@ -1,0 +1,31 @@
+size 16x4
+cursor 3,1
+screen
+|BDIUCWKRHS.     |
+|rgbdxyzw.       |
+|uvwop.          |
+|E               |
+styles
+0 0..1 bold
+0 1..2 bold dim
+0 2..3 italic
+0 3..4 underline
+0 4..5 underline=curly
+0 5..6 underline=double
+0 6..7 blink
+0 7..8 reverse
+0 8..9 hidden
+0 9..10 strike
+1 0..1 fg=1
+1 1..2 fg=1 bg=2
+1 2..3 fg=11 bg=12
+1 4..5 fg=208
+1 5..6 fg=208 bg=17
+1 6..7 fg=#ff8000 bg=17
+1 7..8 fg=#010203 bg=#040506
+2 0..1 underline underline-color=196
+2 1..2 underline underline-color=#090807
+2 2..3 underline
+2 4..5 fg=1 bold
+3 0..1 bg=4 bold
+3 1..16 bg=4
