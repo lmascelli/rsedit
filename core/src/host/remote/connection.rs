@@ -87,6 +87,8 @@ impl State {
 pub(crate) enum RemoteError {
     /// The connection ended without being asked to.
     Lost,
+    /// SSH or the agent failed before the connection was ready.
+    Opening(String),
     /// The connection was closed.
     Closed,
     /// Nothing comes from the connection: a synchronous call does not wait.
@@ -106,6 +108,7 @@ impl std::fmt::Display for RemoteError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RemoteError::Lost => write!(f, "connection lost"),
+            RemoteError::Opening(why) => f.write_str(why),
             RemoteError::Closed => write!(f, "connection closed"),
             RemoteError::Unresponsive => write!(f, "connection not responding"),
             RemoteError::Connecting => write!(f, "connecting; try again once it is open"),
@@ -122,7 +125,7 @@ impl From<RemoteError> for io::Error {
     fn from(why: RemoteError) -> io::Error {
         let kind = match &why {
             RemoteError::Failed(failure) => return failure.clone().into(),
-            RemoteError::Lost => io::ErrorKind::ConnectionAborted,
+            RemoteError::Lost | RemoteError::Opening(_) => io::ErrorKind::ConnectionAborted,
             RemoteError::Closed | RemoteError::Connecting => io::ErrorKind::NotConnected,
             RemoteError::Unresponsive | RemoteError::TimedOut => io::ErrorKind::TimedOut,
             RemoteError::Invalid(_) => io::ErrorKind::InvalidData,
@@ -158,6 +161,7 @@ enum Notice {
 pub(super) struct Inner {
     state: State,
     hello: Option<Hello>,
+    opening_error: Option<String>,
     /// The number of the next request.
     next: u32,
     /// Who waits for the answer of each request in flight.
@@ -190,7 +194,11 @@ impl Inner {
     /// Why nothing more will come: `None` while the connection lasts.
     pub(super) fn over(&self) -> Option<RemoteError> {
         match self.state {
-            State::Lost => Some(RemoteError::Lost),
+            State::Lost => Some(
+                self.opening_error
+                    .as_ref()
+                    .map_or(RemoteError::Lost, |why| RemoteError::Opening(why.clone())),
+            ),
             State::Closed => Some(RemoteError::Closed),
             _ => None,
         }
@@ -333,10 +341,17 @@ impl Shared {
     /// already: whoever waits is told, what was queued is dropped, and the
     /// other side is hung up.
     fn end(&self, state: State) {
+        self.finish(state, None);
+    }
+
+    fn finish(&self, state: State, error: Option<String>) {
         {
             let mut inner = self.lock();
             if inner.state.is_over() {
                 return;
+            }
+            if inner.state == State::Connecting {
+                inner.opening_error = error;
             }
             inner.state = state;
             let why = inner.over().unwrap_or(RemoteError::Lost);
@@ -536,7 +551,10 @@ impl Pending {
                 Ok(frame)
             }
             Ok(Err(why)) => {
-                self.done = matches!(why, RemoteError::Lost | RemoteError::Closed);
+                self.done = matches!(
+                    why,
+                    RemoteError::Lost | RemoteError::Opening(_) | RemoteError::Closed
+                );
                 Err(why)
             }
             Err(RecvTimeoutError::Timeout) => Err(RemoteError::TimedOut),
@@ -639,6 +657,7 @@ impl Connection {
             inner: Mutex::new(Inner {
                 state: State::Connecting,
                 hello: None,
+                opening_error: None,
                 next: 1,
                 requests: HashMap::new(),
                 queues: Default::default(),
@@ -693,6 +712,10 @@ impl Connection {
 
     pub(crate) fn state(&self) -> State {
         self.shared.lock().state
+    }
+
+    pub(crate) fn end_reason(&self) -> Option<RemoteError> {
+        self.shared.lock().over()
     }
 
     /// The machine the connection reaches, as `ssh -G` names it -- the user,
@@ -953,12 +976,18 @@ fn reading(shared: &Arc<Shared>, input: impl Read, stop: &Stop) {
             Err(why) => break Some(why),
         }
     };
-    if let Some(why) = failed
-        && !shared.lock().state.is_over()
+    let state = shared.lock().state;
+    if let Some(why) = &failed
+        && !state.is_over()
     {
-        (shared.log)(&format!("reading the agent: {why}"));
+        let action = if state == State::Connecting {
+            "opening the connection"
+        } else {
+            "reading the agent"
+        };
+        (shared.log)(&format!("{action}: {why}"));
     }
-    shared.end(State::Lost);
+    shared.finish(State::Lost, failed.map(|why| why.to_string()));
 }
 
 /// The body of the thread `NAME out`: writes what is queued, control first

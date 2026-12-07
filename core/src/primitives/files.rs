@@ -397,7 +397,7 @@ fn remote_short_path(directory: &str, prefix: &str, there: &str, home: Option<&s
 /// comes back as it is.
 pub(crate) fn at_home(name: &str, home: &std::path::Path) -> String {
     match crate::paths::split_remote(name) {
-        Some((prefix, there)) if !there.starts_with('/') => {
+        Some((prefix, there)) if !there.starts_with('/') && !crate::paths::is_windows(there) => {
             let rest = there
                 .strip_prefix('~')
                 .filter(|rest| rest.is_empty() || rest.starts_with('/'))

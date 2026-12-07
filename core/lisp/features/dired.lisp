@@ -232,11 +232,12 @@ another machine, once its connection is open."
   (let ((directory (expand-file-name directory))
         (called nil))
     (remote-connect directory
-                    (lambda (open)
+                    (lambda (open failure)
                       (setq called t)
-                      (cond ((not open) (message "Cannot list %s: no connection; see the log" directory))
+                      (cond ((not open) (message "Cannot list %s: %s" directory failure))
                             ((file-directory-p directory) (dired--show directory))
-                            (t (message "%s is not a directory" directory)))))
+                            (t (message "%s is not a directory" directory))))
+                    t)
     (unless called
       (message "Connecting to %s..." directory))))
 

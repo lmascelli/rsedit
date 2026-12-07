@@ -23,27 +23,41 @@ const SLICE: Duration = Duration::from_millis(100);
 /// so that two waits for one machine both call back.
 static WAITS: AtomicU64 = AtomicU64::new(1);
 
-/// Calls AFTER, when it is a function, with t when OPEN and nil otherwise;
-/// an error it raises goes to the log.
+fn connect_answer<B: BufferTrait>(
+    result: Result<(), String>,
+    report_error: bool,
+) -> Vec<ELispExp<B>> {
+    let mut args = vec![ELispExp::boolean(result.is_ok())];
+    if report_error {
+        args.push(result.err().map_or_else(ELispExp::nil, ELispExp::string));
+    }
+    args
+}
+
+/// Calls AFTER with the result of opening the connection. An error it raises
+/// goes to the log.
 fn call_after<B: BufferTrait>(
     ctx: &EditorState<B>,
     env: &std::sync::Arc<Env<EditorState<B>>>,
     after: &ELispExp<B>,
-    open: bool,
+    result: Result<(), String>,
+    report_error: bool,
 ) {
-    let open = if open { ELispExp::t() } else { ELispExp::nil() };
     if after.is_truthy()
-        && let Err(why) = risp::call_callable(after, &[open], env.clone(), ctx)
+        && let Err(why) =
+            risp::call_callable(after, &connect_answer(result, report_error), env.clone(), ctx)
     {
         ctx.log_diagnostic(&format!("[ERROR] remote-connect callback: {why:?}"));
     }
 }
 
-pub const REMOTE_CONNECT_DOC: &str = "(remote-connect NAME &optional AFTER): Open the \
+pub const REMOTE_CONNECT_DOC: &str = "(remote-connect NAME &optional AFTER REPORT-ERROR): Open the \
          connection of NAME, a remote name as /ssh:dev: or a file there, and return t without \
-         waiting for it. AFTER is called with t once it is open, or nil when it could not be: \
-         the log says why. For one already open, and for a local NAME, which returns nil, AFTER \
-         is called at once with t. One that has ended is opened again. See the `remote' page.\n\n\
+         waiting for it. AFTER is called with t once it is open, or nil when it could not be. \
+         With REPORT-ERROR, AFTER also receives a second argument, the error message or nil on \
+         success, and errors before the wait call AFTER at once. For one already open, and for \
+         a local NAME, which returns nil, AFTER is called at once with t. One that has ended \
+         is opened again. See the `remote' page.\n\n\
          Example:\n\
          (remote-connect \"/ssh:dev:\" (lambda (open) (message (if open \"dev\" \"no dev\"))))";
 
@@ -55,61 +69,88 @@ primitive!(remote_connect, args, env, ctx, {
         });
     };
     let after = args.get(1).cloned().unwrap_or_else(ELispExp::nil);
+    let report_error = args.get(2).is_some_and(ELispExp::is_truthy);
     let name = ctx.expand_path(name);
     let Some((prefix, _)) = crate::paths::split_remote(&name) else {
-        call_after(ctx, &env, &after, true);
+        call_after(ctx, &env, &after, Ok(()), report_error);
         return Ok(ELispExp::nil());
     };
-    let connection = ctx
-        .connection(prefix)
-        .map_err(|why| EvalError::RuntimeMessage(format!("remote-connect: {why}")))?;
+    let connection = match ctx.connection(prefix) {
+        Ok(connection) => connection,
+        Err(why) if report_error && after.is_truthy() => {
+            call_after(ctx, &env, &after, Err(why), report_error);
+            return Ok(ELispExp::nil());
+        }
+        Err(why) => return Err(EvalError::RuntimeMessage(format!("remote-connect: {why}"))),
+    };
     match connection.state() {
         State::Connecting => {
             if after.is_truthy() {
                 let name = format!("remote-connect-{}", WAITS.fetch_add(1, Ordering::Relaxed));
                 let waiting = name.clone();
-                ctx.spawn_work(&name, move |state, stop, id| {
-                    let open = loop {
+                let callback = after.clone();
+                let started = ctx.spawn_work(&name, move |state, stop, id| {
+                    let result = loop {
                         match connection.ready(SLICE) {
-                            Ok(_) => break true,
                             Err(RemoteError::TimedOut) if !stop.is_cancelled() => {}
-                            Err(_) => break false,
+                            answer => break answer.map(|_| ()).map_err(|why| why.to_string()),
                         }
                     };
-                    let open = if open { ELispExp::t() } else { ELispExp::nil() };
-                    state.owe_callback(&waiting, id, after, vec![open]);
+                    state.owe_callback(&waiting, id, callback, connect_answer(result, report_error));
                 });
+                if started.is_none() {
+                    call_after(
+                        ctx,
+                        &env,
+                        &after,
+                        Err("could not wait for the connection".into()),
+                        report_error,
+                    );
+                }
             }
         }
-        state => call_after(ctx, &env, &after, !state.is_over()),
+        _ => {
+            let result = connection.end_reason().map_or(Ok(()), |why| Err(why.to_string()));
+            call_after(ctx, &env, &after, result, report_error);
+        }
     }
     Ok(ELispExp::t())
 });
 
-pub const REMOTE_CONNECTIONS_DOC: &str = "(remote-connections): Return the connections to other \
+pub const REMOTE_CONNECTIONS_DOC: &str = "(remote-connections &optional REPORT-ERROR): Return the connections to other \
          machines, open or ended, one list each, sorted by prefix: (PREFIX STATE DELAY RECEIVED \
          SENT PROCESSES). STATE is connecting, ready, unresponsive, lost or closed; DELAY the \
          seconds the last heartbeat took, or nil; RECEIVED and SENT the bytes read and written; \
-         PROCESSES how many run there. `remote-list' shows them. See the `remote' page.\n\n\
+         PROCESSES how many run there. With REPORT-ERROR, append the error that prevented the \
+         connection from opening, or nil. `remote-list' shows them. See the `remote' page.\n\n\
          Example:\n\
          (mapcar 'car (remote-connections)) => (\"/ssh:dev:\")";
 
-primitive!(remote_connections, _args, _env, ctx, {
+primitive!(remote_connections, args, _env, ctx, {
+    let report_error = args.first().is_some_and(ELispExp::is_truthy);
     let listed = ctx
         .all_connections()
         .into_iter()
         .map(|(prefix, connection)| {
             let (received, sent) = connection.bytes();
-            ELispExp::proper_list(vec![
+            let state = connection.state();
+            let mut fields = vec![
                 ELispExp::string(prefix),
-                ELispExp::symbol(connection.state().name().into()),
+                ELispExp::symbol(state.name().into()),
                 connection
                     .delay()
                     .map_or_else(ELispExp::nil, |delay| ELispExp::number(delay.as_secs_f64())),
                 ELispExp::number(received as f64),
                 ELispExp::number(sent as f64),
                 ELispExp::number(connection.processes() as f64),
-            ])
+            ];
+            if report_error {
+                fields.push(match (state, connection.end_reason()) {
+                    (State::Lost, Some(RemoteError::Opening(why))) => ELispExp::string(why),
+                    _ => ELispExp::nil(),
+                });
+            }
+            ELispExp::proper_list(fields)
         })
         .collect();
     Ok(ELispExp::proper_list(listed))

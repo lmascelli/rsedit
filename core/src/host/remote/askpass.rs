@@ -68,7 +68,11 @@ pub(crate) fn classify(question: &str, prompt: &str) -> Kind {
 /// Returns the key MACHINE's password is cached under, `ssh:USER@HOST`, when
 /// QUESTION asks for a password: never for a passphrase or a one-time code.
 pub(crate) fn cache_key(question: &str, machine: &str) -> Option<String> {
-    (question.ends_with("password: ") && !machine.is_empty()).then(|| format!("ssh:{machine}"))
+    (question.ends_with("password: ") && !machine.is_empty()).then(|| password_key(machine))
+}
+
+pub(crate) fn password_key(machine: &str) -> String {
+    format!("ssh:{machine}")
 }
 
 /// A question a helper has asked, and the way back to it. Dropped without an

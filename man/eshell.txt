@@ -3,6 +3,7 @@ NAME
 
 SYNOPSIS
     (eshell &optional ARG)
+    (eshell-remote &optional TARGET)
     (eshell-start &optional SHELL BUFFER)
     (eshell-process &optional BUFFER)
     (eshell-send-input)
@@ -235,9 +236,15 @@ WHERE THE SHELL IS
     shell started. PowerShell does not say.
 
 REMOTE SHELLS
-    M-x eshell in a buffer of another machine, one whose directory is a
-    remote name as /ssh:dev:~/proj, runs the shell over there, in that
-    directory. The shell is that machine's login shell unless
+    Run M-x eshell-remote and enter dev, an SSH host or alias, to open a
+    new Eshell in the remote home directory. Tab completes SSH hosts.
+    Enter leo@dev#2222 to specify a user and port, or /ssh:dev:~/proj to
+    start in a particular directory. The editor prompts for SSH
+    credentials when needed and reports failures in the echo area.
+
+    M-x eshell in a buffer whose directory is remote starts the default
+    Eshell for that host in the buffer's directory, or switches to it
+    when it is already running. The shell is the remote login shell unless
     eshell-shell says another, cmd if it runs Windows; where the shell
     says it is, the buffer goes, with the same /ssh:dev: in front,
     whatever name the machine gives itself. Tab completes commands over

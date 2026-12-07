@@ -165,7 +165,7 @@
            ("C-c !" . shell-command-on-region))
     :commands (shell-execute-region shell-command-kill))
   (use-package eshell
-    :commands eshell
+    :commands (eshell eshell-remote)
     :autoload eshell-start)
   (use-package remote
     :commands remote-list

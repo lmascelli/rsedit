@@ -37,20 +37,22 @@ line along rather than being cut.")
         (t (format "%d MiB" (/ bytes (* 1024 1024))))))
 
 (defun remote-list--line (connection)
-  "The listing line for CONNECTION, as `remote-connections' gives it."
-  (let ((delay (nth 2 connection)))
+  "The listing for CONNECTION, with its opening error when it has one."
+  (let ((delay (nth 2 connection))
+        (failure (nth 6 connection)))
     (concat (remote-list--pad (nth 0 connection) remote-list-prefix-width)
             (remote-list--pad (symbol-name (nth 1 connection)) 14)
             (remote-list--pad (if delay (format "%d ms" (* delay 1000)) "-") 10)
             (remote-list--pad (remote-list--bytes (nth 3 connection)) 12)
             (remote-list--pad (remote-list--bytes (nth 4 connection)) 12)
-            (number-to-string (nth 5 connection)))))
+            (number-to-string (nth 5 connection))
+            (if failure (concat "\n  " failure) ""))))
 
 (defun remote-list--draw ()
   "Fill the listing buffer with a heading and one line per connection."
   ;; The lines worked out before the listing is written: written, it would
   ;; look modified to itself.
-  (let ((lines (mapcar 'remote-list--line (remote-connections))))
+  (let ((lines (mapcar 'remote-list--line (remote-connections t))))
     (set-buffer-read-only nil)
     (clear-buffer)
     (insert (remote-list--pad "Prefix" remote-list-prefix-width)

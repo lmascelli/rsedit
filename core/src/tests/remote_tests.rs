@@ -228,8 +228,8 @@ mod tests {
                 let _ = logged.send(line.to_string());
             };
             let host = SshHost::parse("dev").unwrap();
-            let connection =
-                connect("/ssh:dev:", host, self.settings(), &spawn, log).expect("a connection");
+            let connection = connect("/ssh:dev:", host, self.settings(), &spawn, log, |_| {})
+                .expect("a connection");
             (connection, lines)
         }
     }
@@ -348,7 +348,8 @@ mod tests {
             ..machine.settings()
         };
         let host = SshHost::parse("dev").unwrap();
-        let connection = connect("/ssh:dev:", host, settings, &spawn, log).expect("a connection");
+        let connection =
+            connect("/ssh:dev:", host, settings, &spawn, log, |_| {}).expect("a connection");
         assert!(connection.ready(DEADLINE).is_err());
         let said: Vec<String> = lines.try_iter().collect();
         assert!(said.iter().any(|line| line.contains("nowhere")), "{said:?}");
@@ -398,7 +399,7 @@ mod tests {
                 ..remote_settings(&env, &kept)
             };
             let host = SshHost::parse("dev").unwrap();
-            connect("/ssh:dev:", host, settings, &spawn, |_: &str| {}).expect("a connection")
+            connect("/ssh:dev:", host, settings, &spawn, |_| {}, |_| {}).expect("a connection")
         };
 
         let first = connect_now();
@@ -467,7 +468,8 @@ mod tests {
             let _ = logged.send(line.to_string());
         };
         let host = SshHost::parse("dev").unwrap();
-        let connection = connect("/ssh:dev:", host, settings, &spawn, log).expect("a connection");
+        let connection =
+            connect("/ssh:dev:", host, settings, &spawn, log, |_| {}).expect("a connection");
         connection
             .ready(DEADLINE)
             .expect("the agent sent says hello");
@@ -503,6 +505,97 @@ mod tests {
     fn run(src: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> ELispExp<GapBuffer> {
         let ast = Parser::new(src).next().expect("the test must parse");
         eval(&ast, env.clone(), ctx).unwrap_or_else(|why| panic!("evaluating {src}: {why:?}"))
+    }
+
+    fn wait_for_editor(ctx: &Ctx, env: &Arc<Env<Ctx>>, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "editor said: {}", ctx.get_echo_message());
+            ctx.tick(env);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn remote_eshell_command_opens_a_shell_in_the_ssh_hosts_home() {
+        let Some(agent) = built_agent() else {
+            return;
+        };
+        let machine = Machine::new("eshell-command", "");
+        machine.keep(&agent);
+        machine.give(&agent, b"");
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        crate::tests::shipped::load_default_modules(&env, &ctx);
+        run(
+            &format!(
+                "(progn (setq remote-ssh-program {:?})
+                        (setq remote-agent-directory {:?})
+                        (setq remote-batch t)
+                        (setq eshell-shell 'sh)
+                        (eshell))",
+                machine.ssh(),
+                machine.agents().display().to_string(),
+            ),
+            &env,
+            &ctx,
+        );
+        assert_eq!(ctx.get_current_buffer_name(), "*eshell*");
+        run("(eshell-remote)", &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), "*Minibuffer*");
+        run(r#"(progn (insert "dev") (minibuffer-confirm))"#, &env, &ctx);
+
+        let remote = "*eshell*</ssh:dev:>";
+        wait_for_editor(&ctx, &env, || ctx.get_current_buffer_name() == remote);
+        assert!(run("(eshell-process)", &env, &ctx).is_truthy());
+        run(r#"(process-send (eshell-process) "pwd\n")"#, &env, &ctx);
+        let home = machine.0.join("home").display().to_string();
+        wait_for_editor(&ctx, &env, || {
+            ctx.with_buffer(remote, |buffer| buffer.text.to_string().contains(&home))
+                .unwrap_or(false)
+        });
+        run(r#"(switch-to-buffer "*eshell*")"#, &env, &ctx);
+        assert!(run("(eshell-process)", &env, &ctx).is_truthy());
+    }
+
+    #[test]
+    fn remote_commands_show_the_ssh_error_and_remote_list_keeps_it() {
+        let reason = "leo@dev: Permission denied (publickey,password).";
+        let machine = Machine::new(
+            "ssh-denied",
+            &format!("printf '%s\\n' '{reason}' 'debug1: closed' >&2; exit 255"),
+        );
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        crate::tests::shipped::load_default_modules(&env, &ctx);
+        run(
+            &format!(
+                r#"(progn (setq remote-ssh-program {:?})
+                          (setq password-cache-expiry nil)
+                          (password-cache-add "ssh:leo@machine.example" "wrong")
+                          (password-cache-add "ssh:leo@other.example" "cached"))"#,
+                machine.ssh()
+            ),
+            &env,
+            &ctx,
+        );
+        for (command, action) in [
+            (r#"(eshell-remote "leo@dev#2222")"#, "Cannot open Eshell"),
+            (r#"(dired "/ssh:leo@dev#2222:/tmp")"#, "Cannot list"),
+            (r#"(find-file-async "/ssh:leo@dev#2222:/tmp/file")"#, "Cannot open"),
+        ] {
+            ctx.set_echo_message("");
+            run(command, &env, &ctx);
+            wait_for_editor(&ctx, &env, || {
+                let message = ctx.get_echo_message();
+                message.starts_with(action) && message.ends_with(reason)
+            });
+        }
+        assert!(run(r#"(password-in-cache-p "ssh:leo@machine.example")"#, &env, &ctx).is_nil());
+        assert!(run(r#"(password-in-cache-p "ssh:leo@other.example")"#, &env, &ctx).is_truthy());
+        assert_eq!(ctx.get_current_buffer_name(), "*scratch*");
+        run("(remote-list)", &env, &ctx);
+        let listing = text(run("(buffer-string)", &env, &ctx)).unwrap();
+        assert!(listing.contains("/ssh:leo@dev#2222:"));
+        assert!(listing.contains(reason), "{listing}");
     }
 
     #[test]

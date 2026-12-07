@@ -425,13 +425,14 @@ line the output ends with, when there is one."
 ;; Starting a shell
 ;; ---------------------------------------------------------------------------
 
-(defun eshell--free-buffer-name ()
-  "A name for a new shell's buffer that no buffer has."
-  (let ((name eshell-buffer-name)
-        (count 1))
+(defun eshell--free-buffer-name (&optional base)
+  "An unused shell buffer name based on BASE or `eshell-buffer-name'."
+  (let* ((base (or base eshell-buffer-name))
+         (name base)
+         (count 1))
     (while (member name (all-buffer-names))
       (setq count (+ count 1))
-      (setq name (concat eshell-buffer-name "<" (number-to-string count) ">")))
+      (setq name (concat base "<" (number-to-string count) ">")))
     name))
 
 (defun eshell-process (&optional buffer)
@@ -540,18 +541,88 @@ when none is, the one it ran last or the default when SHELL is nil."
   "The names of the shells in `eshell-shells' that INPUT matches."
   (fuzzy-filter input (mapcar (lambda (entry) (symbol-name (car entry))) eshell-shells)))
 
+(defun eshell--remote-buffer-name (prefix)
+  "The default Eshell buffer name for the SSH PREFIX."
+  (format "%s<%s>" eshell-buffer-name prefix))
+
+(defun eshell--open-remote (directory &optional shell buffer)
+  "Wait for DIRECTORY's SSH connection, then show an Eshell there."
+  (let ((prefix (file-remote-p directory))
+        (called nil)
+        (handle nil))
+    (remote-connect
+     directory
+     (lambda (open failure)
+       (setq called t)
+       (if open
+           (condition-case why
+               (setq handle
+                     (if (and buffer (eshell-process buffer))
+                         (eshell--open shell buffer)
+                         (with-directory
+                          directory
+                          (lambda ()
+                            (eshell--open
+                             shell
+                             (or buffer (eshell--free-buffer-name
+                                         (eshell--remote-buffer-name prefix))))))))
+             (error (message "Cannot open Eshell in %s: %s" directory why)))
+           (message "Cannot open Eshell on %s %s" prefix failure)))
+     t)
+    (unless called
+      (message "Connecting to %s for Eshell..." prefix))
+    handle))
+
+(defun eshell--remote-candidates (input)
+  "The SSH hosts that match INPUT."
+  (fuzzy-filter
+   input
+   (mapcar (lambda (host)
+             (let ((name (if (string-match-p ":" host) (concat "[" host "]") host)))
+               (if (string-prefix-p "/ssh:" input) (concat "/ssh:" name ":") name)))
+           (remote-hosts))))
+
+(defcommand eshell-remote (&optional target) nil
+  "Open an Eshell through SSH in a new buffer.
+Enter an SSH host or alias, optionally as USER@HOST#PORT, to start in its
+home directory. A name like /ssh:dev:~/src starts in that directory.
+Use Tab to complete an SSH host. TARGET supplies the destination from Lisp."
+  (if (null target)
+      (minibuffer-read "SSH host or /ssh:HOST:PATH:" 'eshell-remote 'eshell--remote-candidates)
+      (let* ((target (string-trim target))
+             (remote (string-prefix-p "/ssh:" target))
+             (directory (if remote target (concat "/ssh:" target ":")))
+             (prefix (file-remote-p directory)))
+        (if (and prefix
+                 (or remote (and (equal prefix directory)
+                                 (not (string-match-p "[/ \t\r\n]" target)))))
+            (eshell--open-remote directory)
+            (message "Enter an SSH host, USER@HOST#PORT, or /ssh:HOST:PATH")))))
+
 (defcommand eshell (&optional arg) ("P")
-  "Switch to *eshell*, and start a shell in it when none is running there:
-the shell it ran last, or `eshell-shell'. With a prefix argument, ask which
-shell, and start it in a buffer of its own. Return the shell's handle.
+  "Switch to the Eshell for this host and start a shell if needed.
+Use `eshell-remote' to choose an SSH host directly. With a prefix argument,
+ask which shell to start in a new buffer. Return the shell's handle when
+available immediately.
 Without one, the functions on eshell-open-functions are asked first, and the
 one that answers non-nil has opened the shell where it wants."
-  (if arg
-      (minibuffer-read "Shell:"
-                       (lambda (name) (eshell--open (intern name) nil))
-                       'eshell--shell-candidates)
-      (or (run-hook-with-args-until-success "eshell-open-functions")
-          (eshell--open nil eshell-buffer-name))))
+  (let* ((directory (working-directory))
+         (prefix (file-remote-p directory)))
+    (if arg
+        (minibuffer-read "Shell:"
+                         (lambda (name)
+                           (if prefix
+                               (eshell--open-remote directory (intern name))
+                               (eshell--open (intern name) nil)))
+                         'eshell--shell-candidates)
+        (or (run-hook-with-args-until-success "eshell-open-functions")
+            (if prefix
+                (eshell--open-remote directory nil
+                                     (if (and (eq (major-mode) 'eshell-mode)
+                                              (equal prefix (file-remote-p (buffer-directory))))
+                                         (current-buffer)
+                                         (eshell--remote-buffer-name prefix)))
+                (eshell--open nil eshell-buffer-name))))))
 
 ;; ---------------------------------------------------------------------------
 ;; History

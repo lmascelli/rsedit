@@ -2,8 +2,8 @@ NAME
     remote - files on other machines, through ssh
 
 SYNOPSIS
-    (remote-connect NAME &optional AFTER)
-    (remote-connections)
+    (remote-connect NAME &optional AFTER REPORT-ERROR)
+    (remote-connections &optional REPORT-ERROR)
     (remote-disconnect NAME)
     (remote-forget-cache &optional NAME)
     (remote-hosts &optional DIRECTORY)
@@ -44,6 +44,10 @@ DESCRIPTION
     once it is open, or could not be. A connection that has ended is opened
     again by the next operation that asks for it. One that nothing has used
     for ten minutes is closed: see LISTING CONNECTIONS.
+
+SHELLS
+    M-x eshell-remote asks for an SSH host or remote directory. See the
+    `eshell' page for examples.
 
 FILES
     C-x C-f opens a remote name as any other. When its machine is not
@@ -150,10 +154,14 @@ CONNECTING
     ssh, and remote-ssh-options adds options, after the editor's and before
     the host.
 
-    ssh has no terminal to ask on, and asks the editor instead: see
-    PASSWORDS. When ssh fails -- a key refused, a question refused -- the
-    connection ends, and the log, M-x switch-to-messages, has what ssh
-    said.
+    ssh asks the editor for answers to its questions: see PASSWORDS.
+    When SSH fails, the command that opened the connection reports the
+    reason in the echo area. Open M-x remote-list to review it later, or
+    M-x switch-to-messages for the full SSH output.
+
+    With REPORT-ERROR, a remote-connect callback receives a second
+    argument. It is the error message when opening fails, or nil on
+    success.
 
     Before connecting, the editor asks ssh -G which machine HOST is: its
     user, its real name and its port, which tell two names of one machine,
@@ -326,8 +334,9 @@ LISTING CONNECTIONS
     M-x remote-list shows the connections in the *Remote Connections*
     buffer, one per line under a heading: the prefix of the names each one
     serves, its state, the delay of its last heartbeat, the bytes read from
-    the machine and written to it, and how many processes run there. d
-    closes the connection on the cursor's line, g lists them again.
+    the machine and written to it, and how many processes run there.
+    When opening failed, the explanation appears below the connection.
+    d closes the connection on the cursor's line, g lists them again.
 
     A connection is connecting until the agent over there has said hello,
     and then ready. It is unresponsive while nothing has come for 10 seconds
@@ -345,7 +354,8 @@ LISTING CONNECTIONS
     what a module that follows a machine waits for. Add a function with nil in
     place of the mode in `add-hook'.
 
-    remote-connections gives the same as a list. A connection's three
+    remote-connections gives the same as a list. With REPORT-ERROR it
+    appends the opening error or nil to each entry. A connection's three
     threads are in M-x work-list as ssh HOST, ssh HOST out and ssh HOST
     errors, HOST as the name writes it: stop-worker with any of the three
     closes the connection.

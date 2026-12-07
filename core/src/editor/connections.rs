@@ -45,6 +45,13 @@ impl<B: BufferTrait> EditorState<B> {
         };
         let (log, tag) = (Arc::clone(&self.log), prefix.to_string());
         let log = move |line: &str| Log::append(&log, &format!("[REMOTE] {tag} {line}"));
+        let passwords = Arc::clone(&self.passwords);
+        let forget_password = move |key: &str| {
+            passwords
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(key);
+        };
         let (connection, replaced) = self.connections_mut(|connections| {
             if let Some(connection) = connections.get(prefix).filter(live) {
                 return Ok((connection, None));
@@ -58,7 +65,7 @@ impl<B: BufferTrait> EditorState<B> {
                 },
                 ..settings
             };
-            let opened = bootstrap::connect(&name, host, settings, &spawn, log)
+            let opened = bootstrap::connect(&name, host, settings, &spawn, log, forget_password)
                 .map_err(|why| format!("{prefix} cannot be opened: {why}"))?;
             let opened = Arc::new(opened);
             let replaced = connections.insert(prefix, Arc::clone(&opened));

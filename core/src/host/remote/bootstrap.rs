@@ -143,13 +143,15 @@ impl Default for Settings {
 /// answers, and waits for them, as SETTINGS say.
 /// When it cannot, the connection is lost and LOG says why; LOG also has
 /// ssh's errors, and the text the login shell printed first, skipped, with a
-/// warning. SPAWN and LOG are what [`Connection::over`] takes.
+/// warning. FORGET_PASSWORD removes an askpass cache entry when SSH rejects
+/// authentication. SPAWN and LOG are what [`Connection::over`] takes.
 pub(crate) fn connect(
     name: &str,
     host: SshHost,
     settings: Settings,
     spawn: &dyn Fn(&str, Body) -> bool,
     log: impl Fn(&str) + Send + Sync + 'static,
+    forget_password: impl Fn(&str) + Send + 'static,
 ) -> io::Result<Connection> {
     let log: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(log);
     let (idle, timeout, cache_ttl) = (settings.idle, settings.timeout, settings.cache_ttl);
@@ -165,6 +167,7 @@ pub(crate) fn connect(
         ended: Arc::clone(&ended),
         machine: Arc::clone(&machine),
         log: Arc::clone(&log),
+        forget_password: Box::new(forget_password),
         input,
         errors,
     };
@@ -189,8 +192,7 @@ pub(crate) fn connect(
 }
 
 /// What the connection's thread reads: the opening, made at its first read;
-/// then the hello the opening read, and what ssh writes after it; nothing
-/// once the opening has failed.
+/// then the hello the opening read, and what ssh writes after it.
 enum Opened {
     Opening(Box<Opening>),
     Open(io::Chain<Cursor<Vec<u8>>, ChildStdout>),
@@ -199,11 +201,10 @@ enum Opened {
 
 impl Read for Opened {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if let Opened::Opening(_) = self
+        if matches!(self, Opened::Opening(_))
             && let Opened::Opening(opening) = std::mem::replace(self, Opened::Failed)
-            && let Some(input) = opening.open()
         {
-            *self = Opened::Open(input);
+            *self = Opened::Open(opening.open().map_err(io::Error::other)?);
         }
         match self {
             Opened::Open(input) => input.read(buf),
@@ -325,23 +326,17 @@ struct Opening {
     ended: Arc<AtomicBool>,
     machine: Arc<OnceLock<SshHost>>,
     log: Arc<dyn Fn(&str) + Send + Sync>,
+    forget_password: Box<dyn Fn(&str) + Send>,
     /// Where ssh's input and errors go, once it runs.
     input: Sender<ChildStdin>,
     errors: Sender<Errors>,
 }
 
 impl Opening {
-    /// Opens the connection, and returns what its thread reads from then
-    /// on; `None`, said in the log, when it cannot.
-    fn open(self) -> Option<io::Chain<Cursor<Vec<u8>>, ChildStdout>> {
+    /// Opens the connection and returns what its thread reads from then on.
+    fn open(self) -> Result<io::Chain<Cursor<Vec<u8>>, ChildStdout>, String> {
         self.ask_machine();
-        let opened = self.bring_up();
-        if let Err(why) = &opened
-            && !self.ended.load(Ordering::SeqCst)
-        {
-            (self.log)(why);
-        }
-        opened.ok()
+        self.bring_up()
     }
 
     /// Starts PROGRAM with ARGUMENTS and VARIABLES, in a session of its own,
@@ -396,15 +391,29 @@ impl Opening {
         let Some(socket) = self.settings.askpass.as_ref().filter(|_| !self.settings.batch) else {
             return Vec::new();
         };
-        let machine = self.machine.get().unwrap_or(&self.host);
-        let machine = match &machine.user {
-            Some(user) => format!("{user}@{}", machine.host),
-            None => machine.host.clone(),
-        };
-        askpass::variables(socket, &machine).unwrap_or_else(|why| {
+        askpass::variables(socket, &self.askpass_machine()).unwrap_or_else(|why| {
             (self.log)(&format!("ssh cannot ask through the editor: {why}"));
             Vec::new()
         })
+    }
+
+    fn askpass_machine(&self) -> String {
+        let machine = self.machine.get().unwrap_or(&self.host);
+        match &machine.user {
+            Some(user) => format!("{user}@{}", machine.host),
+            None => machine.host.clone(),
+        }
+    }
+
+    fn forget_refused_password(&self, errors: &str) {
+        if self.settings.askpass.is_some()
+            && errors.lines().any(|line| {
+                line.contains(": Permission denied (")
+                    || line.trim() == "Permission denied, please try again."
+            })
+        {
+            (self.forget_password)(&askpass::password_key(&self.askpass_machine()));
+        }
     }
 
     /// Asks `ssh -G` which machine the host is, and keeps the answer; says
@@ -491,8 +500,10 @@ impl Opening {
             let (mut input, mut output, errors) =
                 self.start(&self.settings.program, arguments, self.askpass())?;
             let (copy, copies) = mpsc::channel();
-            let copy = (!windows).then_some(copy);
-            let _ = self.errors.send(Errors { pipe: errors, copy });
+            let _ = self.errors.send(Errors {
+                pipe: errors,
+                copy: Some(copy),
+            });
             match self.greet(&mut input, &mut output, windows, &mut agent)? {
                 Came::Hello(frame) => break (input, output, frame),
                 Came::Need(agent) if !copied => {
@@ -504,7 +515,24 @@ impl Opening {
                 Came::Need(_) => {
                     return Err(format!("{} asked for the agent again", self.host));
                 }
-                Came::Ended if !windows && cmd_answered(&said(&copies)) => {
+                Came::Ended => {
+                    let errors = said(&copies);
+                    if windows || !cmd_answered(&errors) {
+                        let text = String::from_utf8_lossy(&errors);
+                        self.forget_refused_password(&text);
+                        let reason = text
+                            .lines()
+                            .rev()
+                            .map(str::trim)
+                            .find(|line| {
+                                !line.is_empty()
+                                    && !["debug1:", "debug2:", "debug3:"]
+                                        .iter()
+                                        .any(|prefix| line.starts_with(prefix))
+                            })
+                            .unwrap_or("ssh ended before the agent answered");
+                        return Err(reason.chars().filter(|ch| !ch.is_control()).collect());
+                    }
                     drop((input, output));
                     let _ = process::reap(&self.program);
                     if let Some(remember) = &self.settings.remember.0 {
@@ -512,7 +540,6 @@ impl Opening {
                     }
                     windows = true;
                 }
-                Came::Ended => return Err("ssh ended before the agent answered".into()),
             }
         };
         let mut installed = false;
@@ -653,10 +680,12 @@ impl Opening {
         let _ = errors.read_to_end(&mut said);
         let status = process::reap(&self.program).map_err(|why| why.to_string())?;
         if status != process::Ended::Exited(0) || written.is_err() {
+            let errors = String::from_utf8_lossy(&said);
+            self.forget_refused_password(&errors);
             return Err(format!(
                 "{program} could not copy the agent to {}: {}",
                 self.host,
-                String::from_utf8_lossy(&said).trim()
+                errors.trim()
             ));
         }
         Ok(())
