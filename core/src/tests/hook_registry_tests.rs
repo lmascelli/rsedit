@@ -161,15 +161,161 @@ mod tests {
         assert!(checked > 0, "no module loaded declares a hook");
     }
 
+    /// The text of the `hooks' page.
+    fn hooks_page() -> String {
+        man_pages()
+            .into_iter()
+            .find(|(name, _)| name == "hooks")
+            .map(|(_, text)| text)
+            .expect("the manual has a page of the hooks")
+    }
+
+    /// Whether TEXT names HOOK as a word of its own, not as part of a longer
+    /// name.
+    fn names_hook(text: &str, hook: &str) -> bool {
+        text.match_indices(hook).any(|(at, _)| {
+            let part = |c: char| c.is_ascii_alphanumeric() || c == '-';
+            !text[..at].ends_with(part) && !text[at + hook.len()..].starts_with(part)
+        })
+    }
+
     #[test]
-    fn every_hook_the_editor_declares_is_in_the_manual() {
-        let pages = man_pages();
-        let absent: Vec<&str> = HOOKS
+    fn every_hook_declared_is_on_the_page_of_the_hooks() {
+        // The editor's, and those the modules shipped declare: the page
+        // lists them all, so that one is not missed for being a module's.
+        let page = hooks_page();
+        let mut declared: Vec<String> = HOOKS.iter().map(|hook| hook.name.to_string()).collect();
+        for (_, module) in shipped_modules() {
+            declared.extend(module_hooks(&module_source(&module)));
+        }
+        assert!(declared.len() > HOOKS.len(), "no module declares a hook");
+        let absent: Vec<&String> = declared
             .iter()
-            .map(|hook| hook.name)
-            .filter(|name| !pages.iter().any(|(_, text)| text.contains(name)))
+            .filter(|name| !names_hook(&page, name))
             .collect();
-        assert!(absent.is_empty(), "no page of the manual names {absent:?}");
+        assert!(absent.is_empty(), "the hooks page does not name {absent:?}");
+    }
+
+    /// The code of the example the hooks page introduces with INTRO: the
+    /// lines indented under it, up to the next line that is not.
+    fn example(intro: &str) -> String {
+        let page = hooks_page();
+        let start = page
+            .find(intro)
+            .unwrap_or_else(|| panic!("the hooks page has no example {intro:?}"));
+        let mut code = Vec::new();
+        for line in page[start..].lines().skip(1) {
+            match line.strip_prefix("        ") {
+                Some(text) => code.push(text),
+                // The rest of the sentence that introduces it.
+                None if code.is_empty() => continue,
+                None if line.is_empty() => code.push(""),
+                None => break,
+            }
+        }
+        code.join("\n")
+    }
+
+    #[test]
+    fn the_examples_of_the_hooks_page_work_as_written() {
+        let (ctx, env) = editor();
+        load_default_modules(&env, &ctx);
+
+        let opened = example("Say which file has been opened");
+        assert!(opened.contains("remove-hook"), "{opened}");
+        run(&opened, &env, &ctx);
+        assert!(run(r#"(hook-functions "find-file-hook")"#, &env, &ctx).is_nil());
+
+        run(
+            &example("Wrap the long lines of Markdown files"),
+            &env,
+            &ctx,
+        );
+        run(
+            r#"(buffer-create "notes.md" :mode 'markdown-mode)"#,
+            &env,
+            &ctx,
+        );
+        assert!(run(r#"(minor-mode-p 'visual-line-mode "notes.md")"#, &env, &ctx).is_truthy());
+        run(
+            r#"(buffer-create "plain" :mode 'fundamental-mode)"#,
+            &env,
+            &ctx,
+        );
+        assert!(run(r#"(minor-mode-p 'visual-line-mode "plain")"#, &env, &ctx).is_nil());
+
+        run(&example("Say how a command of M-! ended"), &env, &ctx);
+        run(
+            r#"(my-command-ended "*Shell Output*" '(exit 0))"#,
+            &env,
+            &ctx,
+        );
+        assert!(!ctx.get_echo_message().contains("ended"));
+        run(
+            r#"(my-command-ended "*Shell Output*" '(exit 2))"#,
+            &env,
+            &ctx,
+        );
+        assert!(
+            ctx.get_echo_message()
+                .contains("*Shell Output* ended: (exit 2)"),
+            "{}",
+            ctx.get_echo_message()
+        );
+
+        run(
+            &example("Say when a connection to another machine is lost"),
+            &env,
+            &ctx,
+        );
+        run(r#"(my-connection "/ssh:dev:" 'lost)"#, &env, &ctx);
+        assert_eq!(ctx.get_echo_message(), "Lost /ssh:dev:");
+
+        run(
+            &example("Say which file a closed buffer was visiting"),
+            &env,
+            &ctx,
+        );
+        run(&example("Tell a process started with"), &env, &ctx);
+        run(
+            &example("Write in the log every hook somebody is on"),
+            &env,
+            &ctx,
+        );
+        // Each line names a hook and who is on it, the modules' functions too.
+        assert!(logged(
+            &ctx,
+            "remote-connection-functions: ((nil my-connection))"
+        ));
+        assert!(ctx.get_logs().iter().any(
+            |line| line.starts_with("kill-editor-hook: ((nil") && line.contains("my-repl-bye")
+        ));
+        assert!(
+            ctx.get_logs()
+                .iter()
+                .any(|line| line.starts_with("after-close-hook: ((nil")
+                    && line.contains("my-closed"))
+        );
+        assert!(!logged(&ctx, "add-hook:"), "{:?}", ctx.get_logs());
+    }
+
+    #[test]
+    fn the_query_of_the_hooks_page_asks_and_closes_on_yes() {
+        let (ctx, env) = editor();
+        load_default_modules(&env, &ctx);
+        let query = example("as M-x eshell does when a buffer whose shell still");
+        assert!(query.contains("close-buffer-query-functions"), "{query}");
+        run("(make-mode 'my-mode)", &env, &ctx);
+        run(&query, &env, &ctx);
+        run(r#"(buffer-create "kept" :mode 'my-mode)"#, &env, &ctx);
+        let there = || run(r#"(member "kept" (all-buffer-names))"#, &env, &ctx).is_truthy();
+        run(r#"(close-buffer "kept")"#, &env, &ctx);
+        assert!(there(), "the query keeps it open while it asks");
+        run(r#"(insert "no") (minibuffer-confirm)"#, &env, &ctx);
+        assert!(there(), "no keeps it");
+        run(r#"(close-buffer "kept")"#, &env, &ctx);
+        run(r#"(insert "yes") (minibuffer-confirm)"#, &env, &ctx);
+        assert!(!there(), "yes closes it");
     }
 
     #[test]
@@ -699,6 +845,275 @@ mod tests {
                 .any(|entry| entry.iter().next().is_some_and(|head| head == selected)),
             "{told:?}"
         );
+    }
+
+    // ----------------------------------------------------------------
+    // A buffer's directory, the session, the focus
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn a_buffer_moved_to_another_directory_runs_its_hook_once() {
+        let here = std::env::temp_dir().display().to_string();
+        let (ctx, env) = editor();
+        run(
+            &format!(
+                r#"(setq moved nil)
+                   (defun probe-moved () (setq moved (cons (buffer-directory) moved)))
+                   (add-hook nil "after-set-buffer-directory-hook" 'probe-moved)
+                   (set-buffer-directory "{here}")
+                   (set-buffer-directory "{here}")
+                   (with-directory "{here}" (lambda () (cd "/")))"#
+            ),
+            &env,
+            &ctx,
+        );
+        // Once: set again to the same, and moved inside `with-directory`,
+        // the buffer's own did not change.
+        assert_eq!(run("(length moved)", &env, &ctx), LispExp::number(1.0));
+        run(r#"(cd "/")"#, &env, &ctx);
+        assert_eq!(run("(length moved)", &env, &ctx), LispExp::number(2.0));
+    }
+
+    #[test]
+    fn a_value_set_before_the_session_is_saved_is_in_the_file() {
+        let dir = std::env::temp_dir().join(format!("rsedit-session-hook-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("state directory");
+        let (ctx, env) = editor();
+        run(
+            r#"(setq saves 0)
+               (defun probe-keep ()
+                 (setq saves (+ saves 1))
+                 (set-session-value 'probe-kept saves))
+               (add-hook nil "before-session-save-hook" 'probe-keep)"#,
+            &env,
+            &ctx,
+        );
+        assert!(ctx.save_session(&env, Ok(dir.clone())));
+        let written = std::fs::read_to_string(dir.join("session")).expect("the session file");
+        assert!(written.contains("probe-kept"), "{written}");
+        assert_eq!(run("saves", &env, &ctx), LispExp::number(1.0));
+        // The saver's turns run it too, on the editor's thread.
+        ctx.start_session_saver(&env, Ok(dir.clone()));
+        run("(session--save)", &env, &ctx);
+        assert_eq!(run("saves", &env, &ctx), LispExp::number(2.0));
+        ctx.shutdown(std::time::Duration::from_secs(2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_focus_is_told_when_it_changes() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq told nil)
+               (defun probe-focus (focused) (setq told (append told (list focused))))
+               (add-hook nil "after-focus-change-functions" 'probe-focus)"#,
+            &env,
+            &ctx,
+        );
+        ctx.focus_changed(false, &env);
+        ctx.focus_changed(false, &env);
+        ctx.focus_changed(true, &env);
+        assert_eq!(run("told", &env, &ctx), run("'(nil t)", &env, &ctx));
+    }
+
+    // ----------------------------------------------------------------
+    // The signal of track-changes
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn a_signal_is_called_once_after_a_change_until_begun_again() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq told nil)
+               (defun probe-changed (buffer key) (setq told (append told (list (list buffer key)))))
+               (buffer-create "watched")
+               (with-current-buffer "watched" (lambda () (track-changes-begin 'probe 'probe-changed)))"#,
+            &env,
+            &ctx,
+        );
+        ctx.tick(&env);
+        assert_eq!(
+            run("told", &env, &ctx),
+            LispExp::nil(),
+            "nothing changed yet"
+        );
+        run(
+            r#"(with-current-buffer "watched" (lambda () (insert "a")))"#,
+            &env,
+            &ctx,
+        );
+        ctx.tick(&env);
+        run(
+            r#"(with-current-buffer "watched" (lambda () (insert "b")))"#,
+            &env,
+            &ctx,
+        );
+        ctx.tick(&env);
+        assert_eq!(
+            run("told", &env, &ctx),
+            run(r#"'(("watched" probe))"#, &env, &ctx)
+        );
+        // Begun again, it is told again; ended, never.
+        run(
+            r#"(with-current-buffer "watched" (lambda () (track-changes-begin 'probe 'probe-changed)))
+               (with-current-buffer "watched" (lambda () (insert "c")))"#,
+            &env,
+            &ctx,
+        );
+        ctx.tick(&env);
+        assert_eq!(run("(length told)", &env, &ctx), LispExp::number(2.0));
+        run(
+            r#"(with-current-buffer "watched" (lambda () (track-changes-begin 'probe 'probe-changed)))
+               (with-current-buffer "watched" (lambda () (track-changes-end 'probe) (insert "d")))"#,
+            &env,
+            &ctx,
+        );
+        ctx.tick(&env);
+        assert_eq!(run("(length told)", &env, &ctx), LispExp::number(2.0));
+    }
+
+    #[test]
+    fn a_signal_of_a_buffer_closed_is_dropped() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq told nil)
+               (defun probe-changed (buffer key) (setq told t))
+               (buffer-create "gone")
+               (with-current-buffer "gone" (lambda () (track-changes-begin nil 'probe-changed)))
+               (kill-buffer-without-saving "gone")"#,
+            &env,
+            &ctx,
+        );
+        ctx.tick(&env);
+        assert_eq!(run("told", &env, &ctx), LispExp::nil());
+        assert!(eval_str("(track-changes-begin 'probe 42)", &env, &ctx).is_err());
+    }
+
+    // ----------------------------------------------------------------
+    // The minor ones
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn the_first_change_of_a_saved_buffer_is_told_once() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq told nil)
+               (defun probe-first () (setq told (cons (current-buffer) told)))
+               (add-hook nil "first-change-hook" 'probe-first)
+               (buffer-create "notes")"#,
+            &env,
+            &ctx,
+        );
+        ctx.tick(&env);
+        for _ in 0..2 {
+            run(
+                r#"(with-current-buffer "notes" (lambda () (insert "a")))"#,
+                &env,
+                &ctx,
+            );
+            ctx.tick(&env);
+        }
+        assert_eq!(run("told", &env, &ctx), run(r#"'("notes")"#, &env, &ctx));
+        // Saved, as far as it knows, and changed again.
+        run(
+            r#"(with-current-buffer "notes" (lambda () (set-buffer-modified-p nil)))"#,
+            &env,
+            &ctx,
+        );
+        ctx.tick(&env);
+        run(
+            r#"(with-current-buffer "notes" (lambda () (insert "b")))"#,
+            &env,
+            &ctx,
+        );
+        ctx.tick(&env);
+        assert_eq!(run("(length told)", &env, &ctx), LispExp::number(2.0));
+    }
+
+    #[test]
+    fn the_mark_turned_on_and_off_is_told_after_the_command() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq told nil)
+               (defun probe-on () (setq told (append told '(on))))
+               (defun probe-off () (setq told (append told '(off))))
+               (add-hook nil "activate-mark-hook" 'probe-on)
+               (add-hook nil "deactivate-mark-hook" 'probe-off)"#,
+            &env,
+            &ctx,
+        );
+        ctx.run_named_command("set-mark", &env);
+        ctx.run_named_command("forward-char", &env);
+        ctx.run_named_command("deactivate-mark", &env);
+        assert_eq!(run("told", &env, &ctx), run("'(on off)", &env, &ctx));
+    }
+
+    #[test]
+    fn an_incremental_search_tells_when_it_begins_and_ends_in_the_buffer_searched() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq told nil)
+               (defun probe-begin () (setq told (append told (list (list 'begin (current-buffer))))))
+               (defun probe-end () (setq told (append told (list (list 'end (current-buffer))))))
+               (add-hook nil "isearch-mode-hook" 'probe-begin)
+               (add-hook nil "isearch-mode-end-hook" 'probe-end)
+               (buffer-create "text")
+               (switch-to-buffer "text")
+               (insert "one two")
+               (isearch-forward)"#,
+            &env,
+            &ctx,
+        );
+        run("(minibuffer-cancel)", &env, &ctx);
+        assert_eq!(
+            run("told", &env, &ctx),
+            run(r#"'((begin "text") (end "text"))"#, &env, &ctx)
+        );
+    }
+
+    #[test]
+    fn findings_said_again_or_forgotten_are_told_with_their_producer_and_file() {
+        let (ctx, env) = editor();
+        let file = std::env::temp_dir().join("probe.c").display().to_string();
+        run(
+            &format!(
+                r#"(setq told nil)
+                   (defun probe-findings (producer file)
+                     (setq told (append told (list (list producer file)))))
+                   (add-hook nil "findings-changed-functions" 'probe-findings)
+                   (finding-set 'probe "{file}" nil)
+                   (finding-clear 'probe)"#
+            ),
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            run("told", &env, &ctx),
+            run(&format!(r#"'((probe "{file}") (probe nil))"#), &env, &ctx)
+        );
+    }
+
+    #[test]
+    fn a_tab_renamed_is_told_with_its_old_name() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq told nil)
+               (defun probe-renamed (tab old) (setq told (list tab old)))
+               (add-hook nil "after-rename-tab-functions" 'probe-renamed)
+               (tab-rename "first")"#,
+            &env,
+            &ctx,
+        );
+        let tab = run("(car told)", &env, &ctx);
+        assert!(matches!(tab, LispExp::Number(_)), "{tab:?}");
+        assert_eq!(
+            run("(nth 1 told)", &env, &ctx),
+            LispExp::string("1".to_string())
+        );
+        // The same name again is no rename.
+        run("(setq told nil) (tab-rename \"first\")", &env, &ctx);
+        assert_eq!(run("told", &env, &ctx), LispExp::nil());
     }
 
     #[test]

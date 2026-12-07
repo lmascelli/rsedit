@@ -61,7 +61,7 @@ DESCRIPTION
     the keys that run it and the arguments it asks for, and C-h f and C-h v
     end with the page of this manual that documents the name. C-h v on a
     hook, such as after-save-hook, says what it is for, the arguments its
-    functions are called with and which functions are on it, as `modes'
+    functions are called with and which functions are on it, as `hooks'
     describes.
 
 THE HELP BUFFER

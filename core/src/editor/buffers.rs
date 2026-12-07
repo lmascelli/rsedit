@@ -144,7 +144,18 @@ impl<B: BufferTrait> EditorState<B> {
         visiting_file: bool,
         env: &Arc<Env<EditorState<B>>>,
     ) {
-        self.run_buffer_hook(name, "buffer-created-hook", env);
+        // Not for what a question makes, a prompt or its list of candidates,
+        // at every question: nobody opened them. Their mode's hooks still run,
+        // which a prompt needs, as vim's state in it does.
+        let asked = self
+            .with_buffer(name, |buf| {
+                let role = buf.role();
+                role.derives_from(BufferRole::Prompt) || role.derives_from(BufferRole::Completion)
+            })
+            .unwrap_or(false);
+        if !asked {
+            self.run_buffer_hook(name, "buffer-created-hook", env);
+        }
         self.run_buffer_hook(name, "major-mode-hook", env);
         self.apply_minor_rules(name, env);
         self.run_buffer_hook(name, "after-change-major-mode-hook", env);
@@ -340,9 +351,12 @@ impl<B: BufferTrait> EditorState<B> {
         self.set_current_buffer_name(name);
     }
 
-    /// Closes the buffer NAME, and returns false when there is no such buffer.
+    /// Closes the buffer NAME, and returns false when there is no such buffer
+    /// or a function on `close-buffer-query-functions` keeps it open.
     ///
-    /// A float showing it closes, giving focus back to the window that had it.
+    /// Those functions are asked first, with the buffer current, and then
+    /// `before-close-hook` runs; [`Self::close_buffer_unasked`] does not ask
+    /// them. A float showing it closes, giving focus back to the window that had it.
     /// Every tiled window showing it, in every tab, shows instead the most
     /// recent buffer of its own history that is still there, or the buffer
     /// most recently current but the minibuffer's, or `*scratch*`; when it was
@@ -354,6 +368,17 @@ impl<B: BufferTrait> EditorState<B> {
     /// deleted, unless it has unsaved changes, and where point was in its
     /// file is remembered.
     pub fn close_buffer(&self, name: &str, env: &Arc<Env<EditorState<B>>>) -> bool {
+        self.close_buffer_asking(name, true, env)
+    }
+
+    /// Closes the buffer NAME as [`Self::close_buffer`] does, but without
+    /// asking `close-buffer-query-functions`: what `kill-buffer-without-saving`
+    /// and the prompts closing do, which must not be kept open.
+    pub fn close_buffer_unasked(&self, name: &str, env: &Arc<Env<EditorState<B>>>) -> bool {
+        self.close_buffer_asking(name, false, env)
+    }
+
+    fn close_buffer_asking(&self, name: &str, ask: bool, env: &Arc<Env<EditorState<B>>>) -> bool {
         if let Some(handle) = self.file_handle(name)
             && self.buffer_write_pending(&handle)
         {
@@ -362,10 +387,44 @@ impl<B: BufferTrait> EditorState<B> {
             );
             return false;
         }
+        if !self.has_buffer(name) {
+            return false;
+        }
+        // Asked first, with the buffer current and still all there: whether
+        // it may go, and then what must be done before it does. Not again for
+        // a buffer whose closing is asking already: a function that closes
+        // the buffer it is asked about would ask for ever.
+        {
+            let Some(_closing) = ClosingGuard::enter(self, name) else {
+                return false;
+            };
+            let Some(previous) = self.set_current_buffer(name) else {
+                return false;
+            };
+            let agreed = !ask
+                || self
+                    .run_hook_with(
+                        "close-buffer-query-functions",
+                        &[],
+                        HookRun::UntilFailure,
+                        env,
+                    )
+                    .is_truthy();
+            if agreed {
+                self.run_hook_with("before-close-hook", &[], HookRun::All, env);
+            }
+            if self.has_buffer(&previous) {
+                self.set_current_buffer(&previous);
+            }
+            if !agreed {
+                return false;
+            }
+        }
+        // A function on the hooks may have closed it itself.
         let Some((closing_mode, writer, closing_file)) = self.with_buffer(name, |buf| {
             (buf.current_mode.clone(), buf.writer, buf.file_path.clone())
         }) else {
-            return false;
+            return true;
         };
         let closing_minors = self.minor_modes_of(name);
         self.record_place(name, env);
@@ -595,4 +654,37 @@ fn append<B: BufferTrait>(buf: &mut Buffer<B>, text: &str) -> bool {
     });
     buf.is_modified = was_modified;
     written
+}
+
+/// Marks the buffer NAME as asking whether it may close, while it lasts: what
+/// keeps `close_buffer`, called again for it from its own hooks, from asking
+/// again.
+struct ClosingGuard<'a, B: BufferTrait> {
+    state: &'a EditorState<B>,
+    name: String,
+}
+
+impl<'a, B: BufferTrait> ClosingGuard<'a, B> {
+    /// Marks NAME, or returns `None` when it is marked already.
+    fn enter(state: &'a EditorState<B>, name: &str) -> Option<Self> {
+        let fresh = state
+            .buffers_closing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(name.to_string());
+        fresh.then(|| ClosingGuard {
+            state,
+            name: name.to_string(),
+        })
+    }
+}
+
+impl<B: BufferTrait> Drop for ClosingGuard<'_, B> {
+    fn drop(&mut self) {
+        self.state
+            .buffers_closing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.name);
+    }
 }

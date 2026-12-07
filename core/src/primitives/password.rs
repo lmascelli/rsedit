@@ -69,7 +69,7 @@ fn open<B: BufferTrait>(
     match opened {
         Some(true) => Ok(()),
         Some(false) => {
-            ctx.close_buffer(PROMPT_BUFFER, env);
+            ctx.close_buffer_unasked(PROMPT_BUFFER, env);
             Err(EvalError::RuntimeMessage(
                 "read-passwd: the prompt *minibuffer-read-function* opened is not in \
                  read-passwd-mode, and would show the password"
@@ -361,7 +361,7 @@ primitive!(read_passwd_confirm, _args, env, ctx, {
     }
     // Closed before anything is done with the answer: what is called next
     // may open a prompt of its own.
-    ctx.close_buffer(PROMPT_BUFFER, &env);
+    ctx.close_buffer_unasked(PROMPT_BUFFER, &env);
     if request.confirm {
         match first {
             None => {

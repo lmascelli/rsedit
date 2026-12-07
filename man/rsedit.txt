@@ -117,8 +117,8 @@ WITHOUT A SCREEN
 
 SEE ALSO
     guide, first-steps, editing, killing, files, searching, getting-help,
-    completion, minibuffer, keymaps, modes, writing-modes, configuration,
-    diagnostics, writing-commands, buffers, windows, dired, mouse, menus,
-    overlays,
+    completion, minibuffer, keymaps, modes, hooks, writing-modes,
+    configuration, diagnostics, writing-commands, buffers, windows, dired,
+    mouse, menus, overlays,
     compile, shell, regexps, themes, background, indentation, rectangles,
     virtual-text, wrapping, macros, vim, plugins, server

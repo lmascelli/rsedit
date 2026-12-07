@@ -469,17 +469,40 @@ fn delete_chars<B: BufferTrait>(buf: &mut Buffer<B>, count: isize) -> bool {
     }
 }
 
-pub const TRACK_CHANGES_BEGIN_DOC: &str = "(track-changes-begin &optional KEY): Start watching \
-         what the edits to the current buffer reach, from now, under KEY, a symbol, forgetting \
-         what KEY watched before. Each KEY watches on its own; nil is the watcher that gives \
-         none. Watching keeps the text of the stretch edited, not a copy of the buffer: see \
-         `track-changes-end'.\n\n\
+pub const TRACK_CHANGES_BEGIN_DOC: &str = "(track-changes-begin &optional KEY SIGNAL): Start \
+         watching what the edits to the current buffer reach, from now, under KEY, a symbol, \
+         forgetting what KEY watched before. Each KEY watches on its own; nil is the watcher \
+         that gives none. Watching keeps the text of the stretch edited, not a copy of the \
+         buffer: see `track-changes-end'. SIGNAL, a function, is called with the buffer and \
+         KEY once the buffer has changed, between two commands or after the one that changed \
+         it, edited by a command, a file read again or a process: once, until \
+         `track-changes-begin' is called again.\n\n\
          Example:\n\
-         (track-changes-begin 'my-log)";
+         (track-changes-begin 'my-log)\n\
+         (track-changes-begin 'my-log (lambda (buffer key) (message \"%s changed\" buffer)))";
 
 primitive!(track_changes_begin, args, _env, ctx, {
-    let key = watch_key(args)?;
-    ctx.with_current_buffer_mut(|buf| buf.touched.begin(key, buf.text.len()));
+    if args.len() > 2 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 2,
+            got: args.len(),
+        });
+    }
+    let key = watch_key(&args[..args.len().min(1)])?;
+    let signal = args.get(1).filter(|signal| signal.is_truthy()).cloned();
+    if let Some(signal) = &signal
+        && !super::workers::is_callable(signal)
+    {
+        return Err(EvalError::WrongArgumentType {
+            expected: "a function to call".into(),
+            got: signal.clone(),
+        });
+    }
+    let (name, version) = ctx.with_current_buffer_mut(|buf| {
+        buf.touched.begin(key.clone(), buf.text.len());
+        (buf.name.clone(), buf.version)
+    });
+    ctx.watch_for_change(&name, key, signal, version);
     Ok(ELispExp::nil())
 });
 
@@ -496,6 +519,8 @@ pub const TRACK_CHANGES_END_DOC: &str = "(track-changes-end &optional KEY): Stop
 
 primitive!(track_changes_end, args, _env, ctx, {
     let key = watch_key(args)?;
+    let name = ctx.get_current_buffer_name();
+    ctx.watch_for_change(&name, key.clone(), None, 0);
     let change =
         ctx.with_current_buffer_mut(|buf| buf.touched.end(key.as_deref())?.change(&buf.text));
     Ok(match change {

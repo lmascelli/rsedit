@@ -227,6 +227,11 @@ pub fn install_isearch<B: BufferTrait>(
         "after-close-hook".into(),
         vec![ELispExp::symbol("minibuffer-cleanup".into())],
     );
+    // And minibuffer-exit-hook before, as any prompt `minibuffer-read' opened.
+    isearch_mode.hooks.insert(
+        "before-close-hook".into(),
+        vec![ELispExp::symbol("minibuffer--exit".into())],
+    );
 
     editor_state.set_mode("isearch-mode", isearch_mode);
     // Set here rather than in a `.lisp` file, so that the default holds with

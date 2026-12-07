@@ -150,7 +150,7 @@ FROM ONE RUN TO THE NEXT
     them for one run only: none is written, and none read.
 
 HOOKS
-    Three hooks run the functions added for every mode, with nil in place
+    Four hooks run the functions added for every mode, with nil in place
     of the mode in `add-hook':
 
         after-make-tab-hook     a tab has been made and selected;
@@ -159,6 +159,9 @@ HOOKS
                                 previous-tab is the one left
         before-close-tab-hook   a tab is about to close; closing-tab
                                 says which, and it may not be selected
+        after-rename-tab-functions
+                                `tab-rename' has given a tab a new name;
+                                called with the tab and its old name
 
     A tab just made runs after-select-tab-hook and then
     after-make-tab-hook. previous-tab and closing-tab hold a tab's number

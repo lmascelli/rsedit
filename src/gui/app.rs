@@ -548,6 +548,20 @@ impl<K: Backend> eframe::App for EditorApp<K> {
             if ctx.input(|i| !i.events.is_empty() || !i.raw.dropped_files.is_empty()) {
                 self.core.note_input_activity();
             }
+            // The window gaining the focus, or losing it, as the editor's
+            // after-focus-change-functions hears it.
+            let focus: Vec<bool> = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|event| match event {
+                        egui::Event::WindowFocused(focused) => Some(*focused),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            for focused in focus {
+                self.core.focus_changed(focused);
+            }
             self.core.tick();
         }
         if !self.core.is_running() {

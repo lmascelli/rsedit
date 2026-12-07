@@ -335,6 +335,9 @@ impl<B: BufferTrait> EditorState<B> {
         env: &Arc<Env<EditorState<B>>>,
         state: Result<PathBuf, DirError>,
     ) -> bool {
+        // On the command thread, before what is written is gathered: a
+        // module puts there what it keeps.
+        self.run_hook_with("before-session-save-hook", &[], HookRun::All, env);
         match self.write_session(env, state) {
             Ok(_) => true,
             Err(why) => {
@@ -396,8 +399,46 @@ impl<B: BufferTrait> EditorState<B> {
         env: &Arc<Env<EditorState<B>>>,
         state: Result<PathBuf, DirError>,
     ) {
+        *self
+            .session_directory
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = state.as_ref().ok().cloned();
         let saver = crate::jobs::session_saver::SessionSaver::new(env.clone(), state.ok());
         self.work.submit(saver.spec(), Box::new(saver));
+    }
+
+    /// What the session saver asks of the command thread at each of its
+    /// turns: runs `before-session-save-hook`, then writes the session on a
+    /// thread of the file operations, unless a write is in progress. A
+    /// failure is logged once, until a write works again.
+    pub(crate) fn save_session_in_background(&self, env: &Arc<Env<EditorState<B>>>) {
+        let Some(state) = self
+            .session_directory
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+        else {
+            return;
+        };
+        self.run_hook_with("before-session-save-hook", &[], HookRun::All, env);
+        let (worker, writer_env) = (self.clone(), env.clone());
+        let failing = self.session_failing.clone();
+        self.start_file_io(
+            super::file_io::Lane::Recovery,
+            "session".into(),
+            "Saving the session",
+            None,
+            super::file_io::timeout(env),
+            move || worker.write_session(&writer_env, Ok(state)),
+            move |editor, _, written| match written {
+                Ok(_) => failing.store(false, Ordering::Relaxed),
+                Err(why) => {
+                    if !failing.swap(true, Ordering::Relaxed) {
+                        editor.log_diagnostic(&format!("[WARNING] {why}"));
+                    }
+                }
+            },
+        );
     }
 
     /// Returns what [`Self::save_session`] writes, the open buffers' places

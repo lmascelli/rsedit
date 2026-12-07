@@ -1,5 +1,5 @@
 //! What a front end sends its editor across the wire: a key, a paste, the
-//! mouse, its size.
+//! mouse, its size, the focus.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-protocollo>`.
 use crate::input::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseKind};
@@ -15,6 +15,8 @@ pub enum Input {
     Mouse(MouseEvent),
     /// The front end's size, in cells.
     Resize { width: usize, height: usize },
+    /// The front end has gained the focus of the screen, or lost it.
+    Focus(bool),
 }
 
 impl Input {
@@ -37,6 +39,9 @@ impl Input {
             Input::Resize { width, height } => {
                 w.u8(3).count(*width).count(*height);
             }
+            Input::Focus(focused) => {
+                w.u8(4).u8(u8::from(*focused));
+            }
         }
     }
 
@@ -57,6 +62,7 @@ impl Input {
                 width: r.u32()? as usize,
                 height: r.u32()? as usize,
             },
+            4 => Input::Focus(r.u8()? != 0),
             _ => return Err(WireError::Invalid("an input of no known kind")),
         })
     }

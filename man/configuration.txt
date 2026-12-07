@@ -36,7 +36,7 @@ DESCRIPTION
     init.lisp is read first, before the session of the last run (see
     session) and before the files named on the command line are opened.
     For what must come after, two hooks run once, with no arguments,
-    for the functions added with nil in place of the mode (see modes):
+    for the functions added with nil in place of the mode (see hooks):
     after-init-hook once the session is read, and then
     editor-startup-hook once each file of the command line has been
     opened, or has failed to, in the order given.
@@ -289,5 +289,5 @@ EXAMPLES
         (define-key nil "C-c i" 'insert-date)
 
 SEE ALSO
-    rsedit, use-package, plugins, keymaps, modes, themes, writing-commands,
-    diagnostics, guide, session
+    rsedit, use-package, plugins, keymaps, modes, hooks, themes,
+    writing-commands, diagnostics, guide, session

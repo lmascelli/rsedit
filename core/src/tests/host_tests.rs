@@ -127,6 +127,30 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_ready_and_then_closed_runs_remote_connection_functions() {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let run = |src: &str| {
+            let ast = risp::Parser::new(&format!("(progn {src})"))
+                .next()
+                .expect("the test must parse");
+            risp::eval(&ast, env.clone(), &ctx).expect("evaluating")
+        };
+        run(r#"(setq told nil)
+               (defun probe-state (prefix state) (setq told (append told (list (list prefix state)))))
+               (add-hook nil "remote-connection-functions" 'probe-state)"#);
+        let connection = connect();
+        ctx.connected("/ssh:dev:", connection.clone());
+        ctx.tick(&env);
+        connection.close();
+        ctx.tick(&env);
+        ctx.tick(&env);
+        assert_eq!(
+            run("told"),
+            run(r#"'(("/ssh:dev:" ready) ("/ssh:dev:" closed))"#)
+        );
+    }
+
+    #[test]
     fn a_remote_name_whose_prefix_has_a_connection_is_on_its_machine() {
         let (ctx, _env) = create_global_env::<GapBuffer>().expect("global env");
         let connection = connect();

@@ -116,7 +116,7 @@ WHEN SOMETHING HAPPENS
 
     The first calls my-function after every command, in any mode; the
     second after every key that types itself, and after Return, in Rust
-    buffers. The `modes' page lists the hooks. While a command runs, and
+    buffers. The `hooks' page lists the hooks. While a command runs, and
     while the hooks after it do, `this-command' holds its name, as a
     symbol: a hook on post-self-insert-hook tells Return from a typed
     character with (eq this-command 'newline).
@@ -163,4 +163,4 @@ KEYS
 
 SEE ALSO
     keymaps, configuration, background, shell, overlays, virtual-text,
-    minibuffer, modes, diagnostics
+    minibuffer, modes, hooks, diagnostics

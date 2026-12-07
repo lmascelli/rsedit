@@ -37,6 +37,8 @@ pub trait Backend {
     fn note_input_activity(&self) {}
     fn handle_key_event(&self, event: KeyEvent);
     fn handle_paste(&self, text: String);
+    /// The terminal or the window has gained the focus, or lost it.
+    fn focus_changed(&self, focused: bool);
     /// Returns whether a frame is owed now for EVENT.
     fn handle_mouse_event(&self, event: MouseEvent) -> bool;
     /// Returns the menu bar, resolved now.
@@ -143,6 +145,10 @@ impl<B: BufferTrait> Backend for Local<'_, B> {
 
     fn handle_paste(&self, text: String) {
         self.state.handle_paste(text, &self.env);
+    }
+
+    fn focus_changed(&self, focused: bool) {
+        self.state.focus_changed(focused, &self.env);
     }
 
     fn handle_mouse_event(&self, event: MouseEvent) -> bool {

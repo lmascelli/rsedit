@@ -1,0 +1,451 @@
+NAME
+    hooks - running your functions when something happens
+
+SYNOPSIS
+    (add-hook MODE HOOK FUNCTION)
+    (remove-hook MODE HOOK FUNCTION)
+    (define-hook NAME DOC &key :arguments :scope)
+    (run-hooks &rest HOOKS)
+    (run-hook-with-args HOOK &rest ARGS)
+    (run-hook-with-args-until-success HOOK &rest ARGS)
+    (run-hook-with-args-until-failure HOOK &rest ARGS)
+    (hook-info HOOK)
+    (all-hooks)
+    (hook-functions HOOK)
+    closed-buffer-name
+    closed-buffer-file
+
+DESCRIPTION
+    A hook is a moment the editor names -- a file opened, a buffer about
+    to close, a command ended, the terminal resized -- with a list of
+    functions it calls then. Put a function on a hook with `add-hook' and
+    the editor calls it at that moment, every time, until you take it off.
+    It is how init.lisp and the modules change what the editor does
+    without changing the editor:
+
+        (defun my-opened () (message "Opened %s" (current-buffer)))
+        (add-hook nil "find-file-hook" 'my-opened)
+
+    A hook is named by a string, "find-file-hook" above, and a function
+    by its symbol, 'my-opened: a lambda is refused, so that the function
+    can be found again to be taken off. Where Emacs has the same moment
+    the name is mostly the one Emacs gives it, with editor for emacs and
+    close for kill-buffer: Emacs's kill-emacs-hook is kill-editor-hook
+    here, and its kill-buffer-query-functions close-buffer-query-functions.
+
+    This page says how to add a function and take it off, when and in
+    which buffer it runs, what it is told, which hooks there are, how to
+    find who is on each, and how a module declares and runs hooks of its
+    own.
+
+ADDING AND TAKING OFF
+    (add-hook MODE HOOK FUNCTION) puts FUNCTION on HOOK for the buffers
+    in MODE, a major or a minor mode, or for every buffer when MODE is
+    nil:
+
+        (add-hook 'rust-mode "find-file-hook" 'my-rust-setup)
+        (add-hook nil "after-save-hook" 'my-saved)
+
+    It returns t, or nil when there is no mode MODE yet, which the log
+    says: a mode of a module not loaded is not there. The modes of the
+    languages are there as soon as default-configuration is loaded,
+    before their own files are. A function already on the hook for that
+    mode is not added again, and the functions run in the order they were
+    added. There is no putting one before another already there: take
+    them off and add them again in the order wanted.
+
+    (remove-hook MODE HOOK FUNCTION) takes it off, for the same MODE: one
+    added for rust-mode is not taken off with nil.
+
+    `add-hook' writes in the log, and adds the function all the same,
+    when no hook of that name is declared -- a misspelling, most of the
+    time, or a hook of a module not loaded yet -- and when it is given a
+    mode for a global hook, which would never call the function. C-h e
+    shows the log.
+
+WHEN A FUNCTION RUNS
+    A hook has a scope, buffer or global.
+
+    A buffer hook concerns one buffer, and runs with that buffer current:
+    first the functions added for its major mode, then those of each of
+    its minor modes that is on, in the order they were turned on, then
+    those added with nil, for every mode. find-file-hook and
+    before-save-hook are buffer hooks.
+
+    A global hook concerns no buffer in particular, and runs only the
+    functions added with nil. The windows', the tabs' and
+    kill-editor-hook are global. A function added for a mode to a global
+    hook is never called, which is what `add-hook' warns of.
+
+    A function that fails -- an error, or a loop stopped as a command that
+    never ends is stopped -- is written in the log with its error, and the
+    functions after it still run. Three hooks do more. In
+    pre-command-hook and post-command-hook, which run at every key, a
+    function that fails is also taken off the hook, for the mode it was
+    added for, as in Emacs: the echo area says so, and fixed, it goes back
+    on with `add-hook'. In before-save-hook the first error stops the
+    functions after it and the save, as the `files' page says.
+
+    Some moments are told after the fact, because they happen in the
+    middle of an edit, which runs no Lisp while it changes the text, or
+    away from the editor's thread: first-change-hook and the mark's two
+    run once the command has ended, the windows' hooks and
+    remote-connection-functions once a command has ended or between
+    commands, for what a timer or a callback changed. By then it has
+    happened: a function there cannot stop it.
+
+WHAT A FUNCTION IS TOLD
+    A name that ends in -hook is for a hook whose functions take no
+    arguments: what they need is the buffer current, or a variable the
+    editor sets while the hook runs. A name that ends in -functions is for
+    one whose functions take arguments, or that is asked until a function
+    answers, as in Emacs. The arguments are values, not forms: a symbol is
+    the symbol, a list is the list.
+
+        (defun my-resized (width height)
+          (message "Now %dx%d" width height))
+        (add-hook nil "window-size-change-functions" 'my-resized)
+
+    Of the hooks asked, some stop at the first function that answers
+    something other than nil, and take that answer: a function answers nil
+    where it has nothing to say, and the next is asked, so that two
+    modules need not know of each other. listed-buffers-functions,
+    eshell-open-functions, compile-run-functions,
+    shell-command-run-functions and lsp-root-functions are of that kind.
+    Others stop at the first function that answers nil, and nil means no:
+    a function answers t when it has nothing against.
+    close-buffer-query-functions and kill-editor-query-functions are of
+    that kind.
+
+    While a hook runs, some variables say more:
+
+        this-command            the command, in pre-command-hook and
+                                post-command-hook (see writing-commands)
+        renamed-buffer-old-name the old name, in after-rename-buffer-hook
+                                (see buffers)
+        previous-tab            the tab left, in after-select-tab-hook
+                                and after-make-tab-hook (see tabs)
+        closing-tab             the tab closing, in before-close-tab-hook
+        closed-buffer-name      the name of the buffer closed, in
+                                after-close-hook
+        closed-buffer-file      the file it visited, or nil
+
+    after-close-hook runs once the buffer has gone, with the functions of
+    the modes it had: no buffer is the closed one then, which is why the
+    last two say which it was. Outside the hook they are nil.
+
+THE HOOKS OF A BUFFER
+    Each runs in the buffer it concerns, with it current, and none takes
+    arguments.
+
+    Commands and typing
+
+        pre-command-hook        before every command
+        post-command-hook       after every command, one that failed too
+        post-self-insert-hook   after a key that types itself, and after
+                                Return, before post-command-hook; not
+                                after a paste, nor a key refused
+        first-change-hook       a buffer with no unsaved changes has one,
+                                once the command that made it has ended
+        activate-mark-hook      the mark has been made active, once the
+                                command has ended
+        deactivate-mark-hook    the mark is no longer active, once the
+                                command has ended
+
+    A buffer's life
+
+        buffer-created-hook     a buffer has just been made; not a
+                                prompt's, nor a list of candidates
+        major-mode-hook         a buffer has its mode: it has just been
+                                made, or its mode has just changed
+        after-change-major-mode-hook
+                                after major-mode-hook, once the minor
+                                modes `minor-mode-enable' asks for are on
+        minor-mode-hook         a minor mode has just been turned on or
+                                off: the functions of that minor mode,
+                                then those for every mode; `minor-mode-p'
+                                inside says which way it went
+        after-rename-buffer-hook
+                                a buffer has a new name, by M-x
+                                rename-buffer or C-x C-w
+        after-set-buffer-directory-hook
+                                cd or `set-buffer-directory' has changed
+                                the buffer's own directory (see files)
+
+    Files (see files)
+
+        find-file-hook          a file has been opened in a new buffer,
+                                after buffer-created-hook and the two of
+                                its mode; not when its buffer is there
+        before-save-hook        before a save you asked for copies the
+                                text: what its functions change is saved
+        after-save-hook         a save you asked for has written the
+                                file, C-x C-w included
+        after-revert-hook       the buffer has read its file again, by
+                                M-x revert-buffer or on its own
+        after-set-visited-file-name-hook
+                                C-x C-w has written the buffer to a file
+                                it was not visiting
+
+    Closing (see buffers)
+
+        close-buffer-query-functions
+                                a buffer is about to close; asked until
+                                one answers nil, which keeps it open
+        before-close-hook       it is about to close, still all there,
+                                once those have agreed
+        after-close-hook        it has been closed
+
+    Prompts and searching (see minibuffer, searching)
+
+        minibuffer-setup-hook   a prompt has opened, its initial text,
+                                default and history set
+        minibuffer-exit-hook    a prompt is closing, answered, cancelled
+                                or closed, still current
+        isearch-mode-hook       an incremental search begins, in the
+                                buffer searched
+        isearch-mode-end-hook   it ends, by Return or by C-g
+
+    A prompt's buffer and its list of candidates, made at every question,
+    do not run buffer-created-hook: nobody opened them. They run the
+    others, with their own mode, minibuffer-mode for a prompt, as vim
+    needs to set its state in them: a function on major-mode-hook,
+    after-change-major-mode-hook, before-close-hook or after-close-hook
+    added for every mode sees them too, and `buffer-role' tells them apart,
+    prompt and completion, from those somebody edits.
+
+    close-buffer-query-functions and before-close-hook run for C-x k and
+    for every other way a buffer closes, after the question about unsaved
+    changes. Closed again from these hooks, the buffer is not asked about
+    again: the closing that asked goes on, or stops. M-x
+    kill-buffer-without-saving does not ask them, nor does a prompt
+    closing; before-close-hook still runs.
+
+    The first *scratch* is made before init.lisp is read, so the hooks of
+    a new buffer that init.lisp adds do not run for it.
+
+THE GLOBAL HOOKS
+    Each runs the functions added with nil alone; the arguments its
+    functions take follow its name.
+
+    Windows, tabs and the screen (see windows, tabs)
+
+        window-buffer-change-functions WINDOW
+                                a window shows another buffer, or is new
+        window-selection-change-functions WINDOW PREVIOUS
+                                another window is selected; PREVIOUS is
+                                nil at first; a prompt does not count
+        window-configuration-change-hook
+                                windows made, closed or resized
+        window-size-change-functions WIDTH HEIGHT
+                                the terminal has been resized
+        after-focus-change-functions FOCUSED
+                                the editor gained the focus, t, or lost
+                                it, nil; a terminal that does not say
+                                never tells it
+        after-make-tab-hook     a tab has been made and selected, after
+                                after-select-tab-hook
+        after-select-tab-hook   another tab has been selected
+        before-close-tab-hook   a tab is about to close
+        after-rename-tab-functions TAB OLD-NAME
+                                `tab-rename' has given a tab a new name
+
+    Starting, leaving and the session (see configuration, files, session)
+
+        after-init-hook         init.lisp and the session have been read
+        editor-startup-hook     then the files of the command line are
+                                open, or have failed to
+        before-session-save-hook
+                                the session is about to be written, at
+                                intervals and at exit: the moment for
+                                `set-session-value'
+        kill-editor-query-functions
+                                C-x C-c is about to leave, the buffers
+                                and the processes accounted for; asked
+                                until one answers nil, which keeps the
+                                editor open
+        kill-editor-hook        the editor is exiting
+
+    Commands, builds and what they find (see shell, compile, findings)
+
+        shell-command-end-functions BUFFER STATUS
+                                a command of `shell-command-start' has
+                                ended, with its output's name and how:
+                                (exit CODE), killed, lost or (error WHY)
+        compilation-finish-functions BUFFER STATUS
+                                a build of `compile' has ended, every
+                                place its output names read
+        findings-changed-functions PRODUCER FILE
+                                a producer has said again what it finds
+                                about FILE, nil when it forgot them all
+
+    Other machines and themes (see remote, themes)
+
+        remote-connection-functions PREFIX STATE
+                                a connection, as /ssh:dev:, is in another
+                                state: connecting, ready, unresponsive,
+                                lost or closed
+        enable-theme-functions THEME
+                                `select-theme' has applied a theme
+
+    Asked for an answer, until a function gives one
+
+        listed-buffers-functions
+                                the names of the buffers C-x b and the
+                                lists offer (see buffers)
+        eshell-open-functions   M-x eshell opens a shell; non-nil when a
+                                function opened one (see eshell)
+        compile-run-functions COMMAND
+                                C-c c runs COMMAND; the name of the
+                                output, when a function ran it (see
+                                compile)
+        shell-command-run-functions COMMAND
+                                M-! runs COMMAND; the same (see shell)
+        lsp-root-functions FILE
+                                the directory a language server for FILE
+                                runs in, or timeout to be asked again
+                                (see lsp)
+
+    The last group is how a module that gives each tab buffers, a shell
+    or a build of its own, as project-tab-mode does (see project), answers
+    for its tabs and stays silent elsewhere. The variables of the editor
+    between asterisks, as *minibuffer-read-function*, are not hooks: each
+    replaces a whole piece of the interface, and holds one function.
+
+    kill-editor-hook gives its functions one second, together with the
+    processes they tell to finish by closing their input: the editor
+    waits for those to end, and for no others. Past the second the
+    functions left do not run, and the processes still there are stopped,
+    as every other one is. A function that is running is not cut short.
+    The hook does not run when the editor exits by a crash, nor
+    kill-editor-query-functions on M-x quit-without-saving.
+
+LOOKING AT THEM
+    Every hook the editor runs is declared, with what it is for, the names
+    of the arguments its functions are called with, and its scope. C-h v
+    on a hook's name shows all three, who is on it, and this page; C-h a
+    finds hooks by their names with the functions and the variables.
+    From Lisp:
+
+        (hook-info "after-save-hook")      ; (DOC ARGUMENTS SCOPE)
+        (all-hooks)                        ; the names declared
+        (hook-functions "find-file-hook")  ; ((nil my-opened) ...)
+
+    `hook-info' returns nil for a name nobody declared. `all-hooks' lists
+    the editor's hooks, then those the modules loaded have declared.
+    `hook-functions' returns a list of (MODE FUNCTION...): first MODE nil,
+    for the functions added for every mode, then each mode that has some,
+    by name; nil when nobody is on the hook, declared or not.
+
+A HOOK OF YOUR OWN
+    A module with a moment of its own declares a hook for it and runs it
+    there, so that init.lisp and the other modules can be told:
+
+        (define-hook "my-build-done-functions"
+          "Run when a build of my module ends, with its buffer and status."
+          :arguments '(buffer status)
+          :scope 'global)
+
+        (run-hook-with-args "my-build-done-functions" "*build*" 0)
+
+    The name says the arguments: one that ends in -hook takes none, one
+    that ends in -functions takes them or is asked until an answer;
+    another ending is refused, and so is a name in -hook with
+    :arguments. :scope is buffer, the default, or global. Declared again,
+    as a module loaded again does, a hook takes the new declaration; a
+    hook of the editor's own cannot be declared again. The arguments
+    declared say what the functions are to expect: what the hook is run
+    with is up to the module.
+
+    `run-hooks' runs one or more hooks whose functions take no arguments.
+    `run-hook-with-args' runs one with arguments, calling every function.
+    `run-hook-with-args-until-success' stops at the first function that
+    returns something other than nil, and returns that, or nil when none
+    does. `run-hook-with-args-until-failure' stops at the first that
+    returns nil, and returns nil, or t when none does, the hook empty
+    too. A buffer hook runs the functions of the current buffer's modes
+    and then those for every mode, a global one those for every mode
+    alone. A function that fails is written in the log and passed over:
+    it neither answers nor refuses.
+
+    A function asked for an answer cannot ask a question and wait for it,
+    as it would in Emacs: a question here does not wait. One that wants to
+    ask answers nil, asks, and on yes does again what it stopped, noting
+    that it has asked, as M-x eshell does when a buffer whose shell still
+    runs is closed:
+
+        (defun my-close-query ()
+          (let ((buffer (current-buffer)))
+            (if (buffer-get 'my-agreed)
+                t
+                (progn
+                  (yes-or-no "Close it anyway?"
+                             (lambda ()
+                               (buffer-put 'my-agreed t buffer)
+                               (close-buffer buffer)))
+                  nil))))
+        (add-hook 'my-mode "close-buffer-query-functions" 'my-close-query)
+
+    To be told whenever one buffer changes, however it changes -- a
+    command, its file read again, a process's output --
+    `track-changes-begin' takes a function too, as the `editing' page
+    says: a hook of one buffer, for as long as you watch it.
+
+LIMITS
+    A function on a hook is a symbol: a lambda cannot be added, nor taken
+    off. Functions of one mode run in the order they were added, and
+    one cannot be put before another. A moment told after the fact cannot
+    be stopped, and a function asked for an answer cannot wait for a
+    question. A buffer losing its minor modes to a new major mode runs
+    none of their minor-mode-hook.
+
+EXAMPLES
+    Say which file has been opened, whatever its mode, and stop saying it:
+
+        (defun my-opened () (message "Opened %s" (current-buffer)))
+        (add-hook nil "find-file-hook" 'my-opened)
+        (remove-hook nil "find-file-hook" 'my-opened)
+
+    Wrap the long lines of Markdown files, and of no others:
+
+        (defun my-markdown () (visual-line-mode 1))
+        (add-hook 'markdown-mode "major-mode-hook" 'my-markdown)
+
+    Say which file a closed buffer was visiting:
+
+        (defun my-closed ()
+          (when closed-buffer-file
+            (message "%s was %s" closed-buffer-name closed-buffer-file)))
+        (add-hook nil "after-close-hook" 'my-closed)
+
+    Say how a command of M-! ended, when it did not end well:
+
+        (defun my-command-ended (buffer status)
+          (unless (equal status '(exit 0))
+            (message "%s ended: %s" buffer status)))
+        (add-hook nil "shell-command-end-functions" 'my-command-ended)
+
+    Say when a connection to another machine is lost:
+
+        (defun my-connection (prefix state)
+          (when (eq state 'lost)
+            (message "Lost %s" prefix)))
+        (add-hook nil "remote-connection-functions" 'my-connection)
+
+    Tell a process started with `process-start' to finish when the
+    editor exits, rather than having it stopped:
+
+        (defun my-repl-bye ()
+          (process-send 'my-repl "(exit)\n")
+          (process-close-input 'my-repl))
+        (add-hook nil "kill-editor-hook" 'my-repl-bye)
+
+    Write in the log every hook somebody is on, and who:
+
+        (dolist (name (all-hooks))
+          (when (hook-functions name)
+            (log (format "%s: %s" name (hook-functions name)))))
+
+SEE ALSO
+    modes, buffers, files, windows, tabs, minibuffer, searching, shell,
+    compile, configuration, session, editing, writing-commands

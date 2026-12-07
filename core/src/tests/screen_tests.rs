@@ -309,6 +309,8 @@ mod tests {
             width: 213,
             height: 57,
         });
+        inputs.push(Input::Focus(true));
+        inputs.push(Input::Focus(false));
 
         for input in inputs {
             let mut w = Writer::new();

@@ -441,6 +441,23 @@ Return nil when no shell runs there, or once the one there has said how it
 ended."
   (eshell--get 'eshell--process buffer))
 
+(defun eshell--close-query ()
+  "On close-buffer-query-functions in eshell-mode: t, but while the shell of
+the buffer closing runs, when it asks whether to stop it and closes the buffer
+on yes, and answers nil."
+  (let ((buffer (current-buffer)))
+    (if (or (buffer-get 'eshell--close-agreed) (null (eshell-process buffer)))
+        t
+        (progn
+          (yes-or-no (format "%s has a shell still running. Stop it and close?" buffer)
+                     (lambda ()
+                       (when (member buffer (all-buffer-names))
+                         (buffer-put 'eshell--close-agreed t buffer)
+                         (close-buffer buffer))))
+          nil))))
+
+(add-hook 'eshell-mode "close-buffer-query-functions" 'eshell--close-query)
+
 (defun eshell--launch (shell profile directory)
   "Start SHELL, as PROFILE says, in the current buffer and in DIRECTORY, or
 the buffer's own: the handle, or nil."

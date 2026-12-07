@@ -913,12 +913,41 @@ mod tests {
             stop(&env, &ctx);
         }
 
+        /// Types TEXT into the question open, and confirms it.
+        fn answer(text: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+            run(
+                &format!("(insert {}) (minibuffer-confirm)", quoted(text)),
+                env,
+                ctx,
+            );
+        }
+
         #[test]
-        fn closing_the_buffer_stops_its_shell() {
+        fn closing_the_buffer_asks_and_then_stops_its_shell() {
             let (ctx, env) = editor();
             sh(&env, &ctx);
             run(r#"(kill-buffer "*eshell*")"#, &env, &ctx);
+            assert!(
+                run(r#"(member "*eshell*" (all-buffer-names))"#, &env, &ctx).is_truthy(),
+                "a shell still running is asked about"
+            );
+            answer("no", &env, &ctx);
+            assert!(run(r#"(eshell-process "*eshell*")"#, &env, &ctx).is_truthy());
+
+            run(r#"(kill-buffer "*eshell*")"#, &env, &ctx);
+            answer("yes", &env, &ctx);
+            assert!(run(r#"(member "*eshell*" (all-buffer-names))"#, &env, &ctx).is_nil());
             tick_until(r#"(eq (process-status "*eshell*") 'killed)"#, &env, &ctx);
+        }
+
+        #[test]
+        fn a_shell_that_has_ended_closes_without_a_question() {
+            let (ctx, env) = editor();
+            sh(&env, &ctx);
+            run("(eshell-send-eof)", &env, &ctx);
+            tick_until("(null (eshell-process))", &env, &ctx);
+            run(r#"(kill-buffer "*eshell*")"#, &env, &ctx);
+            assert!(run(r#"(member "*eshell*" (all-buffer-names))"#, &env, &ctx).is_nil());
         }
 
         #[test]

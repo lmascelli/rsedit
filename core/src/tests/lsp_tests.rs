@@ -508,6 +508,29 @@ BEGIN {
     }
 
     #[test]
+    fn a_change_no_command_made_reaches_the_server_without_a_key() {
+        // As a file read again, or a process's output: no post-command-hook
+        // runs, and the signal of track-changes takes it there.
+        let sandbox = Sandbox::new("signalled");
+        let file = sandbox.file("a.fake", "uno\n");
+        let (ctx, env) = editor_syncing(&sandbox, "utf-8", "2", &[]);
+        let name = open(&file, &env, &ctx);
+        finding_says(&file, "version 1", &env, &ctx);
+        edit(
+            &name,
+            r#"(goto-char (point-max)) (insert "due\n")"#,
+            &env,
+            &ctx,
+        );
+        finding_says(&file, "version 2", &env, &ctx);
+        let served = std::fs::read_to_string(sandbox.0.join("served")).unwrap_or_default();
+        assert_eq!(served, contents(&name, &env, &ctx));
+        // Signalled again for the next.
+        edit(&name, r#"(insert "tre\n")"#, &env, &ctx);
+        finding_says(&file, "version 3", &env, &ctx);
+    }
+
+    #[test]
     fn the_range_of_a_stretch_counts_columns_in_the_unit_of_the_server() {
         let sandbox = Sandbox::new("stretch-unit");
         let file = sandbox.file("a.fake", "x😀\n😀y\n");

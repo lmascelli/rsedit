@@ -107,7 +107,7 @@ fn begin<B: BufferTrait>(
     // current and this position would then be the wrong buffer's.
     let buffer = ctx.get_current_buffer_name();
     let origin = ctx.with_current_buffer(|buf| buf.text.cursor_pos_1d());
-    let mut session = Isearch::new(buffer, origin, direction, regexp);
+    let mut session = Isearch::new(buffer.clone(), origin, direction, regexp);
     session.last = isearch::last_pattern(&env, regexp);
     let prompt = session.report("");
     ctx.begin_isearch(session);
@@ -134,6 +134,8 @@ fn begin<B: BufferTrait>(
     // behind it to follow the keys typed in the prompt that is.
     if opened.is_err() {
         ctx.take_isearch();
+    } else {
+        ctx.run_buffer_hook(&buffer, "isearch-mode-hook", &env);
     }
     opened
 }
@@ -336,6 +338,7 @@ primitive!(isearch_exit, args, env, ctx, {
     // that `C-x C-x' goes back there. Inactive either way: the match is not a
     // selection the next command should act on.
     let origin = session.origin;
+    let searched = session.buffer.clone();
     let moved = ctx
         .with_buffer_mut(&session.buffer, |buf| {
             if buf.text.cursor_pos_1d() == origin {
@@ -355,13 +358,14 @@ primitive!(isearch_exit, args, env, ctx, {
     } else if moved {
         ctx.set_echo_message("Mark saved where search started");
     }
+    ctx.run_buffer_hook(&searched, "isearch-mode-end-hook", &env);
     Ok(ELispExp::nil())
 });
 
 pub const ISEARCH_ABORT_DOC: &str = "(isearch-abort): Abandon the search and put point back where \
          it started. What C-g and Escape in a search run, once the prompt has closed.";
 
-primitive!(isearch_abort, _args, _env, ctx, {
+primitive!(isearch_abort, _args, env, ctx, {
     let Some(session) = ctx.take_isearch() else {
         return Ok(ELispExp::nil());
     };
@@ -369,6 +373,7 @@ primitive!(isearch_abort, _args, _env, ctx, {
     let origin = session.origin;
     ctx.with_buffer_mut(&session.buffer, |buf| isearch::place(buf, origin, None));
     ctx.set_echo_message("Quit");
+    ctx.run_buffer_hook(&session.buffer, "isearch-mode-end-hook", &env);
     Ok(ELispExp::nil())
 });
 

@@ -54,6 +54,7 @@ use std::{
 mod background;
 pub(crate) mod boot;
 mod buffers;
+mod change_signals;
 mod commands;
 mod connections;
 mod directory;
@@ -78,6 +79,7 @@ mod results;
 mod runtime;
 pub(crate) mod session;
 mod settings;
+mod state_changes;
 mod tabs;
 mod visits;
 mod visual_lines;
@@ -222,6 +224,31 @@ pub struct EditorState<B: BufferTrait> {
     /// answers. A count, since several can run at once, each into a buffer of
     /// its own.
     shell_commands: Arc<AtomicUsize>,
+
+    /// The buffers and the connections as the last look of the hooks that
+    /// follow them saw them. See `state_changes.rs`.
+    last_look: Arc<std::sync::Mutex<state_changes::LastLook>>,
+
+    /// The watchers of `track-changes-begin` that gave a SIGNAL. See
+    /// `change_signals.rs`.
+    change_signals: Arc<std::sync::Mutex<Vec<change_signals::ChangeSignal<B>>>>,
+
+    /// The state directory the session saver writes in, once it has started:
+    /// what `session--save` reads.
+    session_directory: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>,
+
+    /// Whether the last write of the session saver failed: what keeps the
+    /// log from hearing about it again at every turn until one works.
+    session_failing: Arc<std::sync::atomic::AtomicBool>,
+
+    /// Whether the front end has the focus, as it last said: `None` before
+    /// it has said anything.
+    focused: Arc<std::sync::Mutex<Option<bool>>>,
+
+    /// The buffers whose closing is asking `close-buffer-query-functions` or
+    /// running `before-close-hook`: closed again from there, they are not
+    /// asked again.
+    buffers_closing: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 
     /// The windows at the last look of the window hooks, to compare the
     /// next one with. See `window_changes.rs`.

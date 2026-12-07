@@ -4,16 +4,14 @@
 //! editor that stops without being asked loses little.
 //!
 //! Design: `doc/architettura-editor.typ, <memoria>`.
-use crate::editor::file_io::Lane;
 use crate::editor::session::{DEFAULT_SESSION_SAVE_INTERVAL, SESSION_SAVE_INTERVAL};
 use crate::{
     BufferTrait, EditorState,
     work::{Exit, Job, JobError, Spec, Start, Step, StepContext},
 };
-use risp::{Env, LispContext};
+use risp::Env;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// How long the job sleeps while it is switched off, before it reads the
@@ -35,19 +33,12 @@ pub struct SessionSaver<B: BufferTrait> {
     env: Arc<Env<EditorState<B>>>,
     /// The state directory, or `None` when there is none to write in.
     state: Option<PathBuf>,
-    /// Whether the last write failed: what keeps the log from hearing about
-    /// it again at every turn until one works.
-    failing: Arc<AtomicBool>,
 }
 
 impl<B: BufferTrait> SessionSaver<B> {
     /// Returns a saver that reads its settings from ENV and writes in STATE.
     pub fn new(env: Arc<Env<EditorState<B>>>, state: Option<PathBuf>) -> Self {
-        Self {
-            env,
-            state,
-            failing: Arc::default(),
-        }
+        Self { env, state }
     }
 
     /// Returns how it is scheduled: in the normal class, first writing one
@@ -67,27 +58,14 @@ impl<B: BufferTrait> Job<EditorState<B>> for SessionSaver<B> {
         let Some(interval) = session_save_interval(&self.env) else {
             return Ok(Step::Sleep(PARKED));
         };
-        if let Some(state) = self.state.clone() {
-            // On a thread of the file operations, not on the executor's, which
-            // colours too: the write is a disk's. One in progress is left to
-            // finish, and this turn writes nothing.
-            let (worker, env) = (cx.state.clone(), self.env.clone());
-            let failing = self.failing.clone();
-            cx.state.start_file_io(
-                Lane::Recovery,
-                "session".into(),
-                "Saving the session",
-                None,
-                crate::editor::file_io::timeout(&self.env),
-                move || worker.write_session(&env, Ok(state)),
-                move |editor, _, written| match written {
-                    Ok(_) => failing.store(false, Ordering::Relaxed),
-                    Err(why) => {
-                        if !failing.swap(true, Ordering::Relaxed) {
-                            editor.log_diagnostic(&format!("[WARNING] {why}"));
-                        }
-                    }
-                },
+        if self.state.is_some() {
+            // On the command thread, which runs `before-session-save-hook`
+            // first and then hands the write to a thread of the file
+            // operations: see `EditorState::save_session_in_background`.
+            cx.state.owe_last_call(
+                "session-saver",
+                risp::LispExp::symbol("session--save".into()),
+                Vec::new(),
             );
             cx.worked(1, "session writes");
         }

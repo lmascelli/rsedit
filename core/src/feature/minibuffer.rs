@@ -235,6 +235,11 @@ pub fn install_minibuffer<B: BufferTrait>(
         "after-close-hook".into(),
         vec![ELispExp::symbol("minibuffer-cleanup".into())],
     );
+    // minibuffer-exit-hook, while the prompt is still there and current.
+    minibuffer_mode.hooks.insert(
+        "before-close-hook".into(),
+        vec![ELispExp::symbol("minibuffer--exit".into())],
+    );
 
     editor_state.set_mode("minibuffer-mode", minibuffer_mode);
     // Bound before any prompt opens, so that the first one reads nil rather

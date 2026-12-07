@@ -95,6 +95,15 @@ primitive!(set_session_value, args, _env, ctx, {
     Ok(value.clone())
 });
 
+pub const SESSION_SAVE_DOC: &str = "(session--save): Run before-session-save-hook, then write \
+         the session in the background. Not called directly -- the session saver asks it of \
+         the editor's thread every `session-save-interval' seconds.";
+
+primitive!(session_save, _args, env, ctx, {
+    ctx.save_session_in_background(&env);
+    Ok(ELispExp::nil())
+});
+
 /// Registers the primitives that keep values by name in the session.
 ///
 /// Called by [`super::install_primitives`].
@@ -105,4 +114,5 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         set_session_value,
         SET_SESSION_VALUE_DOC,
     );
+    into.function("session--save", session_save, SESSION_SAVE_DOC);
 }

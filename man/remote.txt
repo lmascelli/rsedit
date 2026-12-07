@@ -339,6 +339,12 @@ LISTING CONNECTIONS
     read when a connection is opened. Lost or closed, the next operation on
     a name of the machine opens it again.
 
+    remote-connection-functions runs each time a connection is seen in
+    another state, once a command has ended or between commands, with its
+    prefix, as /ssh:dev:, and the state's name, one of the five above:
+    what a module that follows a machine waits for. Add a function with nil in
+    place of the mode in `add-hook'.
+
     remote-connections gives the same as a list. A connection's three
     threads are in M-x work-list as ssh HOST, ssh HOST out and ssh HOST
     errors, HOST as the name writes it: stop-worker with any of the three

@@ -3,16 +3,6 @@ NAME
 
 SYNOPSIS
     (add-auto-mode PATTERN MODE &optional FEATURE)
-    (add-hook MODE HOOK FUNCTION)
-    (remove-hook MODE HOOK FUNCTION)
-    (define-hook NAME DOC &key :arguments :scope)
-    (hook-info HOOK)
-    (all-hooks)
-    (hook-functions HOOK)
-    (run-hooks &rest HOOKS)
-    (run-hook-with-args HOOK &rest ARGS)
-    (run-hook-with-args-until-success HOOK &rest ARGS)
-    (run-hook-with-args-until-failure HOOK &rest ARGS)
     (define-minor-mode NAME LIGHTER DOC &rest BODY)
     (define-globalized-minor-mode GLOBAL MODE TURN-ON DOC &optional ON)
     (make-minor-mode NAME &optional LIGHTER)
@@ -29,8 +19,6 @@ SYNOPSIS
     (minor-mode-enable MODE &optional MAJOR)
     (minor-mode-disable MODE &optional MAJOR)
     (minor-mode-wanted-p MODE ARG)
-    closed-buffer-name
-    closed-buffer-file
     (risp-refresh-vocabulary)
     risp-special-forms
     risp-constants
@@ -457,131 +445,18 @@ LANGUAGE CONFIGURATION
     See `indentation' for the language-specific rules and their limits.
 
 HOOKS
-    A hook is a list of functions the editor calls at a moment of its own,
-    named by a string:
+    A mode is also what a hook's functions are added for:
 
-        pre-command-hook        before every command
-        post-command-hook       after every command, one that failed
-                                too
-        post-self-insert-hook   after a key that types itself, before
-                                post-command-hook; not after a paste
-        buffer-created-hook     a buffer has just been made
-        major-mode-hook         a buffer has its mode: it has just been
-                                made, or its mode has just changed
-        after-change-major-mode-hook
-                                after major-mode-hook, once the minor
-                                modes `minor-mode-enable' asks for are on
-        find-file-hook          a file has been opened in a new buffer,
-                                after those three
-        before-save-hook        before a manual save copies the text;
-                                a failure aborts it, as `files' describes
-        after-save-hook         a manual save has written the file,
-                                C-x C-w included, as `files' describes
-        after-revert-hook       a buffer has read its file again: after
-                                M-x revert-buffer, or on its own when
-                                the file changed, as `files' describes
-        after-set-visited-file-name-hook
-                                C-x C-w has written the buffer to a file
-                                it was not visiting
-        after-rename-buffer-hook
-                                a buffer has a new name: M-x rename-buffer,
-                                or C-x C-w; renamed-buffer-old-name says
-                                the old one
-        after-close-hook        a buffer has been closed; closed-buffer-name
-                                and closed-buffer-file say which
-        minor-mode-hook         a minor mode has just been turned on, or
-                                off, in a buffer
-        kill-editor-hook        the editor is exiting, before the
-                                processes still running are stopped
+        (add-hook 'rust-mode "find-file-hook" 'my-rust-setup)
 
-    The tabs have three of their own, after-make-tab-hook,
-    after-select-tab-hook and before-close-tab-hook, as `tabs' describes,
-    and window-size-change-functions runs when the terminal is resized, as
-    `windows' describes.
-
-    Every hook the editor runs is declared: (hook-info "after-save-hook")
-    says what it is for, the names of the arguments its functions are
-    called with, none for these, and its scope: buffer for one that runs
-    the functions of the buffer's modes, global for one that runs only
-    those added with nil, as kill-editor-hook, the tabs' and
-    window-size-change-functions do. (all-hooks)
-    lists the hooks declared, and (hook-functions "post-command-hook")
-    who is on one, as a list of (MODE FUNCTION...), MODE nil for those for
-    every mode. C-h v describes a hook as it does a variable.
-
-    A module runs a hook of its own with `run-hooks', which calls each
-    function with no arguments, or with `run-hook-with-args', which calls
-    each with the arguments that follow the hook's name. The functions are
-    those of the current buffer's modes and then those for every mode, as
-    for the editor's hooks, or those for every mode alone for a hook
-    declared global. `run-hook-with-args-until-success' stops at the first
-    function that returns something other than nil and returns it, nil
-    when none does; `run-hook-with-args-until-failure' stops at the first
-    that returns nil and returns nil, t when none does. A function that
-    fails is reported in the log and passed over: it neither answers nor
-    refuses.
-
-    The module declares the hook, so that it can be found the same way:
-
-        (define-hook "my-build-done-functions" "Run when a build ends."
-                     :arguments '(buffer status))
-        (run-hook-with-args "my-build-done-functions" "*build*" 0)
-
-    A name that ends in -hook is for a hook whose functions take no
-    arguments; one whose functions take them, or that stops at the first
-    function that answers, ends in -functions, as in Emacs. :scope is
-    buffer unless it says global. Declared again, as a module loaded
-    again does, a hook takes the new declaration; a hook of the editor's
-    own cannot be declared by a module, and a name that ends otherwise is
-    refused. The declared arguments say what the functions get: what a
-    hook is run with is up to who runs it.
-
-    Where a module asks the others for an answer -- the buffers C-x b
-    offers, where M-x eshell opens a shell, where C-c c and M-! run a
-    command, the directory a language server runs in -- it runs a hook in
-    -functions until a function answers: listed-buffers-functions,
-    eshell-open-functions, compile-run-functions,
-    shell-command-run-functions and lsp-root-functions. A function answers
-    nil where it has nothing to say, and the next is asked, so two modules
-    need not know of each other. The variables of the editor between
-    asterisks, as *minibuffer-read-function* and
-    *completion-read-function*, are not hooks: each replaces a whole piece
-    of the interface, and holds one function.
-
-    (add-hook 'rust-mode "find-file-hook" 'my-rust-setup) calls the function
-    my-rust-setup, with no arguments, when a Rust file is opened; nil in
-    place of the mode calls it whatever the mode. FUNCTION is the name of a
-    function: a lambda is refused. The functions run in the order they were
-    added: the major mode's own, then those of each minor mode on in the
-    buffer, then those for every mode, with the buffer concerned current;
-    after-close-hook runs those of the closed buffer's modes, once it has
-    gone: no buffer is the closed one then, so closed-buffer-name holds its
-    name and closed-buffer-file the file it visited, or nil, while the hook
-    runs. A minor mode's minor-mode-hook runs for that mode alone, and
-    (minor-mode-p) inside it says which way it went. A function added
-    twice runs once.
-
-    `remove-hook' takes the same arguments: with a mode it takes the
-    function off that mode's hook, and with nil off the one for every mode.
-    `add-hook' says in the log when HOOK is not declared, a misspelling
-    most of the time, and when it is given a mode for a global hook, which
-    would never call the function: it adds the function all the same.
-    A function that fails is reported in the log, and the others still run,
-    except in before-save-hook, where the first error aborts the save. In
-    pre-command-hook and post-command-hook, which run at every key, a
-    function that fails is also taken off the hook, for the mode it was
-    added for, as in Emacs: the echo area says which, and the log has the
-    error. Fixed, it goes back on with `add-hook'.
-    The first *scratch* is made before init.lisp is read, so the hooks of
-    a new buffer that init.lisp adds do not run for it.
-
-    kill-editor-hook runs only the functions added with nil, and gives
-    them one second, together with the processes they tell to finish by
-    closing their input: the editor waits for those to end, and for no
-    others. Past the second the functions left do not run, and the
-    processes still there are stopped, as every other one is. A function
-    that is running is not cut short. The hook does not run when the
-    editor exits by a crash.
+    calls my-rust-setup when a Rust file is opened, and nil in place of
+    the mode whatever the mode. In a buffer the functions of its major
+    mode run first, then those of each minor mode on in it, in the order
+    they were turned on, then those for every mode. major-mode-hook and
+    after-change-major-mode-hook run when a buffer gets its mode, and
+    minor-mode-hook when a minor mode is turned on or off. The `hooks'
+    page says the rest: when each hook runs, what its functions are told,
+    and how a module declares and runs hooks of its own.
 
 LIMITS
     A minor mode is on in one buffer at a time. One that holds everywhere,
@@ -610,30 +485,6 @@ EXAMPLES
     Open .ino files as C++, at the top of init.lisp:
 
         (add-auto-mode "\\.ino$" 'cpp-mode)
-
-    Say which file has been opened, whatever its mode:
-
-        (defun my-opened () (message "Opened %s" (current-buffer)))
-        (add-hook nil "find-file-hook" 'my-opened)
-
-    And stop saying it:
-
-        (remove-hook nil "find-file-hook" 'my-opened)
-
-    Tell a process started with `process-start' to finish when the
-    editor exits, rather than having it stopped:
-
-        (defun my-repl-bye ()
-          (process-send 'my-repl "(exit)\n")
-          (process-close-input 'my-repl))
-        (add-hook nil "kill-editor-hook" 'my-repl-bye)
-
-    Say which file a closed buffer was visiting:
-
-        (defun my-closed ()
-          (when closed-buffer-file
-            (message "%s was %s" closed-buffer-name closed-buffer-file)))
-        (add-hook nil "after-close-hook" 'my-closed)
 
     Break lines as you type in every C and C++ comment:
 
@@ -669,5 +520,5 @@ EXAMPLES
         (length rust-keywords)
 
 SEE ALSO
-    writing-modes, buffers, keymaps, indentation, completion, use-package,
-    themes, vim
+    hooks, writing-modes, buffers, keymaps, indentation, completion,
+    use-package, themes, vim

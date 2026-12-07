@@ -99,7 +99,7 @@ SYNOPSIS
     (set-undo-limit N)
     (keyboard-quit)
 
-    (track-changes-begin &optional KEY)
+    (track-changes-begin &optional KEY SIGNAL)
     (track-changes-end &optional KEY)
 
 DESCRIPTION
@@ -525,6 +525,16 @@ WATCHING EDITS
     an Insert session that way, for what . repeats, so a KEY of yours
     leaves it alone.
 
+    Asking after each command misses what changes a buffer between
+    commands: a file read again, a process's output, a timer. Give
+    `track-changes-begin' a SIGNAL, a function, and it is called with the
+    buffer and the KEY once the buffer has changed, after the command that
+    changed it or between two commands, however it changed: once, until
+    `track-changes-begin' is called again for that KEY, as the function
+    usually does once it has looked. `track-changes-end' takes the signal
+    away with the watcher. The language servers are told so of a file
+    read again (see lsp).
+
 COLUMNS IN OTHER UNITS
     A position counts characters, and so does a column. A program outside
     the editor may count a column another way: in UTF-8 bytes, or in UTF-16
@@ -636,6 +646,14 @@ EXAMPLES
         (track-changes-begin 'my-log)
         (delete-char 3)               ; with point before "abc"
         (track-changes-end 'my-log)   ; (START 3 "" "abc")
+
+    Told when the buffer changes, as often as it does:
+
+        (defun my-changed (buffer key)
+          (message "%s changed" buffer)
+          (with-current-buffer buffer
+            (lambda () (track-changes-begin key 'my-changed))))
+        (track-changes-begin 'my-watch 'my-changed)
 
     Where point is, with the column in UTF-16 code units, and the way back
     to the same place:

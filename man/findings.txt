@@ -73,6 +73,11 @@ REPLACING
     `finding-clear' does the same, or, without a file, forgets every file
     of the producer: what a build does before it starts again.
 
+    Each time, the hook findings-changed-functions runs with the producer,
+    a symbol, and the file, nil when it forgot every file: for a module
+    that shows the findings in a way of its own. Add a function with nil
+    in place of the mode in `add-hook'.
+
     A list with an entry that is not a finding -- no :start, no :message,
     a severity that is not one of the four, a negative line -- is refused
     whole, with wrong-type-argument, and what was there before stays.

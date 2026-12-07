@@ -1815,7 +1815,7 @@ pub(super) fn run_command_form(&self, mut ast: ELispExp<B>, env: &Arc<Env<Editor
     let outcome = {
         let _command = self.begin_command();
         let mode = self.with_current_buffer(|buf| buf.current_mode.clone());
-        self.run_hook(&mode, "pre-command-hook", env);
+        self.run_command_hook(&mode, "pre-command-hook", env);
         eval(&ast, env.clone(), self)
     };
     self.clear_prefix_argument();
@@ -1828,7 +1828,8 @@ pub(super) fn run_command_form(&self, mut ast: ELispExp<B>, env: &Arc<Env<Editor
     if !failed && this_command == Some("self-insert") {
         self.run_hook(&mode, "post-self-insert-hook", env);
     }
-    self.run_hook(&mode, "post-command-hook", env);
+    self.run_command_hook(&mode, "post-command-hook", env);  // chi fallisce è tolto
+    self.run_window_change_hooks(env);                       // @hook
     if this_command != Some("repeat") { self.commands_mut(|c| c.set_last_form(Some(ast))); }
     self.install_repeat_keymap(this_command);
     self.set_last_command(this_command);
@@ -4129,6 +4130,17 @@ gli hook che il Rust esegue; un modulo dichiara i suoi con `define-hook`
 può aggiungere una funzione a un hook che nessuno ha dichiarato, e una
 dichiarazione non tocca le funzioni già aggiunte.
 
+Che cosa ne vede chi scrive la configurazione --- quando gira ogni hook, in
+quale buffer, che cosa riceve, come se ne dichiara e se ne esegue uno ---
+lo dice la pagina `hooks` del manuale dell'utente, casa di `add-hook` e
+delle primitive di questa sezione; la pagina `modes` ne tiene solo il
+rimando. La pagina elenca ogni hook dichiarato, divisi per portata:
+`every_hook_declared_is_on_the_page_of_the_hooks` la tiene al passo con
+`HOOKS` e con i `define-hook` dei moduli, e
+`the_examples_of_the_hooks_page_work_as_written` ne esegue gli esempi così
+come sono scritti. `C-h v` su un hook rimanda alla stessa pagina, che nessun
+SYNOPSIS può nominare perché un hook è una stringa e non un nome.
+
 #ref-table(
   columns: (4.6cm, 1fr),
   header: ([Portata], [Funzioni eseguite]),
@@ -4189,6 +4201,69 @@ globale, che la funzione non la chiamerebbe mai.
   molte chiamate; la fotografia ne dà una per finestra. Un prompt che prende
   il focus non conta come finestra scelta. La prima fotografia si prende
   prima di `init.lisp`.
++ *Prima di chiudere, si chiede.* `close_buffer` esegue, con il buffer
+  corrente e ancora intero, `close-buffer-query-functions` fino al primo
+  `nil`, che lo lascia aperto, poi `before-close-hook`; `after-close-hook`
+  resta per quando non c'è più. Una domanda non può aspettare la risposta
+  lì: la funzione risponde `nil`, chiede, e alla risposta richiude il buffer
+  annotando che ha chiesto, come fa `eshell` con una shell viva
+  (`eshell--close-query`). `ClosingGuard` segna il buffer mentre i due hook
+  girano: richiuso da lì, `close_buffer` risponde `false` invece di chiedere
+  di nuovo. Le domande del nucleo sulle modifiche non salvate vengono prima,
+  nella primitiva.
++ *I prompt hanno i loro due.* `minibuffer-read` esegue
+  `minibuffer-setup-hook` dopo che il lettore ha aperto il prompt e gli ha
+  dato testo iniziale, default e storia, con `run_buffer_hook`: le funzioni
+  del modo del prompt, poi quelle per ogni modo. `minibuffer-exit-hook` lo
+  esegue `minibuffer--exit`, che `minibuffer-mode` e `read-passwd-mode`
+  tengono su `before-close-hook`: un prompt si chiude in molti modi
+  (`minibuffer-confirm`, `minibuffer-cancel`, la chiusura del buffer), ma
+  sempre da `close_buffer`. Anche il prompt della ricerca incrementale è di
+  `minibuffer-read`, e `isearch-mode` tiene `minibuffer--exit` come gli
+  altri; la ricerca ha inoltre `isearch-mode-hook` e
+  `isearch-mode-end-hook`, nel buffer cercato.
++ *Ciò che una domanda crea non è un buffer aperto.* Un prompt e la sua
+  lista di candidati nascono a ogni domanda: `initialize_buffer` non esegue
+  per loro `buffer-created-hook` (il ruolo deriva da `Prompt` o
+  `Completion`), come Emacs non ha un hook di creazione e non esegue gli
+  hook dei suoi buffer interni. Gli hook del modo restano: `vim` mette il suo
+  stato nel prompt da `after-change-major-mode-hook`, e `minibuffer-cleanup`
+  e `minibuffer--exit` stanno sugli hook di chiusura di `minibuffer-mode`.
+  Una funzione aggiunta per ogni modo li distingue con `buffer-role`.
++ *Directory, sessione e focus.* `cd` e `set-buffer-directory` eseguono
+  `after-set-buffer-directory-hook` quando la directory del buffer è
+  cambiata (`directory_set`); un `cd` dentro `with-directory` sposta quella
+  della chiamata e non lo esegue. Il salvataggio periodico della sessione non
+  scrive più dal suo lavoro: il passo deve al thread dei comandi
+  `session--save` (`owe_last_call`), che esegue `before-session-save-hook` e
+  poi passa la scrittura a un thread delle operazioni sui file
+  (`save_session_in_background`); all'uscita lo esegue `save_session`. Il
+  focus arriva dal front-end: dal terminale con `EnableFocusChange`, dalla
+  finestra con `egui::Event::WindowFocused`, da un client come
+  `Input::Focus`; `focus_changed` esegue `after-focus-change-functions` solo
+  quando cambia.
++ *Il segnale di `track-changes`.* `track-changes-begin KEY SIGNAL` registra
+  la funzione in `change_signals.rs` con la versione del buffer;
+  `run_change_signals`, alla fine di ogni comando e in `tick`, chiama una
+  volta, con il buffer e KEY, le funzioni dei buffer la cui versione è
+  cambiata, e le dimentica finché `track-changes-begin` non le registra di
+  nuovo; `track-changes-end` le toglie. Il modello resta a richiesta, come
+  in `track-changes` di Emacs 30: il segnale dice soltanto che c'è qualcosa
+  da chiedere. `lsp` lo usa sotto `lsp-signal`, così una rilettura del file
+  o l'uscita di un processo arrivano al server senza aspettare un tasto.
++ *Gli stati si guardano, come le finestre.* `state_changes.rs` confronta
+  alla fine di ogni comando e in `tick` lo stato di ogni buffer aperto (non
+  i prompt) --- modificato, mark attivo --- e quello di ogni connessione, ed
+  esegue `first-change-hook`, `activate-mark-hook`, `deactivate-mark-hook` e
+  `remote-connection-functions` per ciò che è cambiato. Una modifica tiene il
+  lock del buffer, dove il Lisp non può girare, e una connessione cambia su
+  un thread suo: per questo dopo, e non mentre accade, diversamente da
+  Emacs, dove `first-change-hook` gira prima della modifica. Gli altri hook
+  minori si eseguono dove l'evento accade, sul thread dei comandi:
+  `findings-changed-functions` in `finding-set` e `finding-clear`,
+  `after-rename-tab-functions` in `tab-rename` (con argomenti al posto di
+  variabili come `previous-tab`), `enable-theme-functions` in
+  `select-theme`.
 + *Gli hook di comando tolgono chi fallisce.* `pre-command-hook` e
   `post-command-hook` girano a ogni tasto: una funzione che fallisce una
   volta fallirebbe a ogni tasto, riempiendo il log, anche durante il comando
@@ -9269,8 +9344,8 @@ sono cambiate: il testo, la cella del margine e le evidenziazioni di ogni riga
 diversa. Le facce viaggiano come id: le disegna il tema della stessa
 fotografia, che viene dallo stesso processo (`Face::from_id`,
 `Theme::styles`, `Theme::from_styles`, visibili solo nel crate). Gli eventi
-del front-end sono `Input` --- un tasto, un incolla, il mouse, la dimensione
---- e la conferma di una fotografia è una cornice `Ack` con il suo numero. Il
+del front-end sono `Input` --- un tasto, un incolla, il mouse, la dimensione,
+il focus (dalla versione 4 di `SCREEN_PROTOCOL`) --- e la conferma di una fotografia è una cornice `Ack` con il suo numero. Il
 saluto dello schermo, `ScreenHello`, dice `SCREEN_PROTOCOL` e la versione di
 rsedit. Le richieste del client, i menu, lo stato del front-end e quello della
 sessione sono le cornici `Request`, `Menu`, `State` e `Status`
@@ -10743,7 +10818,8 @@ delle tab sono del client, che ne toglie le righe dalla dimensione che manda. Gl
 `MenuBar` e `ContextMenu` a `menu_bar` e `context_menu`, con una cornice
 `Menu` di risposta che porta il numero della richiesta, e `RunMenuItem`,
 `RunNamedCommand`, `TabBar` e `Quit` a `run_menu_item`, `run_named_command`,
-`tab_bar_action` e `request_quit`, senza risposta, e `Open`, un file lasciato sulla finestra del
+`tab_bar_action` e `request_quit`, senza risposta, `Input::Focus` a
+`focus_changed`, e `Open`, un file lasciato sulla finestra del
 client, a `Local::open`, che lo rifiuta mentre un prompt è aperto. I tipi sono in `screen/messages.rs`:
 `FromClient` e `FromServer` sono le cornici di un verso e dell'altro, e
 `write_snapshot_to` scrive una fotografia come differenza.

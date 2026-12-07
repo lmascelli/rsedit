@@ -3,6 +3,8 @@
 //! out. Compared once a command has ended and once between commands, and
 //! told to the hooks `window-buffer-change-functions`,
 //! `window-selection-change-functions` and `window-configuration-change-hook`.
+//! And the focus of the screen, which the front end tells, to
+//! `after-focus-change-functions`.
 //!
 //! Design: `doc/architettura-editor.typ, <hook>`.
 use super::*;
@@ -44,6 +46,27 @@ fn shape_of(node: &LayoutNode, out: &mut String) {
 }
 
 impl<B: BufferTrait> EditorState<B> {
+    /// Tells the editor that its front end has, FOCUSED, or has lost the
+    /// focus of the screen: the terminal, the window or a client. Runs
+    /// `after-focus-change-functions` with t or nil when that is news: not
+    /// for a second gain without a loss between.
+    pub fn focus_changed(&self, focused: bool, env: &Arc<Env<EditorState<B>>>) {
+        let news = self
+            .focused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(focused)
+            != Some(focused);
+        if news {
+            self.run_hook_with(
+                "after-focus-change-functions",
+                &[ELispExp::boolean(focused)],
+                HookRun::All,
+                env,
+            );
+        }
+    }
+
     /// Returns the windows as they are now; a prompt that has the focus
     /// leaves the window selected as it was in BEFORE.
     fn window_snapshot(&self, before: Option<&WindowSnapshot>) -> WindowSnapshot {

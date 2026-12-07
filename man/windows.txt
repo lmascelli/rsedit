@@ -140,7 +140,7 @@ THE FRAME
     and the editor keeps them up to date. When the terminal is resized,
     the hook window-size-change-functions runs, each function called with
     the new width and height: added with nil in place of the mode in
-    `add-hook', as it is global, the way `modes' describes. A function that
+    `add-hook', as it is global, the way `hooks' describes. A function that
     fails is reported in the log. `window-separator' is the character
     drawn between windows side by side; nil draws a space.
 
@@ -153,6 +153,12 @@ THE FRAME
     aside; and window-configuration-change-hook, with no arguments, when
     windows have been made, closed or resized. They are global too. What
     their functions change in the windows is told at the next look.
+
+    after-focus-change-functions runs when the terminal, the editor's own
+    window or a client attached to the session gains the focus, with t,
+    or loses it, with nil: the moment to save, or to look again at what
+    changed outside. A terminal that does not report the focus never
+    calls it.
 
 EXAMPLES
     Split off a window of about 30 columns on the right, and go to it:

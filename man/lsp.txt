@@ -118,14 +118,16 @@ WHAT THE SERVER HEARS
     closing the buffer or turning lsp-mode off closes the file there.
 
     When the changes are sent is up to `lsp-send-delay'. With 0, the
-    default, they go after every command that made them, and a change
-    made between two commands, by a module's callback, goes before
-    anything else does. With a number of seconds, they go once the buffer
-    has gone that long without changing: while you type nothing is sent,
-    and a pause sends it all as one change. With nil they go only when you
-    ask the server something, when you save, and when the buffer leaves
-    the server. Whatever it says, a question, as M-. or C-M-i, sends the
-    changes first, so that the answer is about the text you see.
+    default, they go after every command that made them, and a change made
+    between two commands -- by a module's callback, the file read again, a
+    process's output -- goes as soon as it is made, told by the signal of
+    `track-changes-begin', without waiting for a key. With a number of
+    seconds, they go once the buffer has gone that long without changing:
+    while you type nothing is sent, and a pause sends it all as one
+    change. With nil they go only when you ask the server something, when
+    you save, and when the buffer leaves the server. Whatever it says, a
+    question, as M-. or C-M-i, sends the changes first, so that the answer
+    is about the text you see.
 
     The findings come once the server has the changes: with a delay they
     come later, with nil after a question or a save. Those a server sends

@@ -559,6 +559,10 @@ impl Backend for Remote {
         self.input(Input::Paste(text));
     }
 
+    fn focus_changed(&self, focused: bool) {
+        self.input(Input::Focus(focused));
+    }
+
     /// Never a frame now: the snapshot that the event makes comes on its own.
     fn handle_mouse_event(&self, event: MouseEvent) -> bool {
         self.input(Input::Mouse(event));

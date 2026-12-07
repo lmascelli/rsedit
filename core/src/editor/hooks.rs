@@ -27,7 +27,7 @@ pub const HOOKS: &[HookSpec] = &[
         arguments: &[],
         scope: HookScope::Buffer,
         doc: "Run before every command, in the buffer the command runs in: `this-command' \
-              names the command. A function that fails is taken off it. See the `modes' \
+              names the command. A function that fails is taken off it. See the `hooks' \
               page.",
     },
     HookSpec {
@@ -36,7 +36,7 @@ pub const HOOKS: &[HookSpec] = &[
         scope: HookScope::Buffer,
         doc: "Run after every command, one that failed too, in the buffer current when it \
               ended: `this-command' still names the command. A function that fails is taken \
-              off it. See the `modes' page.",
+              off it. See the `hooks' page.",
     },
     HookSpec {
         name: "post-self-insert-hook",
@@ -49,8 +49,9 @@ pub const HOOKS: &[HookSpec] = &[
         name: "buffer-created-hook",
         arguments: &[],
         scope: HookScope::Buffer,
-        doc: "Run in a buffer just made, before `major-mode-hook': every buffer, those of \
-              the prompts, the lists and the help included, which `buffer-role' tells apart.",
+        doc: "Run in a buffer just made, before `major-mode-hook': every buffer but a \
+              prompt's and a list of candidates, made at each question; the lists and the help \
+              included, which `buffer-role' tells apart. See the `hooks' page.",
     },
     HookSpec {
         name: "major-mode-hook",
@@ -72,7 +73,7 @@ pub const HOOKS: &[HookSpec] = &[
         scope: HookScope::Buffer,
         doc: "Run in a buffer each time a minor mode is turned on or off there: the \
               functions added for that minor mode, then those added for every mode. \
-              (minor-mode-p) says which way it went.",
+              `minor-mode-p' says which way it went. See the `hooks' page.",
     },
     HookSpec {
         name: "find-file-hook",
@@ -115,6 +116,44 @@ pub const HOOKS: &[HookSpec] = &[
         scope: HookScope::Buffer,
         doc: "Run in a buffer that has a new name, by M-x rename-buffer or C-x C-w: \
               `renamed-buffer-old-name' holds the old one.",
+    },
+    HookSpec {
+        name: "after-set-buffer-directory-hook",
+        arguments: &[],
+        scope: HookScope::Buffer,
+        doc: "Run in a buffer whose own directory `cd' or `set-buffer-directory' has just \
+              changed, with it current. See the `files' page.",
+    },
+    HookSpec {
+        name: "minibuffer-setup-hook",
+        arguments: &[],
+        scope: HookScope::Buffer,
+        doc: "Run as a prompt of `minibuffer-read' opens, with its buffer current and its \
+              initial text, default and history set: the functions of its mode, \
+              minibuffer-mode or read-passwd-mode, then those for every mode. See the \
+              `minibuffer' page.",
+    },
+    HookSpec {
+        name: "minibuffer-exit-hook",
+        arguments: &[],
+        scope: HookScope::Buffer,
+        doc: "Run as a prompt closes, answered, cancelled or closed, with its buffer still \
+              current. See the `minibuffer' page.",
+    },
+    HookSpec {
+        name: "close-buffer-query-functions",
+        arguments: &[],
+        scope: HookScope::Buffer,
+        doc: "Asked, with no arguments and the buffer about to close current, until a \
+              function answers nil: one that does keeps it open, and says why or asks. After \
+              the question about unsaved changes. See the `hooks' page.",
+    },
+    HookSpec {
+        name: "before-close-hook",
+        arguments: &[],
+        scope: HookScope::Buffer,
+        doc: "Run as a buffer is about to close, with it current and still all there, once \
+              close-buffer-query-functions has agreed. See the `hooks' page.",
     },
     HookSpec {
         name: "after-close-hook",
@@ -182,12 +221,86 @@ pub const HOOKS: &[HookSpec] = &[
               command has ended, and between commands. See the `windows' page.",
     },
     HookSpec {
+        name: "after-focus-change-functions",
+        arguments: &["focused"],
+        scope: HookScope::Global,
+        doc: "Run when the terminal, the editor's window or a client of the session gains the \
+              focus, with t, or loses it, with nil. A terminal that does not say is never \
+              told. See the `windows' page.",
+    },
+    HookSpec {
+        name: "before-session-save-hook",
+        arguments: &[],
+        scope: HookScope::Global,
+        doc: "Run before the session is written, every `session-save-interval' seconds and at \
+              exit, on the editor's thread: the moment to set with `set-session-value' what a \
+              module keeps. See the `session' page.",
+    },
+    HookSpec {
+        name: "first-change-hook",
+        arguments: &[],
+        scope: HookScope::Buffer,
+        doc: "Run in a buffer that had no unsaved changes and has one now, with it current: \
+              once the command that changed it has ended, or between commands for a change \
+              made there. See the `hooks' page.",
+    },
+    HookSpec {
+        name: "activate-mark-hook",
+        arguments: &[],
+        scope: HookScope::Buffer,
+        doc: "Run in a buffer whose mark has been made active, with it current, once the \
+              command has ended. See the `hooks' page.",
+    },
+    HookSpec {
+        name: "deactivate-mark-hook",
+        arguments: &[],
+        scope: HookScope::Buffer,
+        doc: "Run in a buffer whose mark is no longer active, with it current, once the \
+              command has ended. See the `hooks' page.",
+    },
+    HookSpec {
+        name: "isearch-mode-hook",
+        arguments: &[],
+        scope: HookScope::Buffer,
+        doc: "Run as an incremental search begins, with the buffer searched current. See the \
+              `searching' page.",
+    },
+    HookSpec {
+        name: "isearch-mode-end-hook",
+        arguments: &[],
+        scope: HookScope::Buffer,
+        doc: "Run as an incremental search ends, by Return or by C-g, with the buffer searched \
+              current. See the `searching' page.",
+    },
+    HookSpec {
+        name: "findings-changed-functions",
+        arguments: &["producer", "file"],
+        scope: HookScope::Global,
+        doc: "Run once a producer has said again what it finds about a file, with the \
+              producer and the file, nil when it forgot every file. See the `findings' page.",
+    },
+    HookSpec {
+        name: "remote-connection-functions",
+        arguments: &["prefix", "state"],
+        scope: HookScope::Global,
+        doc: "Run when a connection to another machine has changed state, with its prefix, as \
+              /ssh:dev:, and the state: connecting, ready, unresponsive, lost or closed. See the \
+              `remote' page.",
+    },
+    HookSpec {
+        name: "after-rename-tab-functions",
+        arguments: &["tab", "old-name"],
+        scope: HookScope::Global,
+        doc: "Run once a tab has a new name, with the tab and the name it had. See the `tabs' \
+              page.",
+    },
+    HookSpec {
         name: "kill-editor-hook",
         arguments: &[],
         scope: HookScope::Global,
         doc: "Run as the editor exits, before the processes still running are stopped: one \
               second for all the functions together, and for the processes they tell to \
-              finish. See the `modes' page.",
+              finish. See the `hooks' page.",
     },
     HookSpec {
         name: "after-make-tab-hook",

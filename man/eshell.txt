@@ -261,8 +261,9 @@ STOPPING
         --- killed ---          it was stopped, or a signal ended it
 
     The buffer stays, for reading; M-x eshell starts the same shell in
-    it again. Closing the buffer stops its shell, and leaving the editor
-    stops every shell still running.
+    it again. Closing the buffer while its shell runs asks first, by
+    typing yes, and stops the shell; leaving the editor asks too, as the
+    `files' page says, and stops every shell still running.
 
 PASSWORDS
     A program that asks for a password on its input is answered from the

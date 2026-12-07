@@ -465,6 +465,11 @@ pub fn install_password<B: BufferTrait>(
         "after-close-hook".into(),
         vec![ELispExp::symbol("minibuffer-cleanup".into())],
     );
+    // And minibuffer-exit-hook before, as any prompt's.
+    mode.hooks.insert(
+        "before-close-hook".into(),
+        vec![ELispExp::symbol("minibuffer--exit".into())],
+    );
     editor_state.set_mode(PASSWORD_MODE, mode);
 }
 

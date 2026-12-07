@@ -106,7 +106,7 @@ primitive!(minibuffer_confirm, args, env, ctx, {
         ctx.history_mut(|history| history.remember(&key, &input, limit));
     }
 
-    ctx.close_buffer(minibuffer::PROMPT_BUFFER, &env);
+    ctx.close_buffer_unasked(minibuffer::PROMPT_BUFFER, &env);
 
     if let Some(on_confirm) = on_confirm {
         if on_confirm.is_truthy() {
@@ -122,7 +122,7 @@ const MINIBUFFER_CANCEL_DOC: &str = "(minibuffer-cancel): Close the prompt and c
 primitive!(minibuffer_cancel, _args, env, ctx, {
     let on_cancel = env.get_variable("*minibuffer-on-cancel*");
 
-    ctx.close_buffer(minibuffer::PROMPT_BUFFER, &env);
+    ctx.close_buffer_unasked(minibuffer::PROMPT_BUFFER, &env);
 
     if let Some(on_cancel) = on_cancel {
         if on_cancel.is_truthy() {
@@ -710,8 +710,24 @@ primitive!(minibuffer_read, args, env, ctx, {
         if let Some(initial) = initial.filter(|initial| !initial.is_empty()) {
             minibuffer::set_minibuffer_content(ctx, &initial);
         }
+        // Last, with the prompt as it will be answered.
+        ctx.run_buffer_hook(minibuffer::PROMPT_BUFFER, "minibuffer-setup-hook", &env);
     }
     Ok(opened)
+});
+
+const MINIBUFFER_EXIT_DOC: &str = "(minibuffer--exit): Run minibuffer-exit-hook, the prompt \
+         current. Not called directly -- a prompt's mode runs it on before-close-hook, as the \
+         prompt closes, however it closes.";
+
+primitive!(minibuffer_exit, _args, env, ctx, {
+    ctx.run_hook_with(
+        "minibuffer-exit-hook",
+        &[],
+        crate::editor::HookRun::All,
+        &env,
+    );
+    Ok(ELispExp::nil())
 });
 
 /// Registers the primitives of the minibuffer.
@@ -725,6 +741,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         minibuffer_cleanup_primitive,
         MINIBUFFER_CLEANUP_DOC,
     );
+    into.function("minibuffer--exit", minibuffer_exit, MINIBUFFER_EXIT_DOC);
     into.function(
         "minibuffer-confirm",
         minibuffer_confirm,

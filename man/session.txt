@@ -111,7 +111,10 @@ VALUES KEPT BY NAME
     The session is read after init.lisp, so a module that init.lisp loads
     finds the values of the last run only once it is read: in a function
     on after-init-hook (see configuration), or in the command that uses
-    them, rather than when the module loads. A value set before the
+    them, rather than when the module loads. What a module keeps it can
+    set when the session is about to be written rather than at every
+    change: before-session-save-hook runs then, on the editor's thread,
+    every `session-save-interval' seconds and at exit. A value set before the
     session is read is replaced by the one the last run left under the
     same name, if it left one.
 

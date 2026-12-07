@@ -93,6 +93,12 @@ monochrome.lisp puts them on monochrome-theme.")
 ;; Applying one
 ;; ---------------------------------------------------------------------------
 
+(define-hook "enable-theme-functions"
+  "Run once a theme has been applied by `select-theme', with its name: the
+moment to adjust what a module draws in colours of its own."
+  :arguments '(theme)
+  :scope 'global)
+
 (defun select-theme (name)
   "Make the editor look like the theme called NAME, a symbol or a string, and
 return t; nil, with a message, when there is no such theme. Every face is put
@@ -108,6 +114,7 @@ back with `reset-faces' first, so that nothing of the theme before is left."
                 faces)
           (setq current-theme name)
           (message "Theme %s" name)
+          (run-hook-with-args "enable-theme-functions" name)
           t))))
 
 (defcommand reset-theme () nil

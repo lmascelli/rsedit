@@ -8,6 +8,7 @@ use crate::editor::findings::Located;
 use crate::managers::{Finding, LineColumn, Severity};
 use crate::primitives::args;
 use crate::text::positions::Unit;
+use std::sync::Arc;
 
 /// Returns the wrong-type error for GOT, which should have been EXPECTED.
 fn wrong<B: BufferTrait>(expected: &str, got: &ELispExp<B>) -> EvalError<EditorState<B>> {
@@ -189,7 +190,7 @@ pub const FINDING_SET_DOC: &str = "(finding-set PRODUCER FILE ENTRIES &optional 
          (finding-set 'my-lint \"/tmp/a.c\"\n\
            '((:start (3 . 4) :end (3 . 9) :severity warning :message \"unused\" :code \"W1\")))";
 
-primitive!(finding_set, args, _env, ctx, {
+primitive!(finding_set, args, env, ctx, {
     arity(args, 3, 4)?;
     let producer = args::name(args.first())?;
     let file = path_argument(ctx, args, 1)?;
@@ -205,15 +206,35 @@ primitive!(finding_set, args, _env, ctx, {
         .collect::<Result<Vec<_>, _>>()?;
     let count = findings.len();
     ctx.set_findings(&producer, &file, findings);
+    told_findings_changed(ctx, &env, &producer, Some(&file));
     Ok(ELispExp::number(count as f64))
 });
+
+/// Runs `findings-changed-functions` with PRODUCER, as a symbol, and FILE,
+/// or nil for every file.
+fn told_findings_changed<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    env: &Arc<Env<EditorState<B>>>,
+    producer: &str,
+    file: Option<&str>,
+) {
+    ctx.run_hook_with(
+        "findings-changed-functions",
+        &[
+            ELispExp::symbol(producer.into()),
+            file.map_or_else(ELispExp::nil, |file| ELispExp::string(file.to_string())),
+        ],
+        crate::editor::HookRun::All,
+        env,
+    );
+}
 
 pub const FINDING_CLEAR_DOC: &str = "(finding-clear PRODUCER &optional FILE): Forget what \
          PRODUCER says about FILE, or about every file when FILE is nil, and return nil.\n\n\
          Example:\n\
          (finding-clear 'my-lint)";
 
-primitive!(finding_clear, args, _env, ctx, {
+primitive!(finding_clear, args, env, ctx, {
     arity(args, 1, 2)?;
     let producer = args::name(args.first())?;
     let file = match args.get(1) {
@@ -221,6 +242,7 @@ primitive!(finding_clear, args, _env, ctx, {
         _ => None,
     };
     ctx.clear_findings(&producer, file.as_deref());
+    told_findings_changed(ctx, &env, &producer, file.as_deref());
     Ok(ELispExp::nil())
 });
 

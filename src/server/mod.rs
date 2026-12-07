@@ -333,6 +333,10 @@ impl Listening {
                         dirty = true;
                     }
                 }
+                FromClient::Input(Input::Focus(focused)) => {
+                    state.focus_changed(focused, &env);
+                    dirty = true;
+                }
                 FromClient::Request(asked, request) => {
                     let answer = match request {
                         Request::MenuBar => Some(FromServer::Menu(asked, state.menu_bar(&env))),

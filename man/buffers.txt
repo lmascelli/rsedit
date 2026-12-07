@@ -120,8 +120,10 @@ KILLING A BUFFER
     C-x k asks which buffer to kill; Return with nothing typed kills the
     one you are in, which the question shows as its default. A buffer
     with unsaved changes to a file asks first, and wants yes typed in
-    full. A buffer with no file behind it is killed without a question.
-    M-x kill-buffer-without-saving asks nothing.
+    full. A buffer with no file behind it is killed without a question,
+    unless a module asks one of its own, as M-x eshell does while its
+    shell runs (see hooks, close-buffer-query-functions). M-x
+    kill-buffer-without-saving asks nothing.
 
     A window that showed the buffer, in any tab, goes back to the buffer
     it showed before, as in Emacs: each window remembers the last sixteen.
@@ -202,7 +204,7 @@ BUFFERS FROM LISP
 
     `buffer-put' and `buffer-get' keep values with a buffer, which go when
     the buffer goes. `set-major-mode' changes the mode, and the hooks that
-    follow are in the `modes' page.
+    follow are in the `hooks' page.
 
 EXAMPLES
     Every buffer with unsaved changes:

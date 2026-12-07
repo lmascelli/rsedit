@@ -45,6 +45,10 @@ THE LIST OF THEMES
     themes again, n and p move, q puts the list away. M-x reset-theme takes
     the theme away, and the faces look as the editor ships them.
 
+    Once `select-theme' has applied a theme, the hook enable-theme-functions
+    runs with its name, for a module that draws in colours of its own:
+    add a function with nil in place of the mode in `add-hook'.
+
 THE FACES
         default              the page: the text and the background of
                              every cell no other face colours

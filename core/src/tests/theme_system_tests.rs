@@ -96,6 +96,22 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_applied_runs_enable_theme_functions_with_its_name() {
+        let (ctx, env) = editor();
+        define("toy", r#"(keyword "red" nil nil)"#, &env, &ctx);
+        run(
+            r#"(setq told nil)
+               (defun probe-theme (theme) (setq told (cons theme told)))
+               (add-hook nil "enable-theme-functions" 'probe-theme)
+               (select-theme 'toy)
+               (select-theme 'no-such)"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(run("told", &env, &ctx), run(r#"'("toy")"#, &env, &ctx));
+    }
+
+    #[test]
     fn a_theme_can_say_bold_where_it_cannot_say_blue() {
         // The whole reason an entry is a style rather than a colour: without
         // this a monochrome theme cannot exist.

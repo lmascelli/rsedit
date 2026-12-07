@@ -126,20 +126,32 @@ primitive!(tab_close, args, env, ctx, {
 });
 
 pub const TAB_RENAME_DOC: &str = "(tab-rename NAME &optional TAB): Call TAB, the selected tab by \
-         default, NAME, and return NAME. Nil, changing nothing, when NAME is empty or another \
-         tab's.\n\n\
+         default, NAME, and return NAME; after-rename-tab-functions then runs with the tab and \
+         its old name. Nil, changing nothing, when NAME is empty or another tab's.\n\n\
          Example:\n\
          (tab-rename \"notes\")";
 
-primitive!(tab_rename, args, _env, ctx, {
+primitive!(tab_rename, args, env, ctx, {
     at_most(args, 2)?;
     let name = args::name(args.first())?;
     let Some(id) = tab_of(args.get(1), ctx)? else {
         return Ok(ELispExp::nil());
     };
+    let old = ctx.tabs(|tabs| tabs.name(id));
     if !ctx.tabs_mut(|tabs| tabs.rename(id, &name)) {
         ctx.set_echo_message(&format!("There is already a tab called {name}"));
         return Ok(ELispExp::nil());
+    }
+    if old.as_deref() != Some(name.as_str()) {
+        ctx.run_hook_with(
+            "after-rename-tab-functions",
+            &[
+                ELispExp::number(id.0 as f64),
+                old.map_or_else(ELispExp::nil, ELispExp::string),
+            ],
+            crate::editor::HookRun::All,
+            &env,
+        );
     }
     Ok(ELispExp::string(name))
 });

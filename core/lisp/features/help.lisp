@@ -210,7 +210,8 @@ it again: (KIND ARGUMENTS...).")
                                     (mapcar 'help--name (cdr entry)))))
                          on))
          (list "" "Nothing is on it."))
-     (help--manual-lines name))))
+     ;; A hook is in no SYNOPSIS: its page is the one of the hooks.
+     (or (help--manual-lines name) (help--manual-lines "add-hook")))))
 
 (defun help--variable-lines (name)
   "The page for the variable NAME, or for the hook of that name."

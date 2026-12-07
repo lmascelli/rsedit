@@ -75,6 +75,17 @@ impl<B: BufferTrait> EditorState<B> {
         Ok(directory)
     }
 
+    /// Runs `after-set-buffer-directory-hook` in the current buffer when its
+    /// own directory is no longer BEFORE: what `cd` and `set-buffer-directory`
+    /// call once they have set it. Nothing for a `cd` inside `with-directory`,
+    /// which moved the call's directory and no buffer's.
+    pub(crate) fn directory_set(&self, before: Option<String>, env: &Arc<Env<EditorState<B>>>) {
+        let now = self.with_current_buffer(|buf| buf.directory.clone());
+        if now != before {
+            self.run_hook_with("after-set-buffer-directory-hook", &[], HookRun::All, env);
+        }
+    }
+
     /// Makes PATH, read as a typed name is, the editor's working directory as
     /// well as the current buffer's (or the scope's), and returns it: what
     /// `(cd DIR t)` does. The buffers that go by the editor's, as `*scratch*`

@@ -306,7 +306,7 @@ primitive!(close_buffer, args, env, ctx, {
             optionals: Vec::new(),
             rest: None,
             body: vec![ELispExp::form(vec![
-                ELispExp::symbol("kill-buffer-without-saving".into()),
+                ELispExp::symbol("close-buffer--confirmed".into()),
                 ELispExp::string(target.clone()),
             ])],
             env: env.clone(),
@@ -333,10 +333,23 @@ primitive!(close_buffer, args, env, ctx, {
 });
 
 pub const KILL_BUFFER_WITHOUT_SAVING_DOC: &str = "(kill-buffer-without-saving &optional \
-         BUFFER-OR-NAME): Kill the buffer, asking nothing and saving nothing, and return t if \
-         there was one.";
+         BUFFER-OR-NAME): Kill the buffer, asking nothing and saving nothing, nor asking the \
+         functions on close-buffer-query-functions, and return t if there was one.";
 
 primitive!(kill_buffer_without_saving, args, env, ctx, {
+    let target = close_target(args, ctx)?;
+    Ok(if ctx.close_buffer_unasked(&target, &env) {
+        ELispExp::t()
+    } else {
+        ELispExp::nil()
+    })
+});
+
+pub const CLOSE_BUFFER_CONFIRMED_DOC: &str = "(close-buffer--confirmed NAME): Close the buffer \
+         NAME, its unsaved changes given up, asking close-buffer-query-functions still. Not \
+         called directly -- the yes of `kill-buffer' about unsaved changes runs it.";
+
+primitive!(close_buffer_confirmed, args, env, ctx, {
     let target = close_target(args, ctx)?;
     Ok(if ctx.close_buffer(&target, &env) {
         ELispExp::t()
@@ -469,7 +482,7 @@ primitive!(major_mode, args, _env, ctx, {
 
 pub const SET_MAJOR_MODE_DOC: &str = "(set-major-mode MODE): Put the current buffer in MODE, \
          which must be a major mode the editor knows, and return MODE. A different mode runs the hooks \
-         the `modes' page describes; the same one changes nothing.\n\n\
+         the `hooks' page describes; the same one changes nothing.\n\n\
          Example:\n\
          (set-major-mode 'rust-mode)";
 
@@ -599,6 +612,11 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         kill_buffer_without_saving,
         &["bKill buffer without saving: "],
         KILL_BUFFER_WITHOUT_SAVING_DOC,
+    );
+    into.function(
+        "close-buffer--confirmed",
+        close_buffer_confirmed,
+        CLOSE_BUFFER_CONFIRMED_DOC,
     );
     into.function("buffer-string", buffer_string, BUFFER_STRING_DOC);
     into.function("clear-buffer", clear_buffer, CLEAR_BUFFER_DOC);

@@ -163,7 +163,10 @@ impl<B: BufferTrait> EditorState<B> {
             self.run_hook(&current_mode_name, "post-self-insert-hook", env);
         }
         self.run_command_hook(&current_mode_name, "post-command-hook", env);
-        // After the hooks of the command, which may have moved windows too.
+        // After the hooks of the command, which may have changed buffers and
+        // moved windows too.
+        self.run_change_signals(env);
+        self.run_state_change_hooks(env);
         self.run_window_change_hooks(env);
         // Not for `repeat` itself, which would then repeat the repeating.
         if this_command.as_deref().map(String::as_str) != Some("repeat") {

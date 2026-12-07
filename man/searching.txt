@@ -119,6 +119,12 @@ SEARCHING AS YOU TYPE
     costs the same in a short file as in a long one. Setting
     `highlight-all-matches' to nil draws the current match alone.
 
+    isearch-mode-hook runs as a search begins, and isearch-mode-end-hook
+    as it ends, by Return or a key the search does not use, or by C-g:
+    both in the buffer searched, with it current, for the functions of its
+    mode and those for every mode, as `hooks' describes. The prompt is
+    one of `minibuffer-read', so its two hooks run too (see minibuffer).
+
 REPLACING
         M-%             replace text, asking at each match
         C-M-%           the same, for a regular expression

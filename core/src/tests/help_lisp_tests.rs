@@ -614,6 +614,15 @@ mod tests {
     }
 
     #[test]
+    fn a_hook_points_to_the_page_of_the_hooks() {
+        // No SYNOPSIS lists a hook, which is a string and not a name: its
+        // page is the one that says how hooks work.
+        let (ctx, env) = editor();
+        run(r#"(help-variable "after-save-hook")"#, &env, &ctx);
+        assert_says(&page(&ctx), "Manual: hooks");
+    }
+
+    #[test]
     fn apropos_says_when_nothing_matches() {
         let (ctx, env) = editor();
         run(r#"(help-apropos "zzz-nothing-like-this")"#, &env, &ctx);

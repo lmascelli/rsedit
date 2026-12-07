@@ -181,11 +181,15 @@ impl<B: BufferTrait> EditorState<B> {
         let files = self.run_file_io(env);
         let output = self.run_process_output(env);
         let timers = self.run_idle_timers(env);
+        // After what may have changed a buffer: a callback, a file read
+        // again, a process's output, a timer.
+        let changed = self.run_change_signals(env);
+        let states = self.run_state_change_hooks(env);
         // After what may have moved them: a callback, a file opened, a timer.
         let windows = self.run_window_change_hooks(env);
         // After the file operations: the last to hold a buffer closed.
         self.give_back_memory();
-        scrolled || ran || files || output || timers || windows
+        scrolled || ran || files || output || timers || changed || states || windows
     }
 
     /// Records that the buffer NAME is closing. Its memory is freed once the

@@ -152,7 +152,7 @@ BEFORE SAVING
 
     Register named functions as for other hooks: a major mode's first,
     then the active minor modes in activation order, then global hooks.
-    The `modes' page describes add-hook and remove-hook. For example:
+    The `hooks' page describes add-hook and remove-hook. For example:
 
         (defun check-note-before-save ()
           (if (= (point-min) (point-max))
@@ -180,7 +180,7 @@ AFTER SAVING
     that wrote nothing: one refused, aborted by before-save-hook or that
     failed to write.
 
-    Functions are added as for any hook, on the `modes' page. One that
+    Functions are added as for any hook, on the `hooks' page. One that
     fails is reported in the log, and the others still run: the file
     stays written, and an asynchronous save calls its AFTER with t once
     the hook is done. While the hook runs, a save of the same buffer is
@@ -219,7 +219,7 @@ WHEN THE FILE CHANGES UNDER YOU
     the file moved under you. A revert that could not read the file, or
     that you declined, runs nothing, and neither does recover-file, which
     reads the auto-save copy and not the file. Functions are added as for
-    any hook, on the `modes' page.
+    any hook, on the `hooks' page.
 
     The watching is the minor mode `auto-revert-mode', on in every buffer: M-x
     auto-revert-mode turns it off in the buffer you are in, and on again, and
@@ -562,7 +562,10 @@ THE WORKING DIRECTORY
     buffers made from this one from then on start there. In a file's
     buffer it holds until the buffer visits another file.
     `set-buffer-directory' gives the current buffer one as cd does, and
-    nil takes it back to its file's folder.
+    nil takes it back to its file's folder. When either has changed the
+    buffer's own directory, after-set-buffer-directory-hook runs in it, as
+    `hooks' describes: a module that keeps something by directory, as the
+    projects do, follows it there.
 
     C-u M-x cd, or (cd DIRECTORY t), moves the editor's directory as well:
     the one *scratch* and every buffer with neither a file nor a directory

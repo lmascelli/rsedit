@@ -284,7 +284,7 @@ pub const SET_BUFFER_DIRECTORY_DOC: &str = "(set-buffer-directory DIRECTORY): Gi
          Example:\n\
          (set-buffer-directory \"~/src\")";
 
-primitive!(set_buffer_directory, args, _env, ctx, {
+primitive!(set_buffer_directory, args, env, ctx, {
     let directory = match args.first() {
         Some(exp) if exp.is_nil() => None,
         Some(ELispExp::String(path)) => Some(
@@ -302,7 +302,9 @@ primitive!(set_buffer_directory, args, _env, ctx, {
         .clone()
         .map(ELispExp::string)
         .unwrap_or_else(ELispExp::nil);
-    ctx.with_current_buffer_mut(|buf| buf.directory = directory);
+    let before =
+        ctx.with_current_buffer_mut(|buf| std::mem::replace(&mut buf.directory, directory));
+    ctx.directory_set(before, &env);
     Ok(answer)
 });
 
@@ -319,7 +321,7 @@ pub const CD_DOC: &str = "(cd DIRECTORY &optional GLOBAL): Make DIRECTORY, read 
          (cd \"~/src/rsedit\")\n\
          (cd \"~/src/rsedit\" t)";
 
-primitive!(cd, args, _env, ctx, {
+primitive!(cd, args, env, ctx, {
     let Some(ELispExp::String(path)) = args.first() else {
         return Err(EvalError::WrongArgumentType {
             expected: "String".into(),
@@ -327,6 +329,7 @@ primitive!(cd, args, _env, ctx, {
         });
     };
     let global = args.get(1).is_some_and(|exp| !exp.is_nil());
+    let before = ctx.with_current_buffer(|buf| buf.directory.clone());
     let moved = if global {
         ctx.change_editor_directory(path)
     } else {
@@ -336,6 +339,7 @@ primitive!(cd, args, _env, ctx, {
         Ok(directory) => {
             let whose = if global { " (editor-wide)" } else { "" };
             ctx.set_echo_message(&format!("Directory {directory}{whose}"));
+            ctx.directory_set(before, &env);
             Ok(ELispExp::string(directory))
         }
         Err(why) => {

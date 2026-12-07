@@ -889,6 +889,9 @@ mod tests {
     /// Lets the jobs run for SPAN, and the writes they started finish.
     fn wait(ctx: &Ctx, env: &Arc<Env<Ctx>>, span: std::time::Duration) {
         ctx.work().run_for(ctx, span);
+        // The saver's turn is a call owed to the editor's thread, which runs
+        // before-session-save-hook and starts the write: as a host's tick.
+        ctx.tick(env);
         crate::tests::file_io_tests::settle(ctx, env);
     }
 

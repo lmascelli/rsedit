@@ -502,6 +502,154 @@ mod tests {
     }
 
     // ----------------------------------------------------------------
+    // Before a buffer closes
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn before_close_hook_sees_the_buffer_current_and_whole_before_after_close_hook() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq told nil)
+               (defun probe-before ()
+                 (setq told (append told (list (list 'before (current-buffer) (buffer-string))))))
+               (defun probe-after ()
+                 (setq told (append told (list (list 'after closed-buffer-name)))))
+               (add-hook nil "before-close-hook" 'probe-before)
+               (add-hook nil "after-close-hook" 'probe-after)
+               (buffer-create "doomed")
+               (with-current-buffer "doomed" (lambda () (insert "last words")))
+               (close-buffer "doomed")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            run("told", &env, &ctx),
+            run(
+                r#"'((before "doomed" "last words") (after "doomed"))"#,
+                &env,
+                &ctx
+            )
+        );
+        assert_ne!(
+            run("(current-buffer)", &env, &ctx),
+            LispExp::string("doomed".to_string())
+        );
+    }
+
+    #[test]
+    fn a_query_function_that_answers_nil_keeps_the_buffer_open() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq asked nil)
+               (make-mode 'precious-mode)
+               (defun probe-keep () (setq asked (cons (current-buffer) asked)) nil)
+               (defun probe-before () (setq asked (cons 'before asked)))
+               (add-hook 'precious-mode "close-buffer-query-functions" 'probe-keep)
+               (add-hook nil "before-close-hook" 'probe-before)
+               (buffer-create "precious" 'precious-mode)
+               (buffer-create "plain")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            run(r#"(close-buffer "precious")"#, &env, &ctx),
+            LispExp::nil()
+        );
+        assert!(run(r#"(member "precious" (all-buffer-names))"#, &env, &ctx).is_truthy());
+        assert_eq!(
+            run("asked", &env, &ctx),
+            run(r#"'("precious")"#, &env, &ctx)
+        );
+        // The mode's function only: another buffer closes.
+        run(r#"(close-buffer "plain")"#, &env, &ctx);
+        assert!(run(r#"(member "plain" (all-buffer-names))"#, &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn a_hook_that_closes_its_own_buffer_does_not_ask_for_ever() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq asked 0)
+               (defun probe-again ()
+                 (setq asked (+ asked 1))
+                 (close-buffer (current-buffer)))
+               (add-hook nil "before-close-hook" 'probe-again)
+               (buffer-create "loop")
+               (close-buffer "loop")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(run("asked", &env, &ctx), LispExp::number(1.0));
+        assert!(run(r#"(member "loop" (all-buffer-names))"#, &env, &ctx).is_nil());
+    }
+
+    // ----------------------------------------------------------------
+    // A prompt opening and closing
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn a_prompt_runs_its_mode_hooks_and_not_buffer_created_hook() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq made nil)
+               (setq moded nil)
+               (defun probe-made () (setq made (cons (current-buffer) made)))
+               (defun probe-moded () (setq moded (cons (current-buffer) moded)))
+               (add-hook nil "buffer-created-hook" 'probe-made)
+               (add-hook nil "after-change-major-mode-hook" 'probe-moded)
+               (buffer-create "edited")
+               (minibuffer-read "Name: " (lambda (answer) nil))
+               (minibuffer-cancel)"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(run("made", &env, &ctx), run(r#"'("edited")"#, &env, &ctx));
+        assert_eq!(
+            run("moded", &env, &ctx),
+            run(r#"'("*Minibuffer*" "edited")"#, &env, &ctx)
+        );
+    }
+
+    #[test]
+    fn a_prompt_runs_its_setup_hook_open_and_its_exit_hook_still_there() {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq told nil)
+               (defun probe-setup ()
+                 (setq told (append told (list (list 'setup (current-buffer) (buffer-string))))))
+               (defun probe-exit ()
+                 (setq told (append told (list (list 'exit (current-buffer))))))
+               (defun probe-mode-only () (setq told (append told '(mode))))
+               (add-hook nil "minibuffer-setup-hook" 'probe-setup)
+               (add-hook 'minibuffer-mode "minibuffer-setup-hook" 'probe-mode-only)
+               (add-hook nil "minibuffer-exit-hook" 'probe-exit)
+               (minibuffer-read "Name: " (lambda (answer) nil) nil nil nil nil :initial "ann")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            run("told", &env, &ctx),
+            run(r#"'(mode (setup "*Minibuffer*" "ann"))"#, &env, &ctx)
+        );
+        run("(minibuffer-confirm)", &env, &ctx);
+        run(
+            r#"(minibuffer-read "Again: " (lambda (answer) nil))
+               (minibuffer-cancel)"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            run("told", &env, &ctx),
+            run(
+                r#"'(mode (setup "*Minibuffer*" "ann") (exit "*Minibuffer*")
+                     mode (setup "*Minibuffer*" "") (exit "*Minibuffer*"))"#,
+                &env,
+                &ctx
+            )
+        );
+    }
+
+    // ----------------------------------------------------------------
     // A command hook that fails
     // ----------------------------------------------------------------
 

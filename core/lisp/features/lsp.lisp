@@ -819,6 +819,7 @@ watching its edits from there when SERVER takes stretches."
                 buffer
                 (lambda ()
                   (if (lsp--incremental-p server) (track-changes-begin 'lsp))
+                  (track-changes-begin 'lsp-signal 'lsp--signalled)
                   (list (buffer-string) (buffer-modified-tick))))))
     (buffer-put 'lsp-version 1 buffer)
     (buffer-put 'lsp-tick (nth 1 read) buffer)
@@ -828,6 +829,16 @@ watching its edits from there when SERVER takes stretches."
                                      "languageId" (buffer-get 'lsp-language buffer)
                                      "version" 1
                                      "text" (car read)))))
+  nil)
+
+(defun lsp--signalled (buffer key)
+  "nil, after a change to the document BUFFER that no command made -- a file
+read again, a process's output -- has reached its server, or waits as
+`lsp-send-delay' says. The signal of `track-changes-begin', under KEY."
+  (when (and (member buffer (all-buffer-names)) (buffer-get 'lsp-server buffer))
+    (with-current-buffer buffer
+                         (lambda () (track-changes-begin key 'lsp--signalled)))
+    (lsp--changes-noted))
   nil)
 
 (defun lsp--content-change (server)
@@ -1009,7 +1020,10 @@ turning lsp-mode off where it cannot be one."
     (when server
       (lsp--flush server)
       (if (member buffer (all-buffer-names))
-          (with-current-buffer buffer (lambda () (track-changes-end 'lsp))))
+          (with-current-buffer buffer
+                               (lambda ()
+                                 (track-changes-end 'lsp)
+                                 (track-changes-end 'lsp-signal))))
       (if document (lsp--close server document))
       (dolist (key '(lsp-server lsp-uri lsp-language lsp-version lsp-tick
                      lsp-seen-tick lsp-changed-at))

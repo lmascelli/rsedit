@@ -16,8 +16,9 @@ use render::{Bars, Screen, render_frame};
 use tab_bar::action_at;
 
 use crossterm::event::{
-    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
-    KeyEventKind, MouseButton as CrossMouseButton, MouseEventKind as CrossMouseKind, read,
+    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+    EnableFocusChange, EnableMouseCapture, Event, KeyEventKind, MouseButton as CrossMouseButton,
+    MouseEventKind as CrossMouseKind, read,
 };
 use crate::backend::Backend;
 use crossterm::{cursor, execute, terminal};
@@ -79,6 +80,7 @@ fn restore_terminal() {
         stdout(),
         DisableMouseCapture,
         DisableBracketedPaste,
+        DisableFocusChange,
         cursor::Show,
         terminal::LeaveAlternateScreen
     );
@@ -107,7 +109,9 @@ impl TakenTerminal {
         execute!(
             stdout(),
             terminal::EnterAlternateScreen,
-            EnableBracketedPaste
+            EnableBracketedPaste,
+            // A terminal that does not report the focus ignores the request.
+            EnableFocusChange
         )?;
         Ok(taken)
     }
@@ -357,6 +361,11 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
                 forced = true;
             }
 
+            Event::FocusGained | Event::FocusLost => {
+                editor.focus_changed(matches!(event, Event::FocusGained));
+                dirty = true;
+            }
+
             Event::Mouse(mouse_event) => {
                 let (x, y) = (mouse_event.column as usize, mouse_event.row as usize);
                 if let Some(open) = menus.as_mut() {
@@ -419,9 +428,6 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
                     }
                 }
             }
-
-            // Focus changes, and whatever else a terminal reports.
-            _ => (),
         }
     }
 

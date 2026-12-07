@@ -172,6 +172,18 @@ ASKING FROM LISP
     asking for, which is how a preview knows what to show. A background job
     cannot open a prompt: `minibuffer-read' refuses there.
 
+    Two hooks follow a prompt, for what changes while it is answered -- a
+    key of your own, a mode of input. minibuffer-setup-hook runs once the
+    prompt is open, with its buffer current and its initial text, default
+    and history set; minibuffer-exit-hook as it closes, answered,
+    cancelled or closed, with its buffer still current. Each runs the
+    functions added for the prompt's mode, minibuffer-mode,
+    read-passwd-mode or isearch-mode, then those for every mode, as
+    `hooks' describes:
+
+        (defun my-prompt-opened () (message "Answering %s" (pending-command)))
+        (add-hook 'minibuffer-mode "minibuffer-setup-hook" 'my-prompt-opened)
+
 THE MINIBUFFER WINDOW
     The prompt's window is `minibuffer-lines' rows high, one unless you
     change it, and the question is drawn in the `minibuffer-prompt' face.
