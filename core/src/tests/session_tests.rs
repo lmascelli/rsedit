@@ -565,6 +565,11 @@ mod tests {
         assert!(run(r#"(tab-get 'unreadable)"#, &env, &ctx).is_nil());
         // Each with one window, on the buffer the editor starts in.
         assert_eq!(ctx.get_current_buffer_name(), "*scratch*");
+        let frame = ctx.snapshot(&env, 80, 24);
+        let bar = frame.tab_bar.unwrap();
+        let labels: Vec<_> = bar.tabs.iter().map(|tab| tab.text.as_str()).collect();
+        assert_eq!(labels, ["*scratch*", "*scratch*", "*scratch*"]);
+        run(r#"(buffer-create "work") (switch-to-buffer "work")"#, &env, &ctx);
         run(r#"(tab-select "lib")"#, &env, &ctx);
         assert_eq!(ctx.get_current_buffer_name(), "*scratch*");
     }

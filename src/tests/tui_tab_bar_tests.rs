@@ -186,7 +186,13 @@ fn a_click_on_an_arrow_goes_to_the_tab_beside() {
 #[test]
 fn the_tab_bar_has_its_row_above_the_frame_under_the_menu_bar() {
     let (state, env) = editor();
-    run(r#"(insert "alpha") (tab-new "notes")"#, &env, &state);
+    run(
+        r#"(buffer-create "a") (switch-to-buffer "a")
+           (buffer-create "notes") (tab-new "second")
+           (switch-to-buffer "notes") (insert "alpha")"#,
+        &env,
+        &state,
+    );
     let snapshot = state.snapshot(&env, 80, 22);
     let tabs = Bars {
         menu: false,
@@ -195,7 +201,7 @@ fn the_tab_bar_has_its_row_above_the_frame_under_the_menu_bar() {
     let mut out: Vec<u8> = Vec::new();
     render_screen(&mut out, &snapshot, TrueColor, tabs, None, None).expect("render");
     let runs = printed(&String::from_utf8(out).expect("valid UTF-8"));
-    for run in [(0, 0, " 1 "), (4, 0, " notes "), (0, 1, "alpha")] {
+    for run in [(0, 0, " a "), (4, 0, " notes "), (0, 1, "alpha")] {
         assert!(
             runs.iter()
                 .any(|(x, y, text)| (*x, *y) == (run.0, run.1) && text.starts_with(run.2)),

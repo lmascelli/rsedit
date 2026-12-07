@@ -253,7 +253,7 @@ impl<B: BufferTrait> EditorState<B> {
             return false;
         }
         let first = self.selected_tab();
-        let chosen = self.tabs_mut(|tabs| {
+        let (chosen, restored) = self.tabs_mut(|tabs| {
             let mut chosen = first;
             let mut at = 0;
             for (name, selected, data) in entries {
@@ -277,7 +277,13 @@ impl<B: BufferTrait> EditorState<B> {
                 }
                 at += 1;
             }
-            chosen
+            (chosen, tabs.ids())
+        });
+        let buffer = self.get_current_buffer_name();
+        self.windows_mut(|windows| {
+            for id in restored.into_iter().skip(1) {
+                windows.add_hidden_tab(id, &buffer);
+            }
         });
         if chosen != first {
             self.bring_tab_into_view(chosen);

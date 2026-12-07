@@ -601,9 +601,9 @@ momento, cioè dopo `init.lisp`: con `save-history` a `nil` la storia letta si
 scarta, con `save-place` a `nil` le posizioni, con `save-tabs` a `nil` le
 tab. Le tab tornano solo se l'editor ha ancora la sola tab con cui parte, e
 senza dati: un `init.lisp` che ne fa di sue le tiene. `restore_tabs` rinomina
-la prima, aggiunge le altre nell'ordine, dà a ciascuna i suoi dati e porta in
-vista quella scelta, senza hook: le finestre di ognuna mostrano il buffer
-corrente, come una tab appena fatta. Le disposizioni e i file non tornano. `History::restore` e
+la prima, aggiunge le altre nell'ordine, dà a ciascuna i suoi dati e crea le
+finestre delle tab nascoste sul buffer corrente. Poi porta in vista la tab
+scelta, senza hook. Le disposizioni e i file non tornano. `History::restore` e
 `Visits::restore` mettono ciò che arriva dal file #emph[dietro] a ciò che
 l'avvio conosce già, e un percorso già noto tiene la voce più nuova; i limiti
 sono `history-length`, `recent-files-length` e `PLACES_LIMIT`, 400
@@ -6259,8 +6259,8 @@ scrive l'etichetta di ogni tab: `%n` il nome, `%i` il posto da 1, `%b` il
 buffer della finestra con il focus della tab (in vista, la prima affiancata
 quando il focus è in un prompt o in una flottante), `%%`; un'altra sequenza
 resta com'è scritta, come nella riga di stato, e un formato che non è una
-stringa ricade su `"%n"`. Lo spazio intorno a un'etichetta è del front-end,
-che toglie quello che il formato scrive agli estremi.
+stringa ricade sul formato iniziale `"%b"`. Lo spazio intorno a un'etichetta
+è del front-end, che toglie quello che il formato scrive agli estremi.
 
 #estratto("ui/tab_bar.rs")[
 ```rust
@@ -6426,9 +6426,8 @@ chiede: i buffer di una tab di progetto, per esempio, all'apertura di `C-x b`
 + *Gli id non tornano.* Come quelli delle finestre: un numero tenuto da un
   modulo non può finire a nominare una tab nata dopo.
 + *Ogni tab ha un nome.* Serve a scegliere una tab per nome, e a un modulo che
-  dà alle sue tab il nome di ciò che contengono. Scartato: il nome del buffer
-  corrente, come in Emacs, che cambia a ogni `C-x b`; chi lo preferisce nella
-  barra scrive `%b` in `tab-bar-label-format`.
+  dà alle sue tab il nome di ciò che contengono. La barra mostra il nome del
+  buffer per impostazione iniziale. Il formato `%n` mostra il nome della tab.
 + *Hook per ogni modo, e la tab nuova anche scelta.* Gli hook delle tab sono
   globali, perché una tab non è un genere di buffer; una tab nuova fa girare
   `after-select-tab-hook` prima di `after-make-tab-hook`, così un modulo che al

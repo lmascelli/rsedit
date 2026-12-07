@@ -30,7 +30,7 @@ impl<B: BufferTrait> From<TabId> for ELispExp<B> {
 
 /// What a tab's label says when nothing sets `tab-bar-label-format`: the
 /// room around it is the front end's.
-pub const DEFAULT_TAB_BAR_LABEL_FORMAT: &str = "%n";
+pub const DEFAULT_TAB_BAR_LABEL_FORMAT: &str = "%b";
 
 /// One tab as the bar tells it to the front end.
 #[derive(Clone, Debug, PartialEq, Eq)]

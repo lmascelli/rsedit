@@ -85,10 +85,10 @@ pub const SETTINGS: &[Setting] = &[
               \x20 %b  the buffer of the tab's window with focus\n\
               \x20 %%  a per cent sign\n\n\
               An unknown escape is shown as written; anything but a string shows the \
-              default, \"%n\". The front end puts the room around a label: spaces at its \
+              default, \"%b\". The front end puts the room around a label: spaces at its \
               ends do not show.\n\n\
               Example:\n\
-              \x20 (setq tab-bar-label-format \"%i:%n\")",
+              \x20 (setq tab-bar-label-format \"%n\")",
     },
     Setting {
         name: MODE_LINE_DIRECTORY_STYLE,

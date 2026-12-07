@@ -314,6 +314,22 @@ impl Windows {
         self.tab
     }
 
+    /// Gives a restored tab its first window without bringing it into view.
+    pub(crate) fn add_hidden_tab(&mut self, tab: TabId, buffer: &str) {
+        if tab != self.tab && !self.hidden.contains_key(&tab) {
+            let tree = self.single_window_tree(buffer);
+            self.hidden.insert(tab, tree);
+        }
+    }
+
+    fn single_window_tree(&mut self, buffer: &str) -> HiddenTree {
+        let id = self.next_id();
+        HiddenTree {
+            root: LayoutNode::Leaf(Window::new(id, buffer)),
+            focused: id,
+        }
+    }
+
     /// Puts the tree in view aside under its tab and brings TAB's into view,
     /// or makes TAB a tree of one window showing BUFFER when it has none yet,
     /// a tab just made; returns the window with focus in it, whose buffer the
@@ -326,16 +342,10 @@ impl Windows {
         if tab == self.tab {
             return self.focused;
         }
-        let arriving = match self.hidden.remove(&tab) {
-            Some(tree) => tree,
-            None => {
-                let id = self.next_id();
-                HiddenTree {
-                    root: LayoutNode::Leaf(Window::new(id, buffer)),
-                    focused: id,
-                }
-            }
-        };
+        let arriving = self
+            .hidden
+            .remove(&tab)
+            .unwrap_or_else(|| self.single_window_tree(buffer));
         let leaving = HiddenTree {
             root: std::mem::replace(&mut self.root, arriving.root),
             focused: std::mem::replace(&mut self.focused, arriving.focused),

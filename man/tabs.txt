@@ -112,11 +112,17 @@ THE TAB BAR
 
         %n   the tab's name
         %i   its place on the bar, from 1
-        %b   the buffer of the tab's window with the cursor
+        %b   the name of the buffer in the tab's focused window
         %%   a per cent sign
 
-    It starts as "%n"; an unknown escape stays as written, and anything
-    but a string gives the default. The bar puts the room around a label:
+    The default "%b" shows the buffer name for each tab and follows
+    changes of buffer and window focus. While a prompt or floating window
+    has focus, the selected tab shows the buffer in its first tiled
+    window. Use (setq tab-bar-label-format "%n") to display the names
+    used by `tab-name' and `tab-select'.
+
+    An unknown escape stays as written, and anything but a string gives
+    the default. The bar puts the room around a label:
     spaces at its ends do not show. When the labels do not fit, the bar
     shows those around the selected tab: in the terminal with < before
     them when tabs are left out before and > after them when tabs are

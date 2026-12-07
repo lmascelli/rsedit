@@ -81,7 +81,7 @@ mod tests {
         run("(tab-new \"notes\")", &env, &ctx);
         let two = frame(&ctx, &env);
         assert!(ctx.tab_bar_shown(&env));
-        assert_eq!(labels(&two), "1|notes");
+        assert_eq!(labels(&two), "*scratch*|*scratch*");
         let bar = two.tab_bar.as_ref().unwrap();
         assert!(bar.tabs[1].selected && !bar.tabs[0].selected);
         assert_eq!(
@@ -99,7 +99,7 @@ mod tests {
     fn tab_bar_show_t_shows_it_always_and_nil_never() {
         let (ctx, env) = editor();
         run("(setq tab-bar-show t)", &env, &ctx);
-        assert_eq!(labels(&frame(&ctx, &env)), "1");
+        assert_eq!(labels(&frame(&ctx, &env)), "*scratch*");
         assert!(ctx.tab_bar_shown(&env));
 
         run("(tab-new) (setq tab-bar-show nil)", &env, &ctx);
@@ -121,6 +121,7 @@ mod tests {
             &ctx,
         );
         let shown = frame(&ctx, &env);
+        assert_eq!(labels(&shown), "one|other|other");
         let bar = shown.tab_bar.as_ref().unwrap();
         let told: Vec<_> = bar
             .tabs
@@ -133,6 +134,17 @@ mod tests {
         );
         let ids: Vec<_> = bar.tabs.iter().map(|tab| tab.tab).collect();
         assert_eq!(ids, [TabId(0), TabId(1), TabId(2)], "the numbers Lisp has");
+
+        run(
+            "(split-window-right) (other-window) (switch-to-buffer \"one\")",
+            &env,
+            &ctx,
+        );
+        assert_eq!(labels(&frame(&ctx, &env)), "one|one|other");
+        run("(other-window)", &env, &ctx);
+        assert_eq!(labels(&frame(&ctx, &env)), "one|other|other");
+        run("(other-window) (tab-select \"c\")", &env, &ctx);
+        assert_eq!(labels(&frame(&ctx, &env)), "one|one|other");
     }
 
     // ------------------------------------------------------------------
@@ -157,7 +169,7 @@ mod tests {
         );
         assert_eq!(labels(&frame(&ctx, &env)), "[1 1 one]|[2 two other]");
         run("(setq tab-bar-label-format 'wrong)", &env, &ctx);
-        assert_eq!(labels(&frame(&ctx, &env)), "1|two", "the default");
+        assert_eq!(labels(&frame(&ctx, &env)), "one|other", "the default");
     }
 
     #[test]
