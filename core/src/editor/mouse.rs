@@ -219,6 +219,15 @@ impl<B: BufferTrait> EditorState<B> {
         let Some(hit) = self.hit_test(x, y) else {
             return false;
         };
+        // The wheel over a terminal whose program asked for the mouse goes to
+        // the program; with Shift it stays the editor's.
+        if let (MouseKind::ScrollUp | MouseKind::ScrollDown, Hit::Text { window, .. }) =
+            (event.kind, &hit)
+            && !event.modifiers.shift
+            && self.wheel_to_terminal(*window, x, y, event.kind == MouseKind::ScrollUp)
+        {
+            return true;
+        }
         let form = match (event.kind, hit) {
             (
                 MouseKind::Down(MouseButton::Left),

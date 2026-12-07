@@ -2,13 +2,18 @@
 //! with the threads that read and write its program -- the terminal under a
 //! lock of its own, the queue of what goes to the program, how it ended --
 //! and how its events reach Lisp: as calls owed to its function, on the
-//! command thread between one command and the next.
+//! command thread between one command and the next. And what the windows that
+//! show one ask of it: a frame soon after it changes, its size, the wheel.
 //!
 //! Design: `doc/architettura-editor.typ, <term-editor>`.
 use super::processes::{Status, status_value};
 use super::*;
 use crate::host::process::Process;
+use crate::host::pty::Pty;
+use crate::term::grid::Reflow;
+use crate::term::input::{self, Modifiers, Mouse, MouseAction};
 use crate::term::terminal::{Event, PromptMark, Terminal};
+use crate::ui::{TerminalScreen, TerminalScreens};
 use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
@@ -17,9 +22,19 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 /// leaves unbound to `term-send-key`.
 pub(crate) const TERM_MODE: &str = "term-mode";
 
-/// What a terminal's buffer carries its terminal's name under: a renamed
-/// buffer keeps its terminal.
-pub(crate) const TERMINAL: &str = "terminal";
+pub(crate) use crate::ui::TERMINAL;
+
+/// The longest a program drawing a frame (2026) keeps it from the screen:
+/// one that never says it has finished is shown all the same.
+const SYNC_LIMIT: Duration = Duration::from_millis(150);
+
+/// What a change of size does to what is written: ConPTY draws its screen
+/// again itself.
+const REFLOW: Reflow = if cfg!(windows) {
+    Reflow::ScrollbackOnly
+} else {
+    Reflow::All
+};
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -30,9 +45,15 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) struct Console {
     /// The grid, the modes and the events: written by the thread that reads,
     /// read by the commands, one at a time. Held for one piece of output, or
-    /// for one look; nothing else is taken while it is held.
-    screen: Mutex<Terminal>,
+    /// for one look; nothing else is taken while it is held. Shared with the
+    /// snapshot, which reads the rows its windows show.
+    screen: Arc<Mutex<Terminal>>,
     process: Process,
+    /// The pty, told the size of the window: none once the program has gone.
+    pty: Mutex<Option<Pty>>,
+    /// Since when the program has been drawing a frame that is not shown
+    /// yet: none when nothing is held back.
+    held: Mutex<Option<Instant>>,
     /// What the thread that writes sends to the program, in order: keys,
     /// pastes and the answers to its questions. Gone once the program is.
     input: Mutex<Option<SyncSender<Vec<u8>>>>,
@@ -44,12 +65,19 @@ pub(crate) struct Console {
 }
 
 impl Console {
-    /// Returns the console of PROCESS, running in TERMINAL, whose input goes
-    /// to INPUT.
-    pub(crate) fn new(terminal: Terminal, process: Process, input: SyncSender<Vec<u8>>) -> Self {
+    /// Returns the console of PROCESS, running in TERMINAL on PTY, whose
+    /// input goes to INPUT.
+    pub(crate) fn new(
+        terminal: Terminal,
+        process: Process,
+        pty: Option<Pty>,
+        input: SyncSender<Vec<u8>>,
+    ) -> Self {
         Self {
-            screen: Mutex::new(terminal),
+            screen: Arc::new(Mutex::new(terminal)),
             process,
+            pty: Mutex::new(pty),
+            held: Mutex::new(None),
             input: Mutex::new(Some(input)),
             events: AtomicBool::new(false),
             status: Mutex::new(Status::Running),
@@ -67,17 +95,57 @@ impl Console {
     }
 
     /// Does what BYTES, the program's output, say to the terminal, and sends
-    /// the program the answers to its questions at once.
-    pub(crate) fn advance(&self, bytes: &[u8]) {
-        let responses = {
+    /// the program the answers to its questions at once. Returns whether the
+    /// screen is to be drawn: not while the program draws a frame (2026), for
+    /// at most [`SYNC_LIMIT`].
+    pub(crate) fn advance(&self, bytes: &[u8]) -> bool {
+        let (responses, synchronized) = {
             let mut screen = self.screen();
             screen.advance(bytes);
             if screen.has_events() {
                 self.events.store(true, Ordering::Release);
             }
-            screen.take_responses()
+            (screen.take_responses(), screen.modes().synchronized)
         };
         self.send(responses);
+        let mut held = locked(&self.held);
+        if !synchronized {
+            *held = None;
+            return true;
+        }
+        held.get_or_insert_with(Instant::now).elapsed() >= SYNC_LIMIT
+    }
+
+    /// Returns how long until the frame the program is drawing is shown all
+    /// the same, if one is held back.
+    fn held_due_in(&self) -> Option<Duration> {
+        (*locked(&self.held)).and_then(|since| SYNC_LIMIT.checked_sub(since.elapsed()))
+    }
+
+    /// Makes the terminal COLS by ROWS, as near as a grid can be, and tells
+    /// the program through the pty; returns whether its size changed.
+    pub(crate) fn resize(&self, cols: usize, rows: usize) -> bool {
+        let size = {
+            let mut screen = self.screen();
+            let before = (screen.grid().cols(), screen.grid().rows());
+            screen.resize(cols, rows, REFLOW);
+            let after = (screen.grid().cols(), screen.grid().rows());
+            if after == before {
+                return false;
+            }
+            after
+        };
+        if let Some(pty) = locked(&self.pty).as_ref() {
+            let narrow = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+            // A pty already hung up on has no program left to tell.
+            let _ = pty.resize(narrow(size.0), narrow(size.1));
+        }
+        true
+    }
+
+    /// Lets the pty go, once the program has: closing it hangs up.
+    pub(crate) fn close_pty(&self) {
+        locked(&self.pty).take();
     }
 
     /// Queues BYTES for the program, without waiting; returns whether they
@@ -207,6 +275,111 @@ impl<B: BufferTrait> EditorState<B> {
     /// Returns the names of the terminals, in order.
     pub(crate) fn terminal_names(&self) -> Vec<String> {
         locked(&self.terminals.table).keys().cloned().collect()
+    }
+
+    /// Does to CONSOLE what OUTPUT, a piece of its program's output, says, and
+    /// asks for a frame within [`TERMINAL_INTERVAL`]: not while the program
+    /// draws one of its own (2026), for at most [`SYNC_LIMIT`].
+    pub(crate) fn terminal_output(&self, console: &Console, output: &[u8]) {
+        if console.advance(output) {
+            self.background_change.raise_soon();
+        }
+    }
+
+    /// Returns how long until a frame a program is drawing is shown all the
+    /// same: the soonest of the terminals'.
+    pub(crate) fn terminal_held_due_in(&self) -> Option<Duration> {
+        locked(&self.terminals.table)
+            .values()
+            .filter_map(|term| term.console.held_due_in())
+            .min()
+    }
+
+    /// Returns the terminals' screens, for a snapshot to draw: taken before
+    /// the windows, and the table let go.
+    pub(crate) fn terminal_screens(&self) -> TerminalScreens {
+        locked(&self.terminals.table)
+            .iter()
+            .map(|(name, term)| {
+                let screen = TerminalScreen {
+                    screen: term.console.screen.clone(),
+                    size: Default::default(),
+                };
+                (name.clone(), screen)
+            })
+            .collect()
+    }
+
+    /// Gives each terminal of SCREENS the size its window had in the frame,
+    /// and so its program; asks for another frame soon if one changed. After
+    /// the snapshot's locks.
+    pub(crate) fn follow_terminal_windows(&self, screens: &TerminalScreens) {
+        let mut resized = false;
+        for (name, screen) in screens {
+            if let (Some((cols, rows)), Some(term)) = (screen.size.get(), self.terminal(name)) {
+                resized |= term.console.resize(cols, rows);
+            }
+        }
+        if resized {
+            self.background_change.raise_soon();
+        }
+    }
+
+    /// Returns the terminal of the buffer NAME, if it is one's.
+    fn terminal_of_buffer(&self, name: &str) -> Option<Arc<Term<B>>> {
+        let terminal = self
+            .with_buffer(name, |buf| buf.data::<String>(TERMINAL).cloned())
+            .flatten()?;
+        self.terminal(&terminal)
+    }
+
+    /// Scrolls WINDOW, if it shows a terminal, LINES rows towards the live
+    /// screen, or back into the scrollback when negative; returns whether the
+    /// view moved, or `None` when the window shows no terminal.
+    pub(crate) fn scroll_terminal_window(&self, window: WindowId, lines: isize) -> Option<bool> {
+        let name = self.windows(|windows| windows.buffer_of(window))?;
+        let term = self.terminal_of_buffer(&name)?;
+        let limit = term.console.screen().grid().scrollback().len();
+        Some(self.windows_mut(|windows| {
+            let Some(win) = windows.root_mut().window_mut(window) else {
+                return false;
+            };
+            let back = win
+                .scroll_y
+                .min(limit)
+                .saturating_add_signed(lines.saturating_neg())
+                .min(limit);
+            let moved = back != win.scroll_y;
+            win.scroll_y = back;
+            moved
+        }))
+    }
+
+    /// Sends the program of the terminal WINDOW shows a turn of the wheel, UP
+    /// or down, over the cell at X and Y of the frame, if it asked for the
+    /// mouse; returns whether it was sent.
+    pub(crate) fn wheel_to_terminal(&self, window: WindowId, x: isize, y: isize, up: bool) -> bool {
+        let Some((name, rect)) = self.windows(|windows| {
+            let win = windows.root().window(window)?;
+            Some((win.buffer_name.clone(), win.rect))
+        }) else {
+            return false;
+        };
+        let Some(term) = self.terminal_of_buffer(&name) else {
+            return false;
+        };
+        let mouse = Mouse {
+            action: if up {
+                MouseAction::ScrollUp
+            } else {
+                MouseAction::ScrollDown
+            },
+            col: (x - rect.x).max(0) as usize,
+            row: (y - rect.y).max(0) as usize,
+            modifiers: Modifiers::default(),
+        };
+        let bytes = input::mouse(mouse, term.console.screen().modes());
+        term.console.send(bytes)
     }
 
     /// Returns whether a terminal owes its function a call: what

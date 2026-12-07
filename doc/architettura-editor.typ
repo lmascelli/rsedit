@@ -1168,8 +1168,11 @@ nessun lock di una connessione si prende mentre lo si tiene. E lo è `tabs`:
 il cambio di tab prende `windows` e poi `tabs`, uno alla volta, e i dati di
 una tab escono copiati (@le-tab). Sono foglie anche la tabella dei terminali
 e il lock del `Terminal` di ognuno: il thread che legge lo tiene per un pezzo
-di output, un comando per prenderne gli eventi o leggerne i modi, e nessuno
-prende altro mentre lo tiene (@term-editor).
+di output, un comando per prenderne gli eventi o leggerne i modi, `snapshot`
+per leggere le righe che una finestra mostra, sotto `windows` e `buffers` ma
+dopo aver lasciato il buffer, e nessuno prende altro mentre lo tiene
+(@term-editor, @term-disegno). Il pty e il frame trattenuto di una `Console`
+hanno un lock ciascuno, anch'esso una foglia.
 
 #canvas(height: 3.4cm)[
   #node(1.4cm, 1.0cm, 2.4cm, 0.8cm, [ambiente Lisp\ (`Env`)], fill: paper)
@@ -5766,7 +5769,11 @@ nell'area messaggi (`echo-message-timeout`, 5 s; `nil` non scade mai);
 `TURN_INTERVAL` (40 ms, in `editor/frame.rs`) se la colorazione è in corso; il tempo che manca perché
 sia passato un `TURN_INTERVAL` dall'ultima fotografia, se un lavoro ha cambiato
 qualcosa da allora (`BackgroundChange::due_in`), così un lavoro che fa un passo
-al millisecondo non ridisegna il terminale a ogni passo; zero se ci sono
+al millisecondo non ridisegna il terminale a ogni passo, o di un
+`TERMINAL_INTERVAL` (8 ms) se è cambiata la griglia di un terminale
+(`raise_soon`), così l'eco di un tasto arriva nel fotogramma seguente; il
+tempo che manca perché il frame che un programma in output sincronizzato
+trattiene compia `SYNC_LIMIT` (@term-disegno); zero se ci sono
 callback dovute o uscite di processi da consegnare. Conta anche la prima
 scadenza fra i timer di inattività. `None` vuol dire che nulla è in sospeso e il front-end può
 bloccarsi sull'input. `drag_scroll_in()` aggiunge i 60 ms dello scorrimento
@@ -6620,6 +6627,8 @@ quest'ordine:
   contro cui si prova un clic;
 + toglie l'ultima riga per la riga di stato (@riga-di-stato), se la finestra ne
   ha almeno due, e registra le righe che restano (`text_height`);
++ se il buffer è di un terminale, compone le righe della sua griglia al posto
+  del testo, con `terminal_view`, e ha finito (@term-disegno);
 + legge il punto e il numero di righe del buffer sotto un'acquisizione sola del
   suo lock;
 + calcola il margine (@margine), con le colonne dei segni se il buffer ha
@@ -6644,7 +6653,8 @@ tastiera è in una flottante, come durante una ricerca incrementale; il cursore
 lo disegna solo la finestra con il focus. I colori della sintassi vengono dalla
 cache della colorazione (`syntax_highlights`), che la composizione legge e non
 riempie mai. Gli overlay si chiedono alla loro tabella per le sole righe
-visibili (`overlay_highlights`); la regione (`region_highlights`) è un
+visibili (`overlay_highlights`), e uno che porta uno stile scritto dentro lo
+passa all'evidenziazione, come i colori di `term-copy`; la regione (`region_highlights`) è un
 intervallo per riga, o le stesse colonne su ogni riga per un rettangolo. Un
 buffer che non c'è più dà una finestra vuota, non un errore (`compose_layout`).
 Le finestre flottanti ricevono le stesse evidenziazioni, nello stesso ordine,
@@ -11817,14 +11827,14 @@ di 80 per 24 (@term-pty), vi avvia il programma con `TERM=xterm-256color`
 sopra l'ambiente di `setenv`, e fa il buffer NAME, con il ruolo `terminal` e
 il modo `term-mode`. Il buffer porta il nome del suo terminale tra i suoi dati,
 sotto `terminal`, e il testo del buffer non è una copia dello schermo: la
-finestra disegnerà la griglia. Per ora il pty vive nel thread che legge e
-resta della sua misura; in una directory remota `term-start` dice che non si
-può ancora.
+finestra disegna la griglia (@term-disegno). Il pty sta nella `Console`, che
+gli dice la misura della finestra e lo chiude quando il programma è finito;
+in una directory remota `term-start` dice che non si può ancora.
 
 #ref-table(
   columns: (3.4cm, 1fr),
   header: ([Dove], [Che cosa]),
-  [`Console`], [Ciò che un terminale divide con i suoi thread: il `Terminal` sotto un `Mutex` suo, il `Process`, la coda dell'ingresso, lo stato, e due segnali atomici: eventi in attesa, uscita da consegnare.],
+  [`Console`], [Ciò che un terminale divide con i suoi thread: il `Terminal` sotto un `Mutex` suo, in un `Arc` che la fotografia legge, il `Process`, il pty, la coda dell'ingresso, lo stato, da quando un frame del programma è trattenuto, e due segnali atomici: eventi in attesa, uscita da consegnare.],
   [`Term`], [La voce della tabella: la `Console`, la FUNCTION, la directory di `with-directory` in cui è partito, il `WorkId` del thread che legge.],
   [Il thread del nome], [Legge l'uscita a pezzi di `BATCH`; per ogni pezzo, sotto il lock del terminale, fa il parsing nella griglia, ne prende le risposte e segna se ci sono eventi; poi aspetta il programma, lascia andare il pty e registra come è finito.],
   [Il thread `NOME input`], [Scrive al programma, in ordine, ciò che trova in coda: tasti, incolla e risposte, con `write_input`, lo stesso dei processi.],
@@ -11878,6 +11888,62 @@ Quattro decisioni:
   `term-send-key` senza NAME lo legge dal buffer corrente. Costo: una voce in
   più nei dati del buffer. Scartato: cercare il terminale per nome di buffer,
   che un cambio di nome romperebbe.
+
+== Il disegno del terminale <term-disegno>
+
+Una finestra il cui buffer porta il nome di un terminale (`TERMINAL`, in
+`ui/terminal.rs`) non compone il testo del buffer: tolta la riga di stato,
+`compute_tiled_views` chiama `terminal_view`, che compone le righe della
+griglia e chiude la foglia (@composizione). Prima delle finestre `snapshot`
+copia fuori dalla tabella dei terminali un `TerminalScreens`: per nome,
+l'`Arc` del `Terminal` e una `Cell` per la misura. Viaggia in
+`ComposeSettings`; la composizione legge il buffer --- il nome del terminale,
+la riga di stato --- e lo lascia prima di prendere il lock del `Terminal`, una
+foglia (@ordine-lock).
+
+#ref-table(
+  columns: (3.0cm, 1fr),
+  header: ([Che cosa], [Come]),
+  [Le righe], [L'ultima della finestra è l'ultima dello schermo, o tante righe più su quante ne dice `scroll_y`, che per una finestra di terminale conta le righe all'indietro dallo schermo vivo, entro lo scrollback. Ogni riga è tagliata alla larghezza della finestra: la coda di un carattere largo non ne dà un altro, un carattere largo tagliato dal bordo è uno spazio, i combinanti seguono il loro.],
+  [Gli stili], [Un tratto di celle in uno stile diverso da quello predefinito è un `Highlight` nella faccia `default` con lo stile scritto dentro (`cell_style`, @term-schermo): un indice resta un indice, i colori predefiniti sono quelli del tema. Ogni stile si converte una volta per fotografia.],
+  [Il cursore], [Nella sola finestra con il focus, se il programma lo mostra e la sua riga è tra quelle visibili, con la forma che il programma ha chiesto.],
+  [La misura], [La finestra con il focus, se mostra il terminale, o la prima composta, scrive la sua misura nella `Cell`. Dopo i lock `follow_terminal_windows` fa la griglia di quella misura, con il reflow (dello scrollback soltanto su Windows), e la dice al pty, cioè al programma; se è cambiata chiede un'altra fotografia presto. In modalità server la finestra ha la misura dello schermo dell'ultimo client attivo, e il pty la segue.],
+  [La rotella], [Sopra un terminale il cui programma ha chiesto il mouse, `handle_mouse_event` gli manda la rotella codificata come xterm (`wheel_to_terminal`); con Shift, o se non l'ha chiesto, `mouse-scroll` scorre lo scrollback (`scroll_terminal_window`).],
+  [Il ridisegno], [Il thread che legge passa ogni pezzo a `terminal_output`. Se il programma non sta disegnando un frame suo (2026), `raise_soon` chiede una fotografia entro `TERMINAL_INTERVAL` (8 ms) dall'ultima. Durante l'output sincronizzato la `Console` segna da quando e non chiede nulla: chiede alla fine, o dopo `SYNC_LIMIT` (150 ms); quella scadenza la conta anche `next_redraw_in`, per un programma che tace a metà.],
+  [`term-copy`], [Copia scrollback e schermo nel buffer `NAME copy`, di ruolo `view`: le righe tagliate dal margine di nuovo una, senza gli spazi in fondo --- ma non quelli prima del cursore --- né le righe vuote dopo il cursore; gli stili come overlay con lo stile scritto dentro (`OverlayTable::add_styled`, categoria `term-copy`); il punto dove era il cursore. Una copia nuova riempie di nuovo lo stesso buffer (`adopt_text`).],
+)
+
+Cinque decisioni:
+
++ *La griglia letta nella fotografia.* Il testo del buffer non è lo schermo:
+  tenerne una copia vorrebbe il thread dei comandi a ogni pezzo d'output, e
+  una versione nuova del buffer ogni volta. La composizione legge sotto il
+  lock del terminale le sole righe visibili. Costo: la fotografia tiene quel
+  lock per il tempo delle righe di una finestra --- sotto i 5 ms per 200 per
+  60 --- e il thread che legge intanto aspetta. Scartato: lo schermo copiato
+  nel buffer.
++ *Gli stili scritti dentro anche negli overlay.* Il modo copia vuole gli
+  stili delle celle come overlay, e una faccia per stile farebbe crescere il
+  registro come per le evidenziazioni (@term-schermo). `Overlay` e
+  `BufferHighlight` portano uno stile facoltativo, che `place` passa
+  all'`Highlight`. Costo: un campo in più, quasi sempre `None`. Scartato:
+  una faccia per stile.
++ *La misura dopo i lock.* Dire la misura al pty è una chiamata al sistema, e
+  `ui/` non conosce il pty: la composizione scrive la misura voluta, e
+  l'editor la applica quando ha lasciato i lock. Costo: la fotografia in cui
+  la finestra cambia misura mostra ancora la griglia di prima, tagliata o con
+  righe vuote; la seguente è giusta. Scartato: ridimensionare durante la
+  composizione.
++ *Lo scorrimento contato dallo schermo vivo.* Zero è lo schermo vivo, che
+  segue l'output, e una finestra che vi sta non deve fare nulla per restarci.
+  Costo: mentre l'output scorre, ciò che si legge più su sale con lui; per
+  leggere fermi c'è il modo copia. Scartato: contare dall'inizio dello
+  scrollback, che si sposta quando lo scrollback perde le righe più vecchie.
++ *Il 2026 sospende la richiesta, non la fotografia.* Un frame a metà non
+  chiede di essere disegnato; una fotografia chiesta da altro --- un tasto,
+  un lavoro --- lo mostra com'è. Costo: di rado, per un fotogramma, un frame
+  a metà. Scartato: tenere una copia dell'ultimo schermo finito, una copia
+  per ogni pezzo d'output.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

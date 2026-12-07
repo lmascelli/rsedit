@@ -120,6 +120,9 @@ pub(crate) struct BackgroundChange {
     /// Raised by every step, lowered by every snapshot: what makes a burst of
     /// steps one message to the host.
     pending: AtomicBool,
+    /// Raised with `pending` by a terminal's change, which is drawn sooner:
+    /// [`TERMINAL_INTERVAL`] after the last snapshot.
+    soon: AtomicBool,
     /// When the last snapshot was taken: what spaces the frames the work
     /// causes.
     snapshot_at: Mutex<Option<Instant>>,
@@ -144,11 +147,19 @@ impl BackgroundChange {
         }
     }
 
+    /// Records that a terminal's grid has changed, as [`Self::raise`] does,
+    /// to be drawn sooner than a step's change.
+    pub(crate) fn raise_soon(&self) {
+        self.soon.store(true, Ordering::Release);
+        self.raise();
+    }
+
     /// Records that a snapshot is about to be taken, which holds whatever the
     /// steps have changed so far. Lowered before the state is read, so that a
     /// step ending while it is read raises the flag again, and is drawn in the
-    /// next frame.
+    /// next frame; `soon` before `pending`, which `raise_soon` raises after.
     pub(crate) fn taken(&self) {
+        self.soon.store(false, Ordering::Release);
         self.pending.store(false, Ordering::Release);
         *self.snapshot_at.lock().expect("snapshot time") = Some(Instant::now());
     }
@@ -160,18 +171,25 @@ impl BackgroundChange {
     /// Not at once: a job colouring a large file takes a step every millisecond
     /// or so, and a frame for each would repaint the terminal without pause.
     /// One frame per [`TURN_INTERVAL`] at most, counted from the last
-    /// snapshot, which reads as live and costs little.
+    /// snapshot, which reads as live and costs little; one per
+    /// [`TERMINAL_INTERVAL`] for a terminal's change, which a key typed
+    /// waits for.
     pub(crate) fn due_in(&self) -> Option<Duration> {
         if !self.pending.load(Ordering::Acquire) {
             return None;
         }
+        let interval = if self.soon.load(Ordering::Acquire) {
+            TERMINAL_INTERVAL
+        } else {
+            TURN_INTERVAL
+        };
         let since = self
             .snapshot_at
             .lock()
             .expect("snapshot time")
             .map(|at| at.elapsed());
         Some(match since {
-            Some(since) => TURN_INTERVAL.saturating_sub(since),
+            Some(since) => interval.saturating_sub(since),
             None => Duration::ZERO,
         })
     }

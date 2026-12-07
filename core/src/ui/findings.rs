@@ -137,6 +137,7 @@ pub fn finding_highlights<B: BufferTrait>(
                     start: column,
                     end: column + 1,
                     face: mark.face,
+                    style: None,
                 });
             }
             continue;

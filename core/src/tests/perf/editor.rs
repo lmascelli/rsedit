@@ -485,6 +485,7 @@ fn layout(report: &mut Report) {
                         spots: None,
                         findings: None,
                         scroll_conservatively: 1,
+                        terminals: None,
                     },
                     &mut views,
                     &mut separators,

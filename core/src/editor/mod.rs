@@ -92,7 +92,7 @@ pub use boot::{create_global_env, isolate_config_for_tests};
 #[cfg(test)]
 pub(crate) use background::GIVE_BACK_AFTER;
 pub(crate) use directory::{DirectoryScope, scoped_directory};
-pub(crate) use frame::TURN_INTERVAL;
+pub(crate) use frame::{TERMINAL_INTERVAL, TURN_INTERVAL};
 #[cfg(test)]
 pub(crate) use hooks::HOOKS;
 pub(crate) use hooks::misnamed as misnamed_hook;

@@ -6,6 +6,7 @@ SYNOPSIS
     (term-send-key KEY &optional NAME)
     (term-send-string STRING &optional NAME)
     (term-stop &optional NAME)
+    (term-copy &optional NAME)
     (term-list)
 
 DESCRIPTION
@@ -17,8 +18,9 @@ DESCRIPTION
     `term-start' runs PROGRAM with the strings of ARGS, as they are, in
     the working directory, with the environment `setenv' gave, TERM set to
     xterm-256color, and over them the strings of :environment, each
-    "NAME=VALUE", or "NAME" to unset one. The terminal is 80 columns by 24
-    rows, and keeps 10000 lines that scroll off its top. It makes the
+    "NAME=VALUE", or "NAME" to unset one. The terminal starts at 80
+    columns by 24 rows, and keeps 10000 lines that scroll off its top. It
+    makes the
     buffer NAME, of the terminal role and in term-mode, and returns NAME
     at once. A NAME that a terminal or a buffer has already is an error;
     a PROGRAM that cannot be started is said in the echo area, and nil
@@ -58,3 +60,39 @@ DESCRIPTION
     vim-mode never goes in a buffer of the terminal role, whatever
     `set-minor-mode-policy' says: it would take the keys the program
     waits for.
+
+THE WINDOW
+    A window that shows the buffer draws the terminal's screen, in the
+    colours the program asked for, with its cursor, and the terminal takes
+    the window's size: the program is told, as by a terminal window
+    resized. When several windows show it, it has the size of the focused
+    one. With `rsedit --server', the window follows the screen of the
+    client used last, and the program with it. What the program writes is
+    on the screen within a frame; while it draws a frame of its own
+    (synchronized output) nothing is drawn, until it has finished or for
+    at most 150 ms.
+
+    The mouse wheel scrolls the window into the lines that went off the
+    top; the screen is back at the bottom. A program that asked for the
+    mouse, as vim or htop do, gets the wheel instead; with Shift held,
+    the wheel scrolls the window all the same.
+
+COPY MODE
+    The program's screen is not text you can search or select. `term-copy'
+    copies the lines that went off the top and the screen, as they are at
+    that moment, into the buffer "NAME copy" of the view role, and returns
+    its name: there you search, select and copy as in any buffer, vim-mode
+    included. The colours become overlays, point is where the cursor was,
+    and a line the right margin cut is one line again. The program goes on
+    running; the copy does not change. A new copy fills the same buffer
+    again.
+
+EXAMPLES
+    A shell in a terminal, shown in the window:
+
+        (term-start "*sh*" "/bin/sh" nil (lambda (name kind value) nil))
+        (switch-to-buffer "*sh*")
+
+    Its screen and what went off the top, to search and copy from:
+
+        (switch-to-buffer (term-copy "*sh*"))

@@ -80,6 +80,8 @@ pub struct ComposeSettings<'a> {
     /// it, before it puts point's line in the middle instead: see
     /// [`follow_point`].
     pub scroll_conservatively: usize,
+    /// The terminals, whose grids the windows that show them draw.
+    pub(crate) terminals: Option<&'a super::TerminalScreens>,
 }
 
 /// The name of the minor mode that draws the blanks at the ends of lines, in
@@ -190,6 +192,19 @@ impl LayoutNode {
 
                 // The rows of text, without the status line: a screenful.
                 win.text_height = rect.height;
+
+                // A terminal's window draws its grid, not its buffer's text.
+                if let Some(view) = super::terminal::terminal_view(
+                    win,
+                    rect,
+                    is_focused,
+                    has_mode_line,
+                    buffers,
+                    settings,
+                ) {
+                    out_views.push(view);
+                    return;
+                }
 
                 let mut cursor_rel_pos = None;
 
@@ -856,6 +871,7 @@ pub fn trailing_highlights<B: BufferTrait>(
             start: kept,
             end: length,
             face: Face::TRAILING_WHITESPACE,
+            style: None,
         });
     }
     highlights
@@ -886,6 +902,7 @@ pub(crate) fn span_highlights<B: BufferTrait>(
             start: from,
             end: to,
             face,
+            style: None,
         });
     }
     highlights
@@ -971,6 +988,7 @@ pub fn spot_highlights<B: BufferTrait>(
             start: column,
             end: column + 1,
             face,
+            style: None,
         })
         .collect()
 }
@@ -1005,12 +1023,19 @@ pub fn overlay_highlights<B: BufferTrait>(
 
     let mut highlights = Vec::new();
     for overlay in buf.overlays.overlapping(visible_from, visible_to) {
-        highlights.extend(span_highlights(
-            &buf.text,
-            (overlay.start, overlay.end),
-            (first_line, last_line),
-            overlay.face,
-        ));
+        highlights.extend(
+            span_highlights(
+                &buf.text,
+                (overlay.start, overlay.end),
+                (first_line, last_line),
+                overlay.face,
+            )
+            .into_iter()
+            .map(|highlight| BufferHighlight {
+                style: overlay.style,
+                ..highlight
+            }),
+        );
     }
     highlights
 }
@@ -1076,6 +1101,7 @@ pub fn region_highlights<B: BufferTrait>(
             start: from,
             end: to,
             face: Face::REGION,
+            style: None,
         });
     }
     highlights
@@ -1152,6 +1178,7 @@ pub fn syntax_highlights<B: BufferTrait>(
                 start: span.start,
                 end: span.end,
                 face: span.face,
+                style: None,
             });
         }
     }

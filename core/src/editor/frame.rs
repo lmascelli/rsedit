@@ -95,6 +95,10 @@ fn paren_spots<B: BufferTrait>(
 /// that a burst of keystrokes is one frame's work rather than twenty.
 pub const TURN_INTERVAL: Duration = Duration::from_millis(40);
 
+/// How soon the host draws again after a terminal's grid has changed: the
+/// echo of a key in the frame after it, rather than a turn later.
+pub const TERMINAL_INTERVAL: Duration = Duration::from_millis(8);
+
 impl<B: BufferTrait> EditorState<B> {
     /// Returns everything the host needs to draw one frame of SCREEN_WIDTH by
     /// SCREEN_HEIGHT cells: each window's rectangle, text, highlights, cursor
@@ -167,6 +171,9 @@ impl<B: BufferTrait> EditorState<B> {
             .flatten();
         // The findings and the windows, then the buffers: one at a time.
         let findings = self.finding_marks();
+        // The terminals' screens out of their table: each read under its own
+        // lock, a leaf, while its windows are composed.
+        let terminals = self.terminal_screens();
         // The modes of the buffer the bar is for, and then the menus, a leaf:
         // their labels copied out, and the request taken.
         let menu_bar = bar_layout
@@ -246,6 +253,7 @@ impl<B: BufferTrait> EditorState<B> {
                     spots: spots.as_ref(),
                     findings: findings.as_ref(),
                     scroll_conservatively,
+                    terminals: Some(&terminals),
                 };
                 // The finding at point is said when the echo area has nothing
                 // else to say, and stops being said when point leaves it: the
@@ -375,6 +383,9 @@ impl<B: BufferTrait> EditorState<B> {
                     tab_bar,
                 )
             });
+        // Each terminal the size of its window, now that the locks are given
+        // back: its pty is told, and the next frame shows it.
+        self.follow_terminal_windows(&terminals);
 
         FrameSnapshot {
             views,
@@ -442,7 +453,8 @@ impl<B: BufferTrait> EditorState<B> {
     /// Returns how long the host may wait for input before FRAME, the frame it
     /// has just drawn, wants drawing again, or `None` when it may wait for
     /// ever: the soonest of the echo message expiring, the colouring going on,
-    /// a change made in the background, a callback owed, and the next idle timer.
+    /// a change made in the background, a terminal's frame held back too
+    /// long, a callback owed, and the next idle timer.
     ///
     /// The editor knows which of these are pending and how soon each matters,
     /// so the host asks rather than knowing them; an idle editor answers
@@ -468,6 +480,7 @@ impl<B: BufferTrait> EditorState<B> {
             self.echo_expiry_in(env),
             colouring,
             stepped,
+            self.terminal_held_due_in(),
             owed,
             self.file_io_due_in(),
             self.idle_timer_due_in(),

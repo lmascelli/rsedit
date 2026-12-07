@@ -4,7 +4,7 @@
 //! the text at every edit: the two doors call the adjustments here.
 //!
 //! Design: `doc/architettura-editor.typ, <mark-overlay>`.
-use crate::ui::Face;
+use crate::ui::{Face, Style};
 use std::sync::Arc;
 
 /// A span of text drawn in a face.
@@ -14,6 +14,10 @@ pub struct Overlay {
     pub start: usize,
     pub end: usize,
     pub face: Face,
+    /// A style written in, drawn in place of the face's: the colours of a
+    /// terminal's cells, which the registry of faces would grow without end
+    /// to hold.
+    pub style: Option<Style>,
     /// Higher wins where two overlap; equal priorities are drawn oldest first,
     /// so the later one covers the earlier.
     pub priority: i32,
@@ -73,6 +77,31 @@ impl OverlayTable {
         priority: i32,
         category: Arc<str>,
     ) -> Option<usize> {
+        self.insert(start, end, face, None, priority, category)
+    }
+
+    /// Adds an overlay drawn in STYLE, written in, as [`Self::add`] adds one
+    /// drawn in a face.
+    pub fn add_styled(
+        &mut self,
+        start: usize,
+        end: usize,
+        style: Style,
+        priority: i32,
+        category: Arc<str>,
+    ) -> Option<usize> {
+        self.insert(start, end, Face::DEFAULT, Some(style), priority, category)
+    }
+
+    fn insert(
+        &mut self,
+        start: usize,
+        end: usize,
+        face: Face,
+        style: Option<Style>,
+        priority: i32,
+        category: Arc<str>,
+    ) -> Option<usize> {
         let (start, end) = (start.min(end), start.max(end));
         if start == end {
             return None;
@@ -83,6 +112,7 @@ impl OverlayTable {
             start,
             end,
             face,
+            style,
             priority,
             category,
             id,

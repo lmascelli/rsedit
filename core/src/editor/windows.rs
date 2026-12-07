@@ -282,6 +282,10 @@ impl<B: BufferTrait> EditorState<B> {
         if let Some(result) = self.scroll_wrapped_window(window, lines, false) {
             return result;
         }
+        // A terminal's window scrolls its scrollback, not its buffer.
+        if let Some(result) = self.scroll_terminal_window(window, lines) {
+            return result;
+        }
         let Some(name) = self.windows(|windows| windows.buffer_of(window)) else {
             return false;
         };

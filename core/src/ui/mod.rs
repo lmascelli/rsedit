@@ -15,6 +15,7 @@ pub mod layout;
 mod menu;
 mod mode_line;
 mod tab_bar;
+mod terminal;
 pub(crate) mod visual_lines;
 pub mod width;
 mod windows;
@@ -35,6 +36,7 @@ pub use tab_bar::{
     DEFAULT_TAB_BAR_LABEL_FORMAT, TabBar, TabBarAction, TabBarFaces, TabId, TabLabel,
     expand_tab_label,
 };
+pub(crate) use terminal::{TERMINAL, TerminalScreen, TerminalScreens, cell_style};
 // For the tests, which try a registry of their own.
 #[cfg(test)]
 pub(crate) use faces::Registry as FaceRegistry;

@@ -5,7 +5,7 @@
 //! Design: `doc/architettura-editor.typ, <righe>`.
 use crate::buffer::{BufferTrait, VirtualTextTable};
 use crate::ui::width::{char_cells, cut};
-use crate::ui::{Face, Highlight};
+use crate::ui::{Face, Highlight, Style};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -519,6 +519,9 @@ pub struct BufferHighlight {
     pub start: usize,
     pub end: usize,
     pub face: Face,
+    /// A style written in, drawn in place of the face's: see
+    /// [`Highlight::style`].
+    pub style: Option<Style>,
 }
 
 /// Returns HIGHLIGHTS placed on the rows of LAYOUT, scrolled by SCROLL_X and
@@ -545,7 +548,7 @@ pub fn place(
                             start_col: line.to_screen(highlight.start),
                             end_col: line.to_screen(highlight.end),
                             face: highlight.face,
-                            style: None,
+                            style: highlight.style,
                         },
                         scroll_x,
                         if line.last {

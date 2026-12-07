@@ -1,7 +1,8 @@
 //! Running a program in a terminal: a pty opened and the program started on
 //! it, with a buffer of the terminal role; a thread of its own that reads
 //! what it writes into the terminal, and one that writes its input; the
-//! editor's keys made the bytes xterm would send, pastes, stopping it.
+//! editor's keys made the bytes xterm would send, pastes, stopping it; the
+//! copy of its scrollback and screen in a buffer of its own.
 //!
 //! Design: `doc/architettura-editor.typ, <term-editor>`.
 use super::*;
@@ -17,7 +18,9 @@ use crate::host::pty::{Input, Output, Pty};
 use crate::input::KeyCode;
 use crate::term::input::{self, Key, Modifiers};
 use crate::term::terminal::Terminal;
+use crate::ui::{Style, cell_style};
 use crate::work::Stop;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
@@ -79,7 +82,7 @@ fn read_output<B: BufferTrait>(
     while !stop.is_cancelled() {
         match read_some(&mut output, &mut batch) {
             Ok(0) => break,
-            Ok(read) => console.advance(&batch[..read]),
+            Ok(read) => state.terminal_output(console, &batch[..read]),
             Err(why) => {
                 state.log_diagnostic(&format!(
                     "[ERROR] the output of terminal {name} could not be read: {why}"
@@ -87,7 +90,6 @@ fn read_output<B: BufferTrait>(
                 break;
             }
         }
-        state.changed_in_background();
     }
 }
 
@@ -99,7 +101,6 @@ fn run<B: BufferTrait>(
     stop: &Stop,
     name: &str,
     console: Arc<Console>,
-    pty: Pty,
     pipes: (Output, Input),
     queued: Receiver<Vec<u8>>,
 ) {
@@ -128,7 +129,7 @@ fn run<B: BufferTrait>(
         }
         status
     });
-    drop(pty);
+    console.close_pty();
     let status = match status {
         Ok(Ended::Exited(code)) => Status::Exited(code),
         Ok(Ended::Killed(_)) => Status::Killed,
@@ -201,19 +202,11 @@ primitive!(term_start, args, env, ctx, {
     };
     let (sender, queued) = std::sync::mpsc::sync_channel(INPUT_QUEUE);
     let terminal = Terminal::new(COLUMNS.into(), ROWS.into(), SCROLLBACK_LINES);
-    let console = Arc::new(Console::new(terminal, process.clone(), sender));
+    let console = Arc::new(Console::new(terminal, process.clone(), Some(pty), sender));
     let term = ctx.add_terminal(&name, console.clone(), function);
     let thread_name = name.clone();
     let worker = ctx.spawn_work(&name, move |state, stop, _| {
-        run(
-            state,
-            stop,
-            &thread_name,
-            console,
-            pty,
-            (output, input),
-            queued,
-        )
+        run(state, stop, &thread_name, console, (output, input), queued)
     });
     let Some(id) = worker else {
         ctx.forget_terminal(&name);
@@ -363,6 +356,150 @@ primitive!(term_stop, args, _env, ctx, {
     Ok(ELispExp::boolean(stopped))
 });
 
+/// What the overlays of a copy are filed under.
+const COPY_CATEGORY: &str = "term-copy";
+
+/// Takes back the spaces at the end of TEXT, after START, a byte offset, and
+/// before KEEP, as many as there are, and the runs they leave empty; returns
+/// how many characters are left.
+fn trim_line(
+    text: &mut String,
+    chars: usize,
+    start: usize,
+    keep: usize,
+    runs: &mut Vec<(usize, usize, u16)>,
+) -> usize {
+    let trimmed = text.trim_end_matches(' ').len().max(start).max(keep);
+    // Spaces are a byte each.
+    let chars = chars - (text.len() - trimmed);
+    text.truncate(trimmed);
+    while let Some(run) = runs.last_mut() {
+        if run.0 >= chars {
+            runs.pop();
+        } else {
+            run.1 = run.1.min(chars);
+            break;
+        }
+    }
+    chars
+}
+
+/// Returns the text of TERMINAL's scrollback and screen, a line for each of
+/// their lines, those the margin cut joined again, without the spaces at
+/// their ends nor the empty lines after the cursor; the runs of characters
+/// in a style other than the default, with it; and the cursor's offset.
+fn copy_text(terminal: &Terminal) -> (String, Vec<(usize, usize, Style)>, usize) {
+    let grid = terminal.grid();
+    let scrollback = grid.scrollback();
+    let cursor = grid.cursor();
+    let cursor_row = scrollback.len() + cursor.row;
+    let mut text = String::new();
+    let mut chars = 0;
+    // The runs by the index of their style, in characters.
+    let mut runs: Vec<(usize, usize, u16)> = Vec::new();
+    // The cursor, in characters and in bytes.
+    let mut point: Option<(usize, usize)> = None;
+    let mut line_start = (0, 0);
+    let rows = scrollback
+        .iter()
+        .chain((0..grid.rows()).map(|n| grid.row(n)));
+    for (n, row) in rows.enumerate() {
+        for (col, cell) in row.cells().iter().enumerate() {
+            if n == cursor_row && col >= cursor.col && point.is_none() && !cell.is_tail() {
+                point = Some((chars, text.len()));
+            }
+            if cell.is_tail() || cell.is_spacer() {
+                continue;
+            }
+            let start = chars;
+            text.push(cell.char());
+            chars += 1;
+            if let Some(marks) = row.marks(col) {
+                text.push_str(marks);
+                chars += marks.chars().count();
+            }
+            match runs.last_mut() {
+                Some((_, end, style)) if *end == start && *style == cell.style() => *end = chars,
+                _ => runs.push((start, chars, cell.style())),
+            }
+        }
+        if n == cursor_row && point.is_none() {
+            point = Some((chars, text.len()));
+        }
+        if row.wrapped() {
+            continue;
+        }
+        // The spaces before the cursor stay: it is where it was.
+        let keep = point
+            .filter(|&(at, _)| at >= line_start.0)
+            .map_or(0, |(_, bytes)| bytes);
+        chars = trim_line(&mut text, chars, line_start.1, keep, &mut runs);
+        text.push('\n');
+        chars += 1;
+        line_start = (chars, text.len());
+    }
+    let (point, point_bytes) = point.unwrap_or((chars, text.len()));
+    let kept = text.trim_end().len().max(point_bytes);
+    text.truncate(kept);
+    let chars = text.chars().count();
+    let mut styles: HashMap<u16, Style> = HashMap::new();
+    let runs = runs
+        .into_iter()
+        .filter(|&(start, _, style)| style != 0 && start < chars)
+        .map(|(start, end, index)| {
+            let style = *styles
+                .entry(index)
+                .or_insert_with(|| cell_style(grid.style(index)));
+            (start, end.min(chars), style)
+        })
+        .collect();
+    (text, runs, point)
+}
+
+pub const TERM_COPY_DOC: &str = "(term-copy &optional NAME): Copy the scrollback and the screen \
+         of the terminal NAME, or of the current buffer's terminal, into the buffer \"NAME copy\", \
+         of role view, and return its name. The colours of the cells become overlays, point goes \
+         where the cursor is, and the lines the margin cut are joined again. The program goes on; \
+         the copy stays as it was. nil when there is no such terminal.\n\n\
+         Example:\n\
+         (switch-to-buffer (term-copy \"*sh*\"))";
+
+primitive!(term_copy, args, env, ctx, {
+    arity(args, 0, 1)?;
+    let name = match args.first() {
+        Some(name) if !name.is_nil() => Some(args::name(Some(name))?),
+        _ => ctx.current_terminal(),
+    };
+    let Some((name, term)) = name.and_then(|name| ctx.terminal(&name).map(|term| (name, term)))
+    else {
+        return Ok(ELispExp::nil());
+    };
+    let (text, runs, point) = copy_text(&term.console.screen());
+    let copy = format!("{name} copy");
+    if ctx.with_buffer(&copy, |_| ()).is_none() {
+        ctx.new_buffer_as(&copy, None, None, BufferRole::View, &env);
+    }
+    let category: Arc<str> = Arc::from(COPY_CATEGORY);
+    let filled = ctx.with_buffer_mut(&copy, |buf| {
+        if buf.role() != BufferRole::View {
+            return false;
+        }
+        buf.adopt_text(&text);
+        for (start, end, style) in runs {
+            buf.overlays
+                .add_styled(start, end, style, 0, category.clone());
+        }
+        super::movement::goto_offset(&mut buf.text, point);
+        true
+    });
+    if filled != Some(true) {
+        return Err(EvalError::RuntimeMessage(format!(
+            "term-copy: {copy} is in use"
+        )));
+    }
+    Ok(ELispExp::string(copy))
+});
+
 pub const TERM_LIST_DOC: &str = "(term-list): Return the names of the terminals, in order: \
          those whose program runs, and those whose program has ended, until their name is used \
          again.\n\n\
@@ -387,5 +524,6 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("term-send-key", term_send_key, TERM_SEND_KEY_DOC);
     into.function("term-send-string", term_send_string, TERM_SEND_STRING_DOC);
     into.function("term-stop", term_stop, TERM_STOP_DOC);
+    into.function("term-copy", term_copy, TERM_COPY_DOC);
     into.function("term-list", term_list, TERM_LIST_DOC);
 }
