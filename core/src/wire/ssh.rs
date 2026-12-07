@@ -217,13 +217,57 @@ fn sh_directory(directory: &str) -> String {
     }
 }
 
-/// Whether ERRORS, what ssh wrote on its errors, has cmd's answer to the
-/// POSIX script: a line `'sh' is not recognized ...`, from a Windows machine
-/// whose shell is cmd.
-pub fn cmd_answered(errors: &[u8]) -> bool {
-    String::from_utf8_lossy(errors)
-        .lines()
-        .any(|line| line.starts_with("'sh' is not recognized"))
+/// The shell OpenSSH uses to start remote commands on Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowsShell {
+    Cmd,
+    PowerShell,
+}
+
+impl WindowsShell {
+    pub(crate) fn from_errors(errors: &str) -> Option<Self> {
+        if errors.contains("The term 'sh' is not recognized")
+            || errors.contains("MissingOpenParenthesisInIfStatement")
+            || errors.contains("Missing '(' after 'if' in if statement")
+            || (errors.contains("CommandNotFoundException")
+                && errors.lines().any(|line| {
+                    line.contains("The term 'sh'") || line.trim_start().starts_with("+ sh -c ")
+                }))
+        {
+            Some(Self::PowerShell)
+        } else if errors.lines().any(|line| line.starts_with("'sh' is not recognized")) {
+            Some(Self::Cmd)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn setting(self) -> &'static str {
+        match self {
+            Self::Cmd => "windows",
+            Self::PowerShell => "powershell",
+        }
+    }
+
+    pub(crate) fn agent_command(self, version: &str) -> String {
+        match self {
+            Self::Cmd => windows_agent_command(version),
+            Self::PowerShell => {
+                // Let the agent inherit the SSH handles directly. PowerShell's
+                // native command pipeline can decode or re-encode its bytes.
+                format!(
+                    "$ErrorActionPreference = 'Stop'; \
+                     $agent = Join-Path $env:LOCALAPPDATA 'rsedit\\agent\\{version}\\rsedit-agent.exe'; \
+                     if (Test-Path -LiteralPath $agent -PathType Leaf) {{ \
+                     $start = New-Object System.Diagnostics.ProcessStartInfo; \
+                     $start.FileName = $agent; $start.UseShellExecute = $false; \
+                     $process = [System.Diagnostics.Process]::Start($start); \
+                     $process.WaitForExit(); exit $process.ExitCode \
+                     }} else {{ [Console]::WriteLine('RSEDIT-NEED windows ' + $env:PROCESSOR_ARCHITECTURE) }}"
+                )
+            }
+        }
+    }
 }
 
 /// Returns the command, for cmd, that runs the agent of VERSION on a Windows
@@ -232,7 +276,7 @@ pub fn cmd_answered(errors: &[u8]) -> bool {
 /// `RSEDIT-NEED windows ARCH`, as `%PROCESSOR_ARCHITECTURE%` says, and
 /// nothing read: [`sftp_commands`] copy the agent in a connection of its own.
 /// VERSION is letters, digits, `-`, `_` and `.`.
-pub fn windows_agent_command(version: &str) -> String {
+fn windows_agent_command(version: &str) -> String {
     let agent = format!("\"%LOCALAPPDATA%\\rsedit\\agent\\{version}\\rsedit-agent.exe\"");
     format!("if exist {agent} ({agent}) else (echo RSEDIT-NEED windows %PROCESSOR_ARCHITECTURE%)")
 }

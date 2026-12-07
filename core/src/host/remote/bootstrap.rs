@@ -2,7 +2,7 @@
 //! a name reaches; ssh in a session of its own, with the script that runs the
 //! agent or asks for it; the agent sent when the machine has none, and
 //! replaced with `Install` when its hash is not the editor's. A Windows
-//! machine, whose cmd answers the script, is started again with its own
+//! machine, whose cmd or PowerShell answers the script, is started again with its own
 //! command, and sent the agent with sftp. All on the connection's own
 //! thread, before it reads the first frame.
 //!
@@ -14,9 +14,9 @@ use crate::host::local::{self, Leads, Spec, Variables};
 use crate::host::process::{self, Process};
 use crate::wire::{
     Frame, Greeting, Hello, Install, Kind, MAX_PREAMBLE, Op, Reader, SshHost, Unheard, WireError,
-    Writer, agent_script, agent_script_in, cmd_answered, config_arguments, read_config, read_frame,
-    read_greeting, send_program, sftp_arguments, sftp_commands, sftp_program, sh_c, ssh_arguments,
-    windows_agent_command, write_frame,
+    WindowsShell, Writer, agent_script, agent_script_in, config_arguments, read_config,
+    read_frame, read_greeting, send_program, sftp_arguments, sftp_commands, sftp_program, sh_c,
+    ssh_arguments, write_frame,
 };
 use std::io::{self, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -65,7 +65,7 @@ pub fn embedded_agents() -> Vec<(&'static str, String)> {
 pub(crate) const IDLE: Duration = Duration::from_secs(600);
 
 /// How long the opening waits for the rest of ssh's errors, once ssh has
-/// ended without an answer, to see whether cmd wrote them.
+/// ended without an answer, for the diagnostic and shell detection.
 const ERRORS_WAIT: Duration = Duration::from_secs(5);
 
 /// How a connection is opened, read anew for each: `remote-ssh-program`,
@@ -92,21 +92,19 @@ pub(crate) struct Settings {
     /// The socket ssh's questions are asked on, through the editor's
     /// executable: `None`, ssh asks nothing it could not ask before.
     pub(crate) askpass: Option<PathBuf>,
-    /// The machines whose shell is cmd, each `[USER@]HOST[#PORT]` or HOST:
-    /// started with the command for Windows, not the script.
-    pub(crate) windows: Vec<String>,
+    /// The configured and remembered shells, in order of precedence.
+    pub(crate) host_systems: Vec<(String, String)>,
     /// The machines whose agent is kept in a directory of theirs in place of
     /// the cache directory, each `[USER@]HOST[#PORT]` or HOST, and the
     /// directory, absolute or from `~/`.
     pub(crate) agent_directories: Vec<(String, String)>,
-    /// What keeps that a machine answered the script as cmd.
+    /// What keeps the shell detected on a Windows machine.
     pub(crate) remember: Remember,
 }
 
-/// What a connection calls with its machine, `[USER@]HOST[#PORT]`, once cmd
-/// has answered the script there: none, it is not kept.
+/// What a connection calls with its machine and detected Windows shell.
 #[derive(Clone, Default)]
-pub(crate) struct Remember(pub(crate) Option<Arc<dyn Fn(&str) + Send + Sync>>);
+pub(crate) struct Remember(pub(crate) Option<Arc<dyn Fn(&str, WindowsShell) + Send + Sync>>);
 
 impl std::fmt::Debug for Remember {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -129,7 +127,7 @@ impl Default for Settings {
             cache_ttl: cache::TTL,
             batch: false,
             askpass: None,
-            windows: Vec::new(),
+            host_systems: Vec::new(),
             agent_directories: Vec::new(),
             remember: Remember::default(),
         }
@@ -315,6 +313,32 @@ fn said(copies: &Receiver<Vec<u8>>) -> Vec<u8> {
     said
 }
 
+/// Keeps the message of a PowerShell error record and the last useful line
+/// of an OpenSSH error. The log still has every line.
+fn ssh_failure_summary(errors: &str) -> String {
+    let mut lines = errors.lines().map(str::trim).filter(|line| {
+        !line.is_empty()
+            && !["debug1:", "debug2:", "debug3:"]
+                .iter()
+                .any(|prefix| line.starts_with(prefix))
+    });
+    let reason = if errors.contains("FullyQualifiedErrorId") {
+        lines.find(|line| {
+            !line.starts_with(['+', '~'])
+                && !line.starts_with("At line:")
+                && !line.contains("FullyQualifiedErrorId")
+                && !line.contains("CategoryInfo")
+        })
+    } else {
+        lines.next_back()
+    };
+    reason
+        .unwrap_or("ssh ended before the agent answered")
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .collect()
+}
+
 /// What the connection's thread opens it with.
 struct Opening {
     host: SshHost,
@@ -452,7 +476,7 @@ impl Opening {
     /// Starts ssh with the agent's script, and reads what comes until the
     /// hello of an agent whose hash is the editor's: sends the agent after
     /// `RSEDIT-NEED`, and replaces it with `Install` when the hash is
-    /// another. When cmd answers the script, or the settings say the machine
+    /// another. When a Windows shell rejects the script, or the settings say the machine
     /// is Windows, starts ssh again with the command for Windows, copies the
     /// agent with sftp when that asks for it, and starts once more. Hands
     /// ssh's input and errors over, and returns that hello's frame, as it
@@ -461,9 +485,14 @@ impl Opening {
         let named = self.host.to_string();
         let mut windows = self
             .settings
-            .windows
+            .host_systems
             .iter()
-            .any(|known| *known == named || *known == self.host.host);
+            .find(|(host, _)| *host == named || *host == self.host.host)
+            .and_then(|(_, system)| match system.as_str() {
+                "windows" => Some(WindowsShell::Cmd),
+                "powershell" => Some(WindowsShell::PowerShell),
+                _ => None,
+            });
         // Where the script keeps the agent: a directory of the machine's own,
         // when the settings name one, else the cache directory.
         let script = match self
@@ -490,11 +519,8 @@ impl Opening {
         };
         let mut copied = false;
         let (mut input, mut output, mut frame) = loop {
-            let command = if windows {
-                windows_agent_command(VERSION)
-            } else {
-                sh_c(&script)
-            };
+            let command =
+                windows.map_or_else(|| sh_c(&script), |shell| shell.agent_command(VERSION));
             let batch = self.settings.batch;
             let arguments = ssh_arguments(&self.host, batch, &self.settings.options, &command);
             let (mut input, mut output, errors) =
@@ -504,7 +530,7 @@ impl Opening {
                 pipe: errors,
                 copy: Some(copy),
             });
-            match self.greet(&mut input, &mut output, windows, &mut agent)? {
+            match self.greet(&mut input, &mut output, windows.is_some(), &mut agent)? {
                 Came::Hello(frame) => break (input, output, frame),
                 Came::Need(agent) if !copied => {
                     drop((input, output));
@@ -517,28 +543,22 @@ impl Opening {
                 }
                 Came::Ended => {
                     let errors = said(&copies);
-                    if windows || !cmd_answered(&errors) {
-                        let text = String::from_utf8_lossy(&errors);
+                    let text = String::from_utf8_lossy(&errors);
+                    let next = WindowsShell::from_errors(&text).filter(|shell| match windows {
+                        None => true,
+                        Some(WindowsShell::Cmd) => *shell == WindowsShell::PowerShell,
+                        Some(WindowsShell::PowerShell) => false,
+                    });
+                    let Some(shell) = next else {
                         self.forget_refused_password(&text);
-                        let reason = text
-                            .lines()
-                            .rev()
-                            .map(str::trim)
-                            .find(|line| {
-                                !line.is_empty()
-                                    && !["debug1:", "debug2:", "debug3:"]
-                                        .iter()
-                                        .any(|prefix| line.starts_with(prefix))
-                            })
-                            .unwrap_or("ssh ended before the agent answered");
-                        return Err(reason.chars().filter(|ch| !ch.is_control()).collect());
-                    }
+                        return Err(ssh_failure_summary(&text));
+                    };
                     drop((input, output));
                     let _ = process::reap(&self.program);
                     if let Some(remember) = &self.settings.remember.0 {
-                        remember(&named);
+                        remember(&named, shell);
                     }
-                    windows = true;
+                    windows = Some(shell);
                 }
             }
         };

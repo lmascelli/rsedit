@@ -601,11 +601,10 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         name: REMOTE_HOST_SYSTEMS,
-        doc: "An alist of (HOST . SYSTEM): windows for a machine whose ssh runs cmd, which is \
-              started with its own command and sent the agent with sftp; posix for one that runs \
-              the POSIX script. HOST is the host of a remote name, or [USER@]HOST[#PORT]. A \
-              machine not listed is tried with the script, and one whose cmd answers it is kept \
-              in the session, under the same name, with `set-session-value'. nil unless you \
+        doc: "An alist of (HOST . SYSTEM): windows for cmd, powershell for PowerShell on Windows, \
+              and posix for the POSIX script. HOST is the host of a remote name, or \
+              [USER@]HOST[#PORT]. If the POSIX script fails with a recognized Windows shell error, \
+              rsedit retries and remembers the shell in the session. nil unless you \
               change it. Read at each connection opened. See the `remote' page.\n\n\
               Example:\n\
               \x20 (setq remote-host-systems '((\"winbox\" . windows)))",
@@ -1183,8 +1182,7 @@ fn kept_host_systems<B: BufferTrait>(kept: &KeptValues) -> Vec<(String, String)>
 /// timeout of 600 s for anything but a positive number or nil, which never
 /// closes, a timeout of 2 s for anything but a positive number, answers kept
 /// 2 s for anything but a number not below 0 or nil, which keeps none, and
-/// batch for anything but nil. A machine whose cmd answers the script is
-/// kept in KEPT as `windows`.
+/// batch for anything but nil. Detected Windows shells are kept in KEPT.
 pub(crate) fn remote_settings<B: BufferTrait>(
     env: &Arc<Env<EditorState<B>>>,
     kept: &Arc<RwLock<KeptValues>>,
@@ -1244,21 +1242,15 @@ pub(crate) fn remote_settings<B: BufferTrait>(
     let unsaid = remembered
         .into_iter()
         .filter(|(host, _)| !said.iter().any(|(said, _)| said == host));
-    settings.windows = said
-        .iter()
-        .cloned()
-        .chain(unsaid)
-        .filter(|(_, system)| system == "windows")
-        .map(|(host, _)| host)
-        .collect();
+    settings.host_systems = said.iter().cloned().chain(unsaid).collect();
     let kept = Arc::clone(kept);
-    settings.remember = Remember(Some(Arc::new(move |host: &str| {
+    settings.remember = Remember(Some(Arc::new(move |host: &str, shell: crate::wire::WindowsShell| {
         let mut kept = kept
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut systems = kept_host_systems::<B>(&kept);
         systems.retain(|(kept, _)| kept != host);
-        systems.push((host.to_string(), "windows".into()));
+        systems.push((host.to_string(), shell.setting().into()));
         let value = ELispExp::<B>::proper_list(
             systems
                 .into_iter()

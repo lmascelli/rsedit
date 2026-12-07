@@ -10,7 +10,7 @@
 #[cfg(test)]
 mod tests {
     use crate::wire::{
-        Frame, Greeting, HEADER, Kind, MAX_PREAMBLE, SshHost, Unheard, agent_script,
+        Frame, Greeting, HEADER, Kind, MAX_PREAMBLE, SshHost, Unheard, WindowsShell, agent_script,
         agent_script_in, attach_script, config_arguments, read_config, read_greeting, script,
         send_program, sh_c, ssh_arguments, write_frame,
     };
@@ -25,6 +25,18 @@ mod tests {
 
     /// An rsedit that says how it was run, then repeats its input.
     const FAKE: &str = "#!/bin/sh\nprintf 'ran %s\\n' \"$*\"\nexec cat\n";
+
+    #[test]
+    fn powershell_is_detected_with_or_without_the_error_id() {
+        for error in [
+            "sh: The term 'sh' is not recognized as a name of a cmdlet",
+            "+ sh -c 'script'\n    + FullyQualifiedErrorId : CommandNotFoundException",
+            "Missing '(' after 'if' in if statement.",
+        ] {
+            assert_eq!(WindowsShell::from_errors(error), Some(WindowsShell::PowerShell));
+        }
+        assert_eq!(WindowsShell::from_errors("Permission denied (publickey)."), None);
+    }
 
     #[test]
     fn a_machine_is_user_host_and_port_and_ssh_gets_them_before_the_command() {

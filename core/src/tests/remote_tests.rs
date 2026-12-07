@@ -31,7 +31,7 @@ mod tests {
     use crate::managers::KeptValues;
     use crate::host::remote::connection::{Body, Connection, State};
     use crate::serve_agent;
-    use crate::wire::{Kind, Op, Reader, SshHost, windows_agent_command};
+    use crate::wire::{Kind, Op, Reader, SshHost, WindowsShell};
     use crate::work::Stop;
     use crate::{ELispExp, EditorState, Env, Parser, create_global_env, eval};
     use std::os::unix::fs::PermissionsExt;
@@ -99,28 +99,34 @@ mod tests {
         /// Windows looks, else says what it needs; its false sftp, beside it,
         /// does what the editor asks in the home. Each writes its name in
         /// [`Machine::calls`] when it runs: `sh`, `cmd` or `sftp`.
-        fn windows(tag: &str) -> Machine {
+        fn windows(shell: WindowsShell) -> Machine {
+            let tag = shell.setting();
             let machine = Machine::new(tag, "");
             let home = machine.0.join("home");
             std::fs::create_dir_all(home.join("AppData/Local")).unwrap();
             let calls = machine.0.join("calls");
+            let rejection = match shell {
+                WindowsShell::Cmd => "'sh' is not recognized as an internal or external command,\noperable program or batch file.",
+                WindowsShell::PowerShell => "sh : The term 'sh' is not recognized as the name of a cmdlet.\nAt line:1 char:1\n+ sh -c 'script'\n    + CategoryInfo : ObjectNotFound: (sh:String) [], CommandNotFoundException\n    + FullyQualifiedErrorId : CommandNotFoundException",
+            };
+            let quoted = |text: &str| text.replace('\'', "'\\''");
             let ssh = format!(
                 "#!/bin/sh\n\
                  if [ \"$1\" = -G ]; then printf '{SAID}'; exit 0; fi\n\
                  for last; do :; done\n\
                  case $last in\n\
                  'sh -c '*) echo sh >>'{calls}'\n\
-                 echo \"'sh' is not recognized as an internal or external command,\" >&2\n\
-                 echo 'operable program or batch file.' >&2; exit 1 ;;\n\
+                 printf '%s\\n' '{rejection}' >&2; exit 1 ;;\n\
                  esac\n\
-                 echo cmd >>'{calls}'\n\
+                 echo {tag} >>'{calls}'\n\
                  [ \"$last\" = '{command}' ] || exit 1\n\
                  agent='{agent}'\n\
                  if [ -f \"$agent\" ]; then exec \"$agent\"; fi\n\
                  printf 'RSEDIT-NEED windows AMD64\\r\\n'\n",
                 SAID = SAID.replace('\n', "\\n"),
                 calls = calls.display(),
-                command = windows_agent_command(env!("CARGO_PKG_VERSION")),
+                rejection = quoted(rejection),
+                command = quoted(&shell.agent_command(env!("CARGO_PKG_VERSION"))),
                 agent = machine.windows_kept().display(),
             );
             let sftp = format!(
@@ -356,6 +362,24 @@ mod tests {
     }
 
     #[test]
+    fn a_powershell_launch_error_reports_its_message_instead_of_its_error_id() {
+        let machine = Machine::new(
+            "powershell-error",
+            "printf '%s\n' 'Process.Start: Access is denied.' 'At line:1 char:1' \
+             '    + FullyQualifiedErrorId : Win32Exception' >&2; exit 1",
+        );
+        let mut settings = machine.settings();
+        settings.host_systems = vec![("dev".into(), "powershell".into())];
+        let host = SshHost::parse("dev").unwrap();
+        let connection =
+            connect("/ssh:dev:", host, settings, &spawn, |_| {}, |_| {}).unwrap();
+        let Err(error) = connection.ready(DEADLINE) else {
+            panic!("the remote launch should fail");
+        };
+        assert_eq!(error.to_string(), "Process.Start: Access is denied.");
+    }
+
+    #[test]
     fn darwin_arm64_and_x86_64_are_sent_the_macos_universal_agent() {
         // Not run, only kept over there: the connection ends.
         let universal = b"#!/bin/sh\nexit 1\n";
@@ -380,10 +404,20 @@ mod tests {
 
     #[test]
     fn a_machine_whose_cmd_answers_the_script_is_started_for_windows_and_kept_so() {
+        connects_to_windows(WindowsShell::Cmd);
+    }
+
+    #[test]
+    fn a_machine_whose_powershell_rejects_sh_retries_and_remembers_powershell() {
+        connects_to_windows(WindowsShell::PowerShell);
+    }
+
+    fn connects_to_windows(shell: WindowsShell) {
         let Some(agent) = built_agent() else {
             return;
         };
-        let machine = Machine::windows("cmd");
+        let tag = shell.setting();
+        let machine = Machine::windows(shell);
         let bytes = machine.give(&agent, b"");
         // What the false cmd asks for: the agent built here, which runs here.
         let dir = machine.agents().join("windows-x86_64");
@@ -407,12 +441,12 @@ mod tests {
         assert_eq!(hello.hash, hash_of(&bytes));
         assert!(first.ping(DEADLINE).is_ok(), "the agent answers");
         drop(first);
-        assert_eq!(machine.calls(), ["sh", "cmd", "sftp", "cmd"]);
+        assert_eq!(machine.calls(), ["sh", tag, "sftp", tag]);
         assert_eq!(std::fs::read(machine.windows_kept()).unwrap(), bytes);
         let copied = std::fs::read_dir(machine.windows_kept().parent().unwrap()).unwrap();
         assert_eq!(copied.count(), 1, "no part left over there");
         let remembered = kept.read().unwrap().get(REMOTE_HOST_SYSTEMS);
-        assert_eq!(remembered.as_deref(), Some(r#"(("dev" . windows))"#));
+        assert_eq!(remembered.unwrap(), format!(r#"(("dev" . {tag}))"#));
 
         let second = connect_now();
         let hello = second.ready(DEADLINE).expect("the agent kept says hello");
@@ -420,7 +454,7 @@ mod tests {
         assert!(second.ping(DEADLINE).is_ok(), "the agent answers");
         assert_eq!(
             machine.calls(),
-            ["sh", "cmd", "sftp", "cmd", "cmd"],
+            ["sh", tag, "sftp", tag, tag],
             "the machine kept is started for Windows at once"
         );
     }
@@ -433,19 +467,29 @@ mod tests {
             REMOTE_HOST_SYSTEMS,
             r#"(("linux" . windows) ("kept" . windows))"#.into(),
         );
-        assert_eq!(remote_settings(&env, &kept).windows, ["linux", "kept"]);
+        assert_eq!(
+            remote_settings(&env, &kept).host_systems,
+            [("linux".into(), "windows".into()), ("kept".into(), "windows".into())]
+        );
         run(
             r#"(setq remote-host-systems '(("winbox" . windows) ("linux" . posix) 7))"#,
             &env,
             &ctx,
         );
         let settings = remote_settings(&env, &kept);
-        assert_eq!(settings.windows, ["winbox", "kept"]);
+        assert_eq!(
+            settings.host_systems,
+            [
+                ("winbox".into(), "windows".into()),
+                ("linux".into(), "posix".into()),
+                ("kept".into(), "windows".into())
+            ]
+        );
         let remember = settings.remember.0.expect("a machine found is kept");
-        remember("leo@other#22");
+        remember("leo@other#22", WindowsShell::PowerShell);
         assert_eq!(
             kept.read().unwrap().get(REMOTE_HOST_SYSTEMS).as_deref(),
-            Some(r#"(("linux" . windows) ("kept" . windows) ("leo@other#22" . windows))"#)
+            Some(r#"(("linux" . windows) ("kept" . windows) ("leo@other#22" . powershell))"#)
         );
     }
 

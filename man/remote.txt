@@ -272,28 +272,26 @@ MACHINES
     unless eshell-shell names another shell.
 
 WINDOWS MACHINES
-    A Windows machine with OpenSSH Server, whose ssh runs cmd, answers the
-    script with 'sh' is not recognized. The editor then opens the
-    connection again with a command for cmd, and keeps the machine, under
-    [USER@]HOST[#PORT], in the session value remote-host-systems, with
-    set-session-value: from then on, in this run and the next ones, it is
-    started so at once. remote-host-systems, the variable, an alist of
-    (HOST . windows) or (HOST . posix), says it first, and spares the
-    first try; it counts before what the session keeps. HOST is the host
+    A Windows machine with OpenSSH Server can run either cmd or
+    PowerShell as its SSH shell. When that shell rejects the POSIX
+    command for sh, rsedit retries with a command for the detected shell
+    and remembers it for later connections.
+
+    Set remote-host-systems to choose the shell without the first try or
+    when the error is in a language rsedit cannot recognize. Use
+    (HOST . windows) for cmd, (HOST . powershell) for PowerShell on
+    Windows, or (HOST . posix) for the POSIX script. HOST is the host
     of a remote name, or [USER@]HOST[#PORT].
 
-    The command for cmd runs the agent where it is kept over there,
+    Both Windows shells run the agent where it is kept over there,
     %LOCALAPPDATA%\rsedit\agent\VERSION\rsedit-agent.exe, with ssh's
-    channel as its input and output, and no shell in between. When it is
+    channel as its input and output. When it is
     not there, it says the architecture of the machine, and the editor
     copies the agent with sftp -- the one beside remote-ssh-program when
     that is named ssh, else the sftp of the PATH -- in a connection of its
     own, which may ask for the password again, into AppData\Local of the
     home, under another name and then renamed. Then it opens the connection
-    once more. The first time, a machine takes four starts: the script, the
-    command, sftp, the command; then one. The text 'sh' is not recognized
-    is the one of an English Windows: on another, list the machine in
-    remote-host-systems.
+    once more.
 
 WINDOWS NAMES
     A path on a Windows machine starts with its drive:
