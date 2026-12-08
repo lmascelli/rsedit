@@ -4,11 +4,13 @@
 //! scrollback, with the styles of `style.rs`; `terminal.rs` does to the grid
 //! what they say, as xterm, answers the program and keeps the events for the
 //! editor; `input.rs` makes keys, pastes, the mouse and the focus bytes for
-//! the program. Knows nothing of editors.
+//! the program; `lines.rs` reads the same bytes for a buffer of lines, as
+//! eshell's. Knows nothing of editors.
 //!
 //! Design: `doc/architettura-editor.typ, <terminale>`.
 pub mod grid;
 pub mod input;
+pub mod lines;
 pub mod parser;
 pub mod style;
 pub mod terminal;

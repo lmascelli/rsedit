@@ -317,6 +317,28 @@ impl<B: BufferTrait> EditorState<B> {
             == Some(true)
     }
 
+    /// Puts what a line reader RENDERED at the end of the buffer NAME, for the
+    /// work WRITER, as [`Self::append_as_writer`] appends text.
+    pub(crate) fn render_as_writer(
+        &self,
+        name: &str,
+        writer: WorkId,
+        rendered: &crate::term::lines::Rendered,
+    ) -> bool {
+        self.with_buffer_mut(name, |buf| {
+            if buf.writer != Some(writer) {
+                return false;
+            }
+            let was_modified = buf.is_modified;
+            let written = buf.writable(|buf| {
+                let at = buf.text.len();
+                crate::primitives::shell::render_lines(buf, at, rendered).is_some()
+            });
+            buf.is_modified = was_modified;
+            written
+        }) == Some(true)
+    }
+
     /// Records that the work WRITER has stopped writing into NAME, if it was.
     pub(crate) fn release_writer(&self, name: &str, writer: WorkId) {
         self.with_buffer_mut(name, |buf| {

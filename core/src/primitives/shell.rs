@@ -4,6 +4,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <comandi-shell>`.
 use super::*;
+use crate::buffer::Buffer;
 use crate::host::Host;
 use crate::host::local::{self, Leads, Spec};
 use crate::host::process::{
@@ -11,12 +12,18 @@ use crate::host::process::{
     spawn_remote, stop_process,
 };
 use crate::host::remote::connection::Connection;
+use crate::term::lines::{Lines, Rendered};
+use crate::ui::cell_style;
 use crate::work::{Stop, WorkId};
+use std::borrow::Cow;
 use std::io::{Read, Write};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The buffer the first shell command writes into.
 const OUTPUT_BUFFER: &str = "*Shell Output*";
+
+/// The category of the overlays that colour what a line reader renders.
+const LINES_CATEGORY: &str = "line-reader";
 
 /// Returns how COMMAND runs through the shell of HOST, so that what is typed
 /// means what it would at a prompt: pipes, redirection, globs and all. It
@@ -168,6 +175,15 @@ impl ShellCommand {
                 state.changed_in_background();
             }
         };
+        // The output, read a line at a time: its colours become overlays,
+        // and a CR writes over the line.
+        let mut lines = Lines::default();
+        let mut render = |text: &str| {
+            if state.render_as_writer(&buffer, me, &lines.feed(text.as_bytes())) {
+                state.changed_in_background();
+            }
+            lines.at_line_start()
+        };
         // Whether what has been written ends a line, so that the trailer
         // never lands at the end of somebody else's.
         let mut at_line_start = true;
@@ -183,8 +199,7 @@ impl ShellCommand {
                     let cut = pending.len() - incomplete_tail(&pending);
                     let text = String::from_utf8_lossy(&pending[..cut]);
                     if !text.is_empty() {
-                        at_line_start = text.ends_with('\n');
-                        write(&text);
+                        at_line_start = render(&text);
                     }
                     pending.drain(..cut);
                 }
@@ -200,9 +215,7 @@ impl ShellCommand {
             }
         }
         if !pending.is_empty() && !stop.is_cancelled() {
-            let text = String::from_utf8_lossy(&pending);
-            at_line_start = text.ends_with('\n');
-            write(&text);
+            at_line_start = render(&String::from_utf8_lossy(&pending));
         }
         // Closed before the wait: anything of it still writing finds nobody
         // reading, and goes.
@@ -670,6 +683,83 @@ pub(crate) fn cannot_start_thread<B: BufferTrait>(ctx: &EditorState<B>, what: &s
     }
 }
 
+/// Puts RENDERED, what a line reader made of a read, into BUF where the
+/// output ends, at AT: what it wrote over goes, its text comes in its place,
+/// and its styles are overlays. Returns where the output ends then, or
+/// `None` when the buffer refused.
+pub(crate) fn render_lines<B: BufferTrait>(
+    buf: &mut Buffer<B>,
+    at: usize,
+    rendered: &Rendered,
+) -> Option<usize> {
+    let at = at.min(buf.text.len());
+    let from = at.saturating_sub(rendered.delete);
+    if !super::edits::delete_range(buf, from, at)
+        || !super::edits::insert_text(buf, from, &rendered.text)
+    {
+        return None;
+    }
+    let category: Arc<str> = Arc::from(LINES_CATEGORY);
+    for (start, end, style) in &rendered.spans {
+        buf.overlays
+            .add_styled(from + start, from + end, cell_style(style), 0, category.clone());
+    }
+    Some(from + rendered.text.chars().count())
+}
+
+pub const MAKE_LINE_READER_DOC: &str = "(make-line-reader): Return a function that shows a \
+         program's output in the current buffer. Called with TEXT, what the program wrote, and \
+         POSITION, where its output ends, it puts TEXT there with its colours as overlays, writes \
+         over the line after a \\r or a \\b, erases it at ESC [ K, takes every other sequence \
+         out, and returns (END DIRECTORY...): where the output ends now, and what each OSC 7 named. \
+         Point stays on what it was on.\n\n\
+         Example:\n\
+         (funcall (make-line-reader) \"\\e[31mred\\e[0m\\n\" (point-max))";
+
+primitive!(make_line_reader, args, _env, _ctx, {
+    exact_arity(args, 0)?;
+    let lines = Arc::new(Mutex::new(Lines::default()));
+    Ok(ELispExp::native(
+        move |args: &[ELispExp<B>], _env, ctx: &EditorState<B>| {
+            let (Some(ELispExp::String(text)), Some(ELispExp::Number(at))) =
+                (args.first(), args.get(1))
+            else {
+                return Err(EvalError::WrongArgumentType {
+                    expected: "String and the Number of a position".into(),
+                    got: ELispExp::proper_list(args.to_vec()),
+                });
+            };
+            let at = at.max(0.0) as usize;
+            let done = ctx.with_current_buffer_mut(|buf| {
+                let at = at.min(buf.text.len());
+                let point = buf.text.cursor_pos_1d();
+                let mut lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
+                lines.follow(buf.text.cursor_1d_to_2d(at).1);
+                let rendered = lines.feed(text.as_bytes());
+                let end = render_lines(buf, at, &rendered)?;
+                // After the output point moves with it; in what was written
+                // over, to where that starts.
+                let point = if point >= at {
+                    point - at + end
+                } else {
+                    point.min(at - rendered.delete)
+                };
+                super::movement::goto_offset(&mut buf.text, point);
+                Some((end, rendered.directories))
+            });
+            Ok(match done {
+                Some((end, directories)) => ELispExp::proper_list(
+                    std::iter::once(ELispExp::number(end as f64))
+                        .chain(directories.into_iter().map(ELispExp::string))
+                        .collect(),
+                ),
+                None => ELispExp::nil(),
+            })
+        },
+        Some(Cow::Borrowed("(READER TEXT POSITION): see `make-line-reader'.")),
+    ))
+});
+
 /// Registers the primitives that run a shell command.
 ///
 /// Called by [`super::install_primitives`].
@@ -687,6 +777,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         SHELL_COMMAND_TO_STRING_DOC,
     );
     into.function("parse-overstrike", parse_overstrike, PARSE_OVERSTRIKE_DOC);
+    into.function("make-line-reader", make_line_reader, MAKE_LINE_READER_DOC);
     into.function(
         "shell-quote-argument",
         shell_quote_argument,

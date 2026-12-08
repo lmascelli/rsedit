@@ -5474,7 +5474,11 @@ con `spawn_writer`, con il nome del buffer in cui scrivono: `*Shell Output*`, o
 (@directory-di-lavoro), con l'input vuoto e stdout e stderr in una sola pipe,
 che il thread legge come byte: ciò che arriva va nel buffer subito, anche una
 riga non ancora finita, con ciò che non è UTF-8 sostituito e un carattere
-diviso tra due letture tenuto per la successiva. Alla fine il thread aspetta il
+diviso tra due letture tenuto per la successiva. Lo legge un `Lines`
+(@term-righe): i colori diventano overlay, un `\r` riscrive l'ultima riga e
+le altre sequenze si tolgono; `render_as_writer` lo scrive sotto il lock del
+buffer, come `append_as_writer`, e la riga finale va a capo se l'ultima riga
+non è vuota. Alla fine il thread aspetta il
 processo e aggiunge una riga `--- exited N ---`, o `--- killed ---`; poi,
 fermato o no, deve al thread dei comandi una chiamata di
 `shell-command--ended` (`owe_last_call`, che a differenza di `owe_callback`
@@ -11349,8 +11353,9 @@ terminale: i byte che scrivono una shell, vim o less diventano testo in una
 griglia, colori, movimenti del cursore, risposte. Il meccanismo sta in
 `term/`, che come `text/` e `host/` non sa nulla dell'editor e non usa nulla
 di ciò che viene dopo nella mappa (@panoramica-editor). Per ora `term/` ha il
-parser, la griglia, la semantica di xterm, le risposte e gli eventi, e la
-codifica dell'input. Il pty su cui gira il programma sta in `host/`
+parser, la griglia, la semantica di xterm, le risposte e gli eventi, la
+codifica dell'input, e la lettura degli stessi byte per un buffer di righe
+(@term-righe). Il pty su cui gira il programma sta in `host/`
 (@term-pty), ciò che il programma disegna lo schermo dell'editor lo sa dire
 (@term-schermo), e l'editor vi fa girare un programma con `term-start`
 (@term-editor), per ora senza disegnarlo.
@@ -12038,6 +12043,73 @@ Tre decisioni:
   un agente vecchio leggerebbe come byte in avanzo, rifiutando anche i
   processi che oggi avvia.
 
+== Le righe colorate <term-righe>
+
+eshell, `compile` e `shell-command` mostrano l'output di un programma come
+righe di testo in un buffer, non su una griglia. `term/lines.rs` legge gli
+stessi byte del terminale con lo stesso parser (@term-parser) e ne fa testo e
+stili. `Lines` tiene l'ultima riga, ogni carattere con il suo `CellStyle`, la
+colonna, quanti di quei caratteri il buffer ha già (`shown`) e il primo
+cambiato da allora (`changed`); `feed` restituisce un `Rendered`: quanti
+caratteri togliere prima della fine dell'output, la parte dell'ultima riga
+riscritta, il testo da mettere al loro posto, le corse di stile del testo,
+contate in caratteri, e ciò che hanno detto le OSC 7.
+
+- *Che cosa capisce.* SGR cambia la penna, con `rendition`, la stessa
+  funzione della semantica (@term-semantica); `\r` torna a inizio riga, `\b`
+  indietro di un carattere, e ciò che segue scrive sopra; `ESC [ K` cancella
+  la riga dalla colonna, fino alla colonna o tutta; `\n` la chiude. Una OSC 7
+  si legge e si toglie; ogni altra sequenza si toglie, e una tagliata da una
+  lettura aspetta la seguente nel parser. Una OSC il cui `ESC \` ha perso il
+  `\`, come in un prompt scritto male, finisce all'`ESC`, e ciò che segue
+  resta testo, salvo una CSI o un'altra OSC: `mend` rimette il `\` prima del
+  parser.
+- *Nel buffer.* `render_lines` (`primitives/shell.rs`) toglie i caratteri
+  riscritti e inserisce il testo con le due porte (@due-porte), e mette gli
+  stili come overlay con lo stile scritto dentro (`add_styled`, categoria
+  `line-reader`), come la copia del terminale (@term-editor). Il thread di
+  `shell-command-start`, e quindi `compile`, lo fa alla fine del buffer con
+  `render_as_writer`, sotto il lock del buffer come `append_as_writer`
+  (@comandi-shell). eshell chiama `make-line-reader`, che restituisce una
+  funzione con un `Lines` suo dentro, sotto un mutex: la chiama con il testo
+  e la posizione del marcatore, e il punto resta su ciò su cui era.
+- *Chi altro scrive.* Nel buffer di eshell scrive anche il modulo: la riga
+  mandata, il valore di una riga Lisp, l'a capo dopo una password. Prima di
+  leggere, la funzione confronta la colonna del marcatore con la riga che ha
+  lasciato (`follow`): se è diversa, comincia una riga nuova, e non riscrive
+  ciò che non ha scritto.
+
+Tre decisioni:
+
++ *Lo stesso parser, un'altra semantica.* Le righe vogliono i colori e il
+  `\r` di un terminale, ma non la sua griglia: un buffer di righe non ha una
+  larghezza né un cursore che sale. `Lines` è un altro `Perform` sullo stesso
+  `Parser`, e da `terminal.rs` prende solo `rendition`. Costo: ciò che sposta
+  il cursore fuori dalla riga, come una barra che risale di tre righe per
+  ridisegnarle, si toglie, e le righe ridisegnate si susseguono. Scartato: un
+  `Terminal` per comando, la cui griglia ha una larghezza e perde ciò che
+  esce dallo scrollback; il filtro in Lisp di prima, `eshell--escapes`, che
+  toglieva anche i colori e serviva solo a eshell.
++ *L'ultima riga in memoria.* Un `\r` può arrivare in una lettura dopo la
+  riga che riscrive, e una riga riscritta in parte tiene il resto con i suoi
+  stili. `Lines` tiene l'ultima riga con gli stili e rende solo ciò che è
+  cambiato da `changed`: il testo semplice si aggiunge senza togliere nulla,
+  e riscrivere lo stesso testo non cambia il buffer. Costo: una riga senza
+  `\n` resta tutta in memoria, un carattere e uno stile per cella. Scartato:
+  rileggere la riga dal buffer a ogni lettura, che costerebbe la riga intera
+  ogni volta e non saprebbe i suoi stili.
++ *Gli stili scritti negli overlay.* Uno stile RGB per corsa farebbe una
+  faccia per stile, e il registro delle facce crescerebbe senza fine. Lo
+  stile va nell'overlay, come nella copia del terminale; i colori per indice
+  restano indici, che la tavolozza del tema disegna. Costo: un overlay per
+  corsa, che il buffer tiene finché il testo resta: un `git log --color`
+  lungo ne fa migliaia. Scartato: una faccia per ogni stile.
+
+`term_lines_tests` prova la lettura da sola: le corse, il `\r` in una lettura
+a parte, la riga riscritta in parte, `ESC [ K`, le sequenze tagliate, la OSC
+senza `\` e `follow`; `eshell_tests`, `shell_tests` e `compile_tests` la
+provano nei buffer, anche con `sh` vero.
+
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>
 // ===========================================================================
@@ -12679,7 +12751,7 @@ l'eshell di Emacs. Il modulo è tutto in Lisp, sopra cinque mattoni del nucleo:
   #node(6.6cm, 3.15cm, 3.2cm, 0.7cm, [`process-send`])
   #node(10.6cm, 0.6cm, 2.4cm, 0.7cm, [`Exchange`])
   #node(14.9cm, 0.6cm, 3.6cm, 0.9cm, [`eshell--receive` \ tra due comandi], fill: accent.lighten(85%))
-  #node(14.9cm, 2.7cm, 4.2cm, 1.2cm, [`eshell--output`: eco, \ `\r\n` ed escape tolti; \ la OSC 7 → la directory])
+  #node(14.9cm, 2.7cm, 4.2cm, 1.2cm, [`eshell--output`: eco e `\r\n` tolti; \ colori e `\r` (`make-line-reader`); \ la OSC 7 → la directory])
   #node(9.8cm, 4.7cm, 7.6cm, 0.9cm, [buffer: #h(0.3em) output … prompt #h(0.2em) *▸* #h(0.2em) riga scritta \ #text(size: 7pt)[▸ = il marcatore, che non avanza]])
   #node(2.6cm, 4.7cm, 3.4cm, 0.9cm, [`eshell-send-input` \ (`<ret>`)], fill: accent.lighten(85%))
   #node(2.6cm, 6.4cm, 4.2cm, 0.8cm, [`eval-string-top-level`])
@@ -12698,8 +12770,9 @@ l'eshell di Emacs. Il modulo è tutto in Lisp, sopra cinque mattoni del nucleo:
 
 Lo stato di una shell sta nel suo buffer, con `buffer-put`: il nome del
 processo (`eshell--process`), il nome della shell in `eshell-shells`
-(`eshell--shell`), il marcatore (`eshell--marker`), l'eco attesa, l'escape
-tagliato a metà dall'ultima lettura e il punto della storia a cui è arrivato
+(`eshell--shell`), il marcatore (`eshell--marker`), l'eco attesa, il `\r`
+finale dell'ultima lettura, la funzione di `make-line-reader`
+(`eshell--reader`) e il punto della storia a cui è arrivato
 `M-p`. La storia è una sola, una lista di stringhe dalla più recente, per
 tutti i buffer.
 
@@ -12726,19 +12799,28 @@ tutti i buffer.
   marcatore preso prima dell'invio: la shell non ha visto la riga, e non ne
   stampa un altro. Le altre vanno a `process-send`, con le righe unite dal
   `:newline` del profilo.
-- *I filtri.* `eshell--output` unisce ciò che la lettura precedente ha
-  lasciato a metà, un escape o un `\r` finale che può essere la prima metà di
-  un `\r\n`, fa di `\r\n` un `\n`, toglie in testa la copia della riga che
-  una shell con `:echoes` stampa, e toglie gli escape: le sequenze CSI
-  (`ESC [`); le OSC (`ESC ]`), che finiscono a `BEL` o a `ESC \`, o, come in
-  un terminale, a un `ESC` seguito da altro, che comincia ciò che viene dopo;
-  la scelta di un insieme di caratteri, come `ESC ( B`, e gli escape di due
-  caratteri. Un `ESC` che non comincia niente se ne va da solo, e ciò che lo
-  segue resta: un prompt rovinato da un terminatore sbagliato si vede ancora.
-  Una OSC 7, `file://HOST/PERCORSO`, diventa la directory del buffer. Una CSI
-  o una OSC che la lettura ha tagliato resta per la consegna seguente, fino a
-  4 KiB; oltre, si scarta il suo `ESC` e il resto passa. Un `\r` da solo diventa un `\n` in
-  `insert`, come in ogni testo inserito (@due-porte).
+- *I filtri.* `eshell--output` unisce il `\r` finale della lettura
+  precedente, che può essere la prima metà di un `\r\n`, fa di `\r\n` un
+  `\n`, toglie in testa la copia della riga che una shell con `:echoes`
+  stampa, e passa il resto a `eshell--render`: la funzione di
+  `make-line-reader` del buffer (@term-righe) lo mette al marcatore con i
+  colori come overlay, riscrive la riga dopo un `\r` --- una barra di
+  avanzamento resta su una riga --- e toglie le altre sequenze, tenendo
+  quella tagliata dalla lettura per la seguente. Una OSC 7,
+  `file://HOST/PERCORSO`, diventa la directory del buffer. Una OSC il cui
+  `ESC \` ha perso il `\` finisce all'`ESC`, e ciò che segue resta: un
+  prompt rovinato da un terminatore sbagliato si vede ancora.
+- *I comandi visuali.* Una riga il cui primo nome, senza la directory, è in
+  `eshell-visual-commands` (vim, less, htop, top, ssh…) non va alla shell:
+  `eshell--visual` la fa girare in un terminale (@term-editor), con
+  `term--open` del modulo `term` e il programma del profilo --- `-c RIGA`,
+  `/C` per cmd, `-Command` per PowerShell --- nella directory del buffer,
+  anche su un'altra macchina (@term-remoto), e alla shell manda una riga
+  vuota, perché dia di nuovo il prompt. Costo: il comando gira in una shell
+  nuova, che non ha gli alias, le funzioni e le variabili non esportate della
+  shell di eshell. Scartato: eshell su un pty, una domanda ancora aperta;
+  riconoscere un programma che disegna dal suo output, quando ha già
+  cominciato a scrivere.
 - *Le password.* Dopo ogni consegna `eshell--output` guarda la riga su cui
   l'output finisce, dall'inizio della riga al marcatore: se
   `eshell-password-prompt-regexp` la riconosce, e a quella posizione non è
@@ -12797,7 +12879,8 @@ Le complicazioni, comuni o di una shell sola:
 
 - *Niente terminale, niente isatty.* I programmi che lo controllano cambiano
   comportamento: niente colori, `ls` una voce per riga, nessun impaginatore;
-  quelli che disegnano (vim, less, top) non funzionano; quelli che leggono una
+  quelli che disegnano (vim, less, top) non funzionano, se
+  `eshell-visual-commands` non li apre in un terminale; quelli che leggono una
   password da `/dev/tty` (sudo, ssh) non la trovano. Chi la legge dallo stdin
   (`sudo -S`, `read -s`, `getpass` di Python senza terminale) la riceve dal
   prompt delle password, come dice il punto *Le password*. Molti programmi tengono

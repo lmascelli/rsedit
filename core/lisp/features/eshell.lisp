@@ -43,7 +43,7 @@ exec 2>&4 4>&- 3<&-
 [ -f ~/.bashrc ] && . ~/.bashrc
 RC")
          ;; The prompt says where the shell is with OSC 7, which the output
-         ;; filter reads and takes out: see `eshell--escapes'.
+         ;; filter reads and takes out: see `eshell--render'.
          :environment
          '("TERM=dumb" "PAGER=cat" "GIT_PAGER=cat"
            "PROMPT_COMMAND=printf '\\e]7;file://%s%s\\e\\\\' \"$HOSTNAME\" \"$PWD\"")
@@ -127,6 +127,12 @@ shell of its own does."
 (defvar eshell-lisp-prefix ","
   "What starts a line evaluated as Lisp rather than sent to the shell; nil
 sends every line to the shell.")
+
+(defvar eshell-visual-commands
+  '("vi" "vim" "nvim" "nano" "less" "more" "htop" "top" "ssh" "tmux" "screen" "watch")
+  "The programs that want a terminal: a line sent from `eshell' that starts
+with one, named with or without its directory, runs in a terminal of its own,
+as `term' opens one, through the program of the shell.")
 
 (defvar eshell-history-size 500
   "How many lines the history of `eshell' keeps.")
@@ -231,57 +237,6 @@ the machine of the buffer's directory, whatever name HOST gives it."
     (concat (or (file-remote-p (working-directory)) "")
             (if (string-match-p "^/[A-Za-z]:" path) (substring path 1) path))))
 
-(defun eshell--escapes (text)
-  "TEXT without its terminal escape sequences; one that says where the shell
-is makes it the buffer's directory, and one cut short at the end of TEXT is
-kept for the next output."
-  (let ((clean "")
-        (from 0)
-        (done nil))
-    (while (not done)
-      (let ((at (string-match "\e" text from)))
-        (if (null at)
-            (progn (setq clean (concat clean (substring text from)))
-                   (setq done t))
-            (let ((tail (substring text at))
-                  (skip nil))
-              (setq clean (concat clean (substring text from at)))
-              (cond
-               ;; An operating system command, as OSC 7. It ends at BEL or at
-               ;; ESC \; an ESC followed by anything else ends it too, as a
-               ;; terminal ends it, and starts what follows.
-               ((string-match "^\e\\]([^\\x07\\x1b]*)(\\x07|\e\\\\|\e[^\\\\])" tail)
-                (let ((payload (match-string 1 tail))
-                      (ender (match-string 2 tail)))
-                  (setq skip (if (and (= (length ender) 2) (not (string= ender "\e\\")))
-                                 (- (match-end 0) 2)
-                                 (match-end 0)))
-                  (when (string-prefix-p "7;" payload)
-                    (let ((directory (eshell--directory (substring payload 2))))
-                      (when (and directory (file-directory-p directory))
-                        (set-buffer-directory directory))))))
-               ;; A control sequence: colours, the cursor, erasing.
-               ((string-match "^\e\\[[0-?]*[ -/]*[@-~]" tail)
-                (setq skip (match-end 0)))
-               ;; One of the two cut short: kept, unless too long to be one.
-               ((and (string-match-p "^\e(\\[[0-?]*[ -/]*|\\][^\\x07\\x1b]*\e?)?$" tail)
-                     (< (length tail) 4096))
-                (buffer-put 'eshell--pending tail)
-                (setq done t))
-               ;; A character set chosen, as ESC ( B.
-               ((string-match "^\e[ -/]+[0-~]" tail)
-                (setq skip (match-end 0)))
-               ;; Two characters, as ESC c or ESC =.
-               ((string-match-p "^\e[0-~]" tail)
-                (setq skip 2))
-               ;; An escape that starts nothing: it goes, and what follows it
-               ;; stays.
-               (t (setq skip 1)))
-              (if skip
-                  (setq from (+ at skip))
-                  (setq done t))))))
-    clean))
-
 (defun eshell--unecho (text)
   "TEXT without the copy of the line sent that a shell which echoes prints."
   (let ((echo (buffer-get 'eshell--echo)))
@@ -315,6 +270,23 @@ what it was on, and with what is being typed when it is there."
         (set-marker (buffer-get 'eshell--marker) to)
         (goto-char (if (>= here from) (+ here (- to from)) here))))))
 
+(defun eshell--render (text)
+  "Insert TEXT, output of the shell, where the output goes in the current
+buffer, as `eshell--insert' does, with its colours, and over the line after a
+\\r; where an OSC 7 in it says the shell is becomes the buffer's directory."
+  (unless (string= text "")
+    (let ((reader (or (buffer-get 'eshell--reader)
+                      (let ((made (make-line-reader)))
+                        (buffer-put 'eshell--reader made)
+                        made))))
+      (let ((rendered (funcall reader text (eshell--marker-position))))
+        (when rendered
+          (set-marker (buffer-get 'eshell--marker) (car rendered))
+          (dolist (payload (cdr rendered))
+            (let ((directory (eshell--directory payload)))
+              (when (and directory (file-directory-p directory))
+                (set-buffer-directory directory)))))))))
+
 (defun eshell--output (text)
   "Insert TEXT, what the shell printed, as the buffer should show it."
   (let ((joined (concat (or (buffer-get 'eshell--pending) "") text)))
@@ -324,8 +296,7 @@ what it was on, and with what is being typed when it is there."
                     (substring joined 0 (- (length joined) 1))
                     joined)))
       (buffer-put 'eshell--pending nil)
-      (eshell--insert
-       (eshell--escapes (eshell--unecho (eshell--join (split-string body "\r\n") "\n"))))
+      (eshell--render (eshell--unecho (eshell--join (split-string body "\r\n") "\n")))
       (unless (string= held "")
         (buffer-put 'eshell--pending (concat (or (buffer-get 'eshell--pending) "") held)))))
   (eshell--password-prompt))
@@ -768,6 +739,24 @@ the newest copy of each, and say how many went."
             (process-send handle (concat prompt newline)))
           (message "The shell is not reading: the line did not go")))))
 
+(defun eshell--visual-p (line)
+  "Non-nil when LINE starts with a command of `eshell-visual-commands'."
+  (and (string-match "^[ \t]*([^ \t]+)" line)
+       (member (file-name-nondirectory (match-string 1 line)) eshell-visual-commands)))
+
+(defun eshell--visual (handle line)
+  "Run LINE in a terminal, with the program of the shell HANDLE, which is
+sent an empty line for its prompt; show the terminal."
+  (let ((profile (eshell--profile)))
+    (let ((syntax (eshell--property profile :syntax)))
+      (eshell--send handle "")
+      (term--open
+       (list 'visual
+             :program (eshell--property profile :program)
+             :args (cond ((eq syntax 'cmd) (list "/C" line))
+                         ((eq syntax 'powershell) (list "-NoLogo" "-NoProfile" "-Command" line))
+                         (t (list "-c" line))))))))
+
 (defun eshell--copy-old-input ()
   "Put the line point is on, without its prompt, after the last prompt."
   (let ((line (current-line))
@@ -802,7 +791,9 @@ its prompt, after the last prompt."
             (if lisp
                 (eshell--evaluate (substring line (length eshell-lisp-prefix)) prompt)
                 (progn
-                  (eshell--send handle line)
+                  (if (eshell--visual-p line)
+                      (eshell--visual handle line)
+                      (eshell--send handle line))
                   ;; The line may make or remove files: completion sees them.
                   (remote-forget-cache (working-directory)))))))))))
 

@@ -27,6 +27,7 @@ SYNOPSIS
     eshell-shell
     eshell-buffer-name
     eshell-lisp-prefix
+    eshell-visual-commands
     eshell-history-size
     eshell-history-duplicates
     eshell-history-ignore
@@ -84,8 +85,32 @@ TYPING A COMMAND
     C-c M-o clears the buffer of everything above the prompt.
 
     The lines you sent are drawn in eshell-input, bold unless your
-    theme says otherwise. The shell's prompt, and the colours a program
-    asks for, are not drawn: see LIMITS.
+    theme says otherwise. The shell's prompt, and what a program prints,
+    are drawn in the colours they ask for: see COLOURS AND PROGRESS BARS.
+
+COLOURS AND PROGRESS BARS
+    What a program prints in colour is drawn in its colours: the
+    sequences that ask for them become overlays on the text, and the text
+    keeps none of them. A carriage return goes back to the start of the
+    line, and what follows is written over it, as on a terminal: a
+    progress bar that draws its line again stays on one line. A backspace
+    goes back a character, and ESC [ K erases the line from there. Any
+    other sequence a program writes for a terminal is taken out.
+
+        $ printf '\033[31mred\033[0m\n'
+        red                     drawn in red
+
+    With TERM=dumb, ls and grep print colours only when asked, with
+    --color=always.
+
+PROGRAMS THAT WANT A TERMINAL
+    A line that starts with a program of `eshell-visual-commands' -- vim,
+    less, htop, top, ssh and a few more, named with or without their
+    directory -- is not sent to the shell: it runs in a terminal of its
+    own, as M-x term opens one, in the shell's directory, through the
+    program of the shell -- bash -c LINE, cmd.exe /C LINE -- and the
+    terminal is shown. The shell is sent an empty line, and gives its
+    prompt again.
 
 LISP AT THE PROMPT
     A line that starts with `eshell-lisp-prefix', a comma, is evaluated
@@ -353,13 +378,14 @@ FROM LISP
 
 LIMITS
     A shell buffer is not a terminal. A program that draws on the screen
-    -- vim, less, top, a menu -- cannot run in it, and one that asks for
-    a password at the terminal, as sudo and ssh do, does not find one:
+    -- vim, less, top, a menu -- cannot run in it, unless
+    `eshell-visual-commands' sends it to a terminal, and one that asks
+    for a password at the terminal, as sudo does, does not find one:
     sudo -S reads the password from its input, and is answered as the
-    PASSWORDS section says; ssh can use a key, or an agent.
-    Colours, and what else a program asks a terminal for, are taken out
-    rather than drawn. A carriage return that redraws a line, as a
-    progress bar does, starts a line of its own.
+    PASSWORDS section says. Of what else a program asks a terminal for,
+    only colours, the carriage return, the backspace and the erasing of
+    the line are done: a progress bar that moves the cursor up, to draw
+    several lines again, prints them one after the other.
 
     A program that is not writing to a terminal may keep what it prints
     until it has a lot of it, or until it ends: python -u, or stdbuf -oL
@@ -447,6 +473,13 @@ EXAMPLES
     Never asked for a password unless you ask:
 
         (setq eshell-watch-for-password-prompt nil)
+
+    tig and man in a terminal too, and ssh in the shell buffer:
+
+        (add-to-list 'eshell-visual-commands "tig")
+        (add-to-list 'eshell-visual-commands "man")
+        (setq eshell-visual-commands
+              (remove "ssh" eshell-visual-commands))
 
     Every line to the shell, none evaluated as Lisp:
 

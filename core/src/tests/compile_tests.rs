@@ -6,6 +6,7 @@
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
+    use crate::ui::Color;
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
 
@@ -1118,6 +1119,38 @@ mod tests {
             reported(&env, &ctx),
             vec![format!("{file} 2.2 warning no semicolon []")]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_coloured_build_keeps_its_colours_and_its_places_are_read() {
+        let built_in = Sandbox::new("report-colours");
+        let file = built_in.file("broken.c", "int a\nint b\n");
+        let (ctx, env) = editor();
+        run(&format!(r#"(cd "{}")"#, built_in.0.display()), &env, &ctx);
+        run(
+            r#"(compile "printf '\\033[1mbroken.c:2:3:\\033[0m \\033[31mwarning:\\033[0m no semicolon\\n'")"#,
+            &env,
+            &ctx,
+        );
+        drive_until("the watch ending", &env, &ctx, |env, ctx| {
+            !watching(env, ctx)
+        });
+
+        assert_eq!(
+            reported(&env, &ctx),
+            vec![format!("{file} 2.2 warning no semicolon []")]
+        );
+        let build = latest_build(&env, &ctx);
+        let text = buffer_text(&build, &ctx);
+        let warning = text.find("\nbroken.c:2:3: warning:").expect("the line") + 15;
+        let red = ctx.with_buffer(&build, |buf| {
+            buf.overlays.iter().any(|o| {
+                (o.start, o.end) == (warning, warning + 8)
+                    && o.style.is_some_and(|style| style.fg == Some(Color::Indexed(1)))
+            })
+        });
+        assert_eq!(red, Some(true), "{text:?}");
     }
 
     #[cfg(unix)]

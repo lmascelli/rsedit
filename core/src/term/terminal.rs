@@ -540,64 +540,9 @@ impl Terminal {
         self.modes.cursor_blink = blink;
     }
 
-    /// SGR: changes the pen as PARAMS say, one after the other; none is 0.
-    /// The link of OSC 8 stays.
+    /// SGR: changes the pen as PARAMS say.
     fn set_rendition(&mut self, params: &Params) {
-        let mut pen = self.pen;
-        let plain = CellStyle {
-            link: pen.link,
-            ..CellStyle::default()
-        };
-        let mut params = params.iter().peekable();
-        if params.peek().is_none() {
-            pen = plain;
-        }
-        while let Some(param) = params.next() {
-            match param[0] {
-                0 => pen = plain,
-                1 => pen.bold = true,
-                2 => pen.dim = true,
-                3 => pen.italic = true,
-                4 => {
-                    pen.underline = match param.get(1) {
-                        None | Some(1) => Underline::Single,
-                        Some(0) => Underline::None,
-                        Some(2) => Underline::Double,
-                        Some(3) => Underline::Curly,
-                        Some(4) => Underline::Dotted,
-                        Some(5) => Underline::Dashed,
-                        Some(_) => pen.underline,
-                    }
-                }
-                5 | 6 => pen.blink = true,
-                7 => pen.reverse = true,
-                8 => pen.hidden = true,
-                9 => pen.strike = true,
-                21 => pen.underline = Underline::Double,
-                22 => (pen.bold, pen.dim) = (false, false),
-                23 => pen.italic = false,
-                24 => pen.underline = Underline::None,
-                25 => pen.blink = false,
-                27 => pen.reverse = false,
-                28 => pen.hidden = false,
-                29 => pen.strike = false,
-                n @ 30..=37 => pen.fg = Color::Indexed((n - 30) as u8),
-                38 => pen.fg = extended_color(param, &mut params).unwrap_or(pen.fg),
-                39 => pen.fg = Color::Default,
-                n @ 40..=47 => pen.bg = Color::Indexed((n - 40) as u8),
-                48 => pen.bg = extended_color(param, &mut params).unwrap_or(pen.bg),
-                49 => pen.bg = Color::Default,
-                58 => {
-                    pen.underline_color =
-                        extended_color(param, &mut params).unwrap_or(pen.underline_color)
-                }
-                59 => pen.underline_color = Color::Default,
-                n @ 90..=97 => pen.fg = Color::Indexed((n - 90 + 8) as u8),
-                n @ 100..=107 => pen.bg = Color::Indexed((n - 100 + 8) as u8),
-                _ => {}
-            }
-        }
-        self.set_pen(pen);
+        self.set_pen(rendition(self.pen, params));
     }
 
     /// Puts EVENT in the queue, after dropping the oldest ones if it is full.
@@ -1115,6 +1060,65 @@ fn erase(params: &Params) -> Option<Erase> {
         2 => Some(Erase::All),
         _ => None,
     }
+}
+
+/// Returns the pen SGR makes of PEN: PARAMS one after the other; none is 0.
+/// The link of OSC 8 stays.
+pub(crate) fn rendition(mut pen: CellStyle, params: &Params) -> CellStyle {
+    let plain = CellStyle {
+        link: pen.link,
+        ..CellStyle::default()
+    };
+    let mut params = params.iter().peekable();
+    if params.peek().is_none() {
+        pen = plain;
+    }
+    while let Some(param) = params.next() {
+        match param[0] {
+            0 => pen = plain,
+            1 => pen.bold = true,
+            2 => pen.dim = true,
+            3 => pen.italic = true,
+            4 => {
+                pen.underline = match param.get(1) {
+                    None | Some(1) => Underline::Single,
+                    Some(0) => Underline::None,
+                    Some(2) => Underline::Double,
+                    Some(3) => Underline::Curly,
+                    Some(4) => Underline::Dotted,
+                    Some(5) => Underline::Dashed,
+                    Some(_) => pen.underline,
+                }
+            }
+            5 | 6 => pen.blink = true,
+            7 => pen.reverse = true,
+            8 => pen.hidden = true,
+            9 => pen.strike = true,
+            21 => pen.underline = Underline::Double,
+            22 => (pen.bold, pen.dim) = (false, false),
+            23 => pen.italic = false,
+            24 => pen.underline = Underline::None,
+            25 => pen.blink = false,
+            27 => pen.reverse = false,
+            28 => pen.hidden = false,
+            29 => pen.strike = false,
+            n @ 30..=37 => pen.fg = Color::Indexed((n - 30) as u8),
+            38 => pen.fg = extended_color(param, &mut params).unwrap_or(pen.fg),
+            39 => pen.fg = Color::Default,
+            n @ 40..=47 => pen.bg = Color::Indexed((n - 40) as u8),
+            48 => pen.bg = extended_color(param, &mut params).unwrap_or(pen.bg),
+            49 => pen.bg = Color::Default,
+            58 => {
+                pen.underline_color =
+                    extended_color(param, &mut params).unwrap_or(pen.underline_color)
+            }
+            59 => pen.underline_color = Color::Default,
+            n @ 90..=97 => pen.fg = Color::Indexed((n - 90 + 8) as u8),
+            n @ 100..=107 => pen.bg = Color::Indexed((n - 100 + 8) as u8),
+            _ => {}
+        }
+    }
+    pen
 }
 
 /// Returns the color of a 38, 48 or 58: from the sub-parameters of PARAM, as

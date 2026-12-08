@@ -8,6 +8,7 @@
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
+    use crate::ui::Color;
     use crate::{KeyCode, KeyEvent, KeyModifiers};
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
@@ -404,6 +405,32 @@ mod tests {
             "{:?}",
             text_of(&ctx, &name)
         );
+    }
+
+    #[test]
+    fn colours_become_overlays_and_a_carriage_return_writes_over_the_line() {
+        // A progress bar drawn again after \r stays one line, the \r in a
+        // read of its own; the colour of x is an overlay, its escapes gone.
+        let (ctx, env) = editor();
+        let name = started(
+            r#"(shell-command-start "printf '10%%'; sleep 0.2; printf '\\r100%%\\n\\033[31mx\\033[0m\\n'")"#,
+            &env,
+            &ctx,
+        );
+        settle(&ctx);
+        let text = text_of(&ctx, &name);
+        assert!(
+            text.ends_with("\n100%\nx\n--- exited 0 ---\n"),
+            "{text:?}"
+        );
+        let x = text.rfind("\nx\n").expect("the x") + 1;
+        let red = ctx.with_buffer(&name, |b| {
+            b.overlays.iter().any(|o| {
+                (o.start, o.end) == (x, x + 1)
+                    && o.style.is_some_and(|style| style.fg == Some(Color::Indexed(1)))
+            })
+        });
+        assert_eq!(red, Some(true), "{text:?}");
     }
 
     #[test]

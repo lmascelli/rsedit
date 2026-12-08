@@ -11,6 +11,7 @@ SYNOPSIS
     (shell-command-running-p)
     (shell-quote-argument ARGUMENT)
     (parse-overstrike TEXT)
+    (make-line-reader)
     shell-output-window-height
 
 DESCRIPTION
@@ -65,8 +66,14 @@ THE OUTPUT
 
     What the command prints and what it complains about arrive together,
     in the order it wrote them, and bytes that are not UTF-8 are shown as
-    a replacement character. The command has nothing to read, but the
-    region M-| gives it: what it asks is answered by the end of its input.
+    a replacement character. Colours are drawn, and the sequences that
+    ask for them taken out; a carriage return goes back to the start of
+    the line, which what follows writes over, so that a progress bar
+    stays on one line; a backspace goes back a character, ESC [ K erases
+    the line, and any other sequence for a terminal is taken out. eshell
+    draws what a shell prints the same way. The command has nothing to
+    read, but the region M-| gives it: what it asks is answered by the
+    end of its input.
 
     The buffer is read-only. In it n and p move a line, g and G go to its
     beginning and to its end, and q closes its window. The buffer stays
@@ -138,6 +145,17 @@ FROM LISP
     bold) and (START END underline), counted in characters from the start
     of PLAIN, from 0.
 
+    `make-line-reader' returns the function that draws a command's output
+    so, for a buffer that shows a program's output its own way, as eshell
+    does. Called with TEXT, what the program wrote, and POSITION, where
+    its output ends in the current buffer, it puts TEXT there as the
+    output buffer has it, with the colours as overlays, writes over the
+    line after a carriage return, and returns (END DIRECTORY...): where
+    the output ends now, and the directory each OSC 7 named. Each reader
+    keeps the line it wrote last, and the colour in effect: one reader for
+    one program's output. When the line before POSITION is not the one it
+    wrote, it starts a line of its own there.
+
 LIMITS
     A command that asks for a password at the terminal, as sudo and ssh
     may, cannot be given one: the system stops it as it asks, and it waits
@@ -179,6 +197,13 @@ EXAMPLES
     Stop the command writing into the second output buffer:
 
         (stop-worker "*Shell Output*<2>")
+
+    A word in red in an empty buffer, then written over in part:
+
+        (let ((reader (make-line-reader)))
+          (funcall reader "\e[31mredrawn\e[0m" (point-max))
+          (funcall reader "\rdone\n" (point-max)))
+          => (8)                the line is "doneawn", awn still red
 
     A word in bold, as man prints one, and what is made of it:
 

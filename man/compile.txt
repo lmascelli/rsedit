@@ -35,6 +35,11 @@ RUNNING A BUILD
         --- exited 101 ---      it failed, with that code
         --- killed ---          it was stopped
 
+    What the build prints in colour is drawn in its colours, and the
+    sequences that ask for them are taken out, so the places are read
+    whatever the colours; a carriage return writes over the line, so a
+    progress bar stays on one line. The shell page says more.
+
     Each run has an output buffer of its own, *Shell Output*, then *Shell
     Output*<2>, shown in the same strip. In the output:
 
@@ -191,6 +196,11 @@ EXAMPLES
 
         (with-directory "/ssh:dev:/home/leo/src/app/"
           (lambda () (compile "make -k")))
+
+    cargo's colours in the output, which it gives only to a terminal
+    unless asked:
+
+        (compile "cargo build --color=always")
 
     Recognise a tool that writes "ERROR in FILE at line N":
 

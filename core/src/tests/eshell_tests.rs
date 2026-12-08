@@ -8,6 +8,7 @@
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
+    use crate::ui::Color;
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
 
@@ -81,9 +82,68 @@ mod tests {
             .unwrap_or_else(|| panic!("no buffer called {name}"))
     }
 
+    /// The overlays of *eshell* drawn in a style of their own: where each
+    /// starts and ends, and its foreground.
+    fn styled(ctx: &Ctx) -> Vec<(usize, usize, Option<Color>)> {
+        ctx.with_buffer("*eshell*", |b| {
+            b.overlays
+                .iter()
+                .filter_map(|o| o.style.map(|style| (o.start, o.end, style.fg)))
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
     // ----------------------------------------------------------------
     // What a shell prints, cleaned
     // ----------------------------------------------------------------
+
+    #[test]
+    fn a_colour_becomes_an_overlay_of_its_style_on_the_text() {
+        let (ctx, env) = editor();
+        shell_buffer("$ ", &env, &ctx);
+        run(
+            &format!(
+                "(eshell--output {})",
+                quoted("\u{1b}[31mx\u{1b}[0m\n")
+            ),
+            &env,
+            &ctx,
+        );
+        assert_eq!(contents(&ctx, "*eshell*"), "$ x\n");
+        assert_eq!(styled(&ctx), vec![(2, 3, Some(Color::Indexed(1)))]);
+    }
+
+    #[test]
+    fn a_progress_bar_drawn_again_after_a_carriage_return_stays_on_one_line() {
+        let (ctx, env) = editor();
+        shell_buffer("", &env, &ctx);
+        run(r#"(insert "typed")"#, &env, &ctx);
+        run(r#"(eshell--output "10%\r")"#, &env, &ctx);
+        run(r#"(eshell--output "20%\r")"#, &env, &ctx);
+        assert_eq!(contents(&ctx, "*eshell*"), "20%typed");
+        run(r#"(eshell--output "100%\n$ ")"#, &env, &ctx);
+        assert_eq!(contents(&ctx, "*eshell*"), "100%\n$ typed");
+        assert_eq!(run("(eshell--input)", &env, &ctx), string("typed"));
+        assert_eq!(run("(point)", &env, &ctx), run("(point-max)", &env, &ctx));
+    }
+
+    #[test]
+    fn a_line_that_starts_with_a_visual_command_is_told_from_the_others() {
+        let (ctx, env) = editor();
+        for line in ["vim notes.txt", "  /usr/bin/less -R log", "htop"] {
+            assert!(
+                run(&format!("(eshell--visual-p {})", quoted(line)), &env, &ctx).is_truthy(),
+                "{line}"
+            );
+        }
+        for line in ["ls -l", "echo vim", ""] {
+            assert!(
+                !run(&format!("(eshell--visual-p {})", quoted(line)), &env, &ctx).is_truthy(),
+                "{line}"
+            );
+        }
+    }
 
     #[test]
     fn colours_and_other_control_sequences_are_taken_out() {
@@ -826,6 +886,36 @@ mod tests {
             let text = contents(&ctx, "*eshell*");
             assert!(text.ends_with("$ echo hello\nhello\n$ "), "{text:?}");
             assert!(!text.contains('\u{1b}'), "{text:?}");
+            stop(&env, &ctx);
+        }
+
+        #[test]
+        fn a_colour_printf_writes_is_an_overlay_and_not_an_escape() {
+            let (ctx, env) = editor();
+            sh(&env, &ctx);
+            enter(r"printf '\033[31mx\033[0m\n'", &env, &ctx);
+            prompts(2, &env, &ctx);
+            let text = contents(&ctx, "*eshell*");
+            assert!(text.ends_with("'\nx\n$ "), "{text:?}");
+            let x = text.chars().count() - "x\n$ ".len();
+            assert_eq!(styled(&ctx), vec![(x, x + 1, Some(Color::Indexed(1)))]);
+            stop(&env, &ctx);
+        }
+
+        #[test]
+        fn a_visual_command_runs_in_a_terminal_and_the_shell_prompts_again() {
+            let (ctx, env) = editor();
+            eval_str(include_str!("../../lisp/features/term.lisp"), &env, &ctx)
+                .expect("loading the term module");
+            sh(&env, &ctx);
+            run(r#"(setq eshell-visual-commands '("printf"))"#, &env, &ctx);
+            enter("printf 'in a terminal'", &env, &ctx);
+            assert!(run(r#"(member "*term*" (term-list))"#, &env, &ctx).is_truthy());
+            assert_eq!(ctx.get_current_buffer_name(), "*term*");
+            run(r#"(switch-to-buffer "*eshell*")"#, &env, &ctx);
+            prompts(2, &env, &ctx);
+            let text = contents(&ctx, "*eshell*");
+            assert!(text.ends_with("$ printf 'in a terminal'\n$ "), "{text:?}");
             stop(&env, &ctx);
         }
 
