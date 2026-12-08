@@ -13,6 +13,12 @@ and targets are advisory; only behavioral checks and exact fuel-accounting
 checks fail the command. Fuel in this report covers interpreter charges along
 the editor command path, not the Rust cost of buffer operations or rendering.
 
+The TERMINAL section times the terminal emulator: what the parser, the
+semantics and the grid read in a second, of plain text and of text full of
+SGR; the way from a byte the program writes to the frame that shows it; the
+snapshot of a terminal of 200 by 60. Its targets hold for a release build: add
+`--release` to the command above.
+
 Reports (`performance-cost.txt` and `performance-timing.txt`) are generated and
 ignored by Git. Baselines are separate versioned files. After reviewing a run
 on the intended reference machine, save its baseline explicitly:

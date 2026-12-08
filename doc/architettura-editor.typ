@@ -11352,13 +11352,43 @@ Un emulatore di terminale fa dell'output di un programma ciò che ne farebbe un
 terminale: i byte che scrivono una shell, vim o less diventano testo in una
 griglia, colori, movimenti del cursore, risposte. Il meccanismo sta in
 `term/`, che come `text/` e `host/` non sa nulla dell'editor e non usa nulla
-di ciò che viene dopo nella mappa (@panoramica-editor). Per ora `term/` ha il
+di ciò che viene dopo nella mappa (@panoramica-editor). `term/` ha il
 parser, la griglia, la semantica di xterm, le risposte e gli eventi, la
 codifica dell'input, e la lettura degli stessi byte per un buffer di righe
 (@term-righe). Il pty su cui gira il programma sta in `host/`
 (@term-pty), ciò che il programma disegna lo schermo dell'editor lo sa dire
 (@term-schermo), e l'editor vi fa girare un programma con `term-start`
-(@term-editor), per ora senza disegnarlo.
+(@term-editor) e lo disegna nella finestra (@term-disegno), anche su
+un'altra macchina (@term-remoto).
+
+Quattro decisioni reggono tutto il capitolo:
+
++ *Il meccanismo in Rust, le regole in Lisp.* Il Lisp a ogni byte resta
+  sotto 1 MB/s, e a ogni sequenza farebbe aspettare secondi un
+  `git log --color`. In Rust stanno il pty, il parser, la griglia, la
+  semantica, le risposte e la codifica dell'input; in risp ciò che è una
+  scelta: i tasti, le shell, gli eventi, il modo copia (@mod-term). Costo:
+  ciò che sta in Rust non si cambia da `init.lisp`. Scartato: il Lisp a ogni
+  sequenza, per le misure (@term-misure); rendere prima più veloce risp, che
+  è un progetto a sé.
++ *La griglia è la verità.* Lo schermo, quello alternativo e lo scrollback
+  stanno in celle, e la finestra le disegna; il testo del buffer non ne è una
+  copia (@term-editor). Costo: la ricerca e la selezione dell'editor passano
+  dal modo copia. Scartato: un buffer di testo con overlay, che perde la
+  griglia esatta e fa di ogni aggiornamento una modifica al testo; una vista
+  che si comporti da buffer (`BufferTrait`), impossibile perché
+  `EditorState<B>` ha un solo tipo di buffer.
++ *xterm come riferimento.* È il terminale che gli altri imitano e che i
+  programmi cercano con `TERM=xterm-256color`, e vttest ed esctest lo
+  misurano. Costo: ciò che altri fanno e xterm no, come il reflow
+  (@term-griglia), si decide a parte. Scartato, per ora: la grafica (sixel,
+  kitty).
++ *Il pty scritto qui.* Per sistema sono poche funzioni (@term-pty), come il
+  parser è poche centinaia di righe (@term-parser). Costo: le differenze tra
+  glibc, musl, macOS e Windows sono nostre da seguire. Scartato:
+  `portable-pty`, 18 crate su Unix e 25 su Windows, con un modello dei
+  processi che duplica `host/process.rs`; `alacritty_terminal`, 11~700 righe
+  e da 33 a 43 crate, con una semantica e una griglia sue.
 
 == Il parser <term-parser>
 
@@ -11549,7 +11579,8 @@ mouse, 2026 e il tastierino. Le risposte, BEL, gli OSC e i DCS non cambiano la
 griglia, se non per i collegamenti di OSC 8 (@term-eventi). Fuori: gli altri insiemi di caratteri, i margini
 sinistro e destro, DECCOLM, `CSI s` e `CSI u`.
 
-I test d'oro sono in `tests/term_golden/`, uno per famiglia: i byte in
+I test d'oro sono in `tests/term_golden/`, scritti a mano uno per famiglia
+o registrati da un programma (@term-misure): i byte in
 `NOME.bytes` e la griglia attesa in `NOME.grid`, un dump che si legge. La
 prima riga dà la misura del terminale; seguono il cursore, con l'a capo in
 sospeso e la forma, i modi accesi, lo schermo mostrato, le righe dello
@@ -12109,6 +12140,68 @@ Tre decisioni:
 a parte, la riga riscritta in parte, `ESC [ K`, le sequenze tagliate, la OSC
 senza `\` e `follow`; `eshell_tests`, `shell_tests` e `compile_tests` la
 provano nei buffer, anche con `sh` vero.
+
+== Le misure e i test <term-misure>
+
+La sezione TERMINAL della suite delle prestazioni (`PERFORMANCE.md`,
+`tests/perf/terminal.rs`) misura ciò che il terminale deve reggere. Gli
+obiettivi valgono per una compilazione `--release` e, come tutti i tempi della
+suite, non la fanno fallire. I valori misurati sono di un contenitore Linux con 4 CPU Xeon a 2,1 GHz,
+nel dicembre 2026: la mediana di nove prove, e tra parentesi la più lenta e
+la più svelta.
+
+#ref-table(
+  columns: (1fr, 3.4cm, 3.4cm),
+  header: ([Misura], [Obiettivo], [Misurato]),
+  [parser, semantica e griglia, su testo semplice], [almeno 100 MB/s], [85 MB/s (80--93)],
+  [lo stesso, su testo con un SGR per carattere], [nessuno], [37 MB/s (29--38)],
+  [l'eco di un tasto: dal byte del programma al frame, con l'attesa del ridisegno (@term-disegno)], [entro un frame, 16,7~ms], [8 ms, quasi tutti di attesa: il lavoro è 0,01 ms],
+  [la fotografia di un terminale di 200×60, ogni cella con un colore], [sotto i 5 ms], [0,31 ms (0,29--0,36)],
+)
+
+Vi contano i tratti stampabili interi (@term-parser), le celle piccole e
+senza allocazioni (@term-griglia), le righe danneggiate e il ridisegno
+svelto (@term-disegno). I test:
+
+- *I test d'oro scritti a mano*, uno per famiglia di sequenze
+  (@term-semantica).
+- *I test d'oro registrati.* `bash`, `vim`, `less`, `htop` e `tmux` sono i
+  byte che quei programmi scrivono in un terminale di 80 per 24, raccolti con
+  `script` da `scripts/record-term-golden.sh`, che dà a ciascuno i suoi tasti
+  e taglia il flusso prima che il programma lasci lo schermo alternativo.
+  Costo: una registrazione nuova dà byte diversi, `htop` soprattutto, e la
+  griglia attesa si rifà con `TERM_GOLDEN_BLESS` e si rilegge prima di
+  salvarla. Scartato: registrare a ogni test, che chiederebbe i programmi
+  installati e darebbe griglie diverse da una macchina all'altra.
+- *Il parser contro `vte`*, sugli stessi byte casuali da un seme fisso
+  (@term-parser).
+- *I pty su tre sistemi*, nei runner della CI (@term-pty).
+- *A mano.* vttest ed esctest, dentro il terminale: chiedono di guardare lo
+  schermo, e non entrano nei test.
+
+== Ciò che resta aperto <term-aperto>
+
+Ciò che non è ancora deciso.
+
+- *eshell su un pty.* Darebbe a eshell i programmi che senza un terminale si
+  comportano in un altro modo, ma riempirebbe il suo output di sequenze; oggi
+  i comandi visuali si aprono in un terminale (@mod-eshell).
+- *La ConPTY dentro l'eseguibile.* Quando mettere nell'eseguibile
+  `conpty.dll` e `OpenConsole.exe` di Windows Terminal: quanto pesano, come si
+  firmano, chi li aggiorna; e se prima basta una `conpty.dll` accanto
+  all'eseguibile.
+- *win32-input-mode* (`?9001`). ConPTY lo chiede, e porta i tasti come eventi
+  di console, con i modificatori che i byte non dicono.
+- *Option come Meta* su macOS, nella GUI: quale dei due tasti Option, e con
+  quale impostazione.
+- *Il modo 2027*, la larghezza per grafema: pochi programmi lo chiedono, e
+  cambia il modo in cui la griglia conta le colonne.
+- *Un terminale in due finestre* di misura diversa: quale misura ha il pty.
+- *Il testo semplice sotto i 100 MB/s.* Sulla macchina delle misure
+  (@term-misure) parser, semantica e griglia ne leggono 85, il parser da solo
+  circa 800 (@term-parser): dove va il resto, tra la semantica, la griglia e
+  lo scrollback, è da cercare.
+- *La grafica* (sixel, kitty): se e quando, dopo la fedeltà del testo.
 
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>

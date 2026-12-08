@@ -1,8 +1,9 @@
 //! The semantics of xterm, a family of sequences at a time: C0, ESC and the
 //! character sets, the moves of the cursor, the erases, the edits of rows
 //! and of the scrolling region, the tab stops, REP, SGR and the modes; then
-//! the golden tests, streams of bytes in `term_golden/` with the grid they
-//! leave, whether they come in one read or a byte at a time.
+//! the golden tests, streams of bytes in `term_golden/`, written by hand or
+//! recorded from real programs, with the grid they leave, whether they come
+//! in one read or a byte at a time.
 //!
 //! Design: `doc/architettura-editor.typ, <term-semantica>`.
 #[cfg(test)]
@@ -787,5 +788,48 @@ mod tests {
             include_bytes!("term_golden/alternate.bytes"),
             include_str!("term_golden/alternate.grid"),
         );
+    }
+
+    /// Checks NAME.bytes of `term_golden/`, what a program wrote to a
+    /// terminal of 80 by 24 as `scripts/record-term-golden.sh` recorded it,
+    /// against NAME.grid. With TERM_GOLDEN_BLESS set, NAME.grid is written
+    /// first from what the terminal makes of the bytes: it is to be read
+    /// before it is committed.
+    fn recorded(name: &str) {
+        let directory =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/term_golden");
+        let bytes = std::fs::read(directory.join(format!("{name}.bytes"))).expect("the recording");
+        let grid = directory.join(format!("{name}.grid"));
+        if std::env::var_os("TERM_GOLDEN_BLESS").is_some() {
+            let mut terminal = Terminal::new(80, 24, 100);
+            terminal.advance(&bytes);
+            std::fs::write(&grid, dump(&terminal)).expect("the grid written");
+        }
+        golden(&bytes, &std::fs::read_to_string(grid).expect("the grid"));
+    }
+
+    #[test]
+    fn term_golden_recorded_bash() {
+        recorded("bash");
+    }
+
+    #[test]
+    fn term_golden_recorded_vim() {
+        recorded("vim");
+    }
+
+    #[test]
+    fn term_golden_recorded_less() {
+        recorded("less");
+    }
+
+    #[test]
+    fn term_golden_recorded_htop() {
+        recorded("htop");
+    }
+
+    #[test]
+    fn term_golden_recorded_tmux() {
+        recorded("tmux");
     }
 }

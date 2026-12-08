@@ -1,0 +1,39 @@
+size 80x24
+cursor 23,0
+alternate
+screen
+|row 30: the quick brown fox                                                     |
+|row 31: the quick brown fox                                                     |
+|row 32: the quick brown fox                                                     |
+|row 33: the quick brown fox                                                     |
+|row 34: the quick brown fox                                                     |
+|row 35: the quick brown fox                                                     |
+|row 36: the quick brown fox                                                     |
+|row 37: the quick brown fox                                                     |
+|row 38: the quick brown fox                                                     |
+|row 39: the quick brown fox                                                     |
+|row 40: the quick brown fox                                                     |
+|row 41: the quick brown fox                                                     |
+|row 42: the quick brown fox                                                     |
+|row 43: the quick brown fox                                                     |
+|row 44: the quick brown fox                                                     |
+|row 45: the quick brown fox                                                     |
+|row 46: the quick brown fox                                                     |
+|row 47: the quick brown fox                                                     |
+|row 48: the quick brown fox                                                     |
+|row 49: the quick brown fox                                                     |
+|row 50: the quick brown fox                                                     |
+|row 51: the quick brown fox                                                     |
+|row 52: the quick brown fox                                                     |
+|                                                                                |
+styles
+0 0..5 reverse
+1 0..5 reverse
+2 0..5 reverse
+3 0..5 reverse
+4 0..5 reverse
+5 0..5 reverse
+6 0..5 reverse
+7 0..5 reverse
+8 0..5 reverse
+9 0..5 reverse

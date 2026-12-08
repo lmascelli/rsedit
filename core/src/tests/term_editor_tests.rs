@@ -139,7 +139,11 @@ mod tests {
         fn sh_runs_echo_in_a_terminal_and_the_grid_shows_it() {
             let (ctx, env) = editor();
             assert_eq!(
-                run(r#"(term-start "*sh*" "/bin/sh" nil 'record)"#, &env, &ctx),
+                run(
+                    r#"(term-start "*sh*" "/bin/sh" nil 'record :environment '("PS1=$ "))"#,
+                    &env,
+                    &ctx
+                ),
                 LispExp::string("*sh*".to_string())
             );
             assert_eq!(
@@ -147,6 +151,9 @@ mod tests {
                 LispExp::symbol("terminal".to_string())
             );
             assert!(run(r#"(member "*sh*" (term-list))"#, &env, &ctx).is_truthy());
+            // The prompt first: a line sent before it is echoed at once by
+            // the pty, and the answer comes after the prompt, on its row.
+            shows(&ctx, "*sh*", "$");
             // Quoted, so that only the output reads as the word whole.
             run(r#"(term-send-string "echo hel''lo\n" "*sh*")"#, &env, &ctx);
             shows(&ctx, "*sh*", "hello");

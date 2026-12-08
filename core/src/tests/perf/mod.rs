@@ -9,6 +9,7 @@
 mod editor;
 mod metrics;
 mod report;
+mod terminal;
 
 use report::{Kind, Report};
 
@@ -31,6 +32,7 @@ fn editor_performance_suite() {
         "Each duration is the median of nine measured repetitions, with the observed min–max range shown. Ratios use medians. Timing targets are advisory; only functional and fuel-accounting checks fail the command.".into(),
     );
     editor::timing(&mut timing);
+    terminal::timing(&mut timing);
     failures.extend(timing.finish());
 
     assert!(

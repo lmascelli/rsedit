@@ -1,0 +1,95 @@
+size 80x24
+cursor 23,0
+modes cursor-keys
+alternate
+screen
+|                                                                                |
+|    0[|                           0.7%] Tasks: 17, 68 thr, 74 kthr; 2 running   |
+|    1[                            0.0%] Load average: 1.49 1.02 0.51            |
+|    2[||||||||||||||||||||||||||100.0%] Uptime: 00:26:38                        |
+|    3[                            0.0%]                                         |
+|  Mem[||||||||||||         1.44G/15.7G]                                         |
+|  Swp[                           0K/0K]                                         |
+|                                                                                |
+|  [Main] [I/O]                                                                  |
+|  PID USER       PRI  NI  VIRT   RES   SHR S  CPU%-MEM%   TIME+  Command        |
+| 9998 root        20   0  5248  4296  3352 R   0.7  0.0  0:00.01 htop --filter=h|
+| 9957 root        20   0  4480  3540  3076 S   0.0  0.0  0:00.00 /bin/bash -c so|
+| 9996 root        20   0  2736  1960  1840 S   0.0  0.0  0:00.00 script -q --log|
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+styles
+1 2..5 fg=6
+1 5..6 bold
+1 6..7 fg=1
+1 34..38 fg=8 bold
+1 38..39 bold
+1 40..47 fg=6
+1 47..49 fg=6 bold
+1 49..51 fg=6
+1 51..53 fg=2 bold
+1 53..57 fg=6
+1 57..66 fg=8 bold
+1 66..68 fg=6
+1 68..69 fg=2 bold
+1 69..77 fg=6
+2 2..5 fg=6
+2 5..6 bold
+2 34..38 fg=8 bold
+2 38..39 bold
+2 40..54 fg=6
+2 54..59 bold
+2 59..64 fg=6 bold
+2 64..69 fg=6
+3 2..5 fg=6
+3 5..6 bold
+3 6..38 fg=2
+3 38..39 bold
+3 40..48 fg=6
+3 48..56 fg=6 bold
+4 2..5 fg=6
+4 5..6 bold
+4 34..38 fg=8 bold
+4 38..39 bold
+5 2..5 fg=6
+5 5..6 bold
+5 6..9 fg=2
+5 9..10 fg=5
+5 10..11 fg=4 bold
+5 11..18 fg=3
+5 18..38 fg=8 bold
+5 38..39 bold
+6 2..5 fg=6
+6 5..6 bold
+6 33..38 fg=8 bold
+6 38..39 bold
+8 2..3 fg=2 bg=2
+8 3..7 fg=0 bg=2
+8 7..8 fg=2 bg=2
+8 9..10 fg=4 bg=4
+8 10..13 fg=0 bg=4
+8 13..14 fg=4 bg=4
+9 0..45 fg=0 bg=2
+9 45..51 fg=0 bg=6
+9 51..72 fg=0 bg=2
+9 72..80 bg=2
+10 0..80 fg=0 bg=6
+11 21..25 fg=8 bold
+11 25..27 fg=6
+11 31..33 fg=6
+11 37..39 fg=6
+11 43..56 fg=8 bold
+12 21..25 fg=8 bold
+12 25..27 fg=6
+12 31..33 fg=6
+12 37..39 fg=6
+12 43..56 fg=8 bold

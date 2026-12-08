@@ -1,0 +1,31 @@
+size 80x24
+cursor 0,0
+modes bracketed-paste
+alternate
+screen
+|inside tmux                                                                     |
+|1                                                                               |
+|2                                                                               |
+|3                                                                               |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|                                                                                |
+|[golden] 0:bash*                                                                |
+styles
+23 0..80 fg=0 bg=2

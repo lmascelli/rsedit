@@ -154,7 +154,8 @@ mod tests {
         let place = Place::new("sh");
         let (ctx, env) = editor();
         let _connection = connect(&ctx);
-        let started = place.there(r#"(term-start "*sh*" "/bin/sh" nil 'record)"#);
+        let started =
+            place.there(r#"(term-start "*sh*" "/bin/sh" nil 'record :environment '("PS1=$ "))"#);
         assert_eq!(
             run(&started, &env, &ctx),
             LispExp::string("*sh*".to_string())
@@ -164,6 +165,9 @@ mod tests {
             matches!(term.console.process(), Process::Remote(_)),
             "the program was not started by the agent"
         );
+        // The prompt first: a line sent before it is echoed at once by the
+        // pty, and the answer comes after the prompt, on its row.
+        shows(&ctx, "*sh*", "$");
         // Quoted, so that only the output reads as the word whole.
         run(
             r#"(term-send-string "echo hel''lo; echo \"$TERM\"; pwd\n" "*sh*")"#,
@@ -187,12 +191,14 @@ mod tests {
         let (ctx, env) = editor();
         let _connection = connect(&ctx);
         run(
-            &place.there(r#"(term-start "*size*" "/bin/sh" nil 'record)"#),
+            &place.there(r#"(term-start "*size*" "/bin/sh" nil 'record :environment '("PS1=$ "))"#),
             &env,
             &ctx,
         );
+        shows(&ctx, "*size*", "$");
         run(r#"(term-send-string "stty size\n" "*size*")"#, &env, &ctx);
         shows(&ctx, "*size*", "24 80");
+        shows(&ctx, "*size*", "$");
         let term = ctx.terminal("*size*").expect("the terminal");
         assert!(term.console.resize(100, 30));
         // The `Resize` is a request, and goes before the bytes of a channel:

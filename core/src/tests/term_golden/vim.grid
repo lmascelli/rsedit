@@ -1,0 +1,52 @@
+size 80x24
+cursor 23,0 hidden
+alternate
+screen
+|  1 line 1 of the notes                                                         |
+|  2 line 2 of the notes                                                         |
+|  3 line 4 of the notes                                                         |
+|  4 line 5 of the notes                                                         |
+|  5 line 6 of the notes                                                         |
+|  6 line 7 of the notes                                                         |
+|  7 line 8 of the notes                                                         |
+|  8 line 9 of the notes                                                         |
+|  9 line 10 of the notes                                                        |
+| 10 line 11 of the notes                                                        |
+| 11 line 12 of the notes                                                        |
+| 12 a new last line                                                             |
+|~                                                                               |
+|~                                                                               |
+|~                                                                               |
+|~                                                                               |
+|~                                                                               |
+|~                                                                               |
+|~                                                                               |
+|~                                                                               |
+|~                                                                               |
+|~                                                                               |
+|~                                                                               |
+|                                                                                |
+styles
+0 0..4 fg=130
+1 0..4 fg=130
+2 0..4 fg=130
+3 0..4 fg=130
+4 0..4 fg=130
+5 0..4 fg=130
+6 0..4 fg=130
+7 0..4 fg=130
+8 0..4 fg=130
+9 0..4 fg=130
+10 0..4 fg=130
+11 0..4 fg=130
+12 0..80 fg=12
+13 0..80 fg=12
+14 0..80 fg=12
+15 0..80 fg=12
+16 0..80 fg=12
+17 0..80 fg=12
+18 0..80 fg=12
+19 0..80 fg=12
+20 0..80 fg=12
+21 0..80 fg=12
+22 0..80 fg=12
