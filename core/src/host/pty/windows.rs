@@ -93,8 +93,18 @@ fn wide(text: &OsStr) -> Vec<u16> {
 /// the reader may be waiting for.
 struct Console {
     handle: Mutex<Option<HPCON>>,
+    /// The size last asked for, if one has been since it was opened: taken
+    /// only with `handle`, after it.
+    size: Mutex<Option<COORD>>,
     functions: &'static Functions,
 }
+
+/// When the size last asked for is told again, each wait counted from the
+/// one before, starting when the program does: the ConPTY of Windows 10 and
+/// Server 2022 forgets a resize that comes while the program is still
+/// connecting to it, as the editor's first frame does. Told to a console of
+/// that size already, it changes nothing.
+const RESIZE_AGAIN: [u32; 3] = [250, 750, 2000];
 
 impl Console {
     fn close(&self) {
@@ -102,6 +112,32 @@ impl Console {
         if let Some(handle) = handle {
             // SAFETY: the handle was open, and is not used again.
             unsafe { (self.functions.close)(handle) };
+        }
+    }
+
+    /// Makes it SIZE, and remembers it to tell again.
+    fn resize(&self, size: COORD) -> std::io::Result<()> {
+        let handle = lock(&self.handle);
+        let Some(handle) = *handle else {
+            return Ok(());
+        };
+        *lock(&self.size) = Some(size);
+        // SAFETY: the handle is open while its lock is held.
+        let resized = unsafe { (self.functions.resize)(handle, size) };
+        if resized != S_OK {
+            return Err(std::io::Error::from_raw_os_error(resized));
+        }
+        Ok(())
+    }
+
+    /// Tells again the size last asked for, if one has been.
+    fn resize_again(&self) {
+        let handle = lock(&self.handle);
+        let size = *lock(&self.size);
+        if let (Some(handle), Some(size)) = (*handle, size) {
+            // SAFETY: the handle is open while its lock is held. A failure
+            // was said when the size was first asked for.
+            unsafe { (self.functions.resize)(handle, size) };
         }
     }
 }
@@ -163,6 +199,7 @@ impl Pty {
         Ok(Pty {
             console: Arc::new(Console {
                 handle: Mutex::new(Some(handle)),
+                size: Mutex::new(None),
                 functions,
             }),
             input,
@@ -178,14 +215,23 @@ impl Pty {
         let job = start(spec, handle)?;
         // ConPTY outlives its program: the end of the output comes when the
         // pseudoconsole is closed, which this thread does once the program
-        // has ended.
+        // has ended. Before, it tells the size again: see `RESIZE_AGAIN`.
         let process = job.process.try_clone()?;
         let console = Arc::clone(&self.console);
         std::thread::Builder::new()
             .name("pty end".into())
             .spawn(move || {
                 // SAFETY: the handle is open until the thread lets it go.
-                unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
+                let wait = |milliseconds| unsafe {
+                    WaitForSingleObject(process.as_raw_handle(), milliseconds)
+                };
+                for milliseconds in RESIZE_AGAIN {
+                    if wait(milliseconds) != WAIT_TIMEOUT {
+                        break;
+                    }
+                    console.resize_again();
+                }
+                wait(INFINITE);
                 console.close();
             })?;
         Ok(Process::Job(Arc::new(Mutex::new(Some(job)))))
@@ -200,16 +246,7 @@ impl Pty {
     }
 
     pub(super) fn resize(&self, columns: u16, rows: u16) -> std::io::Result<()> {
-        let handle = lock(&self.console.handle);
-        let Some(handle) = *handle else {
-            return Ok(());
-        };
-        // SAFETY: the handle is open while its lock is held.
-        let resized = unsafe { (self.console.functions.resize)(handle, size(columns, rows)) };
-        if resized != S_OK {
-            return Err(std::io::Error::from_raw_os_error(resized));
-        }
-        Ok(())
+        self.console.resize(size(columns, rows))
     }
 }
 

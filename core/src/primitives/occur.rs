@@ -277,7 +277,10 @@ impl TreeSearch {
                     let (_, source, name) = match &mut named {
                         Some(same) if same.0 == *relative => same,
                         other => {
-                            let source = self.root.join(relative).to_string_lossy().to_string();
+                            // Joined by the rules of the path over there:
+                            // `Path::join` puts this system's separator, a
+                            // `\` on Windows, into a path of a POSIX host.
+                            let source = crate::paths::expand_path_in(relative, &self.root);
                             let name =
                                 crate::paths::listed_name(&source, self.names_from.as_deref());
                             other.insert((relative.clone(), source, name))

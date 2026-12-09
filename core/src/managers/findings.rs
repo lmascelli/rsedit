@@ -253,8 +253,10 @@ impl Findings {
     /// then by producer. DIRECTORY is a whole path: `/a/b` holds `/a/b/c`,
     /// not `/a/bc`.
     pub fn under(&self, directory: &str) -> Vec<Found> {
-        let directory = directory.trim_end_matches(std::path::is_separator);
-        let prefix = format!("{directory}{}", std::path::MAIN_SEPARATOR);
+        // A remote directory ends in the separator of its host, not this
+        // system's.
+        let directory = crate::paths::without_trailing_separator(directory);
+        let prefix = crate::paths::as_directory(&directory);
         self.by_file
             .range(prefix.clone()..)
             .take_while(|(file, _)| file.starts_with(&prefix))

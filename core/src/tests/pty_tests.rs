@@ -10,7 +10,9 @@ mod tests {
     use crate::host::local::{Leads, Spec};
     use crate::host::process::{Ended, Process, reap};
     use crate::host::pty::{Output, Pty};
-    use std::io::{Read, Write};
+    use std::io::Read;
+    #[cfg(unix)]
+    use std::io::Write;
     use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
     use std::time::{Duration, Instant};
 
@@ -165,18 +167,55 @@ mod tests {
         assert_eq!(reap(&process).expect("the end"), Ended::Exited(0));
     }
 
+    /// Resized only once the program has said it is there: the ConPTY of
+    /// Windows 10 and Server 2022 forgets a resize that comes while the
+    /// program is still connecting to it. The size is asked of the console,
+    /// not read from `mode con`, which says it in the language of Windows.
     #[cfg(windows)]
     #[test]
     fn a_resize_reaches_the_program() {
-        let (pty, process, mut reading) =
-            start(80, 24, &spec("cmd", &["/c", "set /p line= & mode con"]));
+        let script = "$w = [Console]::WindowWidth; Write-Output 'ready'; \
+                      while ([Console]::WindowWidth -eq $w) { Start-Sleep -Milliseconds 50 }; \
+                      Write-Output ('size=' + [Console]::WindowWidth + 'x' + [Console]::WindowHeight)";
+        let (pty, process, mut reading) = start(
+            80,
+            24,
+            &spec("powershell", &["-NoProfile", "-Command", script]),
+        );
+        reading.until(|text| plain(text).contains("ready"));
         pty.resize(100, 30).expect("resizing");
-        // The line `set /p` waits for: `mode con` runs after it.
-        let mut input = pty.input().expect("the input");
-        input.write_all(b"\r").expect("writing a Return");
         let text = plain(reading.to_end());
-        assert!(text.contains("Columns:100"), "{text:?}");
-        reap(&process).expect("the end");
+        assert!(text.contains("size=100x30"), "{text:?}");
+        assert_eq!(
+            reap(&process).expect("the end"),
+            Ended::Exited(0),
+            "{text:?}"
+        );
+    }
+
+    /// A resize as the editor's first frame makes one, right after the
+    /// program is started: told again once it has connected, it reaches it
+    /// all the same. The program waits for it ten seconds at most.
+    #[cfg(windows)]
+    #[test]
+    fn a_resize_at_once_reaches_the_program() {
+        let script = "$end = (Get-Date).AddSeconds(10); \
+                      while ([Console]::WindowWidth -ne 100 -and (Get-Date) -lt $end) \
+                      { Start-Sleep -Milliseconds 50 }; \
+                      Write-Output ('size=' + [Console]::WindowWidth + 'x' + [Console]::WindowHeight)";
+        let (pty, process, mut reading) = start(
+            80,
+            24,
+            &spec("powershell", &["-NoProfile", "-Command", script]),
+        );
+        pty.resize(100, 30).expect("resizing");
+        let text = plain(reading.to_end());
+        assert!(text.contains("size=100x30"), "{text:?}");
+        assert_eq!(
+            reap(&process).expect("the end"),
+            Ended::Exited(0),
+            "{text:?}"
+        );
     }
 
     #[cfg(windows)]

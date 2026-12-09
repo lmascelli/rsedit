@@ -11818,7 +11818,7 @@ ConPTY non passa i byte così come sono: li interpreta e ridisegna il suo
 schermo verso l'editor, e gli spazi possono diventare movimenti del cursore.
 I test di Windows guardano il testo senza sequenze e senza spazi.
 
-Quattro decisioni:
+Cinque decisioni:
 
 + *Su Windows il processo è un `Job`.* La libreria standard non avvia un
   processo con l'attributo della ConPTY, e un processo avviato con
@@ -11844,6 +11844,17 @@ Quattro decisioni:
   chiamata dopo sovrascrive, e `ptsname_r` non c'è su ogni Unix. Le chiamate
   dell'editor si alternano sotto un lock. Costo: due aperture insieme
   aspettano l'una l'altra, per un attimo. Scartato: `ptsname_r`.
++ *La misura ridetta.* La ConPTY di Windows 10 e di Server 2022 dimentica
+  una `ResizePseudoConsole` che arriva mentre il programma si sta ancora
+  collegando, come quella del primo frame dell'editor, che apre il pty a
+  80×24 e lo misura sulla finestra subito dopo. La `Console` ricorda
+  l'ultima misura chiesta, e il thread `pty end` la ridice dopo 0,25 s, 1 s
+  e 3 s dall'avvio, se il programma è ancora lì; a una console che ha già
+  quella misura non cambia niente. Costo: fino a tre chiamate in più per
+  programma, e una misura chiesta nei primi istanti che arriva al più dopo
+  3 s. Scartato: aspettare in `spawn` che il programma si colleghi, che da
+  fuori non si vede; aprire il pty già della misura della finestra, che
+  l'editor non sa ancora quando lo apre.
 
 I test (`pty_tests`) girano nel workflow di rilascio anche sui runner
 `macos-15` e `windows-2022`: la compilazione incrociata prova che il codice

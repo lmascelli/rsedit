@@ -227,13 +227,10 @@ fn prompt_for<B: BufferTrait>(
 }
 
 /// Returns DIRECTORY as a file's prompt begins with it: ending in a
-/// separator, for the name to be typed after it.
+/// separator, for the name to be typed after it; a remote one in the
+/// separator of its host, not this system's.
 fn directory_as_typed(directory: &str) -> String {
-    if directory.ends_with(std::path::is_separator) {
-        directory.to_string()
-    } else {
-        format!("{directory}{}", std::path::MAIN_SEPARATOR)
-    }
+    crate::paths::as_directory(directory)
 }
 
 /// Returns the file name TYPED at a file's prompt means, read as Emacs reads
