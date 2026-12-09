@@ -168,16 +168,21 @@ mod tests {
         // The prompt first: a line sent before it is echoed at once by the
         // pty, and the answer comes after the prompt, on its row.
         shows(&ctx, "*sh*", "$");
-        // Quoted, so that only the output reads as the word whole.
+        // Quoted, so that only the output reads as the word whole; Return as
+        // a key, since bash takes one in a paste as text.
         run(
-            r#"(term-send-string "echo hel''lo; echo \"$TERM\"; pwd\n" "*sh*")"#,
+            r#"(term-send-string "echo hel''lo; echo \"$TERM\"; pwd" "*sh*") (term-send-key "<ret>" "*sh*")"#,
             &env,
             &ctx,
         );
         shows(&ctx, "*sh*", "hello");
         shows(&ctx, "*sh*", "xterm-256color");
         shows(&ctx, "*sh*", &place.0.display().to_string());
-        run(r#"(term-send-string "exit 3\n" "*sh*")"#, &env, &ctx);
+        run(
+            r#"(term-send-string "exit 3" "*sh*") (term-send-key "<ret>" "*sh*")"#,
+            &env,
+            &ctx,
+        );
         tick_until("(assq 'exit (mapcar 'cdr events))", &env, &ctx);
         assert_eq!(
             run("(car events)", &env, &ctx),
@@ -196,14 +201,22 @@ mod tests {
             &ctx,
         );
         shows(&ctx, "*size*", "$");
-        run(r#"(term-send-string "stty size\n" "*size*")"#, &env, &ctx);
+        run(
+            r#"(term-send-string "stty size" "*size*") (term-send-key "<ret>" "*size*")"#,
+            &env,
+            &ctx,
+        );
         shows(&ctx, "*size*", "24 80");
         shows(&ctx, "*size*", "$");
         let term = ctx.terminal("*size*").expect("the terminal");
         assert!(term.console.resize(100, 30));
         // The `Resize` is a request, and goes before the bytes of a channel:
         // the agent has resized the pty before the shell reads the line.
-        run(r#"(term-send-string "stty size\n" "*size*")"#, &env, &ctx);
+        run(
+            r#"(term-send-string "stty size" "*size*") (term-send-key "<ret>" "*size*")"#,
+            &env,
+            &ctx,
+        );
         shows(&ctx, "*size*", "30 100");
         assert!(run(r#"(term-stop "*size*")"#, &env, &ctx).is_truthy());
         tick_until("(assq 'exit (mapcar 'cdr events))", &env, &ctx);

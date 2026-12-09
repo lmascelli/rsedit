@@ -397,9 +397,11 @@ primitive!(term_send_key, args, _env, ctx, {
 pub const TERM_SEND_STRING_DOC: &str = "(term-send-string STRING &optional NAME): Send STRING to \
          the program of the terminal NAME, or of the current buffer's terminal, as a paste: \
          marked as one when the program asked, its ends of line as Return. Return t; nil when \
-         there is no such terminal running, or the program is not reading.\n\n\
+         there is no such terminal running, or the program is not reading. A program that asked, \
+         as bash does, takes a Return in a paste as text: to run a line, follow it with \
+         `term-send-key' of <ret>.\n\n\
          Example:\n\
-         (term-send-string \"ls\\n\" \"*sh*\")";
+         (term-send-string \"ls\" \"*sh*\") (term-send-key \"<ret>\" \"*sh*\")";
 
 primitive!(term_send_string, args, _env, ctx, {
     arity(args, 1, 2)?;

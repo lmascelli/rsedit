@@ -154,8 +154,13 @@ mod tests {
             // The prompt first: a line sent before it is echoed at once by
             // the pty, and the answer comes after the prompt, on its row.
             shows(&ctx, "*sh*", "$");
-            // Quoted, so that only the output reads as the word whole.
-            run(r#"(term-send-string "echo hel''lo\n" "*sh*")"#, &env, &ctx);
+            // Quoted, so that only the output reads as the word whole; Return
+            // as a key, since bash takes one in a paste as text.
+            run(
+                r#"(term-send-string "echo hel''lo" "*sh*") (term-send-key "<ret>" "*sh*")"#,
+                &env,
+                &ctx,
+            );
             shows(&ctx, "*sh*", "hello");
             stop("*sh*", &env, &ctx);
         }

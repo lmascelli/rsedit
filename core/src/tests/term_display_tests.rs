@@ -262,7 +262,12 @@ mod tests {
         );
         let frame = ctx.snapshot(&env, WIDTH, HEIGHT);
         let rect = view(&frame, "*sh*").rect;
-        run(r#"(term-send-string "stty size\n" "*sh*")"#, &env, &ctx);
+        // Return as a key, since bash takes one in a paste as text.
+        run(
+            r#"(term-send-string "stty size" "*sh*") (term-send-key "<ret>" "*sh*")"#,
+            &env,
+            &ctx,
+        );
         let answer = format!("{} {}", rect.height, rect.width);
         let rows = || {
             let term = ctx.terminal("*sh*").expect("the terminal");

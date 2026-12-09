@@ -11492,7 +11492,7 @@ lampeggio, inverso, invisibile, barrato, lo stile della sottolineatura e il suo
 colore. `StyleTable` tiene ogni stile una volta, per indice; lo 0 è quello
 predefinito. Una cella cancellata prende lo sfondo dello stile in uso.
 
-Sette decisioni:
+Otto decisioni:
 
 + *Celle di 8 byte.* Uno scrollback pieno a 200 colonne ha due milioni di
   celle: con lo stile in ogni cella, una ventina di byte, passerebbe i 40 MB.
@@ -11522,9 +11522,16 @@ Sette decisioni:
   una riga dello schermo principale quando la regione di scorrimento comincia
   dalla prima riga; lo schermo alternativo e le regioni più basse non tengono
   nulla. La riga entra copiata senza gli spazi finali nello stile
-  predefinito, e quella dello schermo si svuota e resta. Costo: un'allocazione
-  per riga uscita. Scartato: un anello di righe larghe quanto lo schermo,
-  allocato una volta, che terrebbe dall'inizio i 16 MB e gli spazi.
+  predefinito, e quella dello schermo si svuota, copiando un blocco di celle
+  vuote, e resta. Quando lo scrollback è pieno la copia va nelle celle della
+  riga più vecchia, che se ne va: si allocano solo se sono troppo poche, e si
+  accorciano se sono troppe. Costo: un'allocazione per riga uscita finché lo
+  scrollback non è pieno, e sempre la copia di una riga in memoria che la
+  cache non ha più, il grosso di ciò che lo scrollback costa. Scartato: un
+  anello di righe larghe quanto lo schermo, allocato una volta, che terrebbe
+  dall'inizio i 16 MB e gli spazi; dare allo scrollback la riga dello schermo
+  senza copiarla, che lascerebbe da riempire di celle vuote, nella stessa
+  memoria fredda, la riga che prende il suo posto.
 + *Le righe danneggiate.* Ogni riga ha un bit che si accende quando cambia, e
   `take_damage` dà le righe accese e le spegne: la fotografia rilegge solo
   quelle. Costo: scorrere accende tutta la regione, anche se le righe si sono
@@ -11548,6 +11555,19 @@ Sette decisioni:
   dopo nella mappa; un test confronta le due su ogni carattere stampabile. La
   griglia ha almeno due colonne, perché un carattere largo ci stia.
   Scartato: `term/` che chiama `ui/width.rs`, contro la mappa.
++ *Un tratto di ASCII tutto insieme.* Scritte una alla volta, ogni cella
+  cercava la sua larghezza e guardava i caratteri larghi e i segni: circa 140
+  istruzioni per byte di testo semplice, contate con callgrind, due terzi in
+  `Grid::print`, e meno dei 100 MB/s che servono (@term-misure).
+  `Grid::print` scrive tutto insieme il tratto di ASCII stampabile che sta
+  fino al margine, con un solo controllo dei caratteri larghi e dei segni ai
+  suoi capi, quando non c'è l'inserimento né un a capo in sospeso; il resto
+  passa da `put`, un carattere alla volta. Le istruzioni scendono a circa 68
+  per byte. Costo: due strade per scrivere una cella, che un test tiene
+  uguali; il testo a tratti di un carattere, come quello pieno di SGR, ci
+  guadagna poco. Scartato: `opt-level = 3` al posto di `"s"` nel profilo di
+  rilascio, che arriva a circa 104 ma rinuncia, per tutti i binari, gli
+  agenti compresi, all'ottimizzazione per la dimensione.
 
 == La semantica <term-semantica>
 
@@ -12146,17 +12166,19 @@ provano nei buffer, anche con `sh` vero.
 La sezione TERMINAL della suite delle prestazioni (`PERFORMANCE.md`,
 `tests/perf/terminal.rs`) misura ciò che il terminale deve reggere. Gli
 obiettivi valgono per una compilazione `--release` e, come tutti i tempi della
-suite, non la fanno fallire. I valori misurati sono di un contenitore Linux con 4 CPU Xeon a 2,1 GHz,
-nel dicembre 2026: la mediana di nove prove, e tra parentesi la più lenta e
-la più svelta.
+suite, non la fanno fallire. I valori misurati sono di un contenitore Linux
+con 4 CPU Xeon a 2,1 GHz, nel dicembre 2026: la mediana di nove prove, e tra
+parentesi la più lenta e la più svelta. Su quella macchina lo stesso binario
+varia fino quasi al doppio da un lancio all'altro: per confrontare due
+versioni del codice valgono le istruzioni contate da callgrind, non i tempi.
 
 #ref-table(
   columns: (1fr, 3.4cm, 3.4cm),
   header: ([Misura], [Obiettivo], [Misurato]),
-  [parser, semantica e griglia, su testo semplice], [almeno 100 MB/s], [85 MB/s (80--93)],
-  [lo stesso, su testo con un SGR per carattere], [nessuno], [37 MB/s (29--38)],
+  [parser, semantica e griglia, su testo semplice], [almeno 100 MB/s], [167 MB/s (148--187)],
+  [lo stesso, su testo con un SGR per carattere], [nessuno], [37 MB/s (28--45)],
   [l'eco di un tasto: dal byte del programma al frame, con l'attesa del ridisegno (@term-disegno)], [entro un frame, 16,7~ms], [8 ms, quasi tutti di attesa: il lavoro è 0,01 ms],
-  [la fotografia di un terminale di 200×60, ogni cella con un colore], [sotto i 5 ms], [0,31 ms (0,29--0,36)],
+  [la fotografia di un terminale di 200×60, ogni cella con un colore], [sotto i 5 ms], [0,27 ms (0,24--0,38)],
 )
 
 Vi contano i tratti stampabili interi (@term-parser), le celle piccole e
@@ -12197,10 +12219,6 @@ Ciò che non è ancora deciso.
 - *Il modo 2027*, la larghezza per grafema: pochi programmi lo chiedono, e
   cambia il modo in cui la griglia conta le colonne.
 - *Un terminale in due finestre* di misura diversa: quale misura ha il pty.
-- *Il testo semplice sotto i 100 MB/s.* Sulla macchina delle misure
-  (@term-misure) parser, semantica e griglia ne leggono 85, il parser da solo
-  circa 800 (@term-parser): dove va il resto, tra la semantica, la griglia e
-  lo scrollback, è da cercare.
 - *La grafica* (sixel, kitty): se e quando, dopo la fedeltà del testo.
 
 // ===========================================================================

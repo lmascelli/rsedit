@@ -981,7 +981,12 @@ fn project_tab(report: &mut Report) {
     };
     let buffers = count("(length (all-buffer-names))");
     let root = format!("(project--directory {:?})", tree.path("app"));
-    run(&format!("(project-tab-mode 1) (project--make-tab {root})"));
+    // Then a buffer of the project, as C-x p p does: the one the tab was
+    // made showing, of lib, is left to its history and is not offered.
+    run(&format!(
+        "(project-tab-mode 1) (project--make-tab {root}) (find-file {:?})",
+        tree.path("app/src/d00/f000.rs")
+    ));
     let listed = count("(length (listed-buffer-names))");
     let quadratic = format!(
         "(let ((found nil))

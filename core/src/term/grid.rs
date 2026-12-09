@@ -159,11 +159,20 @@ impl Row {
 
     /// Returns how many cells the row has before its trailing blanks.
     fn end(&self) -> usize {
-        let mut end = self.cells.len();
-        while end > 0 && self.cells[end - 1] == Cell::BLANK && self.marks(end - 1).is_none() {
-            end -= 1;
-        }
-        end
+        let len = self.cells.len();
+        let cells = self
+            .cells
+            .iter()
+            .rposition(|&cell| cell != Cell::BLANK)
+            .map_or(0, |col| col + 1);
+        let marks = self
+            .marks
+            .iter()
+            .map(|(at, _)| usize::from(*at) + 1)
+            .filter(|&end| end <= len)
+            .max()
+            .unwrap_or(0);
+        cells.max(marks)
     }
 
     /// Whether nothing was written in the row.
@@ -174,6 +183,14 @@ impl Row {
     /// Makes the row COLS cells of BLANK.
     fn reset(&mut self, cols: usize, blank: Cell) {
         self.cells.clear();
+        if blank == Cell::BLANK {
+            // A copy is a `memcpy`, faster than writing cell by cell.
+            static BLANKS: [Cell; 256] = [Cell::BLANK; 256];
+            while self.cells.len() < cols {
+                let n = (cols - self.cells.len()).min(BLANKS.len());
+                self.cells.extend_from_slice(&BLANKS[..n]);
+            }
+        }
         self.cells.resize(cols, blank);
         self.marks.clear();
         self.damaged = true;
@@ -188,11 +205,20 @@ impl Row {
     /// Returns a copy of the row for the scrollback, without its trailing
     /// blanks, and takes its combining characters.
     fn take_trimmed(&mut self) -> Row {
-        Row {
-            cells: self.cells[..self.end()].to_vec(),
-            marks: mem::take(&mut self.marks),
-            damaged: false,
-        }
+        let mut kept = Row::default();
+        self.trimmed_into(&mut kept);
+        kept
+    }
+
+    /// Makes INTO, a row the scrollback dropped, a copy of this row without
+    /// its trailing blanks, in INTO's own cells, and gives it this row's
+    /// combining characters.
+    fn trimmed_into(&mut self, into: &mut Row) {
+        into.cells.clear();
+        into.cells.extend_from_slice(&self.cells[..self.end()]);
+        into.cells.shrink_to_fit();
+        into.marks = mem::take(&mut self.marks);
+        into.damaged = false;
     }
 
     /// Makes the row COLS wide, cutting it or padding it with blanks; a wrap
@@ -488,9 +514,23 @@ impl Grid {
     /// past it. With the wrap on, a character past the last column goes to the
     /// start of the next row, scrolling if it must; with it off, it takes the
     /// place of the last one. A combining character joins the cell before the
-    /// cursor.
+    /// cursor. A run of printable ASCII that fits in the row is written at
+    /// once, as `put` would write it a character at a time.
     pub(crate) fn print(&mut self, text: &str) {
-        for c in text.chars() {
+        let mut rest = text;
+        while let Some(c) = rest.chars().next() {
+            let room = self.cols - self.cursor.col;
+            let run = rest
+                .bytes()
+                .take(room)
+                .take_while(|b| (b' '..=b'~').contains(b))
+                .count();
+            if run > 0 && !self.insert && !self.cursor.pending_wrap {
+                self.put_ascii(&rest.as_bytes()[..run]);
+                rest = &rest[run..];
+                continue;
+            }
+            rest = &rest[c.len_utf8()..];
             let width = char_cells(c);
             if width == 0 {
                 self.combine(c);
@@ -539,11 +579,37 @@ impl Grid {
             };
         }
         line.damaged = true;
-        if col + width == self.cols {
+        self.move_past(col + width);
+    }
+
+    /// Writes RUN, printable ASCII that fits from the cursor to the margin,
+    /// cell by cell in the pen's style.
+    fn put_ascii(&mut self, run: &[u8]) {
+        let Cursor { row, col, .. } = self.cursor;
+        let end = col + run.len();
+        let pen = self.pen;
+        let line = &mut self.screen[row];
+        line.break_wide(col, end);
+        line.clear_marks(col, end);
+        for (cell, &b) in line.cells[col..end].iter_mut().zip(run) {
+            *cell = Cell {
+                c: char::from(b),
+                style: pen,
+                flags: 0,
+            };
+        }
+        line.damaged = true;
+        self.move_past(end);
+    }
+
+    /// Moves the cursor to END, the column after what was written; at the
+    /// margin, to the last column with the wrap in suspense.
+    fn move_past(&mut self, end: usize) {
+        if end == self.cols {
             self.cursor.col = self.cols - 1;
             self.cursor.pending_wrap = true;
         } else {
-            self.cursor.col = col + width;
+            self.cursor.col = end;
         }
     }
 
@@ -677,10 +743,14 @@ impl Grid {
         }
         if keep && !self.alternate && self.scrollback_limit > 0 {
             for row in from..from + n {
-                let kept = self.screen[row].take_trimmed();
-                if self.scrollback.len() == self.scrollback_limit {
-                    self.scrollback.pop_front();
-                }
+                // The oldest row, when it goes, lends its cells to the new one.
+                let kept = if self.scrollback.len() == self.scrollback_limit {
+                    let mut oldest = self.scrollback.pop_front().expect("a full scrollback");
+                    self.screen[row].trimmed_into(&mut oldest);
+                    oldest
+                } else {
+                    self.screen[row].take_trimmed()
+                };
                 self.scrollback.push_back(kept);
             }
         }

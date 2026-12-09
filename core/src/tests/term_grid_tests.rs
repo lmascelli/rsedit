@@ -1,5 +1,6 @@
 //! The grid of a terminal: the wrap at the margin and wide characters on the
-//! last column, inserting and deleting in a scrolling region, a full
+//! last column, a run of ASCII written at once, inserting and deleting in a
+//! scrolling region, the blank rows a scroll brings in, a full
 //! scrollback, the alternate screen, the reflow at a change of width, the
 //! size of a cell, the style table, and a width counted as the screen counts
 //! it.
@@ -103,6 +104,53 @@ mod tests {
     }
 
     #[test]
+    fn term_grid_writes_a_run_of_ascii_as_it_writes_a_character_at_a_time() {
+        // Wide characters cut at either end of the run, a combining mark
+        // inside it, the margin with the wrap on and off.
+        let row = |autowrap: bool| {
+            let mut grid = Grid::new(8, 3, 100);
+            grid.autowrap = autowrap;
+            grid.print("中e\u{301}x字中");
+            grid.goto(0, 1);
+            grid
+        };
+        // Text that is not all ASCII, too: accents, a wide character, a mark
+        // and an emoji between the runs.
+        for (text, autowrap) in [
+            ("abcd", true),
+            ("abcdefghij", true),
+            ("abcdefghij", false),
+            ("aè中e\u{301}b🙂cdefg", true),
+            ("aè中e\u{301}b🙂cdefg", false),
+        ] {
+            let (mut whole, mut single) = (row(autowrap), row(autowrap));
+            whole.print(text);
+            for c in text.chars() {
+                single.print(&c.to_string());
+            }
+            for n in 0..3 {
+                assert_eq!(
+                    whole.row(n).cells(),
+                    single.row(n).cells(),
+                    "{text} row {n}"
+                );
+                for col in 0..8 {
+                    assert_eq!(whole.row(n).marks(col), single.row(n).marks(col));
+                }
+            }
+            let (a, b) = (whole.cursor(), single.cursor());
+            assert_eq!(
+                (a.row, a.col, a.pending_wrap),
+                (b.row, b.col, b.pending_wrap)
+            );
+        }
+        let mut grid = row(true);
+        grid.print("abcd");
+        assert_eq!(grid.row(0).text(), " abcd 中");
+        assert_eq!(grid.row(0).marks(2), None);
+    }
+
+    #[test]
     fn term_grid_inserts_and_deletes_characters_in_the_cursor_row() {
         let mut grid = Grid::new(8, 2, 100);
         grid.print("abcdef");
@@ -162,6 +210,51 @@ mod tests {
         assert_eq!(grid.scrollback()[0].cells().len(), "line 13".len());
         grid.clear_scrollback();
         assert!(grid.scrollback().is_empty());
+    }
+
+    #[test]
+    fn term_grid_full_scrollback_keeps_each_line_as_it_was_written() {
+        // Once the scrollback is full, the line that goes lends its cells to
+        // the one that comes: longer, shorter, empty, with a combining mark
+        // on a space at its end.
+        let mut grid = Grid::new(10, 2, 3);
+        type_lines(&mut grid, &["a", "bbbbbbbbbb", "cc", "", "ddddd"]);
+        grid.print("f    \u{301}");
+        grid.carriage_return();
+        grid.linefeed();
+        type_lines(&mut grid, &["g"]);
+        assert_eq!(scrollback(&grid), ["", "ddddd", "f    \u{301}"]);
+        let lengths: Vec<usize> = grid
+            .scrollback()
+            .iter()
+            .map(|row| row.cells().len())
+            .collect();
+        assert_eq!(lengths, [0, 5, 5]);
+        assert_eq!(grid.scrollback()[2].marks(4), Some("\u{301}"));
+        assert_eq!(screen(&grid), ["g", ""]);
+    }
+
+    #[test]
+    fn term_grid_scrolls_in_blank_rows_as_wide_as_the_screen() {
+        for (cols, background) in [(300, None), (12, Some(Color::Indexed(4)))] {
+            let mut grid = Grid::new(cols, 2, 0);
+            if let Some(bg) = background {
+                grid.set_style(CellStyle {
+                    bg,
+                    ..CellStyle::default()
+                });
+            }
+            grid.print(&"x".repeat(cols));
+            grid.carriage_return();
+            grid.linefeed();
+            grid.linefeed();
+            let row = grid.row(1);
+            assert_eq!(row.cells().len(), cols);
+            assert!(row.cells().iter().all(|cell| cell == &row.cells()[0]));
+            assert_eq!(row.text().trim_end(), "");
+            let style = grid.style(row.cells()[0].style());
+            assert_eq!(style.bg, background.unwrap_or_default());
+        }
     }
 
     #[test]
