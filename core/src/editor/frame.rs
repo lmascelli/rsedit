@@ -143,6 +143,7 @@ impl<B: BufferTrait> EditorState<B> {
         let theme = self.theme();
         let pending_input = self.pending_input();
         let prompt = self.transient_message();
+        let hint = self.prefix_hint();
         let mode_line_format = mode_line_format(env);
         let mode_line_directory = crate::ui::ModeLineDirectory {
             fallback: self.working_directory(),
@@ -271,11 +272,13 @@ impl<B: BufferTrait> EditorState<B> {
                 } else {
                     stored_message
                 };
-                let said = if prompt.is_empty() {
-                    &echo_message
-                } else {
-                    &prompt
-                };
+                // A question first, then what the keys being typed go on
+                // with, then the message: each is about something more
+                // recent than the next.
+                let said = [&prompt, &hint]
+                    .into_iter()
+                    .find(|text| !text.is_empty())
+                    .unwrap_or(&echo_message);
                 let echo_area = crate::ui::echo_rows(said, echo_limit, screen_width);
                 windows.root_mut().compute_tiled_views(
                     Rect {
@@ -484,6 +487,7 @@ impl<B: BufferTrait> EditorState<B> {
             owed,
             self.file_io_due_in(),
             self.idle_timer_due_in(),
+            self.prefix_hint_due_in(env),
         ]
         .into_iter()
         .flatten()

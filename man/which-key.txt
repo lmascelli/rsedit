@@ -1,0 +1,77 @@
+NAME
+    which-key - the keys that can come next, after a pause
+
+SYNOPSIS
+    (which-key-mode &optional ARG)
+    (which-key-hint KEYS COLUMNS ROWS)
+    which-key-max-description-length
+    prefix-hint-function
+    prefix-hint-delay
+
+DESCRIPTION
+    Many commands sit behind a prefix: C-x, C-c, C-x r, C-x p, C-h. Type
+    the prefix and stop, and after a second the echo area grows into a
+    list of the keys that can come next and what each runs, in columns,
+    as here after C-x:
+
+        0       → delete-window          C-f → find-file
+        1       → delete-other-windows   C-k → +prefix
+        <space> → rectangle-mark-mode    C-s → save-buffer
+        … and 10 more: C-x C-h lists them all
+
+    +prefix marks a key that is itself a prefix: type it, and the list
+    follows at once with the keys after it. Type the key you were looking
+    for and the command runs and the list goes, as it does with C-g or a
+    key that leads nowhere. The windows give the echo area the rows it
+    takes, and have them back when it goes.
+
+    It is on when the editor starts. Typed without stopping, a sequence
+    never shows the list: it only comes when you wait.
+
+WHEN THE LIST DOES NOT FIT
+    The echo area grows no further than `max-echo-area-height' allows, a
+    quarter of the screen unless you change it (see `diagnostics'). A list
+    with more keys than that shows what fits, and its last row says how
+    many it left out and how to see them all:
+
+        … and 10 more: C-x C-h lists them all
+
+    The help key after a prefix, C-x C-h here, lists every key after it in
+    *Help*, one per line: the `getting-help' page has more. A name longer
+    than `which-key-max-description-length' columns is cut, and ends in an
+    ellipsis.
+
+YOUR OWN LIST
+    The editor knows when a sequence typed part-way has waited
+    `prefix-hint-delay' seconds, and then calls the function
+    `prefix-hint-function' names with the keys so far, written as
+    `define-key' writes keys, and the columns and rows the echo area has.
+    What it returns, a string of one or more lines, is shown until the
+    sequence ends; nil shows nothing. While something is shown, a key that
+    lengthens the sequence calls the function again at once, rather than
+    after another wait. `which-key-mode' puts `which-key-hint' there, and
+    takes it away when turned off; a function of your own it leaves where
+    it is.
+
+EXAMPLES
+    Show the list sooner:
+
+        (setq prefix-hint-delay 0.4)
+
+    Leave the list off:
+
+        (which-key-mode -1)
+
+    Give the names of the commands more room:
+
+        (setq which-key-max-description-length 40)
+
+    Show the keys after a prefix on one line, with no command names:
+
+        (defun my-prefix-hint (keys columns rows)
+          (concat keys ": "
+                  (string-join (mapcar 'car (keys-with-prefix keys)) "  ")))
+        (setq prefix-hint-function 'my-prefix-hint)
+
+SEE ALSO
+    getting-help, keymaps, diagnostics

@@ -1239,6 +1239,289 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
+    // Which project a file is in, and when that is known
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn a_buffer_s_project_is_the_root_it_is_in_and_none_for_the_editor_s_own() {
+        let sandbox = Sandbox::new("of-buffer");
+        sandbox
+            .file("app/Makefile", "")
+            .file("app/src/main.c", "")
+            .file("lone/notes.txt", "");
+        let (ctx, env) = editor();
+        run(r#"(setq project-markers '("Makefile"))"#, &env, &ctx);
+        let main = visit(&sandbox, "app/src/main.c", &env, &ctx);
+        let notes = visit(&sandbox, "lone/notes.txt", &env, &ctx);
+        assert_eq!(
+            string(run(&format!("(project-of-buffer {main:?})"), &env, &ctx)),
+            sandbox.root("app")
+        );
+        // The current buffer by default.
+        assert_eq!(
+            string(run(
+                &format!("(with-current-buffer {main:?} (lambda () (project-of-buffer)))"),
+                &env,
+                &ctx
+            )),
+            sandbox.root("app")
+        );
+        assert_eq!(
+            run(&format!("(project-of-buffer {notes:?})"), &env, &ctx),
+            LispExp::nil()
+        );
+        // The editor's own buffers belong to none, wherever they are.
+        run(
+            &format!(
+                r#"(with-current-buffer "*scratch*"
+                     (lambda () (set-buffer-directory {:?})))"#,
+                sandbox.path("app")
+            ),
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            run(r#"(project-of-buffer "*scratch*")"#, &env, &ctx),
+            LispExp::nil()
+        );
+        assert_eq!(
+            run(r#"(project-of-buffer "no such buffer")"#, &env, &ctx),
+            LispExp::nil()
+        );
+    }
+
+    #[test]
+    fn a_file_of_a_project_inside_another_is_in_the_inner_one() {
+        let sandbox = Sandbox::new("file-p");
+        sandbox
+            .file("Makefile", "")
+            .file("main.c", "")
+            .file("lib/Cargo.toml", "")
+            .file("lib/src/x.rs", "");
+        let (ctx, env) = editor();
+        let file_p = |file: &str, root: &str| {
+            run(
+                &format!(
+                    "(project-file-p {:?} {:?})",
+                    sandbox.path(file),
+                    sandbox.path(root)
+                ),
+                &env,
+                &ctx,
+            )
+        };
+        assert_eq!(file_p("main.c", ""), LispExp::t());
+        assert_eq!(file_p("lib/src/x.rs", ""), LispExp::nil());
+        assert_eq!(file_p("lib/src/x.rs", "lib"), LispExp::t());
+        assert_eq!(file_p("main.c", "lib"), LispExp::nil());
+        // The current project by default.
+        let x = visit(&sandbox, "lib/src/x.rs", &env, &ctx);
+        assert_eq!(
+            run(
+                &format!(
+                    "(with-current-buffer {x:?} (lambda () (project-file-p {:?})))",
+                    sandbox.path("lib/Cargo.toml")
+                ),
+                &env,
+                &ctx
+            ),
+            LispExp::t()
+        );
+    }
+
+    /// The editor of the tests, with `told` recording each call of
+    /// `project-file-functions' as (BUFFER ROOT) and of
+    /// `project-change-functions' as (change ROOT PREVIOUS), oldest first.
+    fn watching_projects() -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor();
+        run(
+            r#"(setq project-markers '(".git"))
+               (setq told nil)
+               (defun test-file (root)
+                 (setq told (append told (list (list (current-buffer) root)))))
+               (defun test-change (root previous)
+                 (setq told (append told (list (list 'change root previous)))))
+               (add-hook nil "project-file-functions" 'test-file)
+               (add-hook nil "project-change-functions" 'test-change)"#,
+            &env,
+            &ctx,
+        );
+        (ctx, env)
+    }
+
+    fn told(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> LispExp<Ctx> {
+        let said = run("told", env, ctx);
+        run("(setq told nil)", env, ctx);
+        said
+    }
+
+    #[test]
+    fn a_file_opened_or_written_elsewhere_tells_its_project() {
+        let sandbox = Sandbox::new("file-functions");
+        sandbox
+            .dir("app/.git")
+            .dir("lib/.git")
+            .file("app/a.txt", "")
+            .file("lone/b.txt", "");
+        let (ctx, env) = watching_projects();
+        let a = visit(&sandbox, "app/a.txt", &env, &ctx);
+        let app = sandbox.root("app");
+        let lib = sandbox.root("lib");
+        assert_eq!(
+            told(&env, &ctx),
+            run(&format!("(list (list {a:?} {app:?}))"), &env, &ctx)
+        );
+        // Told nil in a file of no project.
+        run(r#"(setq project-markers '("NO-SUCH-MARKER"))"#, &env, &ctx);
+        let b = visit(&sandbox, "lone/b.txt", &env, &ctx);
+        assert_eq!(
+            told(&env, &ctx),
+            run(&format!("(list (list {b:?} nil))"), &env, &ctx)
+        );
+        run(r#"(setq project-markers '(".git"))"#, &env, &ctx);
+        // A buffer with no file is told nothing.
+        run(r#"(buffer-create "*notes*")"#, &env, &ctx);
+        assert_eq!(told(&env, &ctx), LispExp::nil());
+        // A file written into another project tells it.
+        let written = string(run(
+            &format!(
+                "(with-current-buffer {a:?} (lambda () (write-file {:?}) (current-buffer)))",
+                sandbox.path("lib/a.txt")
+            ),
+            &env,
+            &ctx,
+        ));
+        assert_eq!(
+            told(&env, &ctx),
+            run(&format!("(list (list {written:?} {lib:?}))"), &env, &ctx)
+        );
+        assert_eq!(
+            string(run(&format!("(project-of-buffer {written:?})"), &env, &ctx)),
+            lib
+        );
+    }
+
+    #[test]
+    fn a_file_whose_project_the_disk_does_not_say_is_told_after_a_later_command() {
+        let sandbox = Sandbox::new("file-slow");
+        sandbox.dir("app/.git").file("app/a.txt", "");
+        let (ctx, env) = watching_projects();
+        // A disk that does not answer until test-slow is nil.
+        run(
+            r#"(setq test-slow t)
+               (defun project--marked-above (start)
+                 (if test-slow 'timeout (locate-dominating-file start ".git")))"#,
+            &env,
+            &ctx,
+        );
+        let a = visit(&sandbox, "app/a.txt", &env, &ctx);
+        assert_eq!(told(&env, &ctx), LispExp::nil());
+        assert_eq!(
+            run(&format!("(project-of-buffer {a:?})"), &env, &ctx),
+            run("'timeout", &env, &ctx)
+        );
+        assert_eq!(
+            run("project--waiting", &env, &ctx),
+            run(&format!("(list {a:?})"), &env, &ctx)
+        );
+        // Still slow: still waiting, nothing told.
+        run("(project--after-command)", &env, &ctx);
+        assert_eq!(told(&env, &ctx), LispExp::nil());
+        run("(setq test-slow nil)", &env, &ctx);
+        run("(project--after-command)", &env, &ctx);
+        assert_eq!(
+            told(&env, &ctx),
+            run(
+                &format!("(list (list {a:?} {:?}))", sandbox.root("app")),
+                &env,
+                &ctx
+            )
+        );
+        assert_eq!(run("project--waiting", &env, &ctx), LispExp::nil());
+        // Told once.
+        run("(project--after-command)", &env, &ctx);
+        assert_eq!(told(&env, &ctx), LispExp::nil());
+
+        // A buffer closed while it waits is forgotten.
+        run("(setq test-slow t)", &env, &ctx);
+        sandbox.file("app/c.txt", "");
+        let c = visit(&sandbox, "app/c.txt", &env, &ctx);
+        assert_eq!(
+            run("project--waiting", &env, &ctx),
+            run(&format!("(list {c:?})"), &env, &ctx)
+        );
+        run(&format!("(kill-buffer-without-saving {c:?})"), &env, &ctx);
+        assert_eq!(run("project--waiting", &env, &ctx), LispExp::nil());
+    }
+
+    #[test]
+    fn the_selected_window_coming_to_another_project_tells_it_and_the_one_before() {
+        let sandbox = Sandbox::new("change-functions");
+        sandbox
+            .dir("app/.git")
+            .dir("lib/.git")
+            .file("app/a.txt", "")
+            .file("app/c.txt", "")
+            .file("lib/b.txt", "");
+        let (ctx, env) = watching_projects();
+        let app = sandbox.root("app");
+        let lib = sandbox.root("lib");
+        ctx.tick(&env);
+        assert_eq!(told(&env, &ctx), LispExp::nil());
+
+        let a = visit(&sandbox, "app/a.txt", &env, &ctx);
+        run("(setq told nil)", &env, &ctx);
+        ctx.tick(&env);
+        assert_eq!(
+            told(&env, &ctx),
+            run(&format!("(list (list 'change {app:?} nil))"), &env, &ctx)
+        );
+        visit(&sandbox, "lib/b.txt", &env, &ctx);
+        run("(setq told nil)", &env, &ctx);
+        ctx.tick(&env);
+        assert_eq!(
+            told(&env, &ctx),
+            run(
+                &format!("(list (list 'change {lib:?} {app:?}))"),
+                &env,
+                &ctx
+            )
+        );
+        // An editor's own buffer leaves the project where it was.
+        run(r#"(switch-to-buffer "*scratch*")"#, &env, &ctx);
+        ctx.tick(&env);
+        assert_eq!(told(&env, &ctx), LispExp::nil());
+        run(&format!("(switch-to-buffer {a:?})"), &env, &ctx);
+        ctx.tick(&env);
+        assert_eq!(
+            told(&env, &ctx),
+            run(
+                &format!("(list (list 'change {app:?} {lib:?}))"),
+                &env,
+                &ctx
+            )
+        );
+        // Another buffer of the same project tells nothing.
+        visit(&sandbox, "app/c.txt", &env, &ctx);
+        run("(setq told nil)", &env, &ctx);
+        ctx.tick(&env);
+        assert_eq!(told(&env, &ctx), LispExp::nil());
+    }
+
+    #[test]
+    fn project_lsp_mode_is_refused_without_the_lsp_module() {
+        let (ctx, env) = editor();
+        assert_eq!(run("(project-lsp-mode 1)", &env, &ctx), LispExp::nil());
+        assert_eq!(run("project-lsp-mode", &env, &ctx), LispExp::nil());
+        assert_eq!(
+            ctx.get_echo_message(),
+            "project-lsp-mode: the lsp module is not loaded"
+        );
+        // Off is always allowed.
+        assert_eq!(run("(project-lsp-mode 0)", &env, &ctx), LispExp::nil());
+    }
+
+    // -----------------------------------------------------------------------
     // The tabs of the projects
     // -----------------------------------------------------------------------
 

@@ -13,7 +13,6 @@
       - sort-lines, spostare una riga su o giù, align-regexp.
       - Registri e segnalibri: C-x r è libero per questo.
       - Narrowing (C-x n n).
-- [ ] Popup dei tasti dopo un prefisso (come which-key), sopra il C-x C-h che c’è già.
 - [ ] gestione dei file molto grandi.
 
 --------------------------------------------------

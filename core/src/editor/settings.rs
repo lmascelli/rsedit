@@ -53,6 +53,25 @@ pub const SETTINGS: &[Setting] = &[
               \x20 (setq max-echo-area-height 10)",
     },
     Setting {
+        name: PREFIX_HINT_FUNCTION,
+        doc: "The function asked what to show of a key sequence typed part-way, once it has \
+              waited `prefix-hint-delay' seconds for its next key: called with the keys so far, \
+              written as `define-key' writes keys, and the columns and rows the echo area has, \
+              it returns the text the echo area shows until the sequence ends, or nil. Asked \
+              again at once as the sequence grows while there is something on screen. nil asks \
+              nothing; `which-key-mode' sets it.\n\n\
+              Example:\n\
+              \x20 (setq prefix-hint-function 'which-key-hint)",
+    },
+    Setting {
+        name: PREFIX_HINT_DELAY,
+        doc: "How many seconds a key sequence typed part-way waits for its next key before \
+              `prefix-hint-function' is asked about it. Anything but a number that is not \
+              negative counts as 1.\n\n\
+              Example:\n\
+              \x20 (setq prefix-hint-delay 0.4)",
+    },
+    Setting {
         name: MODE_LINE_FORMAT,
         doc: "What the status line at the bottom of each window shows: this text, with each \
               escape replaced.\n\n\
@@ -682,6 +701,18 @@ pub const MAX_ECHO_AREA_HEIGHT: &str = "max-echo-area-height";
 /// the frame, as Emacs' `max-mini-window-height`.
 pub const DEFAULT_MAX_ECHO_AREA_HEIGHT: f64 = 0.25;
 
+/// The name of the Lisp variable naming the function asked what to show of a
+/// key sequence typed part-way.
+pub const PREFIX_HINT_FUNCTION: &str = "prefix-hint-function";
+
+/// The name of the Lisp variable holding how long a key sequence typed
+/// part-way waits before [`PREFIX_HINT_FUNCTION`] is asked about it.
+pub const PREFIX_HINT_DELAY: &str = "prefix-hint-delay";
+
+/// How long a sequence waits when nothing says otherwise, in seconds: as
+/// Emacs' `which-key-idle-delay`.
+pub const DEFAULT_PREFIX_HINT_DELAY: f64 = 1.0;
+
 /// The name of the Lisp variable holding how many rows the minibuffer's
 /// window takes.
 pub const MINIBUFFER_LINES: &str = "minibuffer-lines";
@@ -1027,6 +1058,29 @@ pub(super) fn echo_timeout<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> Op
             Some(Duration::from_secs_f64(seconds.max(0.0)))
         }
         _ => None,
+    }
+}
+
+/// Returns what [`PREFIX_HINT_FUNCTION`] holds, or `None` when it is nil: a
+/// sequence typed part-way is then asked about by nobody. Anything else is
+/// called, and a value that cannot be is said in the log when it is.
+pub(super) fn prefix_hint_function<B: BufferTrait>(
+    env: &Arc<Env<EditorState<B>>>,
+) -> Option<ELispExp<B>> {
+    env.get_variable(PREFIX_HINT_FUNCTION)
+        .filter(ELispExp::is_truthy)
+}
+
+/// Returns how long a sequence typed part-way waits before it is asked about,
+/// as Lisp's [`PREFIX_HINT_DELAY`] has it now; a value that is not a number of
+/// seconds is the default.
+pub(super) fn prefix_hint_delay<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> Duration {
+    match env.get_variable(PREFIX_HINT_DELAY) {
+        Some(ELispExp::Number(seconds)) if seconds.is_finite() && seconds >= 0.0 => {
+            Duration::try_from_secs_f64(seconds)
+                .unwrap_or(Duration::from_secs_f64(DEFAULT_PREFIX_HINT_DELAY))
+        }
+        _ => Duration::from_secs_f64(DEFAULT_PREFIX_HINT_DELAY),
     }
 }
 

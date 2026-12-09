@@ -36,6 +36,18 @@ impl<B: BufferTrait> EditorState<B> {
             .since = None;
     }
 
+    /// Returns how long the editor has been waiting for input, the wait
+    /// beginning now if none has begun.
+    pub(super) fn waited(&self) -> Duration {
+        let mut timers = self
+            .idle_timers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = self.work.now();
+        let since = *timers.since.get_or_insert(now);
+        now.saturating_duration_since(since)
+    }
+
     /// Calls FUNCTION with ARGS once the editor has waited for input for DELAY.
     pub(crate) fn schedule_idle_timer(
         &self,

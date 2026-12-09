@@ -8,6 +8,7 @@ SYNOPSIS
     (process-signal NAME SIGNAL)
     (process-stop NAME)
     (process-status NAME)
+    (executable-find PROGRAM)
 
 DESCRIPTION
     Some programs are not run for their output and done with: they stay,
@@ -28,6 +29,12 @@ DESCRIPTION
     describes. The directory of `with-directory' wins over the buffer's,
     and is how a program that must run here does: (with-directory "~"
     ...). Everything on this page works the same over there.
+
+    Whether there is a PROGRAM to start, `executable-find' answers first:
+    its file name, found in the directories of PATH as `setenv' left it,
+    or nil. From a buffer of another machine it asks that machine, and
+    answers the name alone, since the machine says which programs it has
+    and not where.
 
 WHAT YOU ARE GIVEN
     FUNCTION is called with three arguments: NAME, a kind, and a value.
@@ -170,6 +177,12 @@ LIMITS
     only the program is: what it started goes on.
 
 EXAMPLES
+    Start a program only where it is installed:
+
+        (if (executable-find "pylsp")
+            (process-start 'pylsp "pylsp" nil 'my-show)
+            (message "pylsp is not installed"))
+
     Count the words of each line given to wc, a line at a time:
 
         (defun my-show (name kind value)

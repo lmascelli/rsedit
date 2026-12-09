@@ -345,7 +345,7 @@ forgets what the disk said."
 `project-buffer-ignore' or its role say; else the root that claimed it, or
 else the root its file or its directory is in, or nil. Kept in its data while
 GENERATION, by default `project--generation', its name and its place stay the
-same; not kept while the disk has not answered."
+same; timeout, and not kept, while the disk has not answered."
   (let* ((claimed (buffer-get 'project-root buffer))
          (key (list (or generation (project--generation))
                     buffer
@@ -357,7 +357,7 @@ same; not kept while the disk has not answered."
                             (claimed claimed)
                             (t (project-root (nth 2 key))))))
           (if (eq answer 'timeout)
-              nil
+              'timeout
               (progn (buffer-put 'project--found (list key answer) buffer)
                      answer))))))
 
@@ -432,6 +432,133 @@ Example:
       (with-current-buffer buffer
                            (lambda () (set-buffer-directory root))))
     root))
+
+;; ---------------------------------------------------------------------------
+;; Which project a file is in, and when that is known
+;; ---------------------------------------------------------------------------
+;;
+;; Asked of the answers kept in the buffers' data, so asking costs a datum.
+;; Told through two hooks, so that a module that cares -- a language server,
+;; settings of a project's own -- does not have to know when to ask, nor wait
+;; for a slow disk itself: the files whose answer has not come are kept here
+;; and asked again after each command.
+
+(define-hook "project-file-functions"
+  "Called in a buffer visiting a file with the root of the project the file is
+in, or nil when it is in none, once that is known: when the file is opened,
+when the buffer comes to visit another file, and, when the disk was slow to
+answer, after a command that follows. See the `project' page."
+  :arguments '(root))
+
+(define-hook "project-change-functions"
+  "Called with ROOT and PREVIOUS, each the root of a project or nil, when the
+selected window comes to show a buffer of another project than the one it
+showed at the last look: after a command that switched buffer or window.
+Buffers of no project, as `project-buffer-ignore' names them, leave the
+project where it was. See the `project' page."
+  :arguments '(root previous)
+  :scope 'global)
+
+(defun project-of-buffer (&optional buffer)
+  "Return the root of the project the buffer BUFFER belongs to, the current one
+by default: the project that claimed it, or else the one its file or its
+directory is in. nil when it belongs to none, `project-buffer-ignore' naming
+it or no root being found; timeout while the disk has not answered. The
+answer is kept with the buffer until its file, its name or the settings
+change.
+
+Example:
+  (project-of-buffer \"main.rs\")"
+  (let ((buffer (or buffer (current-buffer))))
+    (if (member buffer (all-buffer-names))
+        (let ((found (project--found buffer)))
+          (if (eq found 'ignored) nil found))
+        nil)))
+
+(defun project-file-p (file &optional root)
+  "Return t when the file FILE is in the project at ROOT, the current one by
+default: when ROOT is the root `project-root' finds for FILE, so that a file
+of a project inside another is in the inner one. nil outside it, and while
+the disk has not answered.
+
+Example:
+  (project-file-p \"~/src/app/src/main.rs\" \"~/src/app/\")"
+  (let ((root (or root (project-root))))
+    (and (stringp root)
+         (equal (project-root file) (project--directory root)))))
+
+(defvar project--waiting nil
+  "The buffers visiting a file whose project the disk has not said yet.")
+
+(defvar project--shown nil
+  "The root of the project of the buffer the selected window showed at the
+last look, or nil.")
+
+(defvar project--shown-waiting nil
+  "t while the project of the buffer the selected window shows waits for the
+disk.")
+
+(defun project--announce (&optional buffer)
+  "nil, after running `project-file-functions' in BUFFER, the current one by
+default, when it visits a file, with its project; or after leaving it to wait
+when the disk has not answered."
+  (let ((buffer (or buffer (current-buffer))))
+    (when (buffer-file-name buffer)
+      (let ((root (project-of-buffer buffer)))
+        (if (eq root 'timeout)
+            (unless (member buffer project--waiting)
+              (setq project--waiting (cons buffer project--waiting)))
+            (progn
+              (setq project--waiting (project--without buffer project--waiting))
+              (with-current-buffer buffer
+                                   (lambda ()
+                                     (run-hook-with-args "project-file-functions" root))))))))
+  nil)
+
+(defun project--follow ()
+  "nil, after running `project-change-functions' when the selected window
+shows a buffer of another project than at the last look."
+  (let* ((buffer (window-buffer))
+         (found (if buffer (project--found buffer) 'ignored)))
+    (setq project--shown-waiting (eq found 'timeout))
+    (unless (or (memq found '(ignored timeout)) (equal found project--shown))
+      (let ((previous project--shown))
+        (setq project--shown found)
+        (run-hook-with-args "project-change-functions" found previous))))
+  nil)
+
+(defun project--window-shown (window)
+  "nil, after following the project shown, WINDOW showing another buffer. On
+`window-buffer-change-functions'."
+  (project--follow))
+
+(defun project--window-selected (window previous)
+  "nil, after following the project shown, WINDOW being selected after
+PREVIOUS. On `window-selection-change-functions'."
+  (project--follow))
+
+(defun project--after-command ()
+  "nil, after asking again about the files and the window whose project the
+disk had not said. On `post-command-hook'."
+  (dolist (buffer project--waiting)
+    (if (member buffer (all-buffer-names))
+        (project--announce buffer)
+        (setq project--waiting (project--without buffer project--waiting))))
+  (if project--shown-waiting (project--follow))
+  nil)
+
+(defun project--closed ()
+  "nil, after forgetting the buffer `closed-buffer-name' if it was waiting. On
+`after-close-hook'."
+  (setq project--waiting (project--without closed-buffer-name project--waiting))
+  nil)
+
+(add-hook nil "find-file-hook" 'project--announce)
+(add-hook nil "after-set-visited-file-name-hook" 'project--announce)
+(add-hook nil "window-buffer-change-functions" 'project--window-shown)
+(add-hook nil "window-selection-change-functions" 'project--window-selected)
+(add-hook nil "post-command-hook" 'project--after-command)
+(add-hook nil "after-close-hook" 'project--closed)
 
 ;; Claiming by name. The question is first asked of the name alone, each %p
 ;; standing for any name: only a buffer whose name could be a project's makes
@@ -1077,6 +1204,83 @@ Example:
     (setq project-tab-mode on)
     (message "project-tab-mode %s" (if on "on" "off"))
     on))
+
+;; ---------------------------------------------------------------------------
+;; Language servers in the files of projects
+;; ---------------------------------------------------------------------------
+;;
+;; The lsp module requires this one, so this one cannot require it: it is
+;; asked whether it is there, loaded or to be loaded at its first use, and
+;; `lsp-mode' does the rest, the server of a project and language started once
+;; and shared by its files.
+
+(defvar project-lsp-mode nil
+  "Whether a file of a project gets `lsp-mode' as it is opened, when its major
+mode has a server in `lsp-servers' that is installed. Off unless
+`project-lsp-mode' turns it on.")
+
+(defun project--lsp-there-p ()
+  "Whether the lsp module is there, loaded or to be loaded at its first use."
+  (functionp 'lsp-server-available-p))
+
+(defun project--lsp-file (root)
+  "nil, after turning `lsp-mode' on in the current buffer, a file of the
+project at ROOT, when its major mode has a server that is installed. On
+`project-file-functions' while `project-lsp-mode' is on."
+  (when (and (stringp root)
+             (buffer-file-name)
+             (not (minor-mode-p 'lsp-mode))
+             (lsp-server-available-p)
+             (minor-mode-on 'lsp-mode))
+    (buffer-put 'project--lsp t))
+  nil)
+
+(defun project--lsp-mode-changed ()
+  "nil, after giving `lsp-mode' to the current buffer, a file of a project
+whose major mode has just changed, as `project--lsp-file' does. On
+`after-change-major-mode-hook' while `project-lsp-mode' is on."
+  (if (buffer-file-name)
+      (project--lsp-file (project-of-buffer)))
+  nil)
+
+(defcommand project-lsp-mode (&optional arg) ("P")
+  "Turn on, or off, language servers in the files of projects: while it is on,
+a file of a project, as it is opened, gets `lsp-mode' when its major mode has
+a server in `lsp-servers' whose program `executable-find' finds; the server of
+the project and language starts with the first of its files, and the others
+share it. Turned on, it gives `lsp-mode' to the files already open too;
+turned off, it takes it from the buffers it gave it to. With no argument the
+other way from how it is, with a positive one on, with zero or a negative one
+off. Off when the editor starts; refused without the lsp module.
+
+Example:
+  (project-lsp-mode 1)"
+  (let ((on (cond ((null arg) (not project-lsp-mode))
+                  ((and (numberp arg) (<= arg 0)) nil)
+                  (t t))))
+    (if (and on (not (project--lsp-there-p)))
+        (progn (message "project-lsp-mode: the lsp module is not loaded")
+               nil)
+        (progn
+          (setq project-lsp-mode on)
+          (if on
+              (progn
+                (add-hook nil "project-file-functions" 'project--lsp-file)
+                (add-hook nil "after-change-major-mode-hook" 'project--lsp-mode-changed)
+                (dolist (buffer (all-buffer-names))
+                  (if (buffer-file-name buffer)
+                      (with-current-buffer buffer
+                                           (lambda ()
+                                             (project--lsp-file (project-of-buffer)))))))
+              (progn
+                (remove-hook nil "project-file-functions" 'project--lsp-file)
+                (remove-hook nil "after-change-major-mode-hook" 'project--lsp-mode-changed)
+                (dolist (buffer (all-buffer-names))
+                  (when (buffer-get 'project--lsp buffer)
+                    (buffer-put 'project--lsp nil buffer)
+                    (minor-mode-off 'lsp-mode buffer)))))
+          (message "project-lsp-mode %s" (if on "on" "off"))
+          on))))
 
 ;; ---------------------------------------------------------------------------
 ;; Keys

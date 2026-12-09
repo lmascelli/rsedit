@@ -976,6 +976,39 @@ mod tests {
     }
 
     #[test]
+    fn the_default_init_loads_project_with_the_first_file_and_tells_its_project() {
+        let sandbox = Sandbox::new("project-first-file");
+        std::fs::create_dir_all(sandbox.0.join(".git")).expect("a repository");
+        let dir = sandbox.file("src/a.txt", "");
+        let (ctx, env) = default_init_editor();
+        run(DEFAULT_INIT_LISP, &env, &ctx);
+        run(
+            r#"(setq told nil)
+               (defun test-file (root) (setq told (list (current-buffer) root)))
+               (with-eval-after-load 'project
+                 (add-hook nil "project-file-functions" 'test-file))"#,
+            &env,
+            &ctx,
+        );
+        assert!(run("(featurep 'project)", &env, &ctx).is_nil());
+        assert!(run("(commandp 'project-lsp-mode)", &env, &ctx).is_truthy());
+        let name = run(
+            &format!("(find-file {:?})", dir.join("a.txt").display().to_string()),
+            &env,
+            &ctx,
+        );
+        assert!(run("(featurep 'project)", &env, &ctx).is_truthy());
+        let root = format!("{}{}", sandbox.0.display(), std::path::MAIN_SEPARATOR);
+        assert_eq!(
+            run("told", &env, &ctx),
+            LispExp::proper_list(vec![name, LispExp::string(root)])
+        );
+        // The lsp module is there to be loaded: project-lsp-mode is not
+        // refused.
+        assert_eq!(run("(project-lsp-mode 1)", &env, &ctx), LispExp::t());
+    }
+
+    #[test]
     fn every_shipped_module_is_declared_by_the_default_init_and_kept_by_kind() {
         let mut required = default_modules();
         required.sort();

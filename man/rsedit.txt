@@ -62,6 +62,7 @@ MODULES
     remote               M-x remote-list, the connections to other machines
     manpage              this
     help                 C-h f, C-h k, C-h b -- the editor describing itself
+    which-key            the keys that can come next, after a pause in C-x
     risp-repl            M-x risp-repl, Lisp evaluated as you write it
     occur                M-s o, M-s g, and the lists M-g n walks
     compile              C-c c, and jumping to what it complained about

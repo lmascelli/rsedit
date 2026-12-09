@@ -170,8 +170,8 @@ impl<B: BufferTrait> EditorState<B> {
 
     /// Does what the editor owes when the host's wait has run out: scrolls a
     /// drag that has left its window, makes the calls owed, delivers some of
-    /// the processes' output and the terminals' events, and runs due idle
-    /// timers. Returns whether the
+    /// the processes' output and the terminals' events, runs due idle timers,
+    /// and asks about a key sequence that has waited. Returns whether the
     /// screen is now behind.
     ///
     /// One call, so that a host need not know what the editor was waiting
@@ -185,6 +185,7 @@ impl<B: BufferTrait> EditorState<B> {
         let output = self.run_process_output(env);
         let terminals = self.run_terminal_events(env);
         let timers = self.run_idle_timers(env);
+        let hint = self.ask_prefix_hint(env);
         // After what may have changed a buffer: a callback, a file read
         // again, a process's output, a terminal's event, a timer.
         let changed = self.run_change_signals(env);
@@ -193,7 +194,16 @@ impl<B: BufferTrait> EditorState<B> {
         let windows = self.run_window_change_hooks(env);
         // After the file operations: the last to hold a buffer closed.
         self.give_back_memory();
-        scrolled || ran || files || output || terminals || timers || changed || states || windows
+        scrolled
+            || ran
+            || files
+            || output
+            || terminals
+            || timers
+            || hint
+            || changed
+            || states
+            || windows
     }
 
     /// Records that the buffer NAME is closing. Its memory is freed once the

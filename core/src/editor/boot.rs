@@ -155,7 +155,7 @@ impl<B: BufferTrait> EditorState<B> {
             idle_timers: Arc::default(),
             released: Arc::default(),
             kill_yank: Arc::new(RwLock::new(KillYank::default())),
-            pending_keys: Arc::new(RwLock::new(Vec::new())),
+            pending_keys: Arc::default(),
             runtime: Arc::new(RwLock::new(Runtime::new(Arc::new(FuelMeter::new(
                 DEFAULT_FUEL,
             ))))),
@@ -522,6 +522,14 @@ pub fn create_global_env<B: BufferTrait>()
     env.set_variable(
         MINIBUFFER_LINES.into(),
         ELispExp::number(DEFAULT_MINIBUFFER_LINES),
+    );
+
+    // A sequence typed part-way is asked about by nobody until a module, as
+    // which-key, names a function.
+    env.set_variable(PREFIX_HINT_FUNCTION.into(), ELispExp::nil());
+    env.set_variable(
+        PREFIX_HINT_DELAY.into(),
+        ELispExp::number(DEFAULT_PREFIX_HINT_DELAY),
     );
 
     env.set_variable(

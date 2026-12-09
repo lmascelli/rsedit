@@ -473,6 +473,55 @@ primitive!(host_executables, args, _env, ctx, {
     ))
 });
 
+pub const EXECUTABLE_FIND_DOC: &str = "(executable-find PROGRAM): Return where the program \
+         PROGRAM is on the machine of the working directory: here, its absolute file name, the \
+         first in the directories of PATH that may be run, as for `host-executables'; on \
+         another machine, PROGRAM itself when that machine's PATH has it. nil when it is not \
+         found, or the machine does not answer at once. A PROGRAM with a directory in it is the \
+         file it names, read in the working directory, and is looked for here only. See the \
+         `processes' page.\n\n\
+         Example:\n\
+         (executable-find \"rust-analyzer\")   ; \"/home/me/.cargo/bin/rust-analyzer\"";
+
+primitive!(executable_find, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let ELispExp::String(program) = &args[0] else {
+        return Err(EvalError::WrongArgumentType {
+            expected: "String naming a program".into(),
+            got: args[0].clone(),
+        });
+    };
+    if program.is_empty() {
+        return Ok(ELispExp::nil());
+    }
+    let named_by_path = program.contains('/') || (cfg!(windows) && program.contains('\\'));
+    let found = match machine(ctx) {
+        Ok(Machine::Here) if named_by_path => {
+            let file = ctx.expand_path(program);
+            crate::host::local::runnable(std::path::Path::new(&file)).then_some(file)
+        }
+        Ok(Machine::Here) => {
+            let path = ctx.getenv("PATH").unwrap_or_default();
+            crate::host::local::find_executable(program, std::ffi::OsStr::new(&path))
+                .map(|file| file.to_string_lossy().into_owned())
+        }
+        // Over there the agent says which programs the PATH has, and not
+        // where: the name is what runs it.
+        Ok(Machine::There(_)) if named_by_path => None,
+        Ok(Machine::There(connection)) => {
+            let names = ask(&connection, Op::Executables, |r| {
+                (0..r.count()?).map(|_| r.text()).collect::<Result<Vec<String>, _>>()
+            });
+            match names {
+                Ok(names) => names.contains(&program.to_string()).then(|| program.to_string()),
+                Err(why) => return Ok(unanswered(ctx, "executable-find", &why)),
+            }
+        }
+        Err(why) => return Ok(unanswered(ctx, "executable-find", &why)),
+    };
+    Ok(found.map_or_else(ELispExp::nil, ELispExp::string))
+});
+
 /// Registers the primitives of the connections to other machines, and of
 /// the machine of the working directory.
 ///
@@ -488,4 +537,5 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("host-getenv", host_getenv, HOST_GETENV_DOC);
     into.function("host-getenv-names", host_getenv_names, HOST_GETENV_NAMES_DOC);
     into.function("host-executables", host_executables, HOST_EXECUTABLES_DOC);
+    into.function("executable-find", executable_find, EXECUTABLE_FIND_DOC);
 }

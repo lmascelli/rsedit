@@ -13,6 +13,7 @@ SYNOPSIS
     (lsp-format-buffer)
     (lsp-format-region)
     (lsp-locations-goto)
+    (lsp-server-available-p &optional MODE)
     lsp-servers
     lsp-request-timeout
     lsp-send-delay
@@ -42,6 +43,12 @@ TURNING IT ON
     every file of a language, ask for it in that major mode, in init.lisp:
 
         (minor-mode-enable 'lsp-mode 'rust-mode)
+
+    Or have it in every file of a project whose language has a server
+    installed, whatever the language, with M-x project-lsp-mode: the
+    `project' page. `lsp-server-available-p' says whether a major mode
+    has one: an entry in `lsp-servers' whose program `executable-find'
+    finds on the machine of the current buffer.
 
     A buffer that visits no file, or whose major mode has no entry in
     `lsp-servers', cannot be a server's document: lsp-mode turns itself
@@ -295,6 +302,11 @@ EXAMPLES
     rust-analyzer in every Rust file:
 
         (minor-mode-enable 'lsp-mode 'rust-mode)
+
+    A server in every file of a project, in each language whose server is
+    installed:
+
+        (project-lsp-mode 1)
 
     Another server for Python, put before the one that comes, and turned
     on there:

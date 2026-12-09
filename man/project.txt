@@ -17,6 +17,7 @@ SYNOPSIS
     (project-kill-buffers)
     (project-claim-mode &optional ARG)
     (project-tab-mode &optional ARG)
+    (project-lsp-mode &optional ARG)
     (project-declare-root DIRECTORY)
     (project-forget)
     (project-root &optional DIRECTORY)
@@ -24,6 +25,8 @@ SYNOPSIS
     (project-name &optional ROOT)
     (project-buffers &optional ROOT)
     (project-buffer-p BUFFER &optional ROOT)
+    (project-of-buffer &optional BUFFER)
+    (project-file-p FILE &optional ROOT)
     (project-claim-buffer ROOT &optional BUFFER)
     (project-eshell-buffer-name &optional ROOT)
     (project-compile-buffer-name &optional ROOT)
@@ -224,6 +227,50 @@ DOING SOMETHING IN ANOTHER PROJECT
     there, but a command of another module that asks first, as M-s g
     does, runs its answer in the directory of the buffer you are in.
 
+WHICH PROJECT A FILE IS IN
+    `project-of-buffer' returns the root of the project a buffer belongs
+    to, as THE BUFFERS OF A PROJECT says, or nil; asked again, it costs a
+    look at what the buffer keeps, not a climb on the disk.
+    `project-file-p' says whether a file is in a project: the inner one,
+    when a project holds another.
+
+    A module that does something as the project of a file becomes known
+    -- starts a server, reads the project's settings -- adds a function to
+    one of two hooks, rather than asking at the right moment:
+
+        project-file-functions      called in a buffer visiting a file,
+                                    with its root, when the file is
+                                    opened, when the buffer comes to
+                                    visit another file (C-x C-w), and,
+                                    when the disk was slow to answer,
+                                    after the command that follows
+        project-change-functions    called with the root and the one
+                                    before when the selected window comes
+                                    to show a buffer of another project
+
+    The root is nil for a file of no project. The editor's own buffers,
+    *scratch* or *Help*, leave the project where it was: going from a
+    file of rsedit to *Help* and back calls nothing. A function added
+    after a file was opened is not called for it: `project-of-buffer'
+    answers there. The default configuration loads the module with the
+    first file opened, so that the hooks hear of every file: add to them
+    in `with-eval-after-load', as EXAMPLES does.
+
+LANGUAGE SERVERS IN THE PROJECTS
+    M-x project-lsp-mode, off when the editor starts, gives lsp-mode to
+    the files of the projects as they are opened, in the languages whose
+    server is installed: a major mode with an entry in `lsp-servers'
+    whose program `executable-find' finds on the machine of the file. The
+    first file of a project and language starts its server, and the
+    others share it, as the `lsp' page says. Turned on, it gives lsp-mode
+    to the files already open too; turned off, it takes it from those it
+    gave it to, and leaves a buffer where you turned it on by hand as it
+    is. A file of no project, or in a language with no server installed,
+    gets nothing. It needs the lsp module, and says so without it.
+    Turned on in init.lisp:
+
+        (project-lsp-mode 1)
+
 A TAB FOR EACH PROJECT
     M-x project-tab-mode, off when the editor starts, gives each project a
     tab of its own (the `tabs' page has the tabs). While it is on, C-x p p
@@ -308,6 +355,26 @@ EXAMPLES
                 ("g" project-grep "grep")
                 ("s" project-eshell "shell")))
 
+    A language server for every file of a project whose language has one
+    installed:
+
+        (project-lsp-mode 1)
+
+    Say which project a file is in, as it is opened:
+
+        (defun my-project-says (root)
+          (if root
+              (message "%s is in %s" (current-buffer) (project-name root))))
+        (with-eval-after-load 'project
+          (add-hook nil "project-file-functions" 'my-project-says))
+
+    Say when you go to work in another project:
+
+        (defun my-project-changed (root previous)
+          (if root (message "Now in %s" (project-name root))))
+        (with-eval-after-load 'project
+          (add-hook nil "project-change-functions" 'my-project-changed))
+
     Make a directory with a WORKSPACE file a root, before the others:
 
         (setq project-markers (cons "WORKSPACE" project-markers))
@@ -385,7 +452,8 @@ KEYS
     C-x p k                 project-kill-buffers
     M-x project-claim-mode  claiming buffers by name, on or off
     M-x project-tab-mode    a tab for each project, on or off
+    M-x project-lsp-mode    language servers in the projects, on or off
 
 SEE ALSO
     files, dired, searching, findings, compile, shell, eshell, session,
-    remote, tabs
+    remote, tabs, lsp, hooks

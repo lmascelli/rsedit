@@ -136,7 +136,7 @@ WHAT A FUNCTION IS TOLD
 
 THE HOOKS OF A BUFFER
     Each runs in the buffer it concerns, with it current, and none takes
-    arguments.
+    arguments but project-file-functions, which takes ROOT.
 
     Commands and typing
 
@@ -186,6 +186,11 @@ THE HOOKS OF A BUFFER
         after-set-visited-file-name-hook
                                 C-x C-w has written the buffer to a file
                                 it was not visiting
+        project-file-functions ROOT
+                                the project of the file is known: ROOT,
+                                or nil for none; at its opening, after
+                                C-x C-w, or after a later command when
+                                the disk was slow (see project)
 
     Closing (see buffers)
 
@@ -249,6 +254,11 @@ THE GLOBAL HOOKS
         before-close-tab-hook   a tab is about to close
         after-rename-tab-functions TAB OLD-NAME
                                 `tab-rename' has given a tab a new name
+        project-change-functions ROOT PREVIOUS
+                                the selected window shows a buffer of
+                                another project than before; the
+                                editor's own buffers do not count (see
+                                project)
 
     Starting, leaving and the session (see configuration, files, session)
 

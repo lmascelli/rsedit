@@ -40,6 +40,7 @@ THE REFERENCE
         mouse             clicking, dragging and the wheel
         menus             the menu bar, the context menu, and adding to them
         keymaps           how a key becomes a command
+        which-key         the keys that can come next, after a pause
         modes             what colouring and keys a buffer gets
         hooks             your functions, called when something happens
         writing-modes     colouring a language, and its brackets

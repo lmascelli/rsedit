@@ -143,6 +143,16 @@ one that no longer reads, and stopped.")
         (let ((default (get mode 'lsp-server-default)))
           (when default (cons mode default))))))
 
+(defun lsp-server-available-p (&optional mode)
+  "Return t when the major mode MODE, the current buffer's by default, has a
+server in `lsp-servers' whose program is installed on the machine of the
+working directory, as `executable-find' finds it.
+
+Example:
+  (lsp-server-available-p 'rust-mode)"
+  (let ((command (nth 2 (lsp--entry (or mode (major-mode))))))
+    (if (and command (executable-find (car command))) t nil)))
+
 (defun lsp--language (entry)
   "The language ENTRY names for its mode's files."
   (or (lsp--prop (nthcdr 3 entry) :language)

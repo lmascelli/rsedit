@@ -89,7 +89,9 @@ WHEN YOU DO NOT KNOW THE NAME
 PART WAY THROUGH A KEY
     The help key after a prefix lists where the prefix goes: C-x C-h
     everything under C-x, C-x r C-h the rectangle keys. It works after any
-    prefix the help key does not continue already.
+    prefix the help key does not continue already. Stop after a prefix
+    instead, and the echo area lists the keys that can come next by
+    itself: the `which-key' page.
 
 READING THIS MANUAL
     C-h m asks for a page and completes over every page there is, this
@@ -168,4 +170,4 @@ KEYS IN MANPAGE MODE
     q                       close-buffer
 
 SEE ALSO
-    guide, rsedit, keymaps, completion, diagnostics
+    guide, rsedit, keymaps, which-key, completion, diagnostics

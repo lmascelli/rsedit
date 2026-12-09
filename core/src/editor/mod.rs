@@ -318,12 +318,13 @@ pub struct EditorState<B: BufferTrait> {
     /// one did either. See [`KillYank`].
     kill_yank: Arc<RwLock<KillYank>>,
 
-    /// The keys typed so far of a sequence that is not yet a whole binding.
+    /// The keys typed so far of a sequence that is not yet a whole binding,
+    /// and what `prefix-hint-function` said of them.
     ///
     /// The editor's rather than a mode's, so that a sequence begun under one
     /// keymap is not half-remembered by another. Pushed to and cleared rather
     /// than rebuilt: a key that is a whole binding allocates nothing.
-    pending_keys: Arc<RwLock<Vec<KeyEvent>>>,
+    pending_keys: Arc<RwLock<keys::PendingKeys>>,
 
     /// The diagnostics, and the file they are copied to. See [`Log`].
     log: Arc<RwLock<Log>>,

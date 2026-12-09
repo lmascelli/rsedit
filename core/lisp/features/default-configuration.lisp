@@ -187,6 +187,11 @@
             (setq help--installed-key
                   (default-configuration--bind-help
                    (if (boundp 'help-key) help-key "C-h")))))
+  ;; On, and loaded the first time a key sequence typed part-way waits.
+  (use-package which-key
+    :commands which-key-mode
+    :autoload which-key-hint
+    :init (setq prefix-hint-function 'which-key-hint))
   (use-package risp-repl
     :commands (risp-repl risp-repl-mode risp-repl-eval-print-block))
   (use-package occur
@@ -203,16 +208,21 @@
            ("C-x p !" . project-shell-command) ("C-x p p" . project-switch)
            ("C-x p b" . project-switch-to-buffer) ("C-x p e" . project-eshell)
            ("C-x p d" . project-dired) ("C-x p k" . project-kill-buffers))
-    :commands (project-claim-mode project-tab-mode project-declare-root project-forget)
+    :commands (project-claim-mode project-tab-mode project-lsp-mode
+               project-declare-root project-forget)
     :autoload (project-root project-name project-buffers project-with-root
                project-buffer-p project-claim-buffer project-known-projects
-               project-compile-command project-tab-root))
+               project-compile-command project-tab-root project-of-buffer
+               project-file-p project--announce)
+    ;; Loaded with the first file opened, so that `project-file-functions'
+    ;; hears of every file.
+    :init (add-hook nil "find-file-hook" 'project--announce))
   (use-package findings)
   (use-package lsp
     :commands (lsp-mode lsp-shutdown lsp-restart lsp-find-definition
                lsp-find-references lsp-go-back lsp-code-action lsp-complete
                lsp-format-buffer lsp-format-region)
-    :autoload lsp--toggled
+    :autoload (lsp--toggled lsp-server-available-p)
     :init (unless (featurep 'lsp)
             (make-minor-mode 'lsp-mode "LSP")
             (add-hook 'lsp-mode "minor-mode-hook" 'lsp--toggled)))

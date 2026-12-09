@@ -601,9 +601,35 @@ pub(crate) fn executables(path: &OsStr) -> Vec<String> {
     names.into_iter().collect()
 }
 
+/// Returns where PROGRAM is in the directories of PATH, a list as `PATH`
+/// writes it: the first file there by that name that may be run, or, on
+/// Windows, by that name and an extension of `PATHEXT`. `None` when none is.
+pub(crate) fn find_executable(program: &str, path: &OsStr) -> Option<std::path::PathBuf> {
+    let extensions: Vec<String> = if cfg!(windows) && Path::new(program).extension().is_none() {
+        std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
+            .split(';')
+            .filter(|extension| !extension.is_empty())
+            .map(str::to_string)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    std::env::split_paths(path)
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .flat_map(|directory| {
+            std::iter::once(directory.join(program)).chain(
+                extensions
+                    .iter()
+                    .map(move |extension| directory.join(format!("{program}{extension}"))),
+            )
+        })
+        .find(|candidate| runnable(candidate))
+}
+
 /// Whether PATH is a file that may be run: one with a bit to run it on Unix,
 /// one with an extension of `PATHEXT` elsewhere.
-fn runnable(path: &Path) -> bool {
+pub(crate) fn runnable(path: &Path) -> bool {
     let Ok(metadata) = std::fs::metadata(path) else {
         return false;
     };

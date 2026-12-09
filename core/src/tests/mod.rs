@@ -161,6 +161,7 @@ mod vim_tests;
 mod virtual_text_tests;
 mod visual_line_tests;
 mod watcher_tests;
+mod which_key_tests;
 mod window_point_tests;
 mod window_resize_tests;
 mod window_tests;

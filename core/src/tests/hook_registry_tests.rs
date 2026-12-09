@@ -224,7 +224,15 @@ mod tests {
         let opened = example("Say which file has been opened");
         assert!(opened.contains("remove-hook"), "{opened}");
         run(&opened, &env, &ctx);
-        assert!(run(r#"(hook-functions "find-file-hook")"#, &env, &ctx).is_nil());
+        // Gone, whatever the modules keep there.
+        assert!(
+            run(
+                r#"(memq 'my-opened (car (hook-functions "find-file-hook")))"#,
+                &env,
+                &ctx
+            )
+            .is_nil()
+        );
 
         run(
             &example("Wrap the long lines of Markdown files"),

@@ -1631,7 +1631,7 @@ eredita il gruppo di undo e gli hook, invece di aprirne altri dentro i suoi.
   #carrow((4.6cm, 3.25cm), (4.6cm, 3.7cm))
   #node(4.6cm, 4.15cm, 6.4cm, 0.9cm, [`resolve_key_sequence`:\ transitoria → locale → modo → globale])
   #carrow((7.8cm, 4.15cm), (9.6cm, 4.15cm), label: [prefisso], dy: -7pt)
-  #node(12.9cm, 4.15cm, 6.4cm, 0.7cm, [tasti conservati in `pending_keys`; fine])
+  #node(12.9cm, 4.15cm, 6.4cm, 0.7cm, [tasti conservati in `pending_keys`;\ un suggerimento sullo schermo la segue; fine])
   #carrow((4.6cm, 4.6cm), (4.6cm, 5.05cm))
   #node(4.6cm, 5.45cm, 6.4cm, 0.8cm, [nessuna associazione?])
   #carrow((7.8cm, 5.45cm), (9.6cm, 5.45cm), label: [sì], dy: -7pt)
@@ -1911,6 +1911,34 @@ che la fornisce, o `"prefix-argument"` per `C-u`. È così che `describe-key` e
 `zap-to-char` leggono un tasto: non esiste in rsedit un «leggi un tasto» che
 blocchi, perché i tasti arrivano uno per giro del ciclo degli eventi.
 
+== Il suggerimento dopo un prefisso <suggerimento-prefisso>
+
+Una sequenza lasciata a metà, `C-x` e poi niente, è un momento che solo il
+nucleo vede: un tasto che allunga una sequenza non è un comando, e nessun hook
+lo segue. Per questo il nucleo dà il momento, e il Lisp il contenuto. Quando
+la sequenza ha aspettato `prefix-hint-delay` secondi, l'editor chiama la
+funzione di `prefix-hint-function` con i tasti scritti come li scrive
+`define-key`, le colonne del frame e le righe che l'area messaggi può prendere
+(`echo_area_limit`); la stringa che risponde va nell'area messaggi finché la
+sequenza non finisce. Il modulo `which-key` (@mod-which-key) risponde con i
+tasti che possono seguire.
+
+`pending_keys` tiene i tasti e lo stato del suggerimento in un `PendingKeys`,
+sotto lo stesso lock: `Unasked`, `Following` o `Answered(testo)`. Tutto ciò che
+allunga la sequenza passa da `push` e tutto ciò che la chiude da `clear`, che
+sistemano anche il suggerimento: non c'è un percorso che svuoti i tasti e
+dimentichi il testo.
+
+#ref-table(
+  columns: (3.4cm, 1fr),
+  header: ([Momento], [Che cosa succede]),
+  [un tasto allunga la sequenza], [`push`: se c'era un testo sullo schermo lo stato diventa `Following`, altrimenti `Unasked`. `dispatch_key_event`, ricevuto `Dispatch::Nothing`, chiama subito `ask_prefix_hint`, che chiede solo in `Following`.],
+  [l'attesa], [`next_redraw_in` conta `prefix_hint_due_in`: quanto manca a `prefix-hint-delay` dall'inizio dell'attesa, lo stesso `since` dei timer di inattività (`waited`); zero in `Following`; nulla quando la risposta c'è già o la funzione è nil.],
+  [la scadenza], [`tick` chiama `ask_prefix_hint`: copia i tasti, rilascia il lock, chiama la funzione con un budget suo (`begin_command`) e tiene la risposta solo se i tasti sono ancora quelli. Un errore va nel log e vale come nessun testo.],
+  [il frame], [`snapshot` legge `prefix_hint` accanto a `pending_input`; l'area messaggi mostra la domanda di una mappa transitoria, se c'è, poi il suggerimento, poi il messaggio.],
+  [la fine della sequenza], [`clear`, da un comando, un tasto non legato, `C-g` o `abandon_pending_input`: il testo se ne va con i tasti.],
+)
+
 == Le decisioni <decisioni-tasto>
 
 + *Un percorso solo esegue un comando.* Il tasto, l'incolla, il mouse, la
@@ -1941,6 +1969,22 @@ blocchi, perché i tasti arrivano uno per giro del ciclo degli eventi.
   prefisso vivo, chiama `describe-prefix-keys`; senza un modulo di aiuto è
   indefinita come ogni altra. La variabile si legge solo su una sequenza già
   non associata, mai su un tasto digitato.
++ *Il suggerimento vive con la sequenza.* Tasti e testo stanno sotto un
+  lock, e `push` e `clear` li cambiano insieme: un testo per `C-x` non può
+  ricomparire al `C-x` seguente, né restare dopo `C-g`. Costo: la risoluzione
+  dei tasti tocca un campo in più. Scartato: un messaggio nell'area messaggi,
+  che finisce nel log e resta finché un altro non lo copre; e un lock a parte,
+  che andrebbe tenuto in passo con `pending_keys` in ogni punto che lo svuota.
++ *Il nucleo dà il momento, non un timer ripetuto.* In Emacs `which-key` è un
+  timer d'inattività ripetuto che a ogni pausa guarda i tasti a metà. Qui
+  servirebbero timer ripetuti, una primitiva per leggere la sequenza e una per
+  mostrare un testo legato a essa, e una pausa dopo ogni tasto chiamerebbe il
+  Lisp anche senza nessuna sequenza. Il nucleo chiede solo quando una sequenza
+  aspetta, e il resto, che cosa mostrare, è del modulo.
++ *Un suggerimento sullo schermo segue la sequenza subito.* Se `C-x r` dovesse
+  aspettare di nuovo, l'area messaggi si richiuderebbe e si riaprirebbe, e le
+  finestre si sposterebbero due volte. La chiamata avviene sul percorso del
+  tasto, prima del frame, così il frame dopo `r` ha già il testo nuovo.
 + *Un incolla è un comando solo.* Il terminale dice che un incolla è un
   incolla. Digitato tasto per tasto sarebbe annullato un carattere alla volta,
   e `electric-pair` accoppierebbe di nuovo ogni parentesi: arriva invece come
@@ -5779,7 +5823,8 @@ al millisecondo non ridisegna il terminale a ogni passo, o di un
 tempo che manca perché il frame che un programma in output sincronizzato
 trattiene compia `SYNC_LIMIT` (@term-disegno); zero se ci sono
 callback dovute o uscite di processi da consegnare. Conta anche la prima
-scadenza fra i timer di inattività. `None` vuol dire che nulla è in sospeso e il front-end può
+scadenza fra i timer di inattività, e quella del suggerimento di una sequenza
+a metà (@suggerimento-prefisso). `None` vuol dire che nulla è in sospeso e il front-end può
 bloccarsi sull'input. `drag_scroll_in()` aggiunge i 60 ms dello scorrimento
 automatico mentre si trascina una selezione oltre il bordo di una finestra.
 
@@ -12277,6 +12322,7 @@ e aggiunge il nome del modulo in fondo all'elenco.
   [`features`], [`shell`], [`M-!`.],
   [`features`], [`manpage`], [Pagine di manuale.],
   [`features`], [`help`], [`C-h f`, `C-h k`, `C-h b`, `describe-prefix-keys`.],
+  [`features`], [`which-key`], [I tasti che possono seguire una sequenza a metà (@mod-which-key).],
   [`features`], [`risp-repl`], [`M-x risp-repl`: `C-j` valuta il blocco prima del punto.],
   [`features`], [`occur`], [`M-s o`, `M-s g`.],
   [`features`], [`compile`], [`C-c c` e `M-g n`.],
@@ -13277,6 +13323,29 @@ legami per la keymap da cui vengono, i modi minori compresi, e quella del modo
 + *Documentata e non legata è uno stato.* Una variabile documentata prima che
   qualcosa la imposti non vale nil, e la pagina lo dice.
 
+=== `which-key` <mod-which-key>
+
+Fermati a metà di una sequenza, e l'area messaggi elenca i tasti che possono
+seguire e che cosa esegue ciascuno, in colonne. Il modulo è la funzione che il
+nucleo chiama, `which-key-hint` (@suggerimento-prefisso), e il comando che la
+mette in `prefix-hint-function` o la toglie.
+
++ *Le risposte vengono da `keys-with-prefix`.* La stessa primitiva di
+  `C-x C-h`: l'elenco e la pagina di `*Help*` dicono le stesse cose nello
+  stesso ordine. Ogni tasto dopo il prefisso compare una volta, con il comando
+  o `+prefix` quando altri tasti lo seguono.
++ *Ogni colonna è larga quanto il suo contenuto.* Il modulo cerca il numero di
+  righe più piccolo con cui le colonne, riempite una alla volta, stanno una
+  accanto all'altra. Una larghezza sola per tutte, quella del tasto e del nome
+  più lunghi, lasciava una colonna sola a 80 caratteri per `C-x`.
++ *Ciò che non sta lo dice l'ultima riga.* Oltre le righe che il nucleo dà, la
+  riga finale conta i tasti lasciati fuori e nomina `C-x C-h`, che li elenca
+  tutti: il modulo sta sopra l'aiuto, non lo sostituisce.
++ *Acceso senza caricare nulla.* `default-configuration` mette
+  `which-key-hint` in `prefix-hint-function` con un autoload: il modulo si
+  carica alla prima sequenza che aspetta. Lo stato del modo è la variabile
+  stessa, e spegnerlo lascia dov'è una funzione che non è la sua.
+
 === `lsp` <mod-lsp>
 
 Un server di un linguaggio resta acceso accanto all'editor, legge i file di un
@@ -13552,7 +13621,9 @@ che va.
   `workspaceFolders`, che non tutti i server reggono.
 + *Niente acceso da sé, ma caricato.* Le voci di `lsp-servers` ci sono,
   l'accensione è dell'utente con `minor-mode-enable`: un server mancante
-  sarebbe un errore a ogni file aperto. Il modulo è tra quelli di
+  sarebbe un errore a ogni file aperto. `project-lsp-mode` la fa per i
+  linguaggi il cui server è installato, che `lsp-server-available-p` dice
+  con `executable-find` (@lsp-progetti). Il modulo è tra quelli di
   `default-configuration` perché, spento, costa un `post-command-hook` che
   senza server non fa niente.
 + *Si svuota prima di chiedere; a tempo solo se lo si sceglie.* Un'attesa
@@ -13848,10 +13919,12 @@ per primo.
   di esclusione sono le impostazioni di quel comando, perché i due offrano
   gli stessi file.
 + *Noto per uso, non per apertura.* Un progetto diventa noto quando un
-  comando `C-x p` vi gira o quando lo si dichiara. Cercare la radice a ogni
-  `find-file` costerebbe una risalita per file aperto, anche fuori da ogni
-  progetto. `project-switch` fa noto il progetto scelto prima di chiedere
-  che cosa farvi.
+  comando `C-x p` vi gira o quando lo si dichiara: la lista di `C-x p p` è
+  quella dei progetti in cui si è lavorato, non di ogni repository da cui si
+  è aperto un file per leggerlo. La radice di un file aperto si cerca
+  comunque, per gli hook (@progetto-di-un-file), ma non lo fa noto.
+  `project-switch` fa noto il progetto scelto prima di chiedere che cosa
+  farvi.
 + *Nessun progetto corrente.* La radice si trova di nuovo a ogni comando,
   dal buffer in cui si è, e le risposte ricordate della risalita la rendono
   economica: non c'è uno stato da tenere allineato con il buffer. Con
@@ -13935,6 +14008,132 @@ trovato dalla directory ereditata.
   `yes-or-no` per quelli con modifiche non salvate, e
   `kill-buffer-without-saving` per ciò che è stato confermato:
   `close-buffer` chiederebbe di nuovo per ognuno.
+
+==== Di quale progetto è un file <progetto-di-un-file>
+
+Chi vuole sapere di quale progetto è un buffer lo chiede a
+`project-of-buffer`, che legge la risposta tenuta in `project--found` e la
+rifà solo se la chiave è cambiata: la radice, nil per un buffer di nessun
+progetto o dell'editor, `timeout` finché il disco non ha risposto.
+`project-file-p` dice se un file è di un progetto confrontando la radice che
+`project-root` trova per il file con quella data: un file di un progetto
+dentro un altro è solo di quello interno, come un buffer.
+
+Chi vuole saperlo nel momento in cui lo si sa --- un server da avviare, le
+impostazioni di un progetto da leggere --- mette una funzione su uno dei due
+hook che il modulo dichiara con `define-hook` (@hook):
+
+- *`project-file-functions`*, dei buffer, chiamato nel buffer di un file con
+  la sua radice, o nil, da `project--announce`: su `find-file-hook`,
+  all'apertura, dopo il modo maggiore; su `after-set-visited-file-name-hook`,
+  quando il buffer passa a un altro file, come con `C-x C-w`; e, se il disco
+  non aveva risposto, da `post-command-hook` dopo un comando che segue. I
+  buffer che aspettano stanno in `project--waiting`, e
+  `project--after-command` li richiede tutti, con una risalita ricordata per
+  ognuno: quando la risposta arriva l'hook gira, una volta. Un buffer chiuso
+  mentre aspetta esce dalla lista da `after-close-hook`.
+- *`project-change-functions`*, globale, chiamato con la radice e quella di
+  prima quando la finestra scelta arriva a mostrare un buffer di un altro
+  progetto. `project--follow` sta su `window-buffer-change-functions` e su
+  `window-selection-change-functions`, che il nucleo esegue alla fine di un
+  comando e in `tick` (@hook), e confronta il progetto del buffer della
+  finestra scelta, `(window-buffer)`, con `project--shown`, quello dell'ultima
+  volta. I buffer di nessun progetto per `project-buffer-ignore` e quelli il
+  cui disco non ha risposto lasciano il progetto dov'era; per questi
+  `project--shown-waiting` fa ripetere il confronto dopo il comando seguente.
+
+`project--shown` non è un progetto corrente: nessun comando lo legge, e la
+radice resta quella che `project-root` trova dal buffer in cui si è. Serve
+solo a non ripetere l'hook per lo stesso progetto.
+
+Perché `project-file-functions` senta di ogni file, `default-configuration`
+carica il modulo con il primo file aperto: mette su `find-file-hook`
+`project--announce`, che `use-package` dichiara con `:autoload`, e il primo
+`find-file` carica `project.lisp` e annuncia il file. Il caricamento costa
+circa 9 ms con l'editor compilato in release, una volta. Le funzioni di
+`init.lisp` si aggiungono con `with-eval-after-load`, che le mette prima che
+il primo file sia annunciato.
+
+`project_tests` prova la radice di un buffer e di un file, anche in un
+progetto dentro un altro, l'hook a un'apertura, a un file di nessun progetto
+e a un `write-file` in un altro progetto, il disco lento con
+`project--marked-above` che risponde `timeout` finché il test non lo
+libera, e il cambio di progetto della finestra scelta, `*scratch*` compreso;
+`loading_tests` prova che `default-configuration` carica il modulo con il
+primo file e che una funzione aggiunta con `with-eval-after-load` lo sente.
+
++ *Funzioni e hook, non uno stato.* Le due domande, «di quale progetto è» e
+  «quando lo si sa», hanno due risposte: le funzioni leggono ciò che il
+  buffer tiene già per `project-buffers`, e non costano una risalita; gli
+  hook dicono il momento, che un modulo da solo non saprebbe scegliere, con
+  un disco lento di mezzo. Scartati: una variabile del progetto corrente,
+  da tenere allineata a ogni cambio di buffer, finestra e tab; e lasciare a
+  ogni modulo il suo `find-file-hook`, che con un disco lento dovrebbe
+  tenere una sua lista di attesa, come `lsp` tiene `lsp--waiting`.
++ *Il buffer, non il file.* L'hook gira nel buffer, e la risposta è quella
+  di `project-of-buffer`: un buffer rivendicato da un progetto è di quello,
+  dovunque sia il suo file. Scartato: chiedere `project-root` del file, che
+  per lo stesso buffer darebbe una risposta diversa da `project-buffers`.
++ *Il progetto della finestra scelta, saltando i buffer dell'editor.* Passare
+  da un file di rsedit a `*Help*` e tornare non cambia il lavoro; un file di
+  nessun progetto sì, e l'hook gira con nil. Scartato: il progetto del
+  buffer corrente, che cambia durante un comando a ogni
+  `with-current-buffer`.
++ *Caricato al primo file.* Tenuto pigro fino al primo `C-x p`, il modulo non
+  saprebbe dei file aperti prima. Il primo file è il momento in cui serve, e
+  un editor aperto su nessun file non lo carica.
+
+==== Un server per i file dei progetti <lsp-progetti>
+
+`project-lsp-mode`, spento all'avvio, dà `lsp-mode` ai file dei progetti
+mentre si aprono, nei linguaggi il cui server è installato. È del modulo dei
+progetti, e usa `lsp` soltanto attraverso due funzioni pubbliche:
+`lsp-server-available-p`, che dice se un modo maggiore ha una voce in
+`lsp-servers` il cui programma `executable-find` trova, e il modo minore
+stesso. Acceso, mette `project--lsp-file` su `project-file-functions` e
+`project--lsp-mode-changed` su `after-change-major-mode-hook`, per un modo
+maggiore cambiato dopo l'apertura, e li applica ai file già aperti; spento,
+li toglie e spegne `lsp-mode` nei buffer che hanno `project--lsp` nei dati,
+quelli in cui lo ha acceso lui. Senza il modulo `lsp` --- né caricato né
+dichiarato con `:autoload`, come lo dichiara `default-configuration` ---
+rifiuta, e lo dice.
+
+Il server non si sceglie qui: `lsp-mode` acceso nel buffer chiede a
+`lsp--server-for` quello della coppia (nome della voce, radice), e il primo
+file del progetto e del linguaggio lo avvia, gli altri lo condividono
+(@mod-lsp). La radice di `lsp` è quella di `project-root`, salvo una funzione
+di `lsp-root-functions`, e coincide con quella dell'hook.
+
+`executable-find` è una primitiva di `remote.rs`: sulla macchina della
+directory di lavoro, qui cerca il programma nelle directory del `PATH` di
+`getenv`, con `find_executable` di `local.rs`, e risponde con il percorso;
+su un'altra macchina chiede `Executables` all'agente (@remoto-processi) e
+risponde con il nome, che è ciò che fa partire il programma lì. Un nome con
+una directory è il file che nomina, e si cerca solo qui. Una macchina che non
+risponde subito dà nil, come `host-executables`.
+
+`lsp_tests` prova, con il server finto dei suoi test, due file di un
+progetto che condividono un server avviato una volta, un file fuori da ogni
+progetto e uno di un linguaggio il cui programma non c'è, che restano senza
+`lsp-mode`, e il modo acceso e spento con un buffer in cui `lsp-mode` era
+acceso a mano; `project_tests` il rifiuto senza il modulo, e `remote_tests`
+`executable-find` qui, su una macchina remota e su una che si sta
+connettendo.
+
++ *Nel modulo dei progetti, non in `lsp`.* Che cosa sia un file di un
+  progetto lo sa `project`; `lsp` sa avviare un server per un buffer, e
+  resta usabile senza progetti, con `minor-mode-enable` per modo. Scartato:
+  un'opzione di `lsp` che chiedesse a `project`, che legherebbe i due moduli
+  nell'altro verso.
++ *La voce e il programma.* Una voce di `lsp-servers` c'è per molti
+  linguaggi, installati o no: accendere `lsp-mode` solo per la voce farebbe
+  un errore del server a ogni file di un linguaggio senza server. Con
+  `executable-find` un file di quel linguaggio non riceve niente, in
+  silenzio. Scartato: chiedere al server se parte, che costa un processo e
+  un errore per ogni file.
++ *Toglie solo ciò che ha dato.* Spento, il modo spegne `lsp-mode` nei
+  buffer segnati con `project--lsp`; dove l'utente lo ha acceso a mano, o
+  dove lo accende `minor-mode-enable`, resta.
 
 ==== Le tab dei progetti <tab-progetti>
 
@@ -14598,6 +14797,7 @@ Le variabili che l'editor legge da Lisp:
   [`lisp-path`], [vedi @percorsi-moduli], [Dove `require` ed `eval-file` cercano i moduli.],
   [`theme-path`], [vedi @percorsi-moduli], [Dove si cercano i temi.],
   [`help-key`], [`"C-h"`], [Il tasto che, dopo un prefisso, chiede che cosa lo segue.],
+  [`prefix-hint-function`, `prefix-hint-delay`], [`nil` (`which-key-hint` in `init.lisp`), 1], [Chi dice che cosa mostrare di una sequenza a metà, e dopo quanti secondi (@suggerimento-prefisso).],
   [`worker-fuel`], [200.000], [Passi per turno di un worker.],
   [`watch-file-interval`], [3], [I secondi tra un controllo dei file e il seguente (@mod-auto-revert).],
   [`auto-save`, `auto-save-interval`, `auto-save-directory`], [`t`, 30, cache/autosave], [L'autosalvataggio.],

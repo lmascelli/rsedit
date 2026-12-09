@@ -26,6 +26,54 @@ const DEFAULT_HELP_KEY: &str = "C-h";
 /// sequence: the feature missing, not broken.
 const DESCRIBE_PREFIX: &str = "describe-prefix-keys";
 
+/// The keys typed so far of a sequence that is not yet a whole binding, and
+/// where the hint about them stands.
+///
+/// One lock for the two, so that the hint cannot outlive its keys: whatever
+/// ends or lengthens the sequence passes through [`Self::push`] or
+/// [`Self::clear`], which settle the hint too.
+#[derive(Default)]
+pub(super) struct PendingKeys {
+    keys: Vec<KeyEvent>,
+    hint: PrefixHint,
+}
+
+/// Where the hint of the sequence pending stands.
+#[derive(Default)]
+enum PrefixHint {
+    /// Not asked: asked once the sequence has waited `prefix-hint-delay`.
+    #[default]
+    Unasked,
+    /// Not asked, and to be asked at once: the shorter sequence this one grew
+    /// from had a hint on screen, which would otherwise go and come back.
+    Following,
+    /// Asked: the text to show, empty when there is none.
+    Answered(String),
+}
+
+impl PendingKeys {
+    /// Returns the keys typed so far.
+    fn keys(&self) -> &[KeyEvent] {
+        &self.keys
+    }
+
+    /// Adds EVENT to the sequence. A hint about the shorter sequence no longer
+    /// holds, and one on screen is followed at once.
+    fn push(&mut self, event: KeyEvent) {
+        self.keys.push(event);
+        self.hint = match &self.hint {
+            PrefixHint::Answered(text) if !text.is_empty() => PrefixHint::Following,
+            _ => PrefixHint::Unasked,
+        };
+    }
+
+    /// Ends the sequence, and its hint with it.
+    fn clear(&mut self) {
+        self.keys.clear();
+        self.hint = PrefixHint::Unasked;
+    }
+}
+
 /// What the keymaps say of the sequence typed so far.
 enum Bound<B: BufferTrait> {
     /// Run this.
@@ -170,6 +218,116 @@ impl<B: BufferTrait> EditorState<B> {
         self.clear_prefix_argument();
     }
 
+    /// Returns how long until the sequence typed part-way is to be asked about,
+    /// or `None` when nothing is to be: no sequence, no
+    /// `prefix-hint-function`, or an answer for this sequence already.
+    pub(super) fn prefix_hint_due_in(&self, env: &Arc<Env<EditorState<B>>>) -> Option<Duration> {
+        prefix_hint_function(env)?;
+        let delay = prefix_hint_delay(env);
+        let following = {
+            let pending = self
+                .pending_keys
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match pending.hint {
+                _ if pending.keys().is_empty() => return None,
+                PrefixHint::Answered(_) => return None,
+                PrefixHint::Following => true,
+                PrefixHint::Unasked => false,
+            }
+        };
+        // The wait after the sequence's lock: each is taken alone.
+        Some(if following {
+            Duration::ZERO
+        } else {
+            delay.saturating_sub(self.waited())
+        })
+    }
+
+    /// Asks `prefix-hint-function` about the sequence typed part-way, when it
+    /// is due -- it has waited `prefix-hint-delay`, or grew from one with a
+    /// hint on screen -- and keeps the answer for the frames to come, until
+    /// the sequence ends or grows. Returns whether it asked.
+    ///
+    /// The function is called with no lock held, as a command is: it reads
+    /// the keymaps, and may fail, which the log is told.
+    pub(super) fn ask_prefix_hint(&self, env: &Arc<Env<EditorState<B>>>) -> bool {
+        let Some(function) = prefix_hint_function(env) else {
+            return false;
+        };
+        let delay = prefix_hint_delay(env);
+        let (columns, rows) = {
+            let size = |name: &str, fallback: f64| match env.get_variable(name) {
+                Some(ELispExp::Number(n)) if n.is_finite() && n >= 1.0 => n,
+                _ => fallback,
+            };
+            let columns = size("frame-width", 80.0);
+            let height = size("frame-height", 24.0);
+            (columns, echo_area_limit(env, height as usize) as f64)
+        };
+        let waited = self.waited();
+        let keys = {
+            let pending = self
+                .pending_keys
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let due = match pending.hint {
+                PrefixHint::Following => true,
+                PrefixHint::Unasked => waited >= delay,
+                PrefixHint::Answered(_) => false,
+            };
+            if pending.keys().is_empty() || !due {
+                return false;
+            }
+            pending.keys().to_vec()
+        };
+        let arguments = [
+            ELispExp::string(describe_keys(&keys)),
+            ELispExp::number(columns),
+            ELispExp::number(rows),
+        ];
+        let text = {
+            let _command = self.begin_command();
+            match call_callable(&function, &arguments, env.clone(), self) {
+                Ok(ELispExp::String(text)) => text.to_string(),
+                Ok(_) => String::new(),
+                Err(why) => {
+                    let backtrace = self.take_backtrace_suffix();
+                    self.log_diagnostic(&format!(
+                        "[ERROR] {PREFIX_HINT_FUNCTION}: {why:?}{backtrace}"
+                    ));
+                    String::new()
+                }
+            }
+        };
+        let mut pending = self
+            .pending_keys
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // An answer is about the keys it was asked with: kept only while they
+        // are still the ones pending. A failure is kept as nothing to show, so
+        // that it is not asked again until the sequence changes.
+        if pending.keys() != keys.as_slice() {
+            return false;
+        }
+        pending.hint = PrefixHint::Answered(text);
+        true
+    }
+
+    /// Returns what `prefix-hint-function` said of the sequence typed
+    /// part-way, or an empty string when it said nothing, or nothing is
+    /// pending.
+    pub(super) fn prefix_hint(&self) -> String {
+        let pending = self
+            .pending_keys
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &pending.hint {
+            PrefixHint::Answered(text) if !pending.keys().is_empty() => text.clone(),
+            _ => String::new(),
+        }
+    }
+
     /// Returns what the editor is part-way through reading, written as a
     /// binding is and ending in a dash for the key to come: `C-u 4 C-x-`.
     ///
@@ -180,12 +338,12 @@ impl<B: BufferTrait> EditorState<B> {
         if let Some(arg) = self.prefix_argument() {
             parts.push(arg.describe());
         }
-        let keys = self
+        let pending = self
             .pending_keys
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !keys.is_empty() {
-            parts.push(describe_keys(&keys));
+        if !pending.keys().is_empty() {
+            parts.push(describe_keys(pending.keys()));
         }
         if parts.is_empty() {
             return String::new();
@@ -220,8 +378,8 @@ impl<B: BufferTrait> EditorState<B> {
             // A transient keymap comes before every other, for as long as it is
             // installed. See `TransientKeymap`.
             if let Some(map) = modes.transient() {
-                let hit = map.keymap.get(&pending).cloned();
-                let prefix = map.keymap.is_prefix(&pending);
+                let hit = map.keymap.get(pending.keys()).cloned();
+                let prefix = map.keymap.is_prefix(pending.keys());
                 match (hit, prefix, map.on_unbound) {
                     (Some(ast), _, _) => return Bound::Command(ast),
                     // Part-way through one of the map's own sequences.
@@ -243,8 +401,8 @@ impl<B: BufferTrait> EditorState<B> {
                 }
             }
 
-            let hit = modes.binding_below_transient(&current_modes, &pending);
-            let prefix = modes.is_prefix_below_transient(&current_modes, &pending);
+            let hit = modes.binding_below_transient(&current_modes, pending.keys());
+            let prefix = modes.is_prefix_below_transient(&current_modes, pending.keys());
             match (hit, prefix) {
                 (Some(binding), _) => Bound::Command(binding.target),
                 (None, true) => Bound::Prefix,
@@ -259,13 +417,13 @@ impl<B: BufferTrait> EditorState<B> {
 
         // What the keymaps had to say is said, and their lock given back:
         // reporting writes the echo area, under none of it.
-        let described = describe_keys(&pending);
+        let described = describe_keys(pending.keys());
         // The sequence without its last key, when that much leads somewhere:
         // worked out now, while the keys are at hand, so that `C-x` and then
         // the help key is a question about `C-x`.
-        let reaching_past = match (&bound, pending.len()) {
+        let reaching_past = match (&bound, pending.keys().len()) {
             (Bound::Unbound, len) if len >= 2 => {
-                let prefix = pending[..len - 1].to_vec();
+                let prefix = pending.keys()[..len - 1].to_vec();
                 let names = self.keymap_modes();
                 let current_modes: Vec<&str> = names.iter().map(String::as_str).collect();
                 self.modes(|modes| modes.is_prefix(&current_modes, &prefix))
@@ -273,7 +431,7 @@ impl<B: BufferTrait> EditorState<B> {
             }
             _ => None,
         };
-        let last = pending.last().cloned();
+        let last = pending.keys().last().cloned();
         if !matches!(bound, Bound::Prefix) {
             pending.clear();
         }
@@ -331,7 +489,7 @@ impl<B: BufferTrait> EditorState<B> {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.push(event);
-        let keys = pending.clone();
+        let keys = pending.keys().to_vec();
         let described = describe_keys(&keys);
 
         // `C-u`, `M-3` or `M--` reaches no keymap, since the argument's reader
@@ -457,6 +615,7 @@ impl<B: BufferTrait> EditorState<B> {
             .pending_keys
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .keys()
             .is_empty();
         if !in_sequence
             && !(Commands::<B>::is_prefix_argument_key(&event) && self.local_key_claims(&event))
@@ -493,8 +652,13 @@ impl<B: BufferTrait> EditorState<B> {
                 ast
             }
             // Part of a sequence: its keys are pending, and arrive with the one
-            // that completes it.
-            Dispatch::Nothing => return,
+            // that completes it. A hint on screen follows the sequence now,
+            // before the frame: drawn after it, the echo area would shrink and
+            // grow again.
+            Dispatch::Nothing => {
+                self.ask_prefix_hint(env);
+                return;
+            }
             Dispatch::Unbound {
                 described,
                 prefix,
@@ -581,7 +745,8 @@ impl<B: BufferTrait> EditorState<B> {
         self.pending_keys
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+            .keys()
+            .to_vec()
     }
 }
 

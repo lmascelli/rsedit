@@ -36,7 +36,8 @@ pub struct FrameSnapshot {
 
     /// The rows of the echo area, top to bottom, as the front end draws them
     /// at the bottom of the frame: the lines of [`Self::prompt`] when there
-    /// is one, else those of [`Self::echo_message`], as many as
+    /// is one, else those of what `prefix-hint-function` said of the keys
+    /// being typed, else those of [`Self::echo_message`], as many as
     /// `max-echo-area-height` lets them take, cut by
     /// `echo_rows`. The windows were composed in the rows
     /// above them. One empty row when there is nothing to say.

@@ -956,8 +956,22 @@ mod tests {
             &ctx,
         );
         let programs = texts(run("(host-executables)", &env, &ctx));
+        let found = text(run(r#"(executable-find "rsedit-tool")"#, &env, &ctx));
+        let not_runnable = run(r#"(executable-find "notes.txt")"#, &env, &ctx);
+        let named = text(run(
+            &format!("(executable-find {:?})", program.display().to_string()),
+            &env,
+            &ctx,
+        ));
+        let missing = run(r#"(executable-find "sh")"#, &env, &ctx);
         std::fs::remove_dir_all(&directory).unwrap();
         assert_eq!(programs, ["rsedit-tool"]);
+        assert_eq!(found, Some(program.display().to_string()));
+        assert!(not_runnable.is_nil());
+        // A name with a directory is the file it names, whatever the PATH.
+        assert_eq!(named, Some(program.display().to_string()));
+        // Only the PATH `setenv' gave is looked in.
+        assert!(missing.is_nil());
     }
 
     #[test]
@@ -998,6 +1012,13 @@ mod tests {
         assert!(names.is_sorted(), "{names:?}");
         let programs = texts(run("(host-executables)", &env, &ctx));
         assert!(programs.iter().any(|name| name == "sh"), "{programs:?}");
+        // Found on the agent's PATH, not on the one `setenv' left here, and
+        // by its name alone.
+        assert_eq!(
+            text(run(r#"(executable-find "sh")"#, &env, &ctx)).as_deref(),
+            Some("sh")
+        );
+        assert!(run(r#"(executable-find "rsedit-no-such-tool")"#, &env, &ctx).is_nil());
         connection.close();
     }
 
@@ -1027,6 +1048,7 @@ mod tests {
             r#"(host-getenv "PATH")"#,
             "(host-getenv-names)",
             "(host-executables)",
+            r#"(executable-find "sh")"#,
         ] {
             assert!(run(src, &env, &ctx).is_nil(), "{src}");
         }

@@ -1614,6 +1614,136 @@ BEGIN {
         assert_eq!(contents(&name, &env, &ctx), "one\ntwo\nthree\n");
     }
 
+    // -----------------------------------------------------------------------
+    // project-lsp-mode: the files of projects get lsp-mode by themselves
+    // -----------------------------------------------------------------------
+
+    /// The editor of `editor`, with SANDBOX a project and lsp-mode given to
+    /// no mode by itself: what `project-lsp-mode' gives is all there is.
+    fn project_editor(sandbox: &Sandbox) -> (Ctx, Arc<Env<Ctx>>) {
+        std::fs::create_dir_all(sandbox.0.join(".git")).expect("a repository");
+        let (ctx, env) = editor(sandbox, "utf-32");
+        run(
+            r#"(minor-mode-disable 'lsp-mode 'fundamental-mode)
+               (setq project-markers '(".git"))"#,
+            &env,
+            &ctx,
+        );
+        (ctx, env)
+    }
+
+    fn lsp_on(name: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> bool {
+        run(&format!(r#"(minor-mode-p 'lsp-mode "{name}")"#), env, ctx).is_truthy()
+    }
+
+    #[test]
+    fn a_server_is_available_when_its_entry_s_program_is_installed() {
+        let sandbox = Sandbox::new("available");
+        let (ctx, env) = editor(&sandbox, "utf-32");
+        assert_eq!(
+            run("(lsp-server-available-p 'fundamental-mode)", &env, &ctx),
+            LispExp::t()
+        );
+        assert!(run("(lsp-server-available-p 'no-such-mode)", &env, &ctx).is_nil());
+        run(
+            r#"(setq lsp-servers
+                 (list (list 'fundamental-mode "gone" (list "rsedit-no-such-server"))))"#,
+            &env,
+            &ctx,
+        );
+        assert!(run("(lsp-server-available-p 'fundamental-mode)", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn with_project_lsp_mode_the_files_of_a_project_share_one_server() {
+        let sandbox = Sandbox::new("project-share");
+        let a = sandbox.file("a.fake", "one\n");
+        let b = sandbox.file("b.fake", "two\n");
+        let (ctx, env) = project_editor(&sandbox);
+        assert_eq!(run("(project-lsp-mode 1)", &env, &ctx), LispExp::t());
+        let first = open(&a, &env, &ctx);
+        let second = open(&b, &env, &ctx);
+        assert!(lsp_on(&first, &env, &ctx));
+        assert!(lsp_on(&second, &env, &ctx));
+        for file in [&a, &b] {
+            logged(
+                &sandbox,
+                &[
+                    r#""method":"textDocument/didOpen""#,
+                    &format!(r#""uri":"file://{file}""#),
+                ],
+                &env,
+                &ctx,
+            );
+        }
+        assert_eq!(
+            run("lsp--servers", &env, &ctx),
+            run(&format!("(list {})", server(&sandbox)), &env, &ctx)
+        );
+        assert_eq!(
+            sandbox
+                .log()
+                .lines()
+                .filter(|line| line.contains(r#""method":"initialize""#))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn with_project_lsp_mode_no_server_or_no_project_gives_no_lsp_mode() {
+        let sandbox = Sandbox::new("project-none");
+        let a = sandbox.file("a.fake", "one\n");
+        let lone = Sandbox::new("project-none-lone");
+        let b = lone.file("b.fake", "two\n");
+        let (ctx, env) = project_editor(&sandbox);
+        run("(project-lsp-mode 1)", &env, &ctx);
+        // In no project.
+        run(r#"(setq project-markers '("NO-SUCH-MARKER"))"#, &env, &ctx);
+        let outside = open(&b, &env, &ctx);
+        assert!(!lsp_on(&outside, &env, &ctx));
+        // In one, but with a server that is not installed.
+        run(
+            r#"(setq project-markers '(".git"))
+               (setq lsp-servers
+                 (list (list 'fundamental-mode "gone" (list "rsedit-no-such-server"))))"#,
+            &env,
+            &ctx,
+        );
+        let inside = open(&a, &env, &ctx);
+        assert!(!lsp_on(&inside, &env, &ctx));
+        assert!(run("lsp--servers", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn project_lsp_mode_turned_on_and_off_gives_and_takes_only_its_own() {
+        let sandbox = Sandbox::new("project-toggle");
+        let a = sandbox.file("a.fake", "one\n");
+        let b = sandbox.file("b.fake", "two\n");
+        let (ctx, env) = project_editor(&sandbox);
+        let first = open(&a, &env, &ctx);
+        let second = open(&b, &env, &ctx);
+        assert!(!lsp_on(&first, &env, &ctx));
+        run(
+            &format!(r#"(minor-mode-on 'lsp-mode "{second}")"#),
+            &env,
+            &ctx,
+        );
+        // On: the files open get it.
+        run("(project-lsp-mode)", &env, &ctx);
+        assert_eq!(ctx.get_echo_message(), "project-lsp-mode on");
+        assert!(lsp_on(&first, &env, &ctx));
+        // Off: taken from those it gave it to, and only from them.
+        run("(project-lsp-mode)", &env, &ctx);
+        assert_eq!(ctx.get_echo_message(), "project-lsp-mode off");
+        assert!(!lsp_on(&first, &env, &ctx));
+        assert!(lsp_on(&second, &env, &ctx));
+        // And a file opened then gets nothing.
+        let c = sandbox.file("c.fake", "three\n");
+        let third = open(&c, &env, &ctx);
+        assert!(!lsp_on(&third, &env, &ctx));
+    }
+
     /// The same server on another machine, `/ssh:dev:`: an agent served in
     /// the test's own process runs it, and this machine's names are the
     /// server's own.
