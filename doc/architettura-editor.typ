@@ -1924,7 +1924,8 @@ sequenza non finisce. Il modulo `which-key` (@mod-which-key) risponde con i
 tasti che possono seguire.
 
 `pending_keys` tiene i tasti e lo stato del suggerimento in un `PendingKeys`,
-sotto lo stesso lock: `Unasked`, `Following` o `Answered(testo)`. Tutto ciò che
+sotto lo stesso lock. Lo stato è `Inactive` a sequenza vuota. Una sequenza
+a metà può essere in `Unasked(istante)`, `Following` o `Answered(testo)`. Tutto ciò che
 allunga la sequenza passa da `push` e tutto ciò che la chiude da `clear`, che
 sistemano anche il suggerimento: non c'è un percorso che svuoti i tasti e
 dimentichi il testo.
@@ -1932,8 +1933,8 @@ dimentichi il testo.
 #ref-table(
   columns: (3.4cm, 1fr),
   header: ([Momento], [Che cosa succede]),
-  [un tasto allunga la sequenza], [`push`: se c'era un testo sullo schermo lo stato diventa `Following`, altrimenti `Unasked`. `dispatch_key_event`, ricevuto `Dispatch::Nothing`, chiama subito `ask_prefix_hint`, che chiede solo in `Following`.],
-  [l'attesa], [`next_redraw_in` conta `prefix_hint_due_in`: quanto manca a `prefix-hint-delay` dall'inizio dell'attesa, lo stesso `since` dei timer di inattività (`waited`); zero in `Following`; nulla quando la risposta c'è già o la funzione è nil.],
+  [un tasto allunga la sequenza], [`push` passa a `Following` se c'era un testo sullo schermo, altrimenti registra l'istante del tasto in `Unasked`. `dispatch_key_event`, ricevuto `Dispatch::Nothing`, chiama subito `ask_prefix_hint`, che chiede in `Following` o quando il ritardo è già trascorso.],
+  [l'attesa], [`next_redraw_in` include `prefix_hint_due_in`, che misura `prefix-hint-delay` dall'ultimo tasto del prefisso. Il movimento del mouse e gli altri eventi senza un nuovo tasto lasciano invariata la scadenza. In `Following` la scadenza è immediata. Senza sequenza o funzione, oppure con una risposta già pronta, il suggerimento non richiede un risveglio.],
   [la scadenza], [`tick` chiama `ask_prefix_hint`: copia i tasti, rilascia il lock, chiama la funzione con un budget suo (`begin_command`) e tiene la risposta solo se i tasti sono ancora quelli. Un errore va nel log e vale come nessun testo.],
   [il frame], [`snapshot` legge `prefix_hint` accanto a `pending_input`; l'area messaggi mostra la domanda di una mappa transitoria, se c'è, poi il suggerimento, poi il messaggio.],
   [la fine della sequenza], [`clear`, da un comando, un tasto non legato, `C-g` o `abandon_pending_input`: il testo se ne va con i tasti.],

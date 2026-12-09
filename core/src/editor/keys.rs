@@ -41,14 +41,28 @@ pub(super) struct PendingKeys {
 /// Where the hint of the sequence pending stands.
 #[derive(Default)]
 enum PrefixHint {
-    /// Not asked: asked once the sequence has waited `prefix-hint-delay`.
+    /// There is no sequence pending.
     #[default]
-    Unasked,
+    Inactive,
+    /// Waits `prefix-hint-delay` from the last key in the sequence.
+    Unasked(Instant),
     /// Not asked, and to be asked at once: the shorter sequence this one grew
     /// from had a hint on screen, which would otherwise go and come back.
     Following,
     /// Asked: the text to show, empty when there is none.
     Answered(String),
+}
+
+impl PrefixHint {
+    fn due_in(&self, now: Instant, delay: Duration) -> Option<Duration> {
+        match self {
+            Self::Inactive | Self::Answered(_) => None,
+            Self::Unasked(since) => {
+                Some(delay.saturating_sub(now.saturating_duration_since(*since)))
+            }
+            Self::Following => Some(Duration::ZERO),
+        }
+    }
 }
 
 impl PendingKeys {
@@ -59,18 +73,18 @@ impl PendingKeys {
 
     /// Adds EVENT to the sequence. A hint about the shorter sequence no longer
     /// holds, and one on screen is followed at once.
-    fn push(&mut self, event: KeyEvent) {
+    fn push(&mut self, event: KeyEvent, now: Instant) {
         self.keys.push(event);
         self.hint = match &self.hint {
             PrefixHint::Answered(text) if !text.is_empty() => PrefixHint::Following,
-            _ => PrefixHint::Unasked,
+            _ => PrefixHint::Unasked(now),
         };
     }
 
     /// Ends the sequence, and its hint with it.
     fn clear(&mut self) {
         self.keys.clear();
-        self.hint = PrefixHint::Unasked;
+        self.hint = PrefixHint::Inactive;
     }
 }
 
@@ -224,24 +238,12 @@ impl<B: BufferTrait> EditorState<B> {
     pub(super) fn prefix_hint_due_in(&self, env: &Arc<Env<EditorState<B>>>) -> Option<Duration> {
         prefix_hint_function(env)?;
         let delay = prefix_hint_delay(env);
-        let following = {
-            let pending = self
-                .pending_keys
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            match pending.hint {
-                _ if pending.keys().is_empty() => return None,
-                PrefixHint::Answered(_) => return None,
-                PrefixHint::Following => true,
-                PrefixHint::Unasked => false,
-            }
-        };
-        // The wait after the sequence's lock: each is taken alone.
-        Some(if following {
-            Duration::ZERO
-        } else {
-            delay.saturating_sub(self.waited())
-        })
+        let now = self.work.now();
+        self.pending_keys
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .hint
+            .due_in(now, delay)
     }
 
     /// Asks `prefix-hint-function` about the sequence typed part-way, when it
@@ -265,18 +267,13 @@ impl<B: BufferTrait> EditorState<B> {
             let height = size("frame-height", 24.0);
             (columns, echo_area_limit(env, height as usize) as f64)
         };
-        let waited = self.waited();
+        let now = self.work.now();
         let keys = {
             let pending = self
                 .pending_keys
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let due = match pending.hint {
-                PrefixHint::Following => true,
-                PrefixHint::Unasked => waited >= delay,
-                PrefixHint::Answered(_) => false,
-            };
-            if pending.keys().is_empty() || !due {
+            if pending.hint.due_in(now, delay) != Some(Duration::ZERO) {
                 return false;
             }
             pending.keys().to_vec()
@@ -361,11 +358,12 @@ impl<B: BufferTrait> EditorState<B> {
     /// rolled over or `last-command`, which are all past the point where this
     /// returns.
     fn resolve_key_sequence(&self, event: KeyEvent) -> Dispatch<B> {
+        let now = self.work.now();
         let mut pending = self
             .pending_keys
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        pending.push(event);
+        pending.push(event, now);
 
         // Read before the modes are taken: buffers come before modes.
         let names = self.keymap_modes();
@@ -484,11 +482,12 @@ impl<B: BufferTrait> EditorState<B> {
         watcher: ELispExp<B>,
         env: &Arc<Env<EditorState<B>>>,
     ) {
+        let now = self.work.now();
         let mut pending = self
             .pending_keys
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        pending.push(event);
+        pending.push(event, now);
         let keys = pending.keys().to_vec();
         let described = describe_keys(&keys);
 

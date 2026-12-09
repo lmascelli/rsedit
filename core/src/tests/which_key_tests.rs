@@ -109,6 +109,29 @@ mod tests {
     }
 
     #[test]
+    fn input_activity_without_another_key_does_not_postpone_the_hint() {
+        let (ctx, env) = editor();
+        press('c', true, &ctx, &env);
+        ctx.work().advance(Duration::from_millis(600));
+        ctx.note_input_activity();
+
+        let frame = ctx.snapshot(&env, 80, 24);
+        assert_eq!(
+            ctx.next_redraw_in(&env, &frame),
+            Some(Duration::from_millis(400))
+        );
+
+        ctx.work().advance(Duration::from_millis(399));
+        ctx.tick(&env);
+        assert_eq!(echo_area(&ctx, &env), "");
+
+        ctx.note_input_activity();
+        ctx.work().advance(Duration::from_millis(1));
+        ctx.tick(&env);
+        assert_eq!(echo_area(&ctx, &env), "hint for C-c");
+    }
+
+    #[test]
     fn the_function_is_given_the_columns_and_the_rows_the_echo_area_has() {
         let (ctx, env) = editor();
         run(

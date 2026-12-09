@@ -14,7 +14,7 @@
       - Registri e segnalibri: C-x r è libero per questo.
       - Narrowing (C-x n n).
 - [ ] more lsp functionalities
-- [ ] different zoom levels
+- [ ] ristrutturazione dei manuali + manuali associati ad i plugins
 - [ ] gestione dei file molto grandi.
 
 --------------------------------------------------
