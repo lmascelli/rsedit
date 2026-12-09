@@ -11,7 +11,7 @@ mod frame;
 mod ssh;
 
 pub use agent::{FileKind, Found, Hello, Install, Kind, Names, Op, PROTOCOL, Status};
-pub use fields::{Failure, Reader, Writer};
+pub use fields::{Failure, FileTime, Reader, Writer};
 pub use frame::{Frame, FrameKind, HEADER, MAX_FRAME, read_frame, write_frame};
 pub use ssh::{
     Greeting, MAX_PREAMBLE, SshHost, Unheard, agent_script, agent_script_in, attach_script,

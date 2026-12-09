@@ -12,7 +12,7 @@ use super::ignore::{self, Pattern, Verdict};
 use super::process::{in_own_group, in_own_session};
 use crate::buffer::io_status::is_missing;
 use crate::paths::{expand_path_in, split_for_completion};
-use crate::wire::{FileKind, Status};
+use crate::wire::{FileKind, FileTime, Status};
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io::PipeReader;
@@ -551,7 +551,7 @@ fn status_of(metadata: &std::fs::Metadata) -> Status {
     Status {
         kind,
         len: metadata.len(),
-        modified: metadata.modified().ok(),
+        modified: metadata.modified().ok().map(FileTime::from),
         mode,
     }
 }

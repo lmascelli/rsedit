@@ -4,15 +4,19 @@
 //! `stat` itself, and reading and writing the file, are `host/disk.rs`'s.
 //!
 //! Design: `doc/architettura-editor.typ, <file-su-disco>`.
-use std::time::SystemTime;
+use crate::wire::FileTime;
 
 /// A file's modification time and length, as of some moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileStamp {
+    /// To the nanosecond the file's own system gave, and not as this
+    /// system's clock would round it: a stamp read on another machine goes
+    /// back to it unchanged, to be compared there (see [`FileTime`]).
+    ///
     /// `None` when the platform or filesystem would not say, in which case the
     /// length is the whole of what there is to compare. Rare, and better than
     /// refusing to watch the file at all.
-    pub modified: Option<SystemTime>,
+    pub modified: Option<FileTime>,
     pub len: u64,
 }
 

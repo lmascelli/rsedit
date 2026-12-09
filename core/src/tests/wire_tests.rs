@@ -5,8 +5,8 @@
 #[cfg(test)]
 mod tests {
     use crate::wire::{
-        ERROR_KINDS, Failure, Frame, FrameKind, HEADER, Hello, Install, Kind, MAX_FRAME, Names, Op,
-        PROTOCOL, Reader, WireError, Writer, read_frame, write_frame,
+        ERROR_KINDS, Failure, FileTime, Frame, FrameKind, HEADER, Hello, Install, Kind, MAX_FRAME,
+        Names, Op, PROTOCOL, Reader, WireError, Writer, read_frame, write_frame,
     };
     use std::io;
     use std::path::PathBuf;
@@ -78,10 +78,10 @@ mod tests {
     fn a_stamp_comes_back_with_its_instant_or_without_one() {
         let instants = [
             None,
-            Some(UNIX_EPOCH),
-            Some(UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789)),
-            Some(UNIX_EPOCH - Duration::new(86_400, 1)),
-            Some(UNIX_EPOCH - Duration::from_secs(5)),
+            FileTime::new(0, 0),
+            FileTime::new(1_700_000_000, 123_456_789),
+            FileTime::new(-86_401, 999_999_999),
+            FileTime::new(-5, 0),
         ];
         for (len, modified) in instants.into_iter().enumerate() {
             let bytes = written(|w| {
@@ -92,6 +92,43 @@ mod tests {
             assert_eq!(r.stamp().unwrap(), (len as u64 * 1000, modified));
             r.finish().unwrap();
         }
+    }
+
+    /// What broke every remote save from Windows: an instant kept as this
+    /// system's clock holds it, in tenths of a microsecond there, went back
+    /// to the agent without its last two digits, and was another stamp.
+    #[test]
+    fn a_stamp_read_is_written_back_byte_for_byte_to_the_nanosecond() {
+        let bytes = written(|w| {
+            w.i64(1_765_000_000).u32(123_456_789).u64(8);
+        });
+        let (len, modified) = Reader::new(&bytes).stamp().unwrap();
+        let kept = crate::buffer::FileStamp { modified, len };
+        let again = written(|w| {
+            w.stamp(kept.len, kept.modified);
+        });
+        assert_eq!(again, bytes);
+    }
+
+    #[test]
+    fn an_instant_of_this_system_is_split_into_seconds_and_nanoseconds_after_them() {
+        // Tenths of a microsecond, which every system's clock holds.
+        let cases = [
+            (UNIX_EPOCH, FileTime::new(0, 0)),
+            (
+                UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_700),
+                FileTime::new(1_700_000_000, 123_456_700),
+            ),
+            (
+                UNIX_EPOCH - Duration::new(86_400, 100),
+                FileTime::new(-86_401, 999_999_900),
+            ),
+            (UNIX_EPOCH - Duration::from_secs(5), FileTime::new(-5, 0)),
+        ];
+        for (instant, expected) in cases {
+            assert_eq!(Some(FileTime::from(instant)), expected, "{instant:?}");
+        }
+        assert_eq!(FileTime::new(0, 1_000_000_000), None);
     }
 
     #[test]

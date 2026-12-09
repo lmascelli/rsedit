@@ -3,9 +3,8 @@
 //! `Stat` and `List` say of a path.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-protocollo>`.
-use super::{Failure, FrameKind, Reader, WireError, Writer};
+use super::{Failure, FileTime, FrameKind, Reader, WireError, Writer};
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 /// The version of the agent's protocol, which the hello carries. An editor
 /// speaks only to the agent it carries, so a change asks for no
@@ -268,7 +267,7 @@ pub enum FileKind {
 pub struct Status {
     pub kind: FileKind,
     pub len: u64,
-    pub modified: Option<SystemTime>,
+    pub modified: Option<FileTime>,
     /// The permission bits as Unix writes them, `0o7777` at most; elsewhere
     /// `0o444` for what is read-only, `0o666` for the rest.
     pub mode: u32,

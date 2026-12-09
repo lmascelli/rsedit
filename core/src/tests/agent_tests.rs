@@ -18,7 +18,8 @@ mod tests {
     use crate::host::local::{self, Rules};
     use crate::text::search::{Found, Pattern};
     use crate::wire::{
-        FileKind, Frame, Hello, Kind, Op, PROTOCOL, Reader, Status, Writer, read_frame, write_frame,
+        FileKind, FileTime, Frame, Hello, Kind, Op, PROTOCOL, Reader, Status, Writer, read_frame,
+        write_frame,
     };
     use crate::{print_env, serve_agent};
     use std::collections::{HashMap, HashSet};
@@ -178,7 +179,7 @@ mod tests {
             &mut self,
             path: &Path,
             contents: &[u8],
-            expected: Option<(u64, Option<std::time::SystemTime>)>,
+            expected: Option<(u64, Option<FileTime>)>,
         ) -> Vec<u8> {
             let number = self.request(Op::Write, |w| {
                 w.path(path).bool(expected.is_some());
@@ -308,6 +309,44 @@ mod tests {
         client.close().unwrap();
     }
 
+    /// The save that an editor on Windows could never make: the file's
+    /// instant has nanoseconds that are not tenths of a microsecond, as on
+    /// Linux, and the stamp the read gave, kept as the editor keeps it, has
+    /// to be the stamp the write is asked to find.
+    #[test]
+    fn a_write_with_the_stamp_its_read_gave_goes_through_to_the_nanosecond() {
+        let sandbox = Sandbox::new("nanoseconds");
+        let path = sandbox.path("fine.txt");
+        std::fs::write(&path, b"original").unwrap();
+        let instant = std::time::UNIX_EPOCH + Duration::new(1_765_000_000, 123_456_789);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(instant)
+            .unwrap();
+        let mut client = Client::start();
+
+        let number = client.request(Op::Read, |w| {
+            w.path(&path).u64(u64::MAX);
+        });
+        let answer = client.answer(number);
+        let (len, modified) = Reader::new(&answer[0].body).stamp().unwrap();
+        let read = crate::buffer::FileStamp { modified, len };
+        assert_eq!(
+            read.modified,
+            Some(FileTime::from(
+                std::fs::metadata(&path).unwrap().modified().unwrap()
+            )),
+            "the instant the file has, to the nanosecond its system keeps"
+        );
+
+        let reply = client.write(&path, b"edited", Some((read.len, read.modified)));
+        assert_eq!(Reader::new(&reply).u8().unwrap(), 0, "written, no conflict");
+        assert_eq!(std::fs::read(&path).unwrap(), b"edited");
+        client.close().unwrap();
+    }
+
     #[test]
     fn stat_and_stat_many_say_what_is_at_each_path() {
         let sandbox = Sandbox::new("stat");
@@ -324,7 +363,11 @@ mod tests {
         assert_eq!((status.kind, status.len), (FileKind::File, 3));
         assert_eq!(
             status.modified,
-            std::fs::metadata(&file).unwrap().modified().ok()
+            std::fs::metadata(&file)
+                .unwrap()
+                .modified()
+                .ok()
+                .map(FileTime::from)
         );
 
         let missing = sandbox.path("missing");

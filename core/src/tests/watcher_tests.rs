@@ -14,6 +14,7 @@ mod tests {
     use crate::host::remote::connection::{Body, Connection};
     use crate::jobs::watcher::DEFAULT_WATCH_INTERVAL;
     use crate::serve_agent;
+    use crate::wire::FileTime;
     use crate::work::Stop;
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::path::PathBuf;
@@ -129,7 +130,7 @@ mod tests {
         // anything. Reading "I do not know" as "it changed" would reload a
         // buffer on the strength of never having looked at it.
         let stamp = FileStamp {
-            modified: Some(SystemTime::UNIX_EPOCH),
+            modified: FileTime::new(0, 0),
             len: 3,
         };
         assert_eq!(compare(None, Some(stamp)), OnDisk::Unknown);
@@ -143,11 +144,11 @@ mod tests {
         // mine" is a question about two clocks; "different" is a question the
         // filesystem can answer.
         let recorded = FileStamp {
-            modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1000)),
+            modified: FileTime::new(1000, 0),
             len: 10,
         };
         let older = FileStamp {
-            modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(500)),
+            modified: FileTime::new(500, 0),
             len: 10,
         };
         assert_eq!(compare(Some(recorded), Some(older)), OnDisk::Changed);
@@ -159,11 +160,11 @@ mod tests {
         // filesystem's granularity. Recording the length alongside is what
         // shrinks it to "same second *and* same byte count".
         let recorded = FileStamp {
-            modified: Some(SystemTime::UNIX_EPOCH),
+            modified: FileTime::new(0, 0),
             len: 10,
         };
         let same_time = FileStamp {
-            modified: Some(SystemTime::UNIX_EPOCH),
+            modified: FileTime::new(0, 0),
             len: 11,
         };
         assert_eq!(compare(Some(recorded), Some(same_time)), OnDisk::Changed);
@@ -172,7 +173,7 @@ mod tests {
     #[test]
     fn a_file_that_is_gone_says_so_rather_than_saying_changed() {
         let recorded = FileStamp {
-            modified: Some(SystemTime::UNIX_EPOCH),
+            modified: FileTime::new(0, 0),
             len: 10,
         };
         assert_eq!(compare(Some(recorded), None), OnDisk::Gone);

@@ -6,6 +6,7 @@
 //! Design: `doc/architettura-editor.typ, <file-su-disco>`.
 use crate::buffer::FileStamp;
 use crate::buffer::io_status::is_missing;
+use crate::wire::FileTime;
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -24,10 +25,7 @@ pub(crate) struct Stat {
 pub(crate) fn stat(path: impl AsRef<Path>) -> std::io::Result<Option<Stat>> {
     match std::fs::metadata(path) {
         Ok(metadata) => Ok(Some(Stat {
-            stamp: FileStamp {
-                modified: metadata.modified().ok(),
-                len: metadata.len(),
-            },
+            stamp: stamp_from(&metadata),
             is_dir: metadata.is_dir(),
         })),
         Err(why) if is_missing(&why) => Ok(None),
@@ -56,11 +54,15 @@ pub(crate) fn open(path: impl AsRef<Path>) -> std::io::Result<(File, FileStamp)>
 
 /// Returns the stamp of FILE, an open file.
 pub(crate) fn stamp_of(file: &File) -> std::io::Result<FileStamp> {
-    let metadata = file.metadata()?;
-    Ok(FileStamp {
-        modified: metadata.modified().ok(),
+    Ok(stamp_from(&file.metadata()?))
+}
+
+/// Returns the stamp METADATA describes.
+fn stamp_from(metadata: &Metadata) -> FileStamp {
+    FileStamp {
+        modified: metadata.modified().ok().map(FileTime::from),
         len: metadata.len(),
-    })
+    }
 }
 
 /// Removes the file at PATH. One that is already gone is not an error: what

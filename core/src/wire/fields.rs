@@ -6,11 +6,46 @@
 use super::WireError;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The nanoseconds of a stamp whose instant is missing: never a count of
 /// nanoseconds within a second.
 pub const NO_INSTANT: u32 = u32::MAX;
+
+/// The instant a file was last modified, as the system that holds the file
+/// gave it: the seconds from the epoch, and the nanoseconds after them, as a
+/// stamp is written.
+///
+/// Not a `SystemTime`, because a stamp is only ever compared, and has to
+/// compare equal to itself after a round trip to the other machine and back.
+/// A `SystemTime` holds an instant only as finely as its own system counts:
+/// on Windows, in tenths of a microsecond. The stamp of a file on Linux,
+/// read there to the nanosecond, would lose its last two digits in an editor
+/// on Windows, and the agent, asked to write only over the file it was
+/// given, would find another and refuse every save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FileTime {
+    secs: i64,
+    /// Fewer than a second's: [`NO_INSTANT`] is never one.
+    nanos: u32,
+}
+
+impl FileTime {
+    /// Returns the instant SECS seconds and NANOS nanoseconds from the epoch;
+    /// `None` when NANOS are a second or more.
+    pub fn new(secs: i64, nanos: u32) -> Option<FileTime> {
+        (nanos < 1_000_000_000).then_some(FileTime { secs, nanos })
+    }
+}
+
+impl From<SystemTime> for FileTime {
+    /// The instant as this system holds it: to the nanosecond where it
+    /// counts so finely, an instant before 1970 too.
+    fn from(instant: SystemTime) -> FileTime {
+        let (secs, nanos) = split_instant(instant);
+        FileTime { secs, nanos }
+    }
+}
 
 /// The kinds of error the wire names, each by its index. The table only
 /// grows, at the end: a kind written by a newer process and unknown here is
@@ -175,8 +210,8 @@ impl Writer {
     /// Writes a file's stamp, its length LEN and the instant it was MODIFIED,
     /// if it has one: the seconds from the epoch as an `i64`, the nanoseconds
     /// as a `u32` -- [`NO_INSTANT`] for none -- and the length as a `u64`.
-    pub fn stamp(&mut self, len: u64, modified: Option<SystemTime>) -> &mut Self {
-        let (secs, nanos) = modified.map_or((0, NO_INSTANT), split_instant);
+    pub fn stamp(&mut self, len: u64, modified: Option<FileTime>) -> &mut Self {
+        let (secs, nanos) = modified.map_or((0, NO_INSTANT), |at| (at.secs, at.nanos));
         self.i64(secs).u32(nanos).u64(len)
     }
 
@@ -305,19 +340,18 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Reads a file's stamp: its length, and its instant if it has one.
-    pub fn stamp(&mut self) -> Result<(u64, Option<SystemTime>), WireError> {
+    /// Reads a file's stamp: its length, and its instant if it has one, to
+    /// the nanosecond it was written with, whatever this system's clock
+    /// counts in.
+    pub fn stamp(&mut self) -> Result<(u64, Option<FileTime>), WireError> {
         let secs = self.i64()?;
         let nanos = self.u32()?;
         let len = self.u64()?;
         if nanos == NO_INSTANT {
             return Ok((len, None));
         }
-        if nanos >= 1_000_000_000 {
-            return Err(WireError::Invalid("more nanoseconds than a second has"));
-        }
-        let instant = join_instant(secs, nanos)
-            .ok_or(WireError::Invalid("an instant this system cannot hold"))?;
+        let instant = FileTime::new(secs, nanos)
+            .ok_or(WireError::Invalid("more nanoseconds than a second has"))?;
         Ok((len, Some(instant)))
     }
 
@@ -353,15 +387,4 @@ fn split_instant(instant: SystemTime) -> (i64, u32) {
             }
         }
     }
-}
-
-/// Returns the instant SECS seconds and NANOS nanoseconds from the epoch, if
-/// this system's clock reaches it.
-fn join_instant(secs: i64, nanos: u32) -> Option<SystemTime> {
-    let whole = if secs >= 0 {
-        UNIX_EPOCH.checked_add(Duration::from_secs(secs as u64))
-    } else {
-        UNIX_EPOCH.checked_sub(Duration::from_secs(secs.unsigned_abs()))
-    };
-    whole?.checked_add(Duration::from_nanos(u64::from(nanos)))
 }

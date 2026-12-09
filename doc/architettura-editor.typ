@@ -9392,7 +9392,7 @@ rilegge nello stesso ordine (`wire/fields.rs`):
   [`u8` … `i64`], [Interi a larghezza fissa, little-endian. `bool` è un `u8`, 0 o 1.],
   [`count`, `bytes`, `text`], [Una lunghezza `u32`, poi gli elementi o i byte. `text` è UTF-8. Un conteggio oltre i byte che restano si rifiuta prima di allocare.],
   [`path`], [I byte del nome: su Unix un nome non è per forza UTF-8.],
-  [`stamp`], [Il timbro di un file: i secondi dall'epoca in un `i64`, i nanosecondi in un `u32` --- `NO_INSTANT` se l'istante manca --- e la lunghezza in un `u64`. Si scrive da una lunghezza e un istante, senza nominare il tipo di `buffer/`.],
+  [`stamp`], [Il timbro di un file: i secondi dall'epoca in un `i64`, i nanosecondi in un `u32` --- `NO_INSTANT` se l'istante manca --- e la lunghezza in un `u64`. Si scrive da una lunghezza e un `FileTime`, e si rilegge negli stessi: secondi e nanosecondi come sono sul filo, senza passare per un `SystemTime`, che ha la risoluzione del sistema che lo tiene. Un timbro si confronta soltanto, e deve tornare all'altra macchina com'era (@remoto-file). Non nomina il tipo di `buffer/`.],
   [`failure`], [Un errore, `Failure`: il genere, come indice in `ERROR_KINDS`; il codice del sistema che l'ha dato, in un `i32`, zero per nessuno; il messaggio.],
 )
 
@@ -10346,7 +10346,13 @@ in `start_file_io` come in `reserve_file_write`.
 atteso, la lunghezza e i byte in `Part` nella coda del grosso. I controlli e
 il rename li fa l'agente, con l'orologio della sua macchina, e il conflitto è
 quello di un file locale; la copia di recupero si fa prima, su questa
-macchina. Le sincrone chiedono l'host a `connected_host`, e su un host che si
+macchina. Il timbro atteso è quello che l'agente ha dato, tornato a lui
+uguale fino al nanosecondo: `FileStamp` tiene l'istante come `FileTime`
+(@remoto-protocollo) e non come `SystemTime`, che su Windows conta in decimi
+di microsecondo. Un editor su Windows toglierebbe altrimenti le ultime due
+cifre al timbro di un file su Linux, l'agente troverebbe ogni volta un altro
+timbro, e ogni salvataggio, confermato o no, sarebbe un conflitto. Le
+sincrone chiedono l'host a `connected_host`, e su un host che si
 connette falliscono subito. `save_named`, che serve `save-buffer-async` e
 `write-file-async`, aspetta il saluto con `after_connection`, come
 `find-file-async`, e nel seguito si richiama: il `~` di una destinazione si
