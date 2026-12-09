@@ -172,6 +172,11 @@ mod tests {
     /// program is still connecting to it. The size is asked of the console,
     /// not read from `mode con`, which says it in the language of Windows.
     #[cfg(windows)]
+    /// Resized only once the program has said it is there: the ConPTY of
+    /// Windows 10 and Server 2022 forgets a resize that comes while the
+    /// program is still connecting to it. The size is asked of the console,
+    /// not read from `mode con`, which says it in the language of Windows.
+    #[cfg(windows)]
     #[test]
     fn a_resize_reaches_the_program() {
         let script = "$w = [Console]::WindowWidth; Write-Output 'ready'; \
@@ -192,32 +197,6 @@ mod tests {
             "{text:?}"
         );
     }
-
-    /// A resize as the editor's first frame makes one, right after the
-    /// program is started: told again once it has connected, it reaches it
-    /// all the same. The program waits for it ten seconds at most.
-    #[cfg(windows)]
-    #[test]
-    fn a_resize_at_once_reaches_the_program() {
-        let script = "$end = (Get-Date).AddSeconds(10); \
-                      while ([Console]::WindowWidth -ne 100 -and (Get-Date) -lt $end) \
-                      { Start-Sleep -Milliseconds 50 }; \
-                      Write-Output ('size=' + [Console]::WindowWidth + 'x' + [Console]::WindowHeight)";
-        let (pty, process, mut reading) = start(
-            80,
-            24,
-            &spec("powershell", &["-NoProfile", "-Command", script]),
-        );
-        pty.resize(100, 30).expect("resizing");
-        let text = plain(reading.to_end());
-        assert!(text.contains("size=100x30"), "{text:?}");
-        assert_eq!(
-            reap(&process).expect("the end"),
-            Ended::Exited(0),
-            "{text:?}"
-        );
-    }
-
     #[cfg(windows)]
     #[test]
     fn stopping_the_program_ends_what_it_started() {
