@@ -140,7 +140,7 @@ in the cell FIELD after COUNT characters that are no blank, AFTER t when a
 blank is just before; or (ITEM end LINE) past the last `|' of the row's LINE.
 BEFORE are the lines of the row above TEXT, parsed."
   (let* ((pipes (tables--pipes text))
-         (last-pipe (nth (- (length pipes) 1) pipes)))
+         (last-pipe (car (last pipes))))
     (if (and last-pipe
              (> column last-pipe)
              (string= (string-trim (substring text (+ last-pipe 1))) ""))

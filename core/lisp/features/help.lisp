@@ -63,7 +63,7 @@ it again: (KIND ARGUMENTS...).")
   "The last key of SEQUENCE."
   ;; The key that asks a prefix where it goes, as the editor reads `help-key'.
   (let ((parts (split-string sequence " ")))
-    (nth (- (length parts) 1) parts)))
+    (car (last parts))))
 
 (defun help--symbol (name)
   "NAME as a symbol, whether it arrived as one or as a string."

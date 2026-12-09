@@ -1094,7 +1094,7 @@ was made from, until it is shown there again."
         (start (tab-get 'project-tab-start)))
     (dolist (window (window-list))
       (let* ((history (window-history window))
-             (oldest (and history (nth (- (length history) 1) history))))
+             (oldest (car (last history))))
         (if (and start (equal oldest start))
             (setq history (reverse (cdr (reverse history)))))
         (dolist (buffer (cons (window-buffer window) history))
