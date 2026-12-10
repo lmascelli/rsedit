@@ -579,14 +579,16 @@ a prefix."
 (defcommand help-follow () nil
   "Describe the name under the cursor, as a function if it is one, as a
 variable or a hook if not; on the Manual: line, open that page."
-  (let ((name (help--symbol-at-point)))
-    (cond ((null name) (message "Nothing under the cursor"))
-          ((and (functionp 'manpage) (string-prefix-p "Manual: " (current-line)))
-           (manpage name))
-          ((functionp (intern name)) (help-function name))
-          ((or (boundp (intern name)) (variable-doc (intern name)) (hook-info name))
-           (help-variable name))
-          (t (message "Nothing known about %s" name)))))
+  (let ((line (current-line))
+        (prefix "Manual: "))
+    (if (and (functionp 'manpage-rsedit) (string-prefix-p prefix line))
+        (manpage-rsedit (substring line (length prefix)))
+        (let ((name (help--symbol-at-point)))
+          (cond ((null name) (message "Nothing under the cursor"))
+                ((functionp (intern name)) (help-function name))
+                ((or (boundp (intern name)) (variable-doc (intern name)) (hook-info name))
+                 (help-variable name))
+                (t (message "Nothing known about %s" name)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Keys

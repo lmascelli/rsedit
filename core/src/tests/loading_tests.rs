@@ -764,7 +764,7 @@ mod tests {
         sandbox.file(
             "hello/plugin.lisp",
             r#"(define-plugin hello :version "0.1" :requires (dired help)
-                 :description "Says hello.")
+                 :description "Says hello." :manuals ("man/hello.txt" "docs/hello-setup.txt"))
                (setq ran t)"#,
         );
         sandbox.file("hello/hello.lisp", "(setq hello-loaded t) (provide 'hello)");
@@ -776,6 +776,7 @@ mod tests {
         assert_eq!(hello.name, "hello");
         assert_eq!(hello.version.as_deref(), Some("0.1"));
         assert_eq!(hello.requires, ["dired", "help"]);
+        assert_eq!(hello.manuals, ["man/hello.txt", "docs/hello-setup.txt"]);
         assert_eq!(hello.description.as_deref(), Some("Says hello."));
         assert!(logged(&ctx, "misnamed"), "a plugin passed over says why");
         assert!(env.get_variable("ran").is_none(), "read, not evaluated");
@@ -791,10 +792,39 @@ mod tests {
             run("(cdr (assoc 'requires (plugin-info 'hello)))", &env, &ctx),
             run("'(dired help)", &env, &ctx)
         );
+        assert_eq!(
+            run("(cdr (assoc 'manuals (plugin-info 'hello)))", &env, &ctx),
+            run(r#"'("man/hello.txt" "docs/hello-setup.txt")"#, &env, &ctx)
+        );
         assert!(run("(plugin-info 'misnamed)", &env, &ctx).is_nil());
         set_path("lisp-path", &[&hello.directory], &env);
         run("(require 'hello)", &env, &ctx);
         assert!(env.get_variable("hello-loaded").is_some());
+    }
+
+    #[test]
+    fn plugin_manual_paths_must_be_a_list_of_relative_files() {
+        let (ctx, env) = editor();
+        let sandbox = Sandbox::new("plugin-manuals");
+        sandbox.file("legacy/plugin.lisp", "(define-plugin legacy)");
+        for (name, value) in [
+            ("absolute", r#"("/outside.txt")"#),
+            ("parent", r#"("docs/../../outside.txt")"#),
+            ("empty", r#"("")"#),
+            ("not-a-string", "(42)"),
+            ("not-a-list", r#""manual.txt""#),
+        ] {
+            sandbox.file(
+                &format!("{name}/plugin.lisp"),
+                &format!("(define-plugin {name} :manuals {value})"),
+            );
+        }
+        let plugins = ctx.find_plugins(&sandbox.0);
+        assert_eq!(plugins.len(), 1, "{plugins:?}");
+        assert_eq!(plugins[0].name, "legacy");
+        ctx.loader_mut(|loader| loader.set_plugins(plugins));
+        assert!(run("(cdr (assoc 'manuals (plugin-info 'legacy)))", &env, &ctx).is_nil());
+        assert!(logged(&ctx, ":manuals"));
     }
 
     #[test]

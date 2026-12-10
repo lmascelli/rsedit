@@ -1,8 +1,8 @@
 ;;; manpage --- reading manual pages, this editor's and the system's.
 ;;;
-;;; C-h m asks for a page, completing over every one installed, and K opens
-;;; the page named by the word under the cursor; this editor's pages come
-;;; first. User manual: the `getting-help' page.
+;;; C-h m completes over the editor's and its plugins' pages.
+;;; M-x manpage-system-prompt searches the system's pages. User manual: the
+;;; `getting-help' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-manpage>`.
 
 (require 'commands)
@@ -44,18 +44,52 @@ places when there is none.")
   (data-directory "man"))
 
 (defun manpage--rsedit-page-name-p (name)
-  "Whether NAME can be one of this editor's pages: letters, digits, `.', `_',
-`+' and `-', and no `..' -- nothing that leaves the directory of the pages."
+  "Whether NAME can be the name of a shipped page: letters, digits, `.', `_',
+`+' and `-', with no `..'."
   (and (string-match "^[A-Za-z0-9._+-]+$" name)
        (not (string-match "[.][.]" name))))
 
+(setq manpage--rsedit-files 'unindexed)
+
+(defun manpage--read-rsedit-files ()
+  "Collect (NAME . FILE) pairs for the shipped and declared plugin manuals."
+  (let ((directory (manpage--rsedit-directory))
+        (files nil))
+    (when directory
+      (dolist (file (list-dir directory))
+        (when (string-match "^(.+)\\.txt$" file)
+          (let ((name (match-string 1 file)))
+            (when (manpage--rsedit-page-name-p name)
+              (setq files (cons (cons name (concat (file-name-as-directory directory) file))
+                                files)))))))
+    (dolist (plugin (plugins))
+      (let* ((info (plugin-info plugin))
+             (root (file-name-as-directory (cdr (assoc 'directory info)))))
+        (dolist (relative (cdr (assoc 'manuals info)))
+          (let* ((path (expand-file-name (concat root relative)))
+                 (file (file-name-nondirectory path))
+                 (name (if (string-match "^(.+)\\.[^.]+$" file)
+                           (match-string 1 file)
+                           file))
+                 (previous (assoc name files)))
+            (when (and (file-exists-p path) (not (file-directory-p path)))
+              (unless (equal (cdr previous) path)
+                (when previous
+                  (setq name (concat (symbol-name plugin) "/" relative)))
+                (unless (assoc name files)
+                  (setq files (cons (cons name path) files)))))))))
+    (reverse files)))
+
+(defun manpage--rsedit-index ()
+  "The editor and plugin manual files, in completion order."
+  (when (eq manpage--rsedit-files 'unindexed)
+    (setq manpage--rsedit-files (manpage--read-rsedit-files)))
+  manpage--rsedit-files)
+
 (defun manpage--rsedit-page (name)
-  "The text of this editor's page NAME, or nil."
-  (let ((directory (manpage--rsedit-directory)))
-    (if (or (null directory) (not (manpage--rsedit-page-name-p name)))
-        nil
-        (read-file-to-string
-         (concat (file-name-as-directory directory) name ".txt")))))
+  "The text of the editor or plugin page NAME, or nil."
+  (let ((file (cdr (assoc name (manpage--rsedit-index)))))
+    (when file (read-file-to-string file))))
 
 (defun manpage--man-arguments (name)
   "What man is given for NAME, quoted for the shell: `printf(3)' as the
@@ -107,11 +141,6 @@ or the home when there is none."
       (setq end (- end 1)))
     (substring text start end)))
 
-(defun manpage--text (name)
-  "The page for NAME from wherever it is, or nil."
-  (let ((ours (manpage--rsedit-page name)))
-    (if ours ours (manpage--system-page name))))
-
 ;; ---------------------------------------------------------------------------
 ;; Showing it
 ;; ---------------------------------------------------------------------------
@@ -151,13 +180,23 @@ or the home when there is none."
   "The face the emphasis KIND, `bold' or `underline', is drawn in."
   (if (eq kind 'underline) 'manpage-underline 'manpage-bold))
 
+(defun manpage--open (name text)
+  "Show TEXT as the page NAME, or report a missing entry."
+  (if text
+      (manpage--show name text)
+      (message "No manual entry for %s" name)))
+
 (defcommand manpage (name) ("sManual page: ")
-  "Show the manual page NAME: this editor's when it has one, else the
-system's."
-  (let ((text (manpage--text name)))
-    (if text
-        (manpage--show name text)
-        (message "No manual entry for %s" name))))
+  "Show NAME from the editor or plugin manuals first, then the system's."
+  (manpage--open name (or (manpage--rsedit-page name) (manpage--system-page name))))
+
+(defcommand manpage-rsedit (name) ("srsedit manual page: ")
+  "Show NAME from the editor or plugin manuals."
+  (manpage--open name (manpage--rsedit-page name)))
+
+(defcommand manpage-system (name) ("sSystem manual page: ")
+  "Show NAME from the system manuals."
+  (manpage--open name (manpage--system-page name)))
 
 (defcommand manpage-at-point () nil
   "Show the manual page named by the word under the cursor. K in a manual
@@ -184,6 +223,18 @@ page."
   "Manual page names matching INPUT, best first."
   (fuzzy-filter input (manpage-names)))
 
+(defun manpage--rsedit-candidates (input)
+  "Editor and plugin manual page names matching INPUT."
+  (fuzzy-filter input (mapcar 'car (manpage--rsedit-index))))
+
+(defun manpage--system-candidates (input)
+  "System manual page names matching INPUT."
+  (fuzzy-filter input (manpage--system-names)))
+
+(defun manpage-names ()
+  "Every manual page name found, with the editor and plugin manuals first."
+  (append (mapcar 'car (manpage--rsedit-index)) (manpage--system-names)))
+
 (setq manpage--names nil)
 (setq manpage--names-for nil)
 (setq manpage--building-for nil)
@@ -193,10 +244,8 @@ page."
   "The name the background build of the list of pages runs under, for
 `stop-worker'.")
 
-(defun manpage-names ()
-  "Every manual page name found, this editor's first: the list the background
-build fills in, or, when nothing has been built for `manpage-path', one built
-now."
+(defun manpage--system-names ()
+  "The system manual page names found for `manpage-path'."
   ;; Kept, not walked on every Tab: built in the background, below.
   (cond
    ;; Being built for this path, with something to hand out. Asked first: a
@@ -207,12 +256,6 @@ now."
    ;; Nothing built or building for this path: walked now, since an empty
    ;; list is a wrong answer.
    (t (manpage--reindex-now))))
-
-(defun manpage--directories ()
-  "Where to look for pages, this editor's own first."
-  (append (let ((ours (manpage--rsedit-directory)))
-            (if (and ours (file-directory-p ours)) (list ours) nil))
-          manpage-path))
 
 (defun manpage--names-in (directory)
   "The page names in DIRECTORY and below it."
@@ -233,7 +276,7 @@ now."
   ;; up if `manpage-path' is no longer FOR-PATH.
   (fiber
    (let ((gathered nil)
-         (left (manpage--directories)))
+         (left for-path))
      (while left
        (if (not (equal for-path manpage-path))
            ;; The path changed: the new path's job answers.
@@ -262,14 +305,16 @@ the end."
       (progn
         (setq manpage--index-announce nil)
         (message (if finished
-                     (format "%d manual pages" (length manpage--names))
+                     (format "%d system manual pages" (length manpage--names))
                      "Looking for manual pages did not finish -- see the log")))))
 
 (defun manpage--reindex ()
   "Start building the list of page names in the background, and return the
 job's name. A build already running is replaced."
-  ;; The previous names stay, handed out until the first directory lands;
-  ;; `manpage--names-for' at nil says they are not complete.
+  ;; A rebuild of the same path can keep its names until the first batch.
+  (unless (or (equal manpage--names-for manpage-path)
+              (equal manpage--building-for manpage-path))
+    (setq manpage--names nil))
   (setq manpage--names-for nil)
   (setq manpage--building-for manpage-path)
   (background-call manpage-index-job
@@ -285,25 +330,34 @@ in the background first."
   (setq manpage--names (let ((names nil))
                          (mapc (lambda (directory)
                                  (setq names (append names (manpage--names-in directory))))
-                               (manpage--directories))
+                               manpage-path)
                          names))
   (setq manpage--names-for manpage-path)
   manpage--names)
 
 (defcommand manpage-reindex () nil
-  "Look for manual pages again, in the background, and say how many there are
-when done: for after installing some."
+  "Refresh the editor and plugin manual index and rebuild the system manual index."
   (setq manpage--index-announce t)
+  (setq manpage--rsedit-files 'unindexed)
   (setq manpage--homes nil)
   (manpage--reindex)
   (message "Looking for manual pages..."))
 
 (defcommand manpage-prompt () nil
-  "Ask for a manual page, completing over every one installed, and show it.
-C-h m."
-  (minibuffer-read "Manual page:"
-                   (lambda (name) (if (string= name "") nil (manpage name)))
-                   'manpage-candidates
+  "Find and show a page from the editor or plugin manuals. C-h m."
+  (minibuffer-read "rsedit manual page:"
+                   (lambda (name) (unless (string= name "") (manpage-rsedit name)))
+                   'manpage--rsedit-candidates
+                   nil))
+
+(defcommand manpage-system-prompt () nil
+  "Find and show a page from the system manuals."
+  (unless (or (equal manpage--names-for manpage-path)
+              (equal manpage--building-for manpage-path))
+    (manpage--reindex))
+  (minibuffer-read "System manual page:"
+                   (lambda (name) (unless (string= name "") (manpage-system name)))
+                   'manpage--system-candidates
                    nil))
 
 ;; A completion source: `C-M-i' in a manual buffer offers page names.
@@ -344,19 +398,14 @@ C-h m."
 (setq manpage--homes nil)
 
 (defun manpage--read-homes ()
-  "An alist from each name an rsedit page's SYNOPSIS lists to that page."
-  (let ((directory (manpage--rsedit-directory))
-        (homes nil))
-    (if (and directory (file-directory-p directory))
-        (mapc (lambda (file)
-                (if (string-match "^(.+)\\.txt$" file)
-                    (let ((page (match-string 1 file))
-                          (text (read-file-to-string
-                                 (concat (file-name-as-directory directory) file))))
-                      (mapc (lambda (name) (setq homes (cons (cons name page) homes)))
-                            (manpage--synopsis-names text)))))
-              (list-dir directory)))
-    homes))
+  "An alist from each name in an editor or plugin page's SYNOPSIS to that page."
+  (let ((homes nil))
+    (dolist (page (manpage--rsedit-index))
+      (let ((text (read-file-to-string (cdr page))))
+        (when text
+          (dolist (name (manpage--synopsis-names text))
+            (setq homes (cons (cons name (car page)) homes))))))
+    (reverse homes)))
 
 (defun manpage-home (name)
   "The page of this editor's manual whose SYNOPSIS lists NAME, a symbol or a
@@ -378,7 +427,8 @@ string, or nil: the page C-h f and C-h v name."
 
 ;; The Manual menu, on the bar of a page of the manual: the `menus' page.
 (menu-bar-add '("Manual" "Page of the Word") 'manpage-at-point nil :mode 'manpage-mode)
-(menu-bar-add '("Manual" "Open Page...") 'manpage-prompt nil :mode 'manpage-mode)
+(menu-bar-add '("Manual" "Open rsedit Page...") 'manpage-prompt nil :mode 'manpage-mode)
+(menu-bar-add '("Manual" "Open System Page...") 'manpage-system-prompt nil :mode 'manpage-mode)
 (menu-bar-add '("Manual" "Look for Pages Again") 'manpage-reindex nil
               :mode 'manpage-mode)
 (menu-bar-add '("Manual" "--close") nil nil :mode 'manpage-mode)
@@ -397,10 +447,6 @@ string, or nil: the page C-h f and C-h v name."
 ;; The faces of the page's own emphasis, which this module names.
 (define-face 'manpage-bold nil nil '("bold"))
 (define-face 'manpage-underline nil nil '("underline"))
-
-;; Started now, so that the first `C-h m' has a list waiting. A job with a
-;; name: loading this file again starts it again, not twice.
-(manpage--reindex)
 
 (log "manpage loaded")
 (provide 'manpage)

@@ -8,7 +8,7 @@ use super::boot::top_level;
 use super::*;
 use crate::managers::Plugin;
 use risp::{ParserError, SourceMap};
-use std::path::Path;
+use std::path::{Component, Path};
 
 /// The directories the editor's modules are kept in, by kind, in the order
 /// `lisp-path` lists them: `lisp/base` and the others in the data
@@ -312,7 +312,7 @@ impl<B: BufferTrait> EditorState<B> {
 }
 
 /// Returns the plugin TEXT describes, a descriptor found in DIRECTORY:
-/// `(define-plugin NAME :version "0.1" :requires (dired) :description "…")`,
+/// `(define-plugin NAME :version "0.1" :requires (dired) :manuals ("man/foo.txt"))`,
 /// NAME the directory's own name, and each keyword optional.
 fn read_descriptor<B: BufferTrait>(text: &str, directory: &Path) -> Result<Plugin, String> {
     let form: ELispExp<B> = Parser::new(text)
@@ -351,6 +351,7 @@ fn read_descriptor<B: BufferTrait>(text: &str, directory: &Path) -> Result<Plugi
         version: None,
         requires: Vec::new(),
         description: None,
+        manuals: Vec::new(),
         directory: directory.to_path_buf(),
     };
     let mut rest = items[2..].iter();
@@ -364,6 +365,26 @@ fn read_descriptor<B: BufferTrait>(text: &str, directory: &Path) -> Result<Plugi
                     .iter()
                     .filter_map(symbol)
                     .collect()
+            }
+            Some(":manuals") => {
+                if !value.is_nil() && !matches!(value, ELispExp::Form(_)) {
+                    return Err(":manuals must be a list of relative file names".into());
+                }
+                for item in crate::primitives::args::list(value) {
+                    let file = string(&item)
+                        .ok_or_else(|| ":manuals entries must be strings".to_string())?;
+                    let path = Path::new(&file);
+                    if path.file_name().is_none()
+                        || !path
+                            .components()
+                            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+                    {
+                        return Err(format!(
+                            ":manuals entry {file:?} must name a file inside the plugin"
+                        ));
+                    }
+                    plugin.manuals.push(file);
+                }
             }
             // Unknown keys are left for what a later editor may read.
             _ => {}

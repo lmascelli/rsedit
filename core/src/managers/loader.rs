@@ -46,6 +46,8 @@ pub struct Plugin {
     /// its own files `require` what they use.
     pub requires: Vec<String>,
     pub description: Option<String>,
+    /// Manual files declared by the descriptor, relative to the plugin.
+    pub manuals: Vec<String>,
     pub directory: PathBuf,
 }
 

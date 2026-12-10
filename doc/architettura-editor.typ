@@ -12658,6 +12658,7 @@ Un plugin è una cartella di `plugins`, nella directory dei dati, con un
 
 ```lisp
 (define-plugin hello :version "0.1" :requires (dired)
+  :manuals ("man/hello.txt")
   :description "Says hello from dired.")
 ```
 
@@ -12669,6 +12670,9 @@ che `plugins` e `plugin-info` leggono, e le loro cartelle in `lisp-path` e
 `theme-path`; del loro codice non si carica nulla finché `init.lisp` non fa
 `(require 'hello)`. `:requires` è un dato per chi installa: i moduli del
 plugin chiedono da sé ciò che usano.
+`:manuals` elenca i file del manuale con percorsi relativi alla cartella
+del plugin. `plugin-info` espone l'elenco, che `manpage` usa anche per i
+plugin di cui non è stato caricato il codice.
 
 È la base di un gestore di pacchetti, che manca: nessun comando installa,
 aggiorna o toglie un plugin, e versione e dipendenze non si controllano. Un
@@ -14023,9 +14027,11 @@ che va.
 
 === `manpage` <mod-manpage>
 
-`C-h m` chiede una pagina, completando su tutte quelle installate, e `K` apre
-quella nominata dalla parola sotto il cursore; le pagine dell'editor vengono
-prima. `man` formatta quelle del sistema, con `manpage-path` come `MANPATH`.
+`C-h m` completa sulle pagine dell'editor e su quelle dichiarate dai plugin.
+`manpage-system-prompt` completa sulle pagine di sistema. `K` apre la pagina
+nominata dalla parola sotto il cursore, cercando prima nei manuali dell'editor
+e dei plugin. `man` formatta le pagine del sistema, con `manpage-path` come
+`MANPATH`.
 Il nome arriva alla shell tra apici, con `shell-quote-argument`, e
 `printf(3)` diventa la sezione e il nome, `3 printf`, come in Emacs: un nome
 con spazi, `;` o `*` arriva a `man` e non alla shell. Una pagina dell'editor
@@ -14046,8 +14052,9 @@ che non può uscire dalla directory delle pagine.
   non sbagliata, perché si aggiungono directory intere; una lista vuota invece
   è sbagliata, e allora si percorre subito. Si ricostruisce quando
   `manpage-path` cambia.
-+ *Avviato al caricamento, ma nessuno lo aspetta.* È un'ottimizzazione, non una
-  gara. Il lavoro ha un nome: ricaricare il file lo riavvia, non lo raddoppia.
++ *Il catalogo dell'editor usa i file dichiarati.* Include i file distribuiti
+  dall'editor e risolve i percorsi dei manuali rispetto alla cartella di
+  ciascun plugin. Il prompt di sistema avvia l'indice di sistema quando serve.
 
 === `menus` <mod-menus>
 

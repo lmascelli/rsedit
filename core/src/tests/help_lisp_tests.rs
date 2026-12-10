@@ -829,4 +829,82 @@ mod tests {
             .unwrap_or_default();
         assert!(manual.contains("demo - a page for the test"), "{manual:?}");
     }
+
+    #[test]
+    fn editor_and_system_manual_prompts_have_separate_candidates_and_lookup() {
+        let (ctx, env) = editor();
+        let pages = demo_pages("scopes", &ctx, &env);
+        let plugin = pages.0.join("example");
+        std::fs::create_dir_all(plugin.join("docs")).unwrap();
+        std::fs::write(
+            plugin.join("plugin.lisp"),
+            r#"(define-plugin example :manuals ("docs/demo.txt" "docs/plugin-guide.txt" "missing.txt"))"#,
+        )
+        .unwrap();
+        std::fs::write(
+            plugin.join("docs/demo.txt"),
+            "NAME\n    Plugin's demo page\n\nSYNOPSIS\n    (plugin-demo)\n\nDESCRIPTION\n",
+        )
+        .unwrap();
+        std::fs::write(plugin.join("docs/plugin-guide.txt"), "Plugin guide").unwrap();
+        std::fs::write(plugin.join("docs/unlisted.txt"), "Unlisted file").unwrap();
+        let plugins = ctx.find_plugins(&pages.0);
+        ctx.loader_mut(|loader| loader.set_plugins(plugins));
+
+        let system = pages.0.join("system");
+        std::fs::create_dir_all(system.join("man1")).unwrap();
+        std::fs::write(system.join("man1/demo.1"), "A system page").unwrap();
+        std::fs::write(system.join("man1/system-only.1"), "Another system page").unwrap();
+        env.set_variable(
+            "manual-test-path".into(),
+            LispExp::string(system.display().to_string()),
+        );
+        run(
+            r#"(setq manpage-path (list manual-test-path))
+               (defun manpage--system-page (name) (concat "System page: " name))
+               (defun plugin-demo () "A command on the plugin's demo page." nil)"#,
+            &env,
+            &ctx,
+        );
+
+        press('h', true, &ctx, &env);
+        press('m', false, &ctx, &env);
+        assert!(ctx.minibuffer_is_open());
+        assert_eq!(
+            names(&run(r#"(minibuffer-candidates "")"#, &env, &ctx)),
+            ["demo", "example/docs/demo.txt", "plugin-guide"]
+        );
+        assert!(run("manpage--names", &env, &ctx).is_nil());
+        run(r#"(insert "system-only") (minibuffer-confirm)"#, &env, &ctx);
+        assert!(ctx.with_buffer("*Manual*", |_| ()).is_none());
+
+        run("(manpage-system-prompt)", &env, &ctx);
+        assert_eq!(
+            names(&run(r#"(minibuffer-candidates "")"#, &env, &ctx)),
+            ["demo", "system-only"]
+        );
+        run(r#"(insert "demo") (minibuffer-confirm)"#, &env, &ctx);
+        assert_eq!(
+            ctx.with_buffer("*Manual*", |buf| buf.text.to_string())
+                .as_deref(),
+            Some("System page: demo")
+        );
+
+        run(r#"(help-function "plugin-demo")"#, &env, &ctx);
+        let help = page(&ctx);
+        let link = "Manual: example/docs/demo.txt";
+        let at = help.find(link).expect("the qualified manual link");
+        run(
+            &format!(
+                "(goto-char {}) (help-follow)",
+                help[..at].chars().count() + 1
+            ),
+            &env,
+            &ctx,
+        );
+        let manual = ctx
+            .with_buffer("*Manual*", |buf| buf.text.to_string())
+            .unwrap();
+        assert!(manual.contains("Plugin's demo page"), "{manual:?}");
+    }
 }

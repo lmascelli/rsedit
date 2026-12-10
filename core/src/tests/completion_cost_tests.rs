@@ -394,8 +394,8 @@ mod tests {
             "but nothing is building any more either, which the mode has to say"
         );
         assert_eq!(
-            count(&run("(length (manpage-names))", &env, &ctx)),
-            10.0 + rsedit_pages(&env, &ctx),
+            count(&run("(length (manpage--system-names))", &env, &ctx)),
+            10.0,
             "so the next ask walks the tree and answers in full"
         );
         assert!(
@@ -422,38 +422,17 @@ mod tests {
         );
     }
 
-    /// How many pages the editor ships of its own, which every count in a
-    /// sandbox is on top of.
-    fn rsedit_pages(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> f64 {
-        count(&run(
-            "(let ((ours (manpage--rsedit-directory)))
-               (if (and ours (file-directory-p ours))
-                   (length (manpage--names-in ours))
-                   0))",
-            env,
-            ctx,
-        ))
-    }
-
     #[test]
-    fn the_index_is_built_in_the_background_when_the_module_loads() {
-        // The whole point of doing it then: the first `C-h m' should find a
-        // list waiting rather than pay for the walk while somebody holds Tab
-        // down. The call is dispatched to the worker, so this waits for it --
-        // and the list is correct either way, because `manpage-names' builds
-        // it itself if the background has not got there yet.
+    fn the_system_prompt_starts_the_background_index() {
         let pages = Pages::new("background", 20);
         let (ctx, env) = with_manpage(&pages);
-        // Loading the module again triggers it, with the path set.
-        run("(manpage--reindex)", &env, &ctx);
+        assert!(run("manpage--building-for", &env, &ctx).is_nil());
+        run("(manpage-system-prompt)", &env, &ctx);
         settle(&ctx, &env);
         let built = count(&run("(length manpage--names)", &env, &ctx));
-        assert!(
-            built >= 20.0,
-            "the sandbox's pages should be in it: {built}"
-        );
+        assert_eq!(built, 20.0, "only the system pages belong to this index");
         assert_eq!(
-            count(&run("(length (manpage-names))", &env, &ctx)),
+            count(&run("(length (manpage--system-names))", &env, &ctx)),
             built,
             "and asking should use what the worker built rather than walking again"
         );
@@ -466,10 +445,10 @@ mod tests {
         // pages and ten presses.
         let pages = Pages::new("candidates", 1_000);
         let (ctx, env) = with_manpage(&pages);
-        run(r#"(manpage-candidates "page")"#, &env, &ctx);
+        run(r#"(manpage--system-candidates "page")"#, &env, &ctx);
         let started = Instant::now();
         for _ in 0..10 {
-            run(r#"(manpage-candidates "page1")"#, &env, &ctx);
+            run(r#"(manpage--system-candidates "page1")"#, &env, &ctx);
         }
         let spent = started.elapsed();
         assert!(

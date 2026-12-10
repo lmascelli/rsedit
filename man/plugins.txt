@@ -6,10 +6,10 @@ SYNOPSIS
     (plugin-info NAME)
 
 DESCRIPTION
-    A plugin is a folder of modules, and of themes if it has any, that
-    somebody else wrote: installed in the data directory, found when the
-    editor starts, and loaded by name from init.lisp as a module the editor
-    ships is. Finding one loads nothing of it. Its folder is added to
+    A plugin is a folder of modules, with optional themes and manual pages.
+    It is installed in the data directory, found when the editor starts,
+    and can be loaded by name from init.lisp like a shipped module.
+    Finding a plugin loads nothing of it. Its folder is added to
     `lisp-path', and its themes folder to `theme-path', so that
     (require 'NAME) loads it and C-c t lists its themes.
 
@@ -37,6 +37,7 @@ A PLUGIN
         (define-plugin hello
           :version "0.1"
           :requires (dired)
+          :manuals ("man/hello.txt" "docs/hello-setup.txt")
           :description "Says hello from dired.")
 
     The name must be the folder's. Each keyword may be left out, and one
@@ -62,6 +63,20 @@ LOADING ONE
 
     `plugins' lists the plugins found, and `plugin-info' tells what one says
     of itself.
+
+MANUAL PAGES
+    List the plugin's manual files under :manuals. Each string is a file
+    path relative to the folder containing plugin.lisp. Write the pages as
+    plain text. A declared page appears in C-h m as soon as the plugin is
+    discovered, whether or not its Lisp modules are loaded.
+
+    The page name is the file name without its last extension. When that
+    name is already in use, the next page is listed by its plugin and
+    declared path, for example `hello/docs/hello-setup.txt'.
+
+    A SYNOPSIS section can list commands and variables, one per line, as
+    the shipped manual does. The corresponding C-h f and C-h v help pages
+    then link to the manual page.
 
 LIMITS
     Nothing installs, updates or removes a plugin, and the :version and

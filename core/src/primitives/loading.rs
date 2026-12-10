@@ -142,8 +142,9 @@ primitive!(plugins, args, _env, ctx, {
 });
 
 pub const PLUGIN_INFO_DOC: &str = "(plugin-info NAME): Return what the plugin NAME says of \
-         itself in its plugin.lisp, as an association list -- version, description, requires \
-         and directory -- or nil when no plugin of that name was found.\n\n\
+         itself in its plugin.lisp, as an association list -- version, description, requires, \
+         manuals and directory -- or nil when no plugin of that name was found. The manuals \
+         entry lists file names relative to the plugin directory.\n\n\
          Example:\n\
          (cdr (assoc 'version (plugin-info 'my-plugin)))";
 
@@ -167,6 +168,10 @@ primitive!(plugin_info, args, _env, ctx, {
         entry(
             "requires",
             ELispExp::proper_list(plugin.requires.into_iter().map(ELispExp::symbol).collect()),
+        ),
+        entry(
+            "manuals",
+            ELispExp::proper_list(plugin.manuals.into_iter().map(ELispExp::string).collect()),
         ),
         entry(
             "directory",

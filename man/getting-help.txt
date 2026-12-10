@@ -22,7 +22,10 @@ SYNOPSIS
     help-history-length
     help-buffer-name
     (manpage NAME)
+    (manpage-rsedit NAME)
+    (manpage-system NAME)
     (manpage-prompt)
+    (manpage-system-prompt)
     (manpage-at-point)
     (manpage-reindex)
     (manpage-home NAME)
@@ -51,7 +54,7 @@ DESCRIPTION
         C-h M           this buffer's mode, and the keys it binds
         C-h a           every name that matches a pattern
         C-h w           which keys run a command
-        C-h m           a page of this manual
+        C-h m           a page from the rsedit or plugin manuals
         C-h e           everything the editor has said
         C-h ?           this list
 
@@ -94,21 +97,23 @@ PART WAY THROUGH A KEY
     itself: the `which-key' page.
 
 READING THIS MANUAL
-    C-h m asks for a page and completes over every page there is, this
-    editor's first and the system's after them; M-x manpage takes a name
-    without completing it. The system's pages are formatted by man, bold
-    and underlining kept. In a page:
+    C-h m searches the pages rsedit ships and those declared by installed
+    plugins. Start with `guide' for an index of the shipped pages. Use
+    M-x manpage-system-prompt or Help > System Manual... to search the
+    system manuals. The system's pages are formatted by man, with bold
+    and underlining kept.
+
+    M-x manpage takes a name without completing it and looks in the editor
+    and plugin manuals before trying the system. In a page:
 
         K               open the page named by the word under the cursor
         n  p            down and up a line
         q               close the page
         C-M-i           complete the name of a page
 
-    `guide' is the index of this editor's pages. The names are gathered in
-    the background as the editor starts, and gathered again when
-    `manpage-path', where the system's pages are looked for, changes; M-x
-    manpage-reindex gathers them again after something new is installed,
-    and says how many it found.
+    `manpage-path' gives the directories for system manuals. After adding
+    pages, M-x manpage-reindex refreshes the editor and plugin catalogue
+    and rebuilds the system index in the background.
 
 MOVING THE HELP KEY
     Some terminals send C-h for Backspace, so that Backspace starts a help
