@@ -13,6 +13,7 @@ use crate::ui::gutter::{
 };
 use crate::ui::layout::{self, BufferHighlight, Layout, TabWidths};
 use crate::ui::mode_line::{ModeLineView, expand_mode_line};
+use crate::ui::text_scale::{frame_cells, scaled_cells, text_scale};
 use crate::ui::visual_lines::{self, VisualLines, VisualPoint};
 use crate::ui::width::{cells, cut};
 use crate::ui::windows::WrappedWindow;
@@ -82,6 +83,10 @@ pub struct ComposeSettings<'a> {
     pub scroll_conservatively: usize,
     /// The terminals, whose grids the windows that show them draw.
     pub(crate) terminals: Option<&'a super::TerminalScreens>,
+    /// How much larger each step of a buffer's text scale makes its text,
+    /// `text-scale-mode-step`, when the front end draws text at any scale;
+    /// `None` composes every window in the frame's cells.
+    pub text_scale_step: Option<f32>,
 }
 
 /// The name of the minor mode that draws the blanks at the ends of lines, in
@@ -112,11 +117,17 @@ pub struct SpotMarks {
 }
 
 /// One window, as it is drawn: owned data, which outlives the locks it was
-/// composed under. `Default` is a window of nothing, nowhere, for the tests.
-#[derive(Clone, Debug, PartialEq, Default)]
+/// composed under. `Default` is a window of nothing, nowhere, at the frame's
+/// scale, for the tests.
+///
+/// The rectangle, the gutter's width and the status line are in the frame's
+/// cells; the rows, the highlights, the cursor and the gutter's cells are in
+/// the window's own, [`Self::scale`] times as large, of which
+/// [`Self::text_size`] fit in the rectangle.
+#[derive(Clone, Debug, PartialEq)]
 pub struct RenderableWindowView {
-    /// Where the text goes: the status line, the border and the gutter are
-    /// drawn around it.
+    /// Where the text goes, in the frame's cells: the status line, the
+    /// border and the gutter are drawn around it.
     pub rect: Rect,
     pub buffer_name: String,
     /// What its border is labelled with, when it has one; the buffer's name
@@ -139,9 +150,52 @@ pub struct RenderableWindowView {
     /// The gutter, a cell for each row, drawn in the `gutter_width` columns
     /// left of the rectangle; empty when there is none.
     pub gutter: Vec<GutterCell>,
-    /// How many columns [`Self::gutter`] takes, zero for none: stated, since
-    /// the status line spans it too and a window with no rows has no cell.
+    /// How many of the frame's columns [`Self::gutter`] takes, zero for
+    /// none: stated, since the status line spans it too and a window with no
+    /// rows has no cell.
     pub gutter_width: usize,
+    /// How large a cell of the text and of the gutter is, in the frame's: 1,
+    /// unless the buffer's text is scaled and the front end declared that it
+    /// draws scaled text. The status line is the frame's size whatever it is.
+    pub scale: f32,
+}
+
+impl Default for RenderableWindowView {
+    fn default() -> Self {
+        Self {
+            rect: Rect::default(),
+            buffer_name: String::new(),
+            title: None,
+            is_focused: false,
+            cursor_rel_pos: None,
+            cursor_shape: None,
+            lines: Vec::new(),
+            mode_line: None,
+            highlights: Vec::new(),
+            has_border: false,
+            gutter: Vec::new(),
+            gutter_width: 0,
+            scale: 1.0,
+        }
+    }
+}
+
+impl RenderableWindowView {
+    /// Returns how many columns and rows of text the window has: as many of
+    /// its own cells as fit in [`Self::rect`], the rectangle's own at the
+    /// frame's scale.
+    pub fn text_size(&self) -> (usize, usize) {
+        (
+            scaled_cells(self.rect.width, self.scale),
+            scaled_cells(self.rect.height, self.scale),
+        )
+    }
+
+    /// Returns how many of the window's own cells fit in its gutter: what the
+    /// cells of [`Self::gutter`] are drawn across.
+    pub fn gutter_size(&self) -> usize {
+        scaled_cells(self.gutter_width, self.scale)
+    }
 }
 
 impl LayoutNode {
@@ -190,13 +244,18 @@ impl LayoutNode {
                     rect
                 };
 
-                // The rows of text, without the status line: a screenful.
-                win.text_height = rect.height;
+                // How large a cell of its text is, in the frame's, and so how
+                // many rows of text fit: a screenful.
+                let scale = window_scale(win, buffers, settings);
+                win.scale = scale;
+                win.text_frame_rows = rect.height;
+                win.text_height = scaled_cells(rect.height, scale);
 
                 // A terminal's window draws its grid, not its buffer's text.
                 if let Some(view) = super::terminal::terminal_view(
                     win,
                     rect,
+                    scale,
                     is_focused,
                     has_mode_line,
                     buffers,
@@ -250,25 +309,39 @@ impl LayoutNode {
                 // The minibuffer's gutter is its question, in place of the
                 // line numbers: the answer starts after it, and a click is
                 // counted from there as from the numbers.
+                // Counted in the window's own cells, as large as the text's:
+                // the gutter is drawn at the text's scale.
+                let columns = scaled_cells(rect.width, scale);
                 let numbers_width = match &win.prompt {
-                    Some(prompt) => prompt_columns(&prompt.text, rect.width),
-                    None => gutter_columns(gutter_spec, line_count, rect.width),
+                    Some(prompt) => prompt_columns(&prompt.text, columns),
+                    None => gutter_columns(gutter_spec, line_count, columns),
                 };
                 // The signs in front of the numbers, while the buffer has
                 // findings, and if the text keeps room enough.
                 let signs_width = if findings.is_some()
-                    && rect.width >= numbers_width + SIGN_COLUMNS + MIN_TEXT_WIDTH_FOR_GUTTER
+                    && columns >= numbers_width + SIGN_COLUMNS + MIN_TEXT_WIDTH_FOR_GUTTER
                 {
                     SIGN_COLUMNS
                 } else {
                     0
                 };
                 let gutter_width = signs_width + numbers_width;
+                // And taken out of the frame's columns, all those it reaches
+                // into: the text starts on a column of the frame.
+                let gutter_frame_width = frame_cells(gutter_width, scale).min(rect.width);
 
-                win.gutter_width = gutter_width;
+                win.gutter_width = gutter_frame_width;
                 let rect = Rect {
-                    x: rect.x + gutter_width as isize,
-                    width: rect.width.saturating_sub(gutter_width),
+                    x: rect.x + gutter_frame_width as isize,
+                    width: rect.width - gutter_frame_width,
+                    ..rect
+                };
+                // The text's own cells, which everything below counts in: the
+                // scroll, the rows, the cursor, the highlights and the gutter's
+                // rows. The rectangle in the frame is still where they go.
+                let grid = Rect {
+                    width: scaled_cells(rect.width, scale),
+                    height: scaled_cells(rect.height, scale),
                     ..rect
                 };
 
@@ -282,9 +355,9 @@ impl LayoutNode {
                 });
                 let unwrapped = !wrapping && win.wrap.take().is_some();
                 let mut layout = if wrapping {
-                    reconcile_wrapped(win, &rect, buffers, settings, follows_points, resized)
+                    reconcile_wrapped(win, &grid, buffers, settings, follows_points, resized)
                 } else {
-                    compose_layout(win, &rect, buffers, settings.tabs)
+                    compose_layout(win, &grid, buffers, settings.tabs)
                 };
                 if wrapping {
                     if is_focused && let Some((line, column, _, _)) = point_and_size {
@@ -311,11 +384,11 @@ impl LayoutNode {
                             usize::MAX
                         };
                         win.scroll_y =
-                            follow_point(win.scroll_y, c_line, rect.height, conservatively);
+                            follow_point(win.scroll_y, c_line, grid.height, conservatively);
 
                         // Other lines, so other rows: composed again.
                         if win.scroll_y != scrolled_from {
-                            layout = compose_layout(win, &rect, buffers, settings.tabs);
+                            layout = compose_layout(win, &grid, buffers, settings.tabs);
                         }
 
                         // The cells of point's character, which virtual text,
@@ -330,11 +403,11 @@ impl LayoutNode {
                         // its last.
                         if c_screen < win.scroll_x + usize::from(win.scroll_x > 0) {
                             win.scroll_x = c_screen.saturating_sub(1);
-                        } else if c_screen + c_cells > win.scroll_x + rect.width {
-                            win.scroll_x = (c_screen + c_cells).saturating_sub(rect.width);
+                        } else if c_screen + c_cells > win.scroll_x + grid.width {
+                            win.scroll_x = (c_screen + c_cells).saturating_sub(grid.width);
                         }
-                        if c_screen + c_cells == win.scroll_x + rect.width
-                            && c_row.is_some_and(|row| row.truncated(win.scroll_x, rect.width).1)
+                        if c_screen + c_cells == win.scroll_x + grid.width
+                            && c_row.is_some_and(|row| row.truncated(win.scroll_x, grid.width).1)
                         {
                             win.scroll_x += 1;
                         }
@@ -376,25 +449,25 @@ impl LayoutNode {
                         )
                     });
 
-                let mut lines = layout.visible_text(win.scroll_x, rect.width);
+                let mut lines = layout.visible_text(win.scroll_x, grid.width);
                 // Later entries are drawn over earlier ones: see
                 // `window_highlights`.
-                let in_buffer = window_highlights(win, &rect, buffers, settings, is_focused);
+                let in_buffer = window_highlights(win, &grid, buffers, settings, is_focused);
                 // In buffer columns until here; `place` maps, scrolls and cuts
                 // them.
                 let mut highlights =
-                    hl_line_highlights(win, &layout, buffers, is_focused, rect.width);
-                highlights.extend(layout::place(&layout, in_buffer, win.scroll_x, rect.width));
+                    hl_line_highlights(win, &layout, buffers, is_focused, grid.width);
+                highlights.extend(layout::place(&layout, in_buffer, win.scroll_x, grid.width));
                 // The virtual text's own faces last, over the colouring around
                 // it.
-                highlights.extend(layout.virtual_highlights(win.scroll_x, rect.width));
-                highlights.extend(layout.truncation_highlights(win.scroll_x, rect.width));
+                highlights.extend(layout.virtual_highlights(win.scroll_x, grid.width));
+                highlights.extend(layout.truncation_highlights(win.scroll_x, grid.width));
                 if !win.is_prompt()
                     && let Some(guide) = settings.fill_guide
                 {
                     guide.draw(
                         &win.buffer_name,
-                        &rect,
+                        &grid,
                         win.scroll_x,
                         &mut lines,
                         &mut highlights,
@@ -404,9 +477,9 @@ impl LayoutNode {
                 // After the scroll, which decides the lines numbered.
                 let gutter_cells = match &win.prompt {
                     Some(prompt) => {
-                        prompt_cells(&prompt.text, gutter_width, win.scroll_y, rect.height)
+                        prompt_cells(&prompt.text, gutter_width, win.scroll_y, grid.height)
                     }
-                    None if wrapping && numbers_width > 0 => (0..rect.height)
+                    None if wrapping && numbers_width > 0 => (0..grid.height)
                         .map(|index| {
                             if let Some(row) = layout.row(index)
                                 && row.continuation == 0
@@ -433,14 +506,14 @@ impl LayoutNode {
                         gutter_spec,
                         numbers_width,
                         win.scroll_y,
-                        rect.height,
+                        grid.height,
                         line_count,
                         point_line,
                     ),
                 };
                 let gutter_cells = match findings {
                     Some(found) if signs_width > 0 => {
-                        sign_cells(win, &layout, buffers, found, gutter_cells, rect.height)
+                        sign_cells(win, &layout, buffers, found, gutter_cells, grid.height)
                     }
                     _ => gutter_cells,
                 };
@@ -456,8 +529,9 @@ impl LayoutNode {
                     mode_line,
                     has_border: false,
                     gutter: gutter_cells,
-                    gutter_width,
+                    gutter_width: gutter_frame_width,
                     cursor_shape: None,
+                    scale,
                 });
             }
 
@@ -492,6 +566,30 @@ impl LayoutNode {
             }
         }
     }
+}
+
+/// Returns how large a cell of WIN's text is, in the frame's: as large as its
+/// buffer's text scale makes it, when SETTINGS say the front end draws scaled
+/// text, and the frame's otherwise -- and in a prompt's window, whose rows
+/// are counted for its lines and its question.
+fn window_scale<B: BufferTrait>(
+    win: &Window,
+    buffers: &Buffers<B>,
+    settings: ComposeSettings<'_>,
+) -> f32 {
+    let Some(step) = settings.text_scale_step else {
+        return 1.0;
+    };
+    if win.is_prompt() {
+        return 1.0;
+    }
+    buffers.handle(&win.buffer_name).map_or(1.0, |buf| {
+        let steps = buf
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .text_scale;
+        text_scale(step, steps)
+    })
 }
 
 /// Keeps WIN's point, a marker in the buffer it shows that the edits move,

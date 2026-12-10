@@ -111,8 +111,19 @@ pub struct Window {
 
     /// How many rows of text it had when the last frame was composed, or 0
     /// if it has never been on screen: what a screenful is to a scrolling
-    /// command.
+    /// command. Rows of its own cells, [`Self::scale`] high.
     pub text_height: usize,
+
+    /// How many rows of the frame its text took when the last frame was
+    /// composed: [`Self::text_height`] rows of its own cells, and what is
+    /// left of the frame's under them above the status line. What a click
+    /// on the status line is told from.
+    pub text_frame_rows: usize,
+
+    /// How large a cell of its text was, in the frame's, when the last frame
+    /// was composed: 1, unless its buffer's text is scaled and the front end
+    /// draws it so. What a click's row and column are divided by.
+    pub scale: f32,
 
     /// The rectangle it was last drawn in, status line included, or a
     /// zero-sized one if it has never been on screen: what a click is tested
@@ -134,8 +145,9 @@ pub struct Window {
     /// from it.
     pub followed: Option<usize>,
 
-    /// How many columns it gave to its gutter when the last frame was
-    /// composed, zero for none: what a click's column is counted from.
+    /// How many of the frame's columns it gave to its gutter when the last
+    /// frame was composed, zero for none: what a click's column is counted
+    /// from.
     pub gutter_width: usize,
 
     /// Set on the window a prompt is read in, the minibuffer split at the
@@ -180,6 +192,8 @@ impl Window {
             scroll_y: 0,
             wrap: None,
             text_height: 0,
+            text_frame_rows: 0,
+            scale: 1.0,
             rect: Rect::default(),
             show_mode_line: true,
             point: None,

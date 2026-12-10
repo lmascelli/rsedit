@@ -20,7 +20,7 @@ use crate::wire::{FrameKind, Reader, WireError, Writer};
 
 /// The version of the screen's protocol, apart from the agent's: a server
 /// outlives the client that updates, and the two may differ.
-pub const SCREEN_PROTOCOL: u32 = 5;
+pub const SCREEN_PROTOCOL: u32 = 7;
 
 /// The types of the screen's frames. The code of `Hello` never changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -45,11 +45,14 @@ pub enum Message {
     State = 7,
     /// Server to client: a [`SessionStatus`].
     Status = 8,
+    /// Client to server: what the front end can draw, a
+    /// [`Capabilities`](crate::ui::Capabilities), before its first `Resize`.
+    Capabilities = 9,
 }
 
 impl Message {
     /// Every type, in the order of the codes.
-    pub const ALL: [Message; 8] = [
+    pub const ALL: [Message; 9] = [
         Message::Hello,
         Message::Snapshot,
         Message::Ack,
@@ -58,6 +61,7 @@ impl Message {
         Message::Menu,
         Message::State,
         Message::Status,
+        Message::Capabilities,
     ];
 }
 

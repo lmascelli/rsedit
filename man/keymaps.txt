@@ -99,9 +99,16 @@ WHEN SOMETHING TAKES THE KEYBOARD
         a filter    goes on to the other keymaps, and the keymap stays: the
                     completion strip, which lets typing reach the prompt
 
-    `set-transient-keymap' puts up a question, or a filter with
-    PASS-THROUGH. Nothing takes one down but its own bindings, by calling
-    `clear-transient-keymap', so each must bind a way out.
+    `set-transient-keymap' puts up a question, a filter with PASS-THROUGH,
+    or an offer with PASS-THROUGH the symbol release. Nothing takes a
+    question or a filter down but its own bindings, by calling
+    `clear-transient-keymap', so each must bind a way out; an offer goes at
+    the first key it does not bind, and is not put up over a question or a
+    filter. C-x C-+ makes such an offer (see text-scale):
+
+        (set-transient-keymap '(("+" . (text-scale-adjust 1))
+                                ("-" . (text-scale-adjust -1)))
+                              "Use +,- for further adjustment" 'release)
 
 REPEATING
     C-x z runs the last command again, and z after it once more, as often as

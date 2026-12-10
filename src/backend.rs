@@ -4,8 +4,8 @@
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
 use rsedit_core::{
-    BufferTrait, ELispExp, EditorState, Env, FrameSnapshot, KeyEvent, LispContext, Menu,
-    MenuItemId, MouseEvent, TabBarAction, eval, menu_bar_mode, mouse_mode,
+    BufferTrait, Capabilities, ELispExp, EditorState, Env, FrameSnapshot, KeyEvent, LispContext,
+    Menu, MenuItemId, MouseEvent, TabBarAction, eval, menu_bar_mode, mouse_mode,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -16,6 +16,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// snapshot to draw, how long to wait, the menus, and what the front end
 /// reads besides the snapshot.
 pub trait Backend {
+    /// Tells the editor what the front end can draw, before the first size:
+    /// the frames are composed for it.
+    fn declare(&self, capabilities: Capabilities);
     /// Gives the frame its first size, before its first snapshot.
     fn first_size(&self, width: usize, height: usize);
     /// Returns whether the editor still runs.
@@ -99,6 +102,10 @@ impl<'editor, B: BufferTrait> Local<'editor, B> {
 }
 
 impl<B: BufferTrait> Backend for Local<'_, B> {
+    fn declare(&self, capabilities: Capabilities) {
+        self.state.set_capabilities(capabilities);
+    }
+
     /// Tells the editor in `frame-width` and `frame-height`.
     fn first_size(&self, width: usize, height: usize) {
         self.env

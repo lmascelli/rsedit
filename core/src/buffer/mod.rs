@@ -134,6 +134,12 @@ pub struct Buffer<B: BufferTrait> {
     pub writer: Option<WorkId>,
     /// The minor modes on in this buffer, in the order they were turned on.
     pub minor_modes: Vec<ActiveMinor>,
+    /// How many steps of `text-scale-mode-step` this buffer's text is drawn
+    /// larger, below zero smaller, in every window that shows it, by a front
+    /// end that can: Emacs' `text-scale-mode-amount`. 0, the frame's size,
+    /// for a new buffer; kept when the text is read again and when the mode
+    /// changes. How large that is, is the composition's business.
+    pub text_scale: i32,
     /// What this buffer is for: given with [`Buffer::with_role`] before the
     /// buffer joins the table, and read with [`Buffer::role`]. Private, so
     /// that nothing changes it once the buffer is behind its lock.
@@ -239,6 +245,7 @@ impl<B: BufferTrait> Buffer<B> {
             changed: Topic::detached(),
             writer: None,
             minor_modes: Vec::new(),
+            text_scale: 0,
             role: BufferRole::Editing,
         }
     }
@@ -370,6 +377,7 @@ impl<B: BufferTrait> Buffer<B> {
             changed: Topic::detached(),
             writer: None,
             minor_modes: Vec::new(),
+            text_scale: 0,
             role: BufferRole::Editing,
         }
     }

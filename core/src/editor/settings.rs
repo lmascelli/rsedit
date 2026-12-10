@@ -78,7 +78,8 @@ pub const SETTINGS: &[Setting] = &[
               \x20 %b  the buffer's name     %f  the file's path, or the buffer's name\n\
               \x20 %d  the buffer's directory, as `mode-line-directory-style' writes it\n\
               \x20 %m  the major mode        %s  the mode's own state, as vim-mode's NORMAL\n\
-              \x20 %n  the minor modes on, each after a space, as \" Fill\"\n\
+              \x20 %n  the minor modes on, each after a space, as \" Fill\", and the\n\
+              \x20     text scale when it is not 0, as \" +2\"\n\
               \x20 %l  the line, from 1      %c  the column, from 0\n\
               \x20 %p  All when the whole buffer is in the window, or where point is:\n\
               \x20     Top, Bot or a percentage\n\
@@ -202,6 +203,18 @@ pub const SETTINGS: &[Setting] = &[
               by default; above 100 never centres.\n\n\
               Example:\n\
               \x20 (setq scroll-conservatively 101)",
+    },
+    Setting {
+        name: TEXT_SCALE_MODE_STEP,
+        doc: "How much larger each step of `text-scale-increase' makes a buffer's text, and \
+              smaller each step of `text-scale-decrease', as Emacs' `text-scale-mode-step': \
+              the text of a buffer scaled by N steps is drawn this to the power N times the \
+              frame's size, between a quarter and four times. 1.2 unless you change it; \
+              anything else but a number above 1 and at most 4 counts as 1.2. Seen only in a \
+              front end that draws text at any size, the GUI: in a terminal the text keeps the \
+              terminal's size.\n\n\
+              Example:\n\
+              \x20 (setq text-scale-mode-step 1.1)",
     },
     Setting {
         name: DISPLAY_LINE_NUMBERS_WIDTH,
@@ -856,6 +869,24 @@ pub(super) fn scroll_conservatively<B: BufferTrait>(env: &Arc<Env<EditorState<B>
             (n as usize).min(crate::ui::NEVER_RECENTER + 1)
         }
         _ => DEFAULT_SCROLL_CONSERVATIVELY as usize,
+    }
+}
+
+/// The name of the Lisp variable holding how much larger each step of a
+/// buffer's text scale makes its text.
+pub const TEXT_SCALE_MODE_STEP: &str = "text-scale-mode-step";
+
+/// Returns how much larger each step of a buffer's text scale makes its
+/// text, as Lisp has it now: `text-scale-mode-step` when it is a number
+/// above 1 and at most [`crate::ui::MAX_TEXT_SCALE_STEP`], the default
+/// otherwise. Read before composition takes any lock, as the gutter's
+/// settings are, and by the commands that change a scale.
+pub(crate) fn text_scale_step<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> f32 {
+    match env.get_variable(TEXT_SCALE_MODE_STEP) {
+        Some(ELispExp::Number(n)) if n > 1.0 && n <= f64::from(crate::ui::MAX_TEXT_SCALE_STEP) => {
+            n as f32
+        }
+        _ => crate::ui::DEFAULT_TEXT_SCALE_STEP,
     }
 }
 

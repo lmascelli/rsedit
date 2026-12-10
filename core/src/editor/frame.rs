@@ -155,6 +155,12 @@ impl<B: BufferTrait> EditorState<B> {
         let separator_char = window_separator(env);
         let gutter = line_numbers(env);
         let scroll_conservatively = scroll_conservatively(env);
+        // Asked only of a front end that draws scaled text: for any other, a
+        // buffer's text scale changes nothing it is sent.
+        let text_scale_step = self
+            .capabilities()
+            .scaled_text
+            .then(|| text_scale_step(env));
         let bar_layout = menu_bar_mode(env).then(|| super::menus::BarLayout::read(env));
         // The names out of the registry and its lock given back, then each
         // mode's property read from the environment: no lock of the editor is
@@ -255,6 +261,7 @@ impl<B: BufferTrait> EditorState<B> {
                     findings: findings.as_ref(),
                     scroll_conservatively,
                     terminals: Some(&terminals),
+                    text_scale_step,
                 };
                 // The finding at point is said when the echo area has nothing
                 // else to say, and stops being said when point leaves it: the
@@ -374,6 +381,9 @@ impl<B: BufferTrait> EditorState<B> {
                         gutter: Vec::new(),
                         gutter_width: 0,
                         cursor_shape: None,
+                        // At the frame's size, whatever its buffer's: a float
+                        // is sized for what it shows, in the frame's cells.
+                        scale: 1.0,
                     });
                 }
 
@@ -424,6 +434,26 @@ impl<B: BufferTrait> EditorState<B> {
             HookRun::All,
             &env,
         );
+    }
+
+    /// Takes CAPABILITIES as what the front end can draw: the frames from the
+    /// next on are composed for them. A front end declares them once, before
+    /// its first frame; a session declares what its clients have in common
+    /// whenever that changes.
+    pub fn set_capabilities(&self, capabilities: Capabilities) {
+        *self
+            .capabilities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = capabilities;
+    }
+
+    /// Returns what the front end can draw, as it last declared: nothing
+    /// beyond a grid of cells until it has declared anything.
+    pub fn capabilities(&self) -> Capabilities {
+        *self
+            .capabilities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Returns the echo area's text as stored, whether or not it is still

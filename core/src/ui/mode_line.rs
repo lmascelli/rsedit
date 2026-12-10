@@ -29,7 +29,7 @@ pub struct ModeLineView {
 /// | `%d`   | the buffer's directory, as DIRECTORY's style says |
 /// | `%s`   | buffer-local mode-line-state string          |
 /// | `%m`   | major mode                                   |
-/// | `%n`   | the minor modes' lighters, each after a space |
+/// | `%n`   | the minor modes' lighters, each after a space, then the text scale, ` +2` or ` -1`, when it is not 0 |
 /// | `%l`   | the window's point's line, counting from one |
 /// | `%c`   | its column, counting from zero as Emacs does |
 /// | `%p`   | all of it, or how far down the buffer the view starts |
@@ -67,6 +67,11 @@ pub fn expand_mode_line<B: BufferTrait>(
                         out.push(' ');
                         out.push_str(&minor.lighter);
                     }
+                }
+                // Where Emacs' `text-scale-mode' puts it, as a lighter of its
+                // own: said whether or not the front end draws it.
+                if buffer.text_scale != 0 {
+                    out.push_str(&format!(" {:+}", buffer.text_scale));
                 }
             }
             Some('s') => {

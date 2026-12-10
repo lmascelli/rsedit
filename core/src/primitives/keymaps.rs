@@ -173,6 +173,10 @@ pub const SET_TRANSIENT_KEYMAP_DOC: &str = "(set-transient-keymap BINDINGS &opti
          COMMAND), written as for `define-key'; MESSAGE shows in the echo area while it stands. A \
          key it does not bind does nothing, or, with PASS-THROUGH, goes on to the other keymaps \
          while the keymap stays. Nothing but its own bindings takes it down.\n\n\
+         With PASS-THROUGH the symbol release, the keymap is an offer, as Emacs' \
+         `set-transient-map': it stays while its own keys are pressed, and the first key it \
+         does not bind takes it down and goes on to the other keymaps. An offer is not put up \
+         over a keymap that asks a question or filters what is typed, and nil is returned.\n\n\
          Example:\n\
          (set-transient-keymap (list (cons \"C-g\" 'clear-transient-keymap)) \"C-g to go on\")";
 
@@ -225,9 +229,15 @@ primitive!(set_transient_keymap, args, env, ctx, {
         _ => String::new(),
     };
     let on_unbound = match args.get(2) {
+        Some(ELispExp::Symbol(name)) if name.as_str() == "release" => OnUnbound::Release,
         Some(flag) if flag.is_truthy() => OnUnbound::Pass,
         _ => OnUnbound::Refuse,
     };
+    // An offer does not take the keys of a question or of a filter, as the
+    // repeat keys do not: see `install_repeat_keymap'.
+    if on_unbound == OnUnbound::Release && ctx.transient_holds_keys() {
+        return Ok(ELispExp::nil());
+    }
     ctx.set_transient_keymap(TransientKeymap {
         keymap,
         on_unbound,

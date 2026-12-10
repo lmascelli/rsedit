@@ -1,0 +1,45 @@
+//! What a front end can draw, which the editor composes its frames for:
+//! declared by the front end when it starts, kept by the editor, and, for a
+//! session, what every client attached can draw. Today one thing: text in
+//! cells of another size, a buffer's text scale.
+//!
+//! Design: `doc/architettura-editor.typ, <capacita>`.
+
+/// What a front end can draw beyond a grid of cells of one size, each a
+/// character: declared once, when the front end starts on the editor, and
+/// read by the editor whenever it composes a frame.
+///
+/// Every capability is off in [`Default`], which is what a front end that
+/// declares nothing is. A new capability is a new field, off by default, so
+/// that a front end written before it is composed for as it was; the struct
+/// is `non_exhaustive` so that one outside this crate starts from
+/// [`Capabilities::default`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Whether it draws a window's text in cells larger or smaller than the
+    /// frame's, as large as the view's `scale` says: what lets a buffer's
+    /// text scale, `C-x C-+`, be seen. Off, every window is composed in the
+    /// frame's cells, whatever its buffer's scale.
+    pub scaled_text: bool,
+}
+
+impl Capabilities {
+    /// Returns what both these and OTHER can draw: what a session composes
+    /// for while two front ends are attached to it, which draw the same
+    /// frames.
+    pub fn common(self, other: Capabilities) -> Capabilities {
+        Capabilities {
+            scaled_text: self.scaled_text && other.scaled_text,
+        }
+    }
+
+    /// Returns these, with text drawn at any scale when SCALED_TEXT: how a
+    /// front end outside this crate, which cannot write the struct, says it.
+    pub fn with_scaled_text(self, scaled_text: bool) -> Capabilities {
+        Capabilities {
+            scaled_text,
+            ..self
+        }
+    }
+}

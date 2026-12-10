@@ -7,6 +7,7 @@
 //! Design: `doc/architettura-editor.typ, <ciclo-vita>`.
 mod backend;
 mod client;
+mod front_end;
 mod gui;
 #[cfg(unix)]
 mod server;

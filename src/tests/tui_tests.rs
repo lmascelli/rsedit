@@ -1666,6 +1666,7 @@ fn frame_with_gutter(mode_line: Option<&str>) -> String {
             ],
             gutter_width: 4,
             cursor_shape: None,
+            scale: 1.0,
         }],
         theme: Arc::new(Theme::default()),
         width: COLS as usize,

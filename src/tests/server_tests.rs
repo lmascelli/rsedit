@@ -1,15 +1,15 @@
 //! The session server: a key gives a snapshot; a client of another screen
 //! protocol is closed without a snapshot; two clients see the same one, at the
-//! size of the last that wrote; a client that does not confirm skips
-//! to the latest, its events kept; a session outlives its clients and ends
-//! with `quit`, its socket gone; `--sessions` lists it; the runtime directory
-//! is the user's alone.
+//! size of the last that wrote, composed for what both can draw; a client
+//! that does not confirm skips to the latest, its events kept; a session
+//! outlives its clients and ends with `quit`, its socket gone; `--sessions`
+//! lists it; the runtime directory is the user's alone.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
 use crate::server::{Answer, Found, Listening, list_sessions};
 use rsedit_core::{
-    AppDir, DirError, DirOptions, FrameSnapshot, FromClient, FromServer, FrontEndState,
-    GapBuffer, Input, KeyCode, KeyEvent, KeyModifiers, Parser, RUNTIME_DIR, Request,
+    AppDir, Capabilities, DirError, DirOptions, FrameSnapshot, FromClient, FromServer,
+    FrontEndState, GapBuffer, Input, KeyCode, KeyEvent, KeyModifiers, Parser, RUNTIME_DIR, Request,
     SCREEN_PROTOCOL, ScreenHello, SessionStatus, app_dir, create_global_env, eval,
     isolate_config_for_tests,
 };
@@ -257,6 +257,37 @@ fn two_clients_see_the_same_snapshot_and_the_size_follows_who_writes() {
     assert_eq!(seen_by_a, seen_by_b);
     assert_eq!(frame_a, frame_b, "both see the same snapshot");
     quit(&mut a, &ended);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_session_scales_text_while_every_client_attached_can_draw_it() {
+    let dir = socket_dir("scale");
+    let (path, ended) = start_with(
+        &dir,
+        "scale",
+        r#"(progn (define-key nil "C-x C-c" 'quit) (set-buffer-text-scale 2))"#,
+    );
+    let scaled = |frame: &FrameSnapshot| frame.views.iter().any(|view| view.scale > 1.);
+    let mut window = TestClient::connect(&path);
+    window.send(FromClient::Capabilities(
+        Capabilities::default().with_scaled_text(true),
+    ));
+    window.send(FromClient::Input(Input::Resize {
+        width: 80,
+        height: 24,
+    }));
+    window.until(scaled);
+
+    // A terminal cannot draw it: the text is at the frame's size for both.
+    let mut terminal = TestClient::attach(&path, 80, 24);
+    terminal.until(|frame| !scaled(frame));
+    window.until(|frame| !scaled(frame));
+
+    // And scaled again once the terminal has gone.
+    drop(terminal);
+    window.until(scaled);
+    quit(&mut window, &ended);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

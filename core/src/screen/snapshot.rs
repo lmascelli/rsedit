@@ -249,6 +249,7 @@ fn write_view_head(w: &mut Writer, view: &RenderableWindowView) {
         has_border,
         gutter: _,
         gutter_width,
+        scale,
     } = view;
     write_rect(w, rect);
     w.text(buffer_name);
@@ -266,6 +267,8 @@ fn write_view_head(w: &mut Writer, view: &RenderableWindowView) {
         w.text(line);
     });
     w.bool(*has_border).count(*gutter_width);
+    // Its bits, which give back the very number composed.
+    w.u32(scale.to_bits());
 }
 
 fn read_view_head(r: &mut Reader) -> Result<RenderableWindowView, WireError> {
@@ -282,7 +285,19 @@ fn read_view_head(r: &mut Reader) -> Result<RenderableWindowView, WireError> {
         has_border: r.bool()?,
         gutter: Vec::new(),
         gutter_width: read_size(r)?,
+        scale: read_scale(r)?,
     })
+}
+
+/// Reads the scale of a view: a number above zero, which a front end divides
+/// by.
+fn read_scale(r: &mut Reader) -> Result<f32, WireError> {
+    let scale = f32::from_bits(r.u32()?);
+    if scale.is_finite() && scale > 0.0 {
+        Ok(scale)
+    } else {
+        Err(WireError::Invalid("a view of no usable scale"))
+    }
 }
 
 // -- a view, as the rows that differ ------------------------------------------

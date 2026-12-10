@@ -11,9 +11,9 @@ use crate::tui::tui_main;
 #[cfg(unix)]
 use rsedit_core::{AppDir, DirError, DirOptions, app_dir};
 use rsedit_core::{
-    FrameSnapshot, FromClient, FromServer, FrontEndState, Greeting, Input, KeyEvent, MAX_PREAMBLE,
-    Menu, MenuItemId, MouseEvent, Request, SCREEN_PROTOCOL, ScreenHello, SshHost, TabBarAction,
-    Unheard, attach_script, read_greeting, send_program, sh_c, ssh_arguments,
+    Capabilities, FrameSnapshot, FromClient, FromServer, FrontEndState, Greeting, Input, KeyEvent,
+    MAX_PREAMBLE, Menu, MenuItemId, MouseEvent, Request, SCREEN_PROTOCOL, ScreenHello, SshHost,
+    TabBarAction, Unheard, attach_script, read_greeting, send_program, sh_c, ssh_arguments,
 };
 use std::cell::{Cell, RefCell};
 #[cfg(unix)]
@@ -502,6 +502,13 @@ fn last_bytes(mut input: impl Read) -> Vec<u8> {
 }
 
 impl Backend for Remote {
+    /// Tells the session what this client can draw, before the size that
+    /// attaches it: the session composes for what its clients have in
+    /// common.
+    fn declare(&self, capabilities: Capabilities) {
+        self.send(FromClient::Capabilities(capabilities));
+    }
+
     /// Gives the session this client's size, which attaches it.
     fn first_size(&self, width: usize, height: usize) {
         self.resize(width, height);

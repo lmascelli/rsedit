@@ -21,6 +21,7 @@ use crossterm::event::{
     MouseEventKind as CrossMouseKind, read,
 };
 use crate::backend::Backend;
+use crate::front_end::FrontEnd;
 use crossterm::{cursor, execute, terminal};
 use rsedit_core::{FrameSnapshot, MenuKind, MenuRequest};
 use std::{
@@ -38,6 +39,27 @@ enum Wakeup {
     /// A job in the background changed something: the editor is asked again
     /// how long to wait.
     Background,
+}
+
+/// The terminal as a front end: a grid of cells and nothing more, of the
+/// terminal's size less the bars' rows, and the channel its loop waits on.
+struct TerminalFront {
+    size: (usize, usize),
+    wakeups: Sender<Wakeup>,
+}
+
+impl FrontEnd for TerminalFront {
+    fn first_size(&self) -> (usize, usize) {
+        self.size
+    }
+
+    fn waker(&self) -> Box<dyn Fn() + Send + Sync + 'static> {
+        let wakeups = self.wakeups.clone();
+        Box::new(move || {
+            // Only a message: the loop composes the frame.
+            let _ = wakeups.send(Wakeup::Background);
+        })
+    }
 }
 
 /// Starts the thread that reads the terminal and sends what it reads to
@@ -193,10 +215,18 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
     // `tab-bar-show` decide at every turn of the loop.
     let mut bars = bar_rows(editor);
     let mut top = bars.rows();
-    // The frame's first size.
+    // What the loop waits for: the terminal's events, and the editor's word
+    // that a job changed something.
+    let (wakeups, inbox) = mpsc::channel();
+    // The editor started on the terminal, whose size less the bars' rows is
+    // the frame's first.
     {
         let (cols, rows) = terminal::size()?;
-        editor.first_size(cols as usize, rows.saturating_sub(top) as usize);
+        TerminalFront {
+            size: (cols as usize, rows.saturating_sub(top) as usize),
+            wakeups: wakeups.clone(),
+        }
+        .start(editor);
     }
     // The menus open over the frame, which take the keys and the mouse while
     // they are.
@@ -206,14 +236,7 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
     // turn of the loop.
     let mut capturing = false;
 
-    // What the loop waits for: the terminal's events, and the editor's word
-    // that a job changed something.
-    let (wakeups, inbox) = mpsc::channel();
-    read_terminal(wakeups.clone())?;
-    editor.on_background_change(move || {
-        // Only a message: the loop composes the frame.
-        let _ = wakeups.send(Wakeup::Background);
-    });
+    read_terminal(wakeups)?;
 
     // Whether something happened that the screen may not show: an event that
     // changed nothing, as most mouse motion, composes no frame.

@@ -143,6 +143,7 @@ impl<B: BufferTrait> EditorState<B> {
             last_look: Arc::default(),
             session_failing: Arc::default(),
             focused: Arc::new(std::sync::Mutex::new(None)),
+            capabilities: Arc::new(std::sync::Mutex::new(Default::default())),
             child_processes: Arc::new(std::sync::Mutex::new(Vec::new())),
             processes: Arc::new(processes::Processes::default()),
             terminals: Arc::new(terminals::Terminals::default()),
@@ -634,6 +635,12 @@ pub fn create_global_env<B: BufferTrait>()
     env.set_variable(
         SCROLL_CONSERVATIVELY.into(),
         ELispExp::number(DEFAULT_SCROLL_CONSERVATIVELY),
+    );
+
+    // How much larger each step of a buffer's text scale makes its text.
+    env.set_variable(
+        TEXT_SCALE_MODE_STEP.into(),
+        ELispExp::number(f64::from(crate::ui::DEFAULT_TEXT_SCALE_STEP)),
     );
 
     // The line numbers, each line's own, at the width they have when nothing

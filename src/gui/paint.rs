@@ -268,7 +268,9 @@ pub(super) fn row(
 /// Draws VIEW of FRAME: its border and title, its rows with the highlights'
 /// styles merged, its gutter, its status line and, when it has focus, the
 /// cursor, in the shape VIEW asks for, or else a box when BLOCK and a bar
-/// otherwise, with PREEDIT after it.
+/// otherwise, with PREEDIT after it. The text, the gutter and the cursor are
+/// drawn at VIEW's scale, in cells and a font as much larger than GRID's and
+/// FONT; the border and the status line at GRID's.
 /// Returns the cursor's rectangle, for the input method.
 pub(super) fn paint_view(
     painter: &egui::Painter,
@@ -305,13 +307,30 @@ pub(super) fn paint_view(
             theme,
         );
     }
+    // The text and the gutter in the window's own cells, as many times as
+    // large as the frame's as its scale says, in a font as much larger; the
+    // border and the status line in the frame's. Each cut to the frame's
+    // cells it has, which a row of larger text can reach past.
+    let (columns, rows) = view.text_size();
+    let scaled = |x: isize| Grid {
+        origin: grid.at(x, rect.y),
+        cell: grid.cell * view.scale,
+        columns,
+        rows,
+    };
+    let text_grid = scaled(rect.x);
+    let text_font = if view.scale == 1. {
+        font.clone()
+    } else {
+        FontId::new(font.size * view.scale, font.family.clone())
+    };
     let text_area = grid
         .rect(rect.x, rect.y, rect.width, rect.height)
         .intersect(painter.clip_rect());
     let clipped = painter.with_clip_rect(text_area);
     clipped.rect_filled(text_area, 0., background);
-    for line in 0..rect.height {
-        let mut styles = vec![default; rect.width];
+    for line in 0..rows {
+        let mut styles = vec![default; columns];
         for highlight in view
             .highlights
             .iter()
@@ -330,32 +349,39 @@ pub(super) fn paint_view(
         }
         row(
             &clipped,
-            grid,
-            rect.x,
-            rect.y + line as isize,
-            rect.width,
+            text_grid,
+            0,
+            line as isize,
+            columns,
             view.lines.get(line).map(String::as_str).unwrap_or(""),
             &styles,
-            font,
+            &text_font,
             default,
             theme,
         );
     }
+    let gutter_x = rect.x - view.gutter_width as isize;
+    let gutter_grid = scaled(gutter_x);
+    let gutter_columns = view.gutter_size();
+    let gutter_painter = painter.with_clip_rect(
+        grid.rect(gutter_x, rect.y, view.gutter_width, rect.height)
+            .intersect(painter.clip_rect()),
+    );
     for (line, cell) in view.gutter.iter().enumerate() {
-        let mut styles = vec![frame.theme.style(cell.face); view.gutter_width];
+        let mut styles = vec![frame.theme.style(cell.face); gutter_columns];
         // A sign starts the cell, in a face of its own.
         if let (Some(face), Some(first)) = (cell.sign, styles.first_mut()) {
             *first = frame.theme.style(face);
         }
         row(
-            painter,
-            grid,
-            rect.x - view.gutter_width as isize,
-            rect.y + line as isize,
-            view.gutter_width,
+            &gutter_painter,
+            gutter_grid,
+            0,
+            line as isize,
+            gutter_columns,
             &cell.text,
             &styles,
-            font,
+            &text_font,
             default,
             theme,
         );
@@ -382,7 +408,7 @@ pub(super) fn paint_view(
     }
     if view.is_focused {
         if let Some((column, line)) = view.cursor_rel_pos {
-            let caret = grid.rect(rect.x + column as isize, rect.y + line as isize, 1, 1);
+            let caret = text_grid.rect(column as isize, line as isize, 1, 1);
             let (color, _) = colors(default, default, theme);
             let own = if block {
                 CursorShape::Block
@@ -415,14 +441,19 @@ pub(super) fn paint_view(
             if !preedit.is_empty() {
                 let composition = Rect::from_min_size(
                     caret.min,
-                    Vec2::new((cells(preedit) + 1) as f32 * grid.cell.x, grid.cell.y),
+                    Vec2::new(
+                        (cells(preedit) + 1) as f32 * text_grid.cell.x,
+                        text_grid.cell.y,
+                    ),
                 );
                 clipped.rect_filled(composition, 0., background);
                 let style = Style {
                     underline: true,
                     ..default
                 };
-                label(&clipped, caret.min, preedit, font, style, default, theme);
+                label(
+                    &clipped, caret.min, preedit, &text_font, style, default, theme,
+                );
             }
             return Some(caret);
         }

@@ -13,7 +13,6 @@
       - sort-lines, spostare una riga su o giù, align-regexp.
       - Registri e segnalibri: C-x r è libero per questo.
       - Narrowing (C-x n n).
-- [ ] more lsp functionalities
 - [ ] ristrutturazione dei manuali + manuali associati ad i plugins
 - [ ] gestione dei file molto grandi.
 

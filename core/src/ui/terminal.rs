@@ -11,6 +11,7 @@ use crate::term::style::{CellStyle, Color as CellColor, Underline};
 use crate::term::terminal::{CursorShape as TermCursor, Terminal};
 use crate::ui::compose::{ComposeSettings, CursorShape, Highlight, RenderableWindowView};
 use crate::ui::mode_line::{ModeLineView, expand_mode_line};
+use crate::ui::text_scale::scaled_cells;
 use crate::ui::windows::{Rect, Window};
 use crate::ui::{Color, Face, Style, UnderlineStyle};
 use std::cell::Cell;
@@ -71,13 +72,15 @@ pub(crate) fn cell_style(style: &CellStyle) -> Style {
 }
 
 /// Composes WIN, of RECT without its status line, if its buffer is a
-/// terminal's: the rows of the grid in place of the buffer's text, no
-/// gutter, the status line if HAS_MODE_LINE. Records the size it gives the
-/// terminal, and keeps its scroll, the rows back from the live screen,
-/// within the scrollback. `None` for any other buffer.
+/// terminal's: the rows of the grid in place of the buffer's text, in cells
+/// SCALE times as large as the frame's, no gutter, the status line if
+/// HAS_MODE_LINE. Records the size it gives the terminal, in those cells, and
+/// keeps its scroll, the rows back from the live screen, within the
+/// scrollback. `None` for any other buffer.
 pub(crate) fn terminal_view<B: BufferTrait>(
     win: &mut Window,
     rect: Rect,
+    scale: f32,
     is_focused: bool,
     has_mode_line: bool,
     buffers: &Buffers<B>,
@@ -106,15 +109,20 @@ pub(crate) fn terminal_view<B: BufferTrait>(
         });
         (entry, mode_line)
     };
-    if rect.width > 0 && rect.height > 0 && (is_focused || entry.size.get().is_none()) {
-        entry.size.set(Some((rect.width, rect.height)));
+    // The program is told the columns and rows the window has at its scale:
+    // text made larger is fewer of them, as in Emacs.
+    let (width, height) = (
+        scaled_cells(rect.width, scale),
+        scaled_cells(rect.height, scale),
+    );
+    if width > 0 && height > 0 && (is_focused || entry.size.get().is_none()) {
+        entry.size.set(Some((width, height)));
     }
     win.scroll_x = 0;
     win.gutter_width = 0;
     let terminal = entry.screen.lock().unwrap_or_else(PoisonError::into_inner);
     win.scroll_y = win.scroll_y.min(terminal.grid().scrollback().len());
-    let (lines, highlights, cursor) =
-        compose_rows(&terminal, win.scroll_y, rect.width, rect.height);
+    let (lines, highlights, cursor) = compose_rows(&terminal, win.scroll_y, width, height);
     let modes = terminal.modes();
     let cursor_rel_pos = cursor.filter(|_| is_focused && modes.cursor_visible);
     let cursor_shape = Some(match modes.cursor_shape {
@@ -135,6 +143,7 @@ pub(crate) fn terminal_view<B: BufferTrait>(
         has_border: false,
         gutter: Vec::new(),
         gutter_width: 0,
+        scale,
     })
 }
 

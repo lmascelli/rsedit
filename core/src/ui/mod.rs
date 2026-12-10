@@ -1,7 +1,8 @@
 //! What the screen shows, apart from any front end: the windows and how they
 //! share the frame, how one is composed into rows, highlights, a gutter and a
 //! status line, the findings drawn over a buffer, the faces and the theme, the menus, the rows of
-//! the echo area, and the frame a front end draws.
+//! the echo area, the frame a front end draws, what a front end can draw, and
+//! how large a buffer's scaled text is drawn.
 //!
 //! Design: `doc/architettura-editor.typ, <frame>`.
 mod compose;
@@ -10,12 +11,14 @@ mod faces;
 pub(crate) mod fill_column;
 mod findings;
 mod frame;
+mod front_end;
 mod gutter;
 pub mod layout;
 mod menu;
 mod mode_line;
 mod tab_bar;
 mod terminal;
+mod text_scale;
 pub(crate) mod visual_lines;
 pub mod width;
 mod windows;
@@ -37,10 +40,19 @@ pub use tab_bar::{
     expand_tab_label,
 };
 pub(crate) use terminal::{TERMINAL, TerminalScreen, TerminalScreens, cell_style};
+pub(crate) use text_scale::{
+    DEFAULT_TEXT_SCALE_STEP, MAX_TEXT_SCALE_STEP, text_scale_steps_within,
+};
+// For the tests, which check the arithmetic on its own.
+#[cfg(test)]
+pub(crate) use text_scale::{
+    MAX_TEXT_SCALE, MIN_TEXT_SCALE, frame_cells, scaled_cells, text_scale,
+};
 // For the tests, which try a registry of their own.
 #[cfg(test)]
 pub(crate) use faces::Registry as FaceRegistry;
 pub use frame::FrameSnapshot;
+pub use front_end::Capabilities;
 pub use gutter::{GutterCell, GutterSpec, LineNumbers};
 pub use menu::{
     MENU_SEPARATOR, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest, is_menu_separator,

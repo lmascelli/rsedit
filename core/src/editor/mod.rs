@@ -30,9 +30,9 @@ use crate::{
     text::isearch::Isearch,
     text::kill_ring::Direction,
     ui::{
-        ComposeSettings, Division, Face, FloatingWindow, Focus, FrameSnapshot, GutterSpec,
-        LineNumbers, Orientation, Rect, RenderableWindowView, SearchMarks, Separator, Side,
-        SpotMarks, Style, Theme, Window, WindowId, compose_layout, layout, window_highlights,
+        Capabilities, ComposeSettings, Division, Face, FloatingWindow, Focus, FrameSnapshot,
+        GutterSpec, LineNumbers, Orientation, Rect, RenderableWindowView, SearchMarks, Separator,
+        Side, SpotMarks, Style, Theme, Window, WindowId, compose_layout, layout, window_highlights,
     },
     work::{Stop, Topic, WorkId, WorkManager},
 };
@@ -245,6 +245,10 @@ pub struct EditorState<B: BufferTrait> {
     /// Whether the front end has the focus, as it last said: `None` before
     /// it has said anything.
     focused: Arc<std::sync::Mutex<Option<bool>>>,
+
+    /// What the front end can draw, as it declared: what the frames are
+    /// composed for. A leaf, copied out and let go.
+    capabilities: Arc<std::sync::Mutex<Capabilities>>,
 
     /// The buffers whose closing is asking `close-buffer-query-functions` or
     /// running `before-close-hook`: closed again from there, they are not

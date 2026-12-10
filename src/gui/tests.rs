@@ -6,10 +6,11 @@
 //! Design: `doc/architettura-editor.typ, <gui>`.
 use super::Core;
 use crate::backend::{Backend, Local};
-use super::app::{EditorApp, fallback_paths, font_definitions};
+use crate::front_end::FrontEnd;
+use super::app::{EditorApp, WindowFront, fallback_paths, font_definitions};
 use super::keys::{character_shortcut, special_key};
 use super::menus::beside_in_bar;
-use super::paint::{Grid, colors, text_format, underline};
+use super::paint::{Grid, colors, paint_view, text_format, underline};
 use super::tabs::{CLOSE, PADDING, show_tab_bar};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use rsedit_core::{
@@ -1063,9 +1064,11 @@ fn a_context_menu_stays_open_once_the_right_button_is_released() {
 }
 
 #[test]
-fn ctrl_and_the_wheel_size_the_text_rather_than_scroll() {
+fn ctrl_and_the_wheel_scale_the_text_of_the_buffer_under_the_pointer() {
     let mut app = app();
     expression(&app.core, "(setq mouse-mode t)");
+    // Composed once, so that the editor knows which window is where.
+    let _ = frame(&app.core);
     let before = app.font_size;
     let wheel = |y, ctrl| egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
@@ -1089,9 +1092,73 @@ fn ctrl_and_the_wheel_size_the_text_rather_than_scroll() {
         },
         |ctx| app.input(ctx, area, grid),
     );
-    assert_eq!(app.font_size, before + 2.);
+    assert_eq!(app.font_size, before, "the window's font is the buttons'");
+    assert_eq!(
+        expression(&app.core, "(buffer-text-scale)"),
+        ELispExp::number(2.),
+        "two notches up, two steps larger"
+    );
     app.zoom(-100.);
     assert_eq!(app.font_size, 8., "never too small to read");
+}
+
+#[test]
+fn the_window_says_it_draws_scaled_text() {
+    let front = WindowFront {
+        ctx: egui::Context::default(),
+    };
+    assert!(front.capabilities().scaled_text);
+}
+
+#[test]
+fn a_scaled_window_draws_its_cursor_in_a_cell_of_its_own_size() {
+    let view = rsedit_core::RenderableWindowView {
+        rect: rsedit_core::Rect {
+            x: 2,
+            y: 1,
+            width: 20,
+            height: 10,
+        },
+        buffer_name: "*scratch*".into(),
+        is_focused: true,
+        cursor_rel_pos: Some((3, 2)),
+        lines: vec!["text".into(); 5],
+        scale: 2.,
+        ..Default::default()
+    };
+    assert_eq!(view.text_size(), (10, 5));
+    let ctx = egui::Context::default();
+    let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 640.));
+    let grid = Grid::new(area, Vec2::new(8., 20.));
+    let mut caret = None;
+    let _ = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(area),
+            ..Default::default()
+        },
+        |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            let frame = FrameSnapshot::default();
+            caret = paint_view(
+                &painter,
+                grid,
+                &view,
+                &frame,
+                &FontId::monospace(16.),
+                true,
+                "",
+            );
+        },
+    );
+    // From the corner of the text, (16, 20), three cells and two rows of
+    // 16 by 40.
+    assert_eq!(
+        caret,
+        Some(Rect::from_min_size(
+            Pos2::new(64., 100.),
+            Vec2::new(16., 40.)
+        ))
+    );
 }
 
 /// Shows BAR in a frame of CTX with EVENTS, under the menu bar's place as

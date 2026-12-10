@@ -7,8 +7,8 @@
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
 use crate::backend::{Backend, Local, VERSION};
 use rsedit_core::{
-    AppDir, BufferTrait, DirError, DirOptions, ELispExp, EditorState, Env, FrameSnapshot,
-    FromClient, FromServer, FrontEndState, Input, LispContext, MenuRequest, Request,
+    AppDir, BufferTrait, Capabilities, DirError, DirOptions, ELispExp, EditorState, Env,
+    FrameSnapshot, FromClient, FromServer, FrontEndState, Input, LispContext, MenuRequest, Request,
     SCREEN_PROTOCOL, ScreenHello, SessionStatus, WireError, app_dir, eval, menu_bar_mode,
     mouse_mode, write_snapshot_to,
 };
@@ -76,6 +76,9 @@ struct Client {
     /// The size of its frame, from its last `Resize`: `None` until it sends
     /// one, and until then it is not attached and is sent no snapshot.
     size: Option<(usize, usize)>,
+    /// What it can draw, as it declared: nothing beyond a grid of cells
+    /// until it has.
+    capabilities: Capabilities,
     /// The snapshot sent and not yet confirmed, by its number: one at most.
     in_flight: Option<(u32, Arc<FrameSnapshot>)>,
     /// The last snapshot it confirmed: the base of the next difference.
@@ -96,6 +99,7 @@ impl Client {
             stream,
             out,
             size: None,
+            capabilities: Capabilities::default(),
             in_flight: None,
             held: None,
             sent: 0,
@@ -212,9 +216,18 @@ impl Listening {
         let mut frame = Arc::new(FrameSnapshot::default());
         let mut number: u32 = 0;
         let mut front = FrontEndState::default();
+        let mut capabilities = Capabilities::default();
         let mut dirty = true;
 
         while state.is_running() {
+            // What every client attached can draw, which the frames are
+            // composed for: it changes when one attaches, declares or goes.
+            let common = common_capabilities(&clients);
+            if common != capabilities {
+                capabilities = common;
+                state.set_capabilities(common);
+                dirty = true;
+            }
             if dirty {
                 let mut next = state.snapshot(&env, size.0, size.1);
                 let next_front = front_end_state(state, &env);
@@ -304,6 +317,9 @@ impl Listening {
                 FromClient::Input(Input::Resize { width, height }) => {
                     client.size = Some(((*width).max(1), (*height).max(1)));
                 }
+                FromClient::Capabilities(declared) => {
+                    client.capabilities = *declared;
+                }
                 _ => {}
             }
             let wanted = client.size;
@@ -373,6 +389,7 @@ impl Listening {
                     dirty = true;
                 }
                 FromClient::Input(Input::Resize { .. })
+                | FromClient::Capabilities(_)
                 | FromClient::Hello(_)
                 | FromClient::Ack(_) => {}
             }
@@ -394,6 +411,17 @@ impl Drop for Listening {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
     }
+}
+
+/// Returns what every client of CLIENTS that is attached can draw: nothing
+/// beyond a grid of cells while none is.
+fn common_capabilities(clients: &HashMap<usize, Client>) -> Capabilities {
+    clients
+        .values()
+        .filter(|client| client.size.is_some())
+        .map(|client| client.capabilities)
+        .reduce(Capabilities::common)
+        .unwrap_or_default()
 }
 
 /// Tells SHARED how many of CLIENTS are attached.

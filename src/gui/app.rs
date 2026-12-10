@@ -5,13 +5,14 @@
 //! Design: `doc/architettura-editor.typ, <gui>`.
 use super::Core;
 use crate::backend::Backend;
+use crate::front_end::FrontEnd;
 use super::keys::{character, character_shortcut, mods, special_key};
 use super::menus::{PopupMenu, beside_in_bar, entries};
 use super::paint::{Grid, colors, paint_view, row};
 use super::tabs::show_tab_bar;
 use eframe::egui::{self, FontId, Rect, Stroke, Vec2};
 use rsedit_core::{
-    Face, FrameSnapshot, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest,
+    Capabilities, Face, FrameSnapshot, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest,
     MouseButton, MouseKind, TabBar, Theme, is_menu_separator,
 };
 use std::path::{Path, PathBuf};
@@ -114,11 +115,41 @@ pub(super) fn font_definitions(
     fonts
 }
 
+/// The frame's size before the window has measured its grid: what the editor
+/// composes for until the first update resizes it.
+const FIRST_SIZE: (usize, usize) = (100, 32);
+
+/// The window as a front end, with the context that wakes it.
+pub(super) struct WindowFront {
+    pub(super) ctx: egui::Context,
+}
+
+impl FrontEnd for WindowFront {
+    /// Text in cells of any size: a buffer's text scale, `C-x C-+`, is drawn
+    /// with a font as much larger.
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default().with_scaled_text(true)
+    }
+
+    fn first_size(&self) -> (usize, usize) {
+        FIRST_SIZE
+    }
+
+    /// What a job changes wakes the window, as it wakes the terminal's loop:
+    /// the update that follows asks the editor what is due, and a still
+    /// window is not updated at all.
+    fn waker(&self) -> Box<dyn Fn() + Send + Sync + 'static> {
+        let ctx = self.ctx.clone();
+        Box::new(move || ctx.request_repaint())
+    }
+}
+
 /// The editor in a window: what the window remembers between two updates.
 pub(super) struct EditorApp<K: Backend> {
     pub(super) core: K,
     /// The size of the monospace font, which the − and + buttons of the menu
-    /// bar change, and Ctrl with the wheel.
+    /// bar change: the whole window's. Ctrl with the wheel scales the text of
+    /// one buffer, which is the editor's to do.
     pub(super) font_size: f32,
     /// The frame's size in cells, as the editor was last told.
     pub(super) size: (usize, usize),
@@ -173,11 +204,10 @@ impl<K: Backend> EditorApp<K> {
         fallback_fonts: Vec<PathBuf>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
-        // What a job changes wakes the window, as it wakes the terminal's loop:
-        // the update that follows asks the editor what is due. Without it the
-        // window polled four times a second, still or not.
-        let window = cc.egui_ctx.clone();
-        core.on_background_change(move || window.request_repaint());
+        WindowFront {
+            ctx: cc.egui_ctx.clone(),
+        }
+        .start(&core);
         let main = font.map(std::fs::read).transpose()?;
         let mut fallbacks = Vec::new();
         for path in fallback_paths(&fallback_fonts, SYSTEM_FONTS, Path::exists) {
@@ -585,20 +615,19 @@ impl<K: Backend> EditorApp<K> {
                     self.wheel = (self.wheel + lines).clamp(-32., 32.);
                     let steps = (self.wheel.trunc() as i32).clamp(-32, 32);
                     self.wheel -= steps as f32;
-                    // Ctrl and the wheel size the text, as in Emacs and in
-                    // most programs, rather than scroll.
-                    if modifiers.ctrl || modifiers.mac_cmd {
-                        self.zoom(steps as f32);
-                        continue;
-                    }
                     let kind = if steps > 0 {
                         MouseKind::ScrollUp
                     } else {
                         MouseKind::ScrollDown
                     };
+                    // Ctrl and the wheel size the text of the buffer under
+                    // the pointer, as in Emacs: the editor's to do, told with
+                    // the wheel. Command on a Mac is its Ctrl here.
+                    let mut modifiers = *modifiers;
+                    modifiers.ctrl |= modifiers.mac_cmd;
                     for _ in 0..steps.unsigned_abs() {
                         self.core.handle_mouse_event(
-                            grid.mouse(pointer.unwrap_or(area.min), kind, *modifiers),
+                            grid.mouse(pointer.unwrap_or(area.min), kind, modifiers),
                         );
                     }
                 }

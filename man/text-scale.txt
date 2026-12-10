@@ -1,0 +1,95 @@
+NAME
+    text-scale - a buffer's text drawn larger or smaller
+
+SYNOPSIS
+    (text-scale-adjust &optional INC)
+    (text-scale-increase &optional INC)
+    (text-scale-decrease &optional DEC)
+    (text-scale-set &optional LEVEL)
+    (buffer-text-scale &optional BUFFER)
+    (set-buffer-text-scale STEPS &optional BUFFER)
+    (mouse-wheel-text-scale WINDOW STEPS)
+    (frame-capability CAPABILITY)
+    text-scale-mode-step
+
+DESCRIPTION
+    As in Emacs, the text of one buffer can be drawn larger or smaller
+    than the rest of the frame: C-x C-+ makes it a step larger, C-x C--
+    a step smaller, C-x C-0 brings it back to the frame's size. The scale
+    is the buffer's: every window that shows the buffer draws it at that
+    size, and the other buffers keep theirs. The text itself does not
+    change, nor does saving it.
+
+    The scale is a number of steps, each `text-scale-mode-step' times
+    larger, 1.2 unless you change it: two steps are 1.44 times the frame's
+    size, minus one is 1/1.2. It stops at a quarter of the frame's size and
+    at four times. The status line says it after the minor modes, as +2 or
+    -1, and says nothing at 0.
+
+    Only a front end that draws text at any size shows it: the GUI does.
+    A terminal draws every character in a cell of the same size, so there
+    the scale is kept and said on the status line, and the text keeps the
+    terminal's size. A session draws it while every front end attached to
+    it can; (frame-capability 'scaled-text) says whether this one does.
+
+ADJUSTING
+    C-x C-+ and C-x C-= make the text a step larger, C-x C-- a step
+    smaller and C-x C-0 brings it back to the frame's size. After any of
+    them, + or = makes it larger again, - smaller and 0 brings it back,
+    with Ctrl held or not, until another key, which then does what it
+    always does. The echo area says so while those keys are waiting.
+
+    With a prefix argument, C-x C-+ takes that many steps, and the keys
+    after it as many: C-u C-x C-+ goes four steps at a press. C-x C-- is
+    always one step: C-u 3 M-x text-scale-decrease goes three.
+
+    text-scale-increase, text-scale-decrease and text-scale-set do the
+    same once, from M-x or from Lisp, and leave no keys waiting.
+
+THE WHEEL
+    Ctrl and the wheel make the text of the buffer under the pointer a
+    step larger for each notch up, a step smaller for each notch down,
+    without moving the focus or the cursor, over a terminal too. On a Mac,
+    Command and the wheel do the same. The - and + buttons at the right of
+    the menu bar make the whole window's font smaller or larger: every
+    buffer, the status lines and the echo area, at the scale each has.
+
+WHAT CHANGES WITH THE SIZE
+    A window whose text is larger has fewer rows and columns of it: a
+    screenful, C-v, is fewer lines, the lines wrap and are cut sooner, and
+    a click lands on the character under the pointer. The line numbers are
+    as large as the text. The status line stays at the frame's size.
+
+    A terminal, M-x term, shown larger, gives its program fewer rows and
+    columns, as a smaller window would; the wheel reports to the program
+    the cell under the pointer at that size.
+
+LIMITS
+    The prompt at the bottom of the frame and the floating windows, a
+    prompt's choices among them, are always at the frame's size. With the
+    text smaller than the frame's, a click is as precise as a cell of the
+    frame, which may hold more than one character.
+
+EXAMPLES
+    Make each step a little smaller than Emacs':
+
+        (setq text-scale-mode-step 1.1)
+
+    Read the help a step larger, whatever buffer is shown:
+
+        (add-hook 'help-mode "major-mode-hook"
+                  (lambda () (set-buffer-text-scale 1)))
+
+    A key that brings every buffer back to the frame's size:
+
+        (define-key nil "C-c 0"
+          '(dolist (name (all-buffer-names)) (set-buffer-text-scale 0 name)))
+
+KEYS
+    C-x C-+                 text-scale-adjust
+    C-x C-=                 text-scale-adjust
+    C-x C--                 text-scale-adjust
+    C-x C-0                 text-scale-adjust
+
+SEE ALSO
+    mouse, windows, wrapping, term, (set-transient-keymap)

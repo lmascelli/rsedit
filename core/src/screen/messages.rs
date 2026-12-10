@@ -6,7 +6,7 @@
 use super::events::Input;
 use super::snapshot::{read_menu, read_snapshot, write_menu, write_snapshot};
 use super::{Message, ScreenHello};
-use crate::ui::{FrameSnapshot, Menu, MenuItemId, TabBarAction, TabId};
+use crate::ui::{Capabilities, FrameSnapshot, Menu, MenuItemId, TabBarAction, TabId};
 use crate::wire::{Frame, Reader, WireError, Writer, read_frame, write_frame};
 use std::io::{Read, Write};
 
@@ -74,6 +74,9 @@ pub enum FromClient {
     Input(Input),
     /// A request, by a number its answer comes back with.
     Request(u32, Request),
+    /// What the front end can draw: sent once, before the first
+    /// [`Input::Resize`].
+    Capabilities(Capabilities),
 }
 
 /// A frame from a server to its clients.
@@ -110,6 +113,10 @@ impl FromClient {
                 write_request(&mut w, request);
                 (Message::Request, *number)
             }
+            FromClient::Capabilities(capabilities) => {
+                write_capabilities(&mut w, capabilities);
+                (Message::Capabilities, 0)
+            }
         };
         send(out, kind, number, w)
     }
@@ -126,6 +133,7 @@ impl FromClient {
             Message::Ack => FromClient::Ack(frame.number),
             Message::Input => FromClient::Input(Input::read(&mut r)?),
             Message::Request => FromClient::Request(frame.number, read_request(&mut r)?),
+            Message::Capabilities => FromClient::Capabilities(read_capabilities(&mut r)?),
             _ => return Err(WireError::Invalid("a server's frame from a client")),
         };
         r.finish()?;
@@ -278,6 +286,35 @@ fn write_front_end_state(w: &mut Writer, state: &FrontEndState) {
         .bool(state.mouse_mode)
         .bool(state.prompt_open)
         .text(&state.vim_state);
+}
+
+/// Writes CAPABILITIES as a count of entries, each the code of a capability
+/// and its value as bytes, so that a reader that does not know a code skips
+/// it: a capability added later costs no change of the protocol, and a
+/// server that does not know it composes as if it were off.
+fn write_capabilities(w: &mut Writer, capabilities: &Capabilities) {
+    // Every field named, so that a capability added is a capability written.
+    let Capabilities { scaled_text } = capabilities;
+    w.count(1);
+    w.u16(SCALED_TEXT).bytes(&[u8::from(*scaled_text)]);
+}
+
+/// The code of [`Capabilities::scaled_text`] on the wire, its value one byte,
+/// 1 for on. A code is never given to another capability.
+const SCALED_TEXT: u16 = 1;
+
+/// Reads what [`write_capabilities`] wrote: an entry whose code is not known
+/// is skipped, and the capability it stands for stays off.
+fn read_capabilities(r: &mut Reader) -> Result<Capabilities, WireError> {
+    let mut capabilities = Capabilities::default();
+    for _ in 0..r.count()? {
+        let code = r.u16()?;
+        let value = r.bytes()?;
+        if code == SCALED_TEXT {
+            capabilities.scaled_text = value == [1];
+        }
+    }
+    Ok(capabilities)
 }
 
 fn read_front_end_state(r: &mut Reader) -> Result<FrontEndState, WireError> {

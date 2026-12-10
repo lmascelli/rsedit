@@ -127,6 +127,7 @@
   (use-package subword)
   (use-package whitespace)
   (use-package overwrite)
+  (use-package text-scale)
   (use-package display-line-numbers)
   (use-package auto-revert)
   (use-package fill)

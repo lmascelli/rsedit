@@ -84,8 +84,6 @@ pub fn gui_main<K: Backend>(
     font: Option<PathBuf>,
     fallback_fonts: Vec<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // Sized for a first frame.
-    core.resize(100, 32);
     let native = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1000., 720.])

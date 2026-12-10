@@ -170,7 +170,28 @@ fn text_position(win: &Window, index: usize, column: usize) -> (usize, usize) {
 }
 
 fn text_column(win: &Window, x: isize) -> usize {
-    (x - win.rect.x - win.gutter_width as isize).max(0) as usize
+    in_cells(x - win.rect.x - win.gutter_width as isize, win.scale)
+}
+
+/// Returns which of WIN's rows of text the screen row Y is on, the last for
+/// one below them: what is left of the frame's rows under the last whole
+/// row of a scaled window is still its text.
+fn text_row(win: &Window, y: isize) -> usize {
+    in_cells(y - win.rect.y, win.scale).min(win.text_height.saturating_sub(1))
+}
+
+/// Returns which cell SCALE times as large as the frame's the frame's cell
+/// OFFSET cells from the first is on: the one under its middle, so that a
+/// cell of the frame across two of the window's counts as the one it is
+/// more over. Zero before the first.
+fn in_cells(offset: isize, scale: f32) -> usize {
+    if offset <= 0 {
+        return 0;
+    }
+    if scale == 1.0 {
+        return offset as usize;
+    }
+    ((offset as f32 + 0.5) / scale).floor() as usize
 }
 
 /// Returns how many windows NODE lines up along ORIENTATION: a split the
@@ -562,11 +583,11 @@ impl Windows {
             return Some(Hit::Separator { path, orientation });
         }
         let win = self.root.window_at(x, y)?;
-        let row = (y - win.rect.y) as usize;
-        if row >= win.text_height {
+        // The status line is in the frame's rows, whatever the text's are.
+        if (y - win.rect.y) as usize >= win.text_frame_rows {
             return Some(Hit::ModeLine { window: win.id });
         }
-        let (line, column) = text_position(win, row, text_column(win, x));
+        let (line, column) = text_position(win, text_row(win, y), text_column(win, x));
         Some(Hit::Text {
             window: win.id,
             line,
@@ -580,9 +601,16 @@ impl Windows {
     /// edge. Scrolling after the pointer is [`Windows::drag_scroll_step`]'s.
     pub fn position_in(&self, window: WindowId, x: isize, y: isize) -> Option<(usize, usize)> {
         let win = self.root.window(window)?;
-        let rows = win.text_height.max(1);
-        let row = (y - win.rect.y).clamp(0, rows as isize - 1) as usize;
-        Some(text_position(win, row, text_column(win, x)))
+        Some(text_position(win, text_row(win, y), text_column(win, x)))
+    }
+
+    /// Returns which of WINDOW's own cells the frame's cell (X, Y) is on: its
+    /// column after the gutter and its row, from the corner of its text, in
+    /// cells as large as its text's. What a terminal's program is told the
+    /// pointer is over.
+    pub fn cell_in(&self, window: WindowId, x: isize, y: isize) -> Option<(usize, usize)> {
+        let win = self.root.window(window)?;
+        Some((text_column(win, x), text_row(win, y)))
     }
 
     /// Returns which way a drag that has left WINDOW wants the view to move,
@@ -591,7 +619,7 @@ impl Windows {
     pub fn drag_scroll_step(&self, window: WindowId, y: isize) -> Option<isize> {
         let win = self.root.window(window)?;
         let top = win.rect.y;
-        let bottom = top + win.text_height.max(1) as isize;
+        let bottom = top + win.text_frame_rows.max(1) as isize;
         // Below the text: the status line and anything under it.
         if y >= bottom {
             return Some(1);

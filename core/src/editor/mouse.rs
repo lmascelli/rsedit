@@ -219,6 +219,23 @@ impl<B: BufferTrait> EditorState<B> {
         let Some(hit) = self.hit_test(x, y) else {
             return false;
         };
+        // Ctrl and the wheel make the text of the buffer under the pointer
+        // larger or smaller, as in Emacs, over a terminal as over any other.
+        if let (MouseKind::ScrollUp | MouseKind::ScrollDown, Hit::Text { window, .. }) =
+            (event.kind, &hit)
+            && event.modifiers.ctrl
+        {
+            let steps = if event.kind == MouseKind::ScrollUp {
+                1.0
+            } else {
+                -1.0
+            };
+            self.run_command_form(
+                mouse_form("mouse-wheel-text-scale", &[window.0 as f64, steps]),
+                env,
+            );
+            return true;
+        }
         // The wheel over a terminal whose program asked for the mouse goes to
         // the program; with Shift it stays the editor's.
         if let (MouseKind::ScrollUp | MouseKind::ScrollDown, Hit::Text { window, .. }) =

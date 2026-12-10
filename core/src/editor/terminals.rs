@@ -363,12 +363,15 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// Sends the program of the terminal WINDOW shows a turn of the wheel, UP
-    /// or down, over the cell at X and Y of the frame, if it asked for the
-    /// mouse; returns whether it was sent.
+    /// or down, over the cell at X and Y of the frame -- told as the cell of
+    /// its own grid that is there, which a scaled text makes larger -- if it
+    /// asked for the mouse; returns whether it was sent.
     pub(crate) fn wheel_to_terminal(&self, window: WindowId, x: isize, y: isize, up: bool) -> bool {
-        let Some((name, rect)) = self.windows(|windows| {
+        // The cell in the window's own, which a scaled text makes larger or
+        // smaller than the frame's: the grid the program sees.
+        let Some((name, (col, row))) = self.windows(|windows| {
             let win = windows.root().window(window)?;
-            Some((win.buffer_name.clone(), win.rect))
+            Some((win.buffer_name.clone(), windows.cell_in(window, x, y)?))
         }) else {
             return false;
         };
@@ -381,8 +384,8 @@ impl<B: BufferTrait> EditorState<B> {
             } else {
                 MouseAction::ScrollDown
             },
-            col: (x - rect.x).max(0) as usize,
-            row: (y - rect.y).max(0) as usize,
+            col,
+            row,
             modifiers: Modifiers::default(),
         };
         let bytes = input::mouse(mouse, term.console.screen().modes());

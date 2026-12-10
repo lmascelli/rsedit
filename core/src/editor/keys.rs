@@ -144,6 +144,18 @@ impl<B: BufferTrait> EditorState<B> {
         })
     }
 
+    /// Returns whether the transient keymap up binds EVENT itself, and so
+    /// claims it from the prefix argument's reader: C-- in the offer C-x C--
+    /// leaves, which makes the text smaller again, as in Emacs, where a
+    /// transient map is looked in before `negative-argument' is found.
+    fn transient_key_claims(&self, event: &KeyEvent) -> bool {
+        self.modes(|registry| {
+            registry
+                .transient()
+                .is_some_and(|map| map.keymap.get(std::slice::from_ref(event)).is_some())
+        })
+    }
+
     /// Returns whether the buffer's local keymap binds EVENT itself, and so
     /// claims it from the prefix argument's reader.
     ///
@@ -207,16 +219,23 @@ impl<B: BufferTrait> EditorState<B> {
         };
         // Nor in place of a filter, the completion strip, or a question: the
         // repeat key would take their keys away while they are still up.
-        if matches!(
-            self.modes(|registry| registry.transient().map(|map| map.on_unbound)),
-            Some(OnUnbound::Pass | OnUnbound::Refuse)
-        ) {
+        if self.transient_holds_keys() {
             return;
         }
         self.set_transient_keymap(TransientKeymap::repeating(
             key,
             command.expect("a repeat key was found, so there is a command"),
         ));
+    }
+
+    /// Returns whether the transient keymap up, if one is, is a filter or a
+    /// question, `Pass` or `Refuse`, whose keys an offer put up in its place
+    /// would take away while it is still being typed at or answered.
+    pub(crate) fn transient_holds_keys(&self) -> bool {
+        matches!(
+            self.modes(|registry| registry.transient().map(|map| map.on_unbound)),
+            Some(OnUnbound::Pass | OnUnbound::Refuse)
+        )
     }
 
     /// Abandons what is half-typed: a key sequence, a prefix argument.
@@ -606,10 +625,11 @@ impl<B: BufferTrait> EditorState<B> {
             return;
         }
 
-        // The prefix argument's reader comes next, unless the buffer's own
-        // keymap claims the key, or a sequence has begun: a key the reader
-        // takes -- C-u, M-3, M-- -- is not a command, and reaches no keymap,
-        // but a C-u after C-c is the second key of C-c C-u, as in Emacs.
+        // The prefix argument's reader comes next, unless the transient
+        // keymap or the buffer's own claims the key, or a sequence has begun:
+        // a key the reader takes -- C-u, M-3, M-- -- is not a command, and
+        // reaches no keymap, but a C-u after C-c is the second key of C-c C-u,
+        // as in Emacs.
         let in_sequence = !self
             .pending_keys
             .read()
@@ -617,7 +637,8 @@ impl<B: BufferTrait> EditorState<B> {
             .keys()
             .is_empty();
         if !in_sequence
-            && !(Commands::<B>::is_prefix_argument_key(&event) && self.local_key_claims(&event))
+            && !(Commands::<B>::is_prefix_argument_key(&event)
+                && (self.transient_key_claims(&event) || self.local_key_claims(&event)))
             && self.read_prefix_argument(&event)
         {
             // Recorded too: without it a macro would replay `C-u 5 C-n` as a

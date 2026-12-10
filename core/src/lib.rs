@@ -56,10 +56,11 @@
 //!                is bound to: ELispExp, whose type names EditorState.
 //!   commands.rs  the registry of what a name can mean as a command.
 //!   ui/          a description of what to draw: windows and their layout,
-//!                faces and themes, the snapshot of a frame. Draws nothing:
-//!                there is no terminal, no window system and no crossterm in
-//!                here. Of what is below, it uses only the buffer table it
-//!                composes against, Buffers, and ELispExp.
+//!                faces and themes, the snapshot of a frame, what a front
+//!                end can draw. Draws nothing: there is no terminal, no
+//!                window system and no crossterm in here. Of what is below,
+//!                it uses only the buffer table it composes against,
+//!                Buffers, and ELispExp.
 //!   screen/      a snapshot and a front end's input written with wire/: a
 //!                snapshot whole or by the rows it changed, for a front end in
 //!                another process.
@@ -189,10 +190,10 @@ pub use crate::{
     },
     shipped_data::restore_data,
     ui::{
-        Color, CursorShape, Face, FrameSnapshot, GutterCell, Highlight, MENU_SEPARATOR, Menu,
-        MenuItem, MenuItemId, MenuKind, MenuRequest, NAMED_COLORS, Rect, RenderableWindowView,
-        Separator, Style, TabBar, TabBarAction, TabBarFaces, TabId, TabLabel, Theme,
-        UnderlineStyle, XTERM_COLORS, is_menu_separator, width,
+        Capabilities, Color, CursorShape, Face, FrameSnapshot, GutterCell, Highlight,
+        MENU_SEPARATOR, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest, NAMED_COLORS, Rect,
+        RenderableWindowView, Separator, Style, TabBar, TabBarAction, TabBarFaces, TabId, TabLabel,
+        Theme, UnderlineStyle, XTERM_COLORS, is_menu_separator, width,
     },
     wire::{
         Greeting, MAX_PREAMBLE, SshHost, Unheard, WireError, attach_script, read_greeting,

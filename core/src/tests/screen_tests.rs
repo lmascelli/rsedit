@@ -412,8 +412,8 @@ mod tests {
             }
         }
         assert!(matches!(
-            read_frame::<Message>(&mut &[0, 0, 0, 0, 9, 0, 0, 0, 0][..]),
-            Err(WireError::UnknownKind(9))
+            read_frame::<Message>(&mut &[0, 0, 0, 0, 10, 0, 0, 0, 0][..]),
+            Err(WireError::UnknownKind(10))
         ));
     }
 }

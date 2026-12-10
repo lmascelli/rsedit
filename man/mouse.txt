@@ -26,6 +26,8 @@ WHAT THE MOUSE DOES
         drag            select from where the button went down
         drag a border   move the border between two windows
         wheel           scroll the window under the pointer
+        Ctrl and wheel  make the text of the buffer under the pointer
+                        larger or smaller (see text-scale)
         right click     open the context menu there
         click the bar   open a menu of the menu bar
         click a tab     select it, on the tab bar; on its x, close it
@@ -88,4 +90,4 @@ EXAMPLES
         (put 'todo-list-mode 'double-click-command 'todo-list-open)
 
 SEE ALSO
-    menus, windows, tabs, killing, first-steps, configuration
+    menus, windows, tabs, killing, text-scale, first-steps, configuration

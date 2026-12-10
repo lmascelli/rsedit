@@ -39,3 +39,5 @@ warning
 
 # Emacs's names, where the text compares the two
 max-mini-window-height
+set-transient-map
+text-scale-mode-amount
