@@ -221,8 +221,13 @@
   (use-package findings)
   (use-package lsp
     :commands (lsp-mode lsp-shutdown lsp-restart lsp-find-definition
+               lsp-find-declaration lsp-find-type-definition lsp-find-implementation
                lsp-find-references lsp-go-back lsp-code-action lsp-complete
-               lsp-format-buffer lsp-format-region)
+               lsp-format-buffer lsp-format-region lsp-hover lsp-signature-help
+               lsp-document-symbols lsp-workspace-symbols lsp-rename
+               lsp-highlight-symbol lsp-inlay-hints lsp-semantic-tokens
+               lsp-clear-decorations lsp-incoming-calls lsp-outgoing-calls
+               lsp-pull-diagnostics)
     :autoload (lsp--toggled lsp-server-available-p)
     :init (unless (featurep 'lsp)
             (make-minor-mode 'lsp-mode "LSP")

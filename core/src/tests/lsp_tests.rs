@@ -33,6 +33,10 @@ sync="${3:-1}"
 dir="${log%/*}"
 send() { printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"; }
 at() { printf '{"end":{"character":0,"line":%s},"start":{"character":0,"line":%s}}' "$1" "$1"; }
+nav='"declarationProvider":true,"typeDefinitionProvider":{},"implementationProvider":true'
+info='"hoverProvider":true,"signatureHelpProvider":{},"documentSymbolProvider":true,"workspaceSymbolProvider":true,"callHierarchyProvider":true'
+edits='"renameProvider":{"prepareProvider":true},"documentHighlightProvider":true,"inlayHintProvider":true,"diagnosticProvider":{"identifier":"fake"}'
+tokens='"semanticTokensProvider":{"full":true,"range":true,"legend":{"tokenTypes":["function","keyword"],"tokenModifiers":[]}}'
 len=0
 while IFS= read -r line; do
   line=$(printf '%s' "$line" | tr -d '\r')
@@ -44,14 +48,14 @@ while IFS= read -r line; do
       id=$(printf '%s' "$body" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
       case "$body" in
         *'"method":"initialize"'*)
-          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":{\"capabilities\":{\"codeActionProvider\":{\"resolveProvider\":true},\"completionProvider\":{},\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentRangeFormattingProvider\":true,\"positionEncoding\":\"$encoding\",\"textDocumentSync\":{\"change\":$sync,\"openClose\":true,\"save\":true},\"referencesProvider\":true}}}" ;;
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":{\"capabilities\":{\"codeActionProvider\":{\"resolveProvider\":true},\"completionProvider\":{},\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentRangeFormattingProvider\":true,\"positionEncoding\":\"$encoding\",\"textDocumentSync\":{\"change\":$sync,\"openClose\":true,\"save\":true},\"referencesProvider\":true,$nav,$info,$edits,$tokens}}}" ;;
         *'"method":"shutdown"'*)
           send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":null}" ;;
         *'"method":"exit"'*)
           exit 0 ;;
         *'"method":"textDocument/didChange"'*fall*)
           exit 3 ;;
-        *'"method":"textDocument/definition"'*)
+        *'"method":"textDocument/definition"'*|*'"method":"textDocument/declaration"'*|*'"method":"textDocument/typeDefinition"'*)
           target="file://${log%/*}/target.txt"
           case $(printf '%s' "$body" | sed -n 's/.*"line":\([0-9]*\).*/\1/p') in
             0) result="{\"range\":{\"end\":{\"character\":5,\"line\":1},\"start\":{\"character\":2,\"line\":1}},\"uri\":\"$target\"}" ;;
@@ -59,9 +63,43 @@ while IFS= read -r line; do
             *) result=null ;;
           esac
           send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":$result}" ;;
-        *'"method":"textDocument/references"'*)
+        *'"method":"textDocument/references"'*|*'"method":"textDocument/implementation"'*)
           target="file://${log%/*}/target.txt"
           send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":[{\"range\":{\"end\":{\"character\":2,\"line\":0},\"start\":{\"character\":1,\"line\":0}},\"uri\":\"$target\"},{\"range\":{\"end\":{\"character\":4,\"line\":2},\"start\":{\"character\":3,\"line\":2}},\"uri\":\"$target\"}]}" ;;
+        *'"method":"textDocument/hover"'*)
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":{\"contents\":{\"kind\":\"plaintext\",\"value\":\"Symbol documentation\"}}}" ;;
+        *'"method":"textDocument/signatureHelp"'*)
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":{\"activeParameter\":1,\"signatures\":[{\"label\":\"f(a, b)\",\"parameters\":[{\"label\":\"a\"},{\"label\":\"b\"}]}]}}" ;;
+        *'"method":"textDocument/documentSymbol"'*)
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":[{\"name\":\"outer\",\"kind\":12,\"range\":$(at 0),\"selectionRange\":$(at 0),\"children\":[{\"name\":\"inner\",\"kind\":13,\"range\":$(at 1),\"selectionRange\":$(at 1)}]}]}" ;;
+        *'"method":"workspace/symbol"'*)
+          target="file://$dir/target.txt"
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":[{\"name\":\"global\",\"kind\":12,\"location\":{\"uri\":\"$target\",\"range\":$(at 1)}}]}" ;;
+        *'"method":"textDocument/prepareRename"'*)
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":{\"range\":$(at 0),\"placeholder\":\"old\"}}" ;;
+        *'"method":"textDocument/rename"'*)
+          a="file://$dir/a.fake"
+          b="file://$dir/b.fake"
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":{\"changes\":{\"$a\":[{\"newText\":\"renamed \",\"range\":$(at 0)}],\"$b\":[{\"newText\":\"renamed \",\"range\":$(at 0)}]}}}" ;;
+        *'"method":"textDocument/prepareCallHierarchy"'*)
+          target="file://$dir/a.fake"
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":[{\"name\":\"f\",\"kind\":12,\"uri\":\"$target\",\"range\":$(at 0),\"selectionRange\":$(at 0),\"data\":17}]}" ;;
+        *'"method":"callHierarchy/incomingCalls"'*|*'"method":"callHierarchy/outgoingCalls"'*)
+          target="file://$dir/target.txt"
+          case "$body" in *incomingCalls*) member=from; name=caller ;; *) member=to; name=callee ;; esac
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":[{\"$member\":{\"name\":\"$name\",\"kind\":12,\"uri\":\"$target\",\"range\":$(at 0),\"selectionRange\":$(at 0)},\"fromRanges\":[$(at 0)]}]}" ;;
+        *'"method":"textDocument/documentHighlight"'*)
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}}}]}" ;;
+        *'"method":"textDocument/inlayHint"'*)
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":[{\"position\":{\"line\":0,\"character\":2},\"label\":[{\"value\":\": \"},{\"value\":\"int\"}],\"paddingLeft\":true}]}" ;;
+        *'"method":"textDocument/semanticTokens/full"'*|*'"method":"textDocument/semanticTokens/range"'*)
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":{\"data\":[0,0,1,1,0,0,2,1,0,0,1,0,1,1,0]}}" ;;
+        *'"method":"textDocument/diagnostic"'*)
+          case "$body" in
+            *'"previousResultId":"first"'*) result='{"kind":"unchanged","resultId":"second"}' ;;
+            *) result="{\"kind\":\"full\",\"resultId\":\"first\",\"items\":[{\"range\":$(at 0),\"message\":\"pull report\",\"severity\":1}]}" ;;
+          esac
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":$result}" ;;
         *'"method":"textDocument/codeAction"'*)
           a="file://${log%/*}/a.fake"
           b="file://${log%/*}/b.fake"
@@ -1179,6 +1217,120 @@ BEGIN {
         // The LocationLink's selection, two UTF-16 units into its line: the
         // character after the emoji.
         at_point_in(&target, "x", &env, &ctx);
+    }
+
+    #[test]
+    fn navigation_uses_the_advertised_methods_and_shares_go_back() {
+        let sandbox = Sandbox::new("extra-navigation");
+        let file = sandbox.file("a.fake", "abc\nsecond\n");
+        let target = sandbox.file("target.txt", TARGET);
+        let (ctx, env) = editor(&sandbox, "utf-32");
+        let name = open(&file, &env, &ctx);
+        ready(&sandbox, &env, &ctx);
+        for (command, method) in [
+            ("lsp-find-declaration", "declaration"),
+            ("lsp-find-type-definition", "typeDefinition"),
+        ] {
+            run(&format!("({command})"), &env, &ctx);
+            logged(&sandbox, &[&format!(r#""method":"textDocument/{method}""#)], &env, &ctx);
+            at_point_in(&target, "o", &env, &ctx);
+            run("(lsp-go-back)", &env, &ctx);
+            assert_eq!(text(&run("(current-buffer)", &env, &ctx)), name);
+        }
+        run("(lsp-find-implementation)", &env, &ctx);
+        tick_until(r#"(equal (results-count "*lsp locations*") 2)"#, &env, &ctx);
+        run(
+            &format!(r#"(switch-to-buffer {name:?})
+                        (let ((server (lsp--server-here)))
+                          (put server 'capabilities
+                               (map-insert (get server 'capabilities) "typeDefinitionProvider" 'false)))"#),
+            &env, &ctx,
+        );
+        run("(lsp-find-type-definition)", &env, &ctx);
+        assert!(run("(get (lsp--server-here) 'requests)", &env, &ctx).is_nil());
+        assert!(ctx.get_echo_message().contains("does not give type definitions"));
+    }
+
+    #[test]
+    fn hover_signature_symbols_and_calls_are_presented() {
+        let sandbox = Sandbox::new("extra-queries");
+        let file = sandbox.file("a.fake", "abc\nsecond\n");
+        sandbox.file("target.txt", TARGET);
+        let (ctx, env) = editor(&sandbox, "utf-32");
+        let name = open(&file, &env, &ctx);
+        ready(&sandbox, &env, &ctx);
+        run("(lsp-hover) (lsp-signature-help)", &env, &ctx);
+        tick_until(r#"(member "*lsp documentation*" (all-buffer-names))"#, &env, &ctx);
+        holds("*lsp documentation*", "Symbol documentation", &env, &ctx);
+        tick_until(
+            r#"(and (member "*lsp signature*" (all-buffer-names))
+                    (with-current-buffer "*lsp signature*"
+                      (lambda () (string-match-p "Active parameter 2 · b" (buffer-string)))))"#,
+            &env, &ctx,
+        );
+        for (command, label) in [
+            ("(lsp-document-symbols)", "outer / inner"),
+            (r#"(lsp-workspace-symbols "glob")"#, "global"),
+            ("(lsp-incoming-calls)", "caller"),
+            ("(lsp-outgoing-calls)", "callee"),
+        ] {
+            run(&format!("(switch-to-buffer {name:?}) {command}"), &env, &ctx);
+            tick_until(
+                &format!(r#"(and (member "*lsp locations*" (all-buffer-names))
+                                 (with-current-buffer "*lsp locations*"
+                                   (lambda () (string-match-p {label:?} (buffer-string)))))"#),
+                &env, &ctx,
+            );
+        }
+        logged(&sandbox, &[r#""method":"workspace/symbol""#, r#""query":"glob""#], &env, &ctx);
+        logged(&sandbox, &[r#""method":"callHierarchy/outgoingCalls""#, r#""data":17"#], &env, &ctx);
+    }
+
+    #[test]
+    fn rename_prepares_then_applies_edits_and_rejects_unsent_changes() {
+        let sandbox = Sandbox::new("rename-symbol");
+        let a = sandbox.file("a.fake", "abc\n");
+        let b = sandbox.file("b.fake", "def\n");
+        let (ctx, env) = editor(&sandbox, "utf-32");
+        let first = open(&a, &env, &ctx);
+        let second = open(&b, &env, &ctx);
+        ready(&sandbox, &env, &ctx);
+        run(&format!("(switch-to-buffer {first:?}) (lsp-rename)"), &env, &ctx);
+        logged(&sandbox, &[r#""method":"textDocument/prepareRename""#], &env, &ctx);
+        tick_until(r#"(equal (current-buffer) "*Minibuffer*")"#, &env, &ctx);
+        run(r#"(insert "new") (minibuffer-confirm)"#, &env, &ctx);
+        logged(&sandbox, &[r#""method":"textDocument/rename""#, r#""newName":"new""#], &env, &ctx);
+        holds(&first, "renamed abc\n", &env, &ctx);
+        holds(&second, "renamed def\n", &env, &ctx);
+
+        run(r#"(setq lsp-send-delay nil) (lsp-rename) (insert "!")"#, &env, &ctx);
+        tick_until("(null (get (lsp--server-here) 'requests))", &env, &ctx);
+        assert!(!ctx.minibuffer_is_open());
+    }
+
+    #[test]
+    fn decorations_use_server_positions_and_pull_diagnostics_keep_unchanged_results() {
+        let sandbox = Sandbox::new("lsp-display");
+        let file = sandbox.file("a.fake", "abc\nsecond\n");
+        let (ctx, env) = editor(&sandbox, "utf-32");
+        open(&file, &env, &ctx);
+        ready(&sandbox, &env, &ctx);
+        run("(lsp-highlight-symbol) (lsp-inlay-hints) (lsp-semantic-tokens) (lsp-pull-diagnostics)", &env, &ctx);
+        tick_until("(null (get (lsp--server-here) 'requests))", &env, &ctx);
+        assert!(run("(memq 'lazy-highlight (mapcar 'overlay-face (overlays-at 0)))", &env, &ctx).is_truthy());
+        assert!(run("(memq 'function (mapcar 'overlay-face (overlays-at 2)))", &env, &ctx).is_truthy());
+        assert!(run("(memq 'keyword (mapcar 'overlay-face (overlays-at 4)))", &env, &ctx).is_truthy());
+        assert_eq!(text(&run("(car (car (virtual-text-at 2)))", &env, &ctx)), " : int");
+        let report = format!(r#"(map-elt (aref (map-elt (get (lsp--server-here) 'raw) {file:?}) 0) "message")"#);
+        assert_eq!(text(&run(&report, &env, &ctx)), "pull report");
+        run("(lsp-pull-diagnostics)", &env, &ctx);
+        logged(&sandbox, &[r#""previousResultId":"first""#], &env, &ctx);
+        tick_until(r#"(equal (buffer-get 'lsp-diagnostic-id) "second")"#, &env, &ctx);
+        assert_eq!(text(&run(&report, &env, &ctx)), "pull report");
+        run(r#"(insert "!")"#, &env, &ctx);
+        tick_until("(not (buffer-get 'lsp-decoration-tick))", &env, &ctx);
+        assert!(run("(overlays-at 0)", &env, &ctx).is_nil());
+        assert!(run("(virtual-text-at 3)", &env, &ctx).is_nil());
     }
 
     #[test]

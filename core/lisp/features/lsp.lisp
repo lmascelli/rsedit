@@ -343,15 +343,14 @@ buffer has the same text; :timed, it is dropped after `lsp-request-timeout';
   (let ((id (+ 1 (or (get server 'last-id) 0)))
         (buffer (lsp--prop options :buffer)))
     (when (lsp--prop options :replace)
-      (dolist (old (get server 'requests))
-        (when (and (string= (nth 1 old) method) (equal (nth 3 old) buffer))
-          (lsp--drop-request server (car old))
-          (lsp--notify server "$/cancelRequest" (make-map "id" (car old))))))
+      (lsp--cancel-requests server buffer (list method)))
     (put server 'last-id id)
     (put server 'requests
          (cons (list id method callback buffer
                      (and buffer (buffer-get 'lsp-version buffer))
-                     (and (lsp--prop options :timed) lsp--now))
+                     (and (lsp--prop options :timed) lsp--now)
+                     (and buffer (buffer-modified-tick buffer))
+                     (and buffer (buffer-get 'lsp-uri buffer)))
                (get server 'requests)))
     (let ((message (make-map "jsonrpc" "2.0" "id" id "method" method)))
       (lsp--send server (if params (map-insert message "params" params) message)))
@@ -363,6 +362,13 @@ buffer has the same text; :timed, it is dropped after `lsp-request-timeout';
   (let ((request (assoc id (get server 'requests))))
     (if request (put server 'requests (lsp--without request (get server 'requests))))
     request))
+
+(defun lsp--cancel-requests (server buffer methods)
+  "Drop the requests matching METHODS in BUFFER and tell SERVER."
+  (dolist (request (get server 'requests))
+    (when (and (equal (nth 3 request) buffer) (member (nth 1 request) methods))
+      (lsp--drop-request server (car request))
+      (lsp--notify server "$/cancelRequest" (make-map "id" (car request))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Starting and stopping a server
@@ -378,7 +384,29 @@ buffer has the same text; :timed, it is dropped after `lsp-request-timeout';
                                                "didSave" t)
                    "publishDiagnostics" (make-map "versionSupport" t)
                    "definition" (make-map "linkSupport" t)
+                   "declaration" (make-map "linkSupport" t)
+                   "typeDefinition" (make-map "linkSupport" t)
+                   "implementation" (make-map "linkSupport" t)
                    "references" (make-map)
+                   "hover" (make-map "contentFormat" (vector "plaintext"))
+                   "signatureHelp" (make-map "signatureInformation"
+                                              (make-map "documentationFormat" (vector "plaintext")))
+                   "documentSymbol" (make-map "hierarchicalDocumentSymbolSupport" t)
+                   "rename" (make-map "prepareSupport" t)
+                   "documentHighlight" (make-map)
+                   "inlayHint" (make-map)
+                   "callHierarchy" (make-map)
+                   "diagnostic" (make-map "relatedDocumentSupport" 'false)
+                   "semanticTokens"
+                   (make-map "requests" (make-map "range" t "full" t)
+                             "tokenTypes" (vector "namespace" "type" "class" "enum"
+                                                  "interface" "struct" "typeParameter"
+                                                  "parameter" "variable" "property" "enumMember"
+                                                  "event" "function" "method" "macro" "keyword"
+                                                  "modifier" "comment" "string" "number"
+                                                  "regexp" "operator" "decorator")
+                             "tokenModifiers" (vector)
+                             "formats" (vector "relative"))
                    "formatting" (make-map)
                    "rangeFormatting" (make-map)
                    "completion" (make-map "completionItem"
@@ -400,7 +428,7 @@ buffer has the same text; :timed, it is dropped after `lsp-request-timeout';
                              "disabledSupport" t
                              "dataSupport" t
                              "resolveSupport" (make-map "properties" (vector "edit"))))
-   "workspace" (make-map "configuration" t "workspaceFolders" t
+   "workspace" (make-map "configuration" t "workspaceFolders" t "symbol" (make-map)
                          "applyEdit" t
                          "workspaceEdit" (make-map "documentChanges" t))
    "window" (make-map "workDoneProgress" t))
@@ -518,6 +546,11 @@ raw diagnostics and queue. Its documents wait for the next process."
   (put server 'requests nil)
   (put server 'queue nil)
   (put server 'raw (make-map))
+  (dolist (document (get server 'documents))
+    (let ((buffer (car document)))
+      (when (buffer-modified-tick buffer)
+        (buffer-put 'lsp-diagnostic-id nil buffer)
+        (with-current-buffer buffer 'lsp--clear-decorations))))
   (put server 'progress nil)
   (put server 'deadline nil)
   (put server 'capabilities nil)
@@ -640,20 +673,22 @@ notification."
                 (id (lsp--answered server id message))))))
   nil)
 
-(defun lsp--still-asked-p (request)
-  "t when what REQUEST was asked on is still there: its buffer lives, with the
-text of then."
+(defun lsp--still-asked-p (server request)
+  "t when REQUEST still has the same document, even with unsent edits."
   (let ((buffer (nth 3 request)))
     (or (null buffer)
-        (and (member buffer (all-buffer-names))
-             (equal (buffer-get 'lsp-version buffer) (nth 4 request))))))
+        (and (equal (buffer-get 'lsp-server buffer) server)
+             (equal (buffer-get 'lsp-uri buffer) (nth 7 request))
+             (equal (buffer-get 'lsp-version buffer) (nth 4 request))
+             (equal (buffer-modified-tick buffer) (nth 6 request))))))
 
 (defun lsp--answered (server id message)
   "nil, after giving the answer MESSAGE to the request ID of SERVER waits for."
   (let ((request (lsp--drop-request server id)))
     (when request
       (let ((failure (map-elt message "error")))
-        (cond ((mapp failure)
+        (cond ((not (lsp--still-asked-p server request)) nil)
+              ((mapp failure)
                (lsp--log server (format "%s failed: %s" (nth 1 request)
                                         (map-elt failure "message")))
                (if (string= (nth 1 request) "initialize")
@@ -662,7 +697,7 @@ text of then."
                           (process-stop server))
                    (if (nth 3 request)
                        (message "%s: %s" (lsp--label server) (map-elt failure "message")))))
-              ((lsp--still-asked-p request)
+              (t
                (funcall (nth 2 request) server (map-elt message "result")))))))
   nil)
 
@@ -847,7 +882,9 @@ read again, a process's output -- has reached its server, or waits as
 `lsp-send-delay' says. The signal of `track-changes-begin', under KEY."
   (when (and (member buffer (all-buffer-names)) (buffer-get 'lsp-server buffer))
     (with-current-buffer buffer
-                         (lambda () (track-changes-begin key 'lsp--signalled)))
+                         (lambda ()
+                           (lsp--clear-stale-decorations)
+                           (track-changes-begin key 'lsp--signalled)))
     (lsp--changes-noted))
   nil)
 
@@ -1033,10 +1070,11 @@ turning lsp-mode off where it cannot be one."
           (with-current-buffer buffer
                                (lambda ()
                                  (track-changes-end 'lsp)
-                                 (track-changes-end 'lsp-signal))))
+                                 (track-changes-end 'lsp-signal)
+                                 (lsp--clear-decorations))))
       (if document (lsp--close server document))
       (dolist (key '(lsp-server lsp-uri lsp-language lsp-version lsp-tick
-                     lsp-seen-tick lsp-changed-at))
+                     lsp-seen-tick lsp-changed-at lsp-diagnostic-id))
         (buffer-put key nil buffer))))
   nil)
 
@@ -1092,8 +1130,10 @@ lsp-mode with its major mode closed, servers left with no documents stopped."
         (setq lsp--waiting (lsp--without buffer lsp--waiting))))
   (dolist (server lsp--servers)
     (dolist (document (get server 'documents))
-      (unless (minor-mode-p 'lsp-mode (car document))
-        (lsp--detach (car document)))))
+      (if (minor-mode-p 'lsp-mode (car document))
+          (when (buffer-get 'lsp-decoration-tick (car document))
+            (with-current-buffer (car document) 'lsp--clear-stale-decorations))
+          (lsp--detach (car document)))))
   ;; A server nobody uses would go on running, and holding its memory, until
   ;; the editor exits: the next document at its root starts it again.
   (dolist (server lsp--servers)
@@ -1110,7 +1150,7 @@ lsp-mode with its major mode closed, servers left with no documents stopped."
 (make-mode 'lsp-locations-mode)
 
 (defvar lsp--places nil
-  "Where `lsp-find-definition' went from, the latest first: (BUFFER . POINT).")
+  "Where LSP navigation went from, the latest first as (BUFFER . POINT).")
 
 (defconst lsp--locations-buffer "*lsp locations*"
   "The buffer a list of the places a server gave is shown in.")
@@ -1168,10 +1208,10 @@ characters when FILE is one of SERVER's documents, the server's otherwise."
                      (map-elt position "character"))))
     (list "file" (car place) line column)))
 
-(defun lsp--show-places (server what places &optional directory)
+(defun lsp--show-places (server what places &optional directory labels)
   "nil, after listing PLACES, the (FILE . POSITION) WHAT names, for M-g n to
 walk, and showing the list; its files are named from DIRECTORY, or the working
-directory, as `results-path-style' says."
+directory, as `results-path-style' says. LABELS, if given, name the places."
   (let ((root (get server 'root))
         (entries (mapcar (lambda (place) (lsp--entry-of server place)) places)))
     (buffer-create lsp--locations-buffer :mode 'lsp-locations-mode :role 'view)
@@ -1186,7 +1226,11 @@ directory, as `results-path-style' says."
            (insert (results-file-name file directory)
                    ":" (number-to-string (nth 2 entry))
                    ;; From 1, as a compiler writes it.
-                   ":" (number-to-string (+ (nth 3 entry) 1)) "\n")))
+                   ":" (number-to-string (+ (nth 3 entry) 1)))
+           (when labels
+             (insert "  " (car labels))
+             (setq labels (cdr labels)))
+           (insert "\n")))
        ;; Written by the list, not by you: nothing to save.
        (set-buffer-modified-p nil)
        (set-buffer-read-only t)
@@ -1209,23 +1253,17 @@ the one a list names its files from."
   "nil, after asking the server of the current buffer METHOD at point, a
 question its capability PROVIDER says it answers with places; WHAT names
 them, CONTEXT is the request's context, if any."
-  (let ((server (lsp--server-here))
+  (let ((server (lsp--require-provider provider what))
         (from (cons (current-buffer) (point)))
         ;; Where it was asked, which the answer, coming later, may not be.
         (directory (working-directory)))
-    (cond ((null server) (message "No language server for this buffer"))
-          ((not (eq (get server 'state) 'ready))
-           (message "%s is not ready" (lsp--label server)))
-          ((not (lsp--true-p (map-elt (get server 'capabilities) provider)))
-           (message "%s does not give %s" (lsp--label server) what))
-          (t
-           (let ((params (make-map "textDocument" (make-map "uri" (buffer-get 'lsp-uri))
-                                   "position" (lsp--position-at (point) (get server 'unit)))))
-             (lsp--request server method
-                           (if context (map-insert params "context" context) params)
-                           (lambda (server result)
-                             (lsp--found server result what from directory))
-                           :buffer (current-buffer) :timed t :replace t)))))
+    (when server
+      (let ((params (lsp--point-params server)))
+        (lsp--request server method
+                      (if context (map-insert params "context" context) params)
+                      (lambda (server result)
+                        (lsp--found server result what from directory))
+                      :buffer (current-buffer) :timed t :replace t))))
   nil)
 
 ;; ---------------------------------------------------------------------------
@@ -1355,9 +1393,10 @@ buffer, sorted by start; a string when two overlap."
               buffers)
       (append buffers (list (cons buffer edits)))))
 
-(defun lsp--apply-edit (server edit)
+(defun lsp--apply-edit (server edit &optional ticks)
   "nil, after making in their buffers the changes of EDIT, a WorkspaceEdit of
-SERVER's, all or none; a string saying why none was made."
+SERVER's, all or none. TICKS, if given, is an alist of file names and the
+buffer ticks at the time of the request. Return a string on refusal."
   (lsp--flush server)
   (let ((files (if (mapp edit) (lsp--workspace-files edit server) "it is not an edit"))
         (buffers nil)
@@ -1368,8 +1407,11 @@ SERVER's, all or none; a string saying why none was made."
       (unless why
         (let* ((file (car each))
                (version (nth 1 each))
-               (buffer (lsp--buffer-for file)))
+               (buffer (lsp--buffer-for file))
+               (old (assoc file ticks)))
           (cond ((null buffer) (setq why (format "cannot open %s" file)))
+                ((and old (not (equal (cdr old) (buffer-modified-tick buffer))))
+                 (setq why (format "%s has changed since" file)))
                 ((and (numberp version)
                       (not (equal version (buffer-get 'lsp-version buffer))))
                  (setq why (format "%s has changed since" file)))
@@ -1616,6 +1658,353 @@ gives for its major mode, and show what the server says about it as findings."
   "The server of the current buffer, or nil."
   (buffer-get 'lsp-server))
 
+(defun lsp--provider (server provider)
+  "The advertised PROVIDER of SERVER, if it is ready and the provider is enabled."
+  (when (and server (eq (get server 'state) 'ready))
+    (let ((value (map-elt (get server 'capabilities) provider)))
+      (when (lsp--true-p value) value))))
+
+(defun lsp--supports-p (provider)
+  "The ready server of this buffer advertises PROVIDER."
+  (lsp--provider (lsp--server-here) provider))
+
+(defun lsp--require-provider (provider what)
+  "Return the ready server offering PROVIDER or explain why WHAT is unavailable."
+  (let ((server (lsp--server-here)))
+    (cond ((null server) (message "No language server for this buffer") nil)
+          ((not (eq (get server 'state) 'ready))
+           (message "%s is not ready" (lsp--label server)) nil)
+          ((not (lsp--provider server provider))
+           (message "%s does not give %s" (lsp--label server) what) nil)
+          (t server))))
+
+(defun lsp--document-params ()
+  "The TextDocumentIdentifier parameter of the current buffer."
+  (make-map "textDocument" (make-map "uri" (buffer-get 'lsp-uri))))
+
+(defun lsp--point-params (server)
+  "A TextDocumentPositionParams for point in the current document."
+  (map-insert (lsp--document-params) "position"
+              (lsp--position-at (point) (get server 'unit))))
+
+(defun lsp--ask-at-point (method provider what callback)
+  "Ask METHOD and use CALLBACK only while it is still about the current point."
+  (let ((server (lsp--require-provider provider what))
+        (buffer (current-buffer))
+        (at (point)))
+    (when server
+      (lsp--request server method (lsp--point-params server)
+                    (lambda (server result)
+                      (when (and (equal buffer (current-buffer)) (= at (point)))
+                        (funcall callback server result)))
+                    :buffer buffer :timed t :replace t)))
+  nil)
+
+;; Documentation and symbols.
+
+(defun lsp--documentation (value)
+  "Plain text for a string, MarkupContent, MarkedString or vector of them."
+  (cond ((stringp value) value)
+        ((and (mapp value) (stringp (lsp--field value "value")))
+         (lsp--field value "value"))
+        ((vectorp value)
+         (string-join (mapcar 'lsp--documentation (lsp--list value)) "\n\n"))
+        (t "")))
+
+(make-mode 'lsp-documentation-mode)
+(define-key 'lsp-documentation-mode "q" '(close-buffer (current-buffer)))
+
+(defun lsp--show-documentation (title body)
+  "Show BODY in a read-only buffer below the document."
+  (if (= (length body) 0)
+      (message "No %s here" title)
+      (let ((buffer (concat "*lsp " title "*")))
+        (buffer-create buffer :mode 'lsp-documentation-mode :role 'document-view)
+        (with-current-buffer buffer
+                             (lambda ()
+                               (set-buffer-read-only nil)
+                               (clear-buffer)
+                               (insert body)
+                               (goto-char (point-min))
+                               (set-buffer-modified-p nil)
+                               (set-buffer-read-only t)))
+        (display-buffer-at-bottom buffer (min 12 (+ 1 (length (split-string body "\n")))))))
+  nil)
+
+(defun lsp--at-index (items index)
+  "The element at INDEX in ITEMS, when INDEX is within the list."
+  (when (and (numberp index) (>= index 0) (< index (length items)))
+    (nth index items)))
+
+(defun lsp--show-signature (server result)
+  "Show the active signature of RESULT with its active parameter, if any."
+  (let* ((signatures (lsp--list (lsp--field result "signatures")))
+         (signature (or (lsp--at-index signatures (lsp--field result "activeSignature"))
+                        (car signatures))))
+    (if (null signature)
+        (message "No signature here")
+        (let* ((parameters (lsp--list (lsp--field signature "parameters")))
+               (index (lsp--field signature "activeParameter" (lsp--field result "activeParameter" 0)))
+               (parameter (lsp--at-index parameters index))
+               (label (lsp--field parameter "label")))
+          (lsp--show-documentation
+           "signature"
+           (concat (lsp--field signature "label" "")
+                   (if parameter (format "\n\nActive parameter %d%s" (+ 1 index)
+                                         (if (stringp label) (concat " · " label) "")) "")
+                   (if parameter (concat "\n" (lsp--documentation (lsp--field parameter "documentation"))) "")
+                   "\n\n" (lsp--documentation (lsp--field signature "documentation"))))))))
+
+(defun lsp--symbol-entries (items uri &optional parent)
+  "Return (NAME . PLACE) entries for DocumentSymbol or SymbolInformation ITEMS."
+  (let ((entries nil))
+    (dolist (item items)
+      (let* ((name (lsp--field item "name"))
+             (label (if (and parent (stringp name)) (concat parent " / " name) name))
+             (place (lsp--location
+                     (or (lsp--field item "location")
+                         (make-map "uri" uri "range" (or (lsp--field item "selectionRange")
+                                                         (lsp--field item "range")))))))
+        (when (and place (stringp label)) (setq entries (cons (cons label place) entries)))
+        (dolist (child (lsp--symbol-entries (lsp--list (lsp--field item "children")) uri label))
+          (setq entries (cons child entries)))))
+    (reverse entries)))
+
+(defun lsp--list-entries (server what entries directory)
+  "List the labeled places in ENTRIES, even when there is just one."
+  (if entries
+      (lsp--show-places server what (mapcar 'cdr entries) directory (mapcar 'car entries))
+      (message "No %s found" what))
+  nil)
+
+(defun lsp--symbol-results (server result what uri directory)
+  "List the symbols returned by SERVER, using URI for symbols within one document."
+  (lsp--list-entries server what (lsp--symbol-entries (lsp--list result) uri) directory))
+
+;; Call hierarchy.
+
+(defun lsp--call-entries (result member)
+  "The labeled places in RESULT, using MEMBER of each call for its symbol."
+  (let ((entries nil))
+    (dolist (call (lsp--list result))
+      (let* ((symbol (lsp--field call member))
+             (name (lsp--field symbol "name"))
+             (place (lsp--location (make-map "uri" (lsp--field symbol "uri")
+                                             "range" (lsp--field symbol "selectionRange")))))
+        (when (and place (stringp name)) (setq entries (cons (cons name place) entries)))))
+    (reverse entries)))
+
+(defun lsp--call-hierarchy (direction member)
+  "List the calls in DIRECTION from the symbol at point. MEMBER locates a result."
+  (let ((server (lsp--server-here))
+        (buffer (current-buffer))
+        (directory (working-directory))
+        (label (if (equal direction "incomingCalls") "incoming calls" "outgoing calls")))
+    (when server
+      (lsp--cancel-requests server buffer '("callHierarchy/incomingCalls" "callHierarchy/outgoingCalls")))
+    (lsp--ask-at-point
+     "textDocument/prepareCallHierarchy" "callHierarchyProvider" "a call hierarchy"
+     (lambda (server result)
+       (let ((items (lsp--list result))
+             (tick (buffer-modified-tick buffer))
+             (uri (buffer-get 'lsp-uri buffer)))
+         (if (null items)
+             (message "No callable symbol here")
+             (let ((request (lambda (item)
+                              (when (lsp--same-document-p server buffer uri tick)
+                                (lsp--request server (concat "callHierarchy/" direction)
+                                              (make-map "item" item)
+                                              (lambda (server result)
+                                                (lsp--list-entries server label
+                                                                   (lsp--call-entries result member)
+                                                                   directory))
+                                              :buffer buffer :timed t :replace t)))))
+               (if (null (cdr items))
+                   (funcall request (car items))
+                   (lsp--choose-call-item items request)))))))))
+
+(defun lsp--choose-call-item (items callback)
+  "Let the user choose one of the prepared call hierarchy ITEMS."
+  (let ((choices nil) (index 0))
+    (dolist (item items)
+      (setq index (+ index 1))
+      (setq choices (cons (cons (format "%d. %s" index (lsp--field item "name" "")) item)
+                          choices)))
+    (setq choices (reverse choices))
+    (minibuffer-read "Call hierarchy:"
+                     (lambda (answer)
+                       (let ((choice (assoc answer choices)))
+                         (if choice (funcall callback (cdr choice))
+                             (message "No callable matches %s" answer))))
+                     (lambda (input) (fuzzy-filter input (mapcar 'car choices))))))
+
+;; Rename.
+
+(defun lsp--same-document-p (server buffer uri tick)
+  "BUFFER still belongs to SERVER with URI and has the same text TICK."
+  (and (eq (get server 'state) 'ready)
+       (equal (buffer-get 'lsp-server buffer) server)
+       (equal (buffer-get 'lsp-uri buffer) uri)
+       (equal (buffer-modified-tick buffer) tick)))
+
+(defun lsp--file-ticks ()
+  "The modification ticks of file buffers when a rename was asked."
+  (let ((ticks nil))
+    (dolist (buffer (all-buffer-names))
+      (let ((file (buffer-file-name buffer)))
+        (when file (setq ticks (cons (cons file (buffer-modified-tick buffer)) ticks)))))
+    ticks))
+
+(defun lsp--rename-placeholder (server result)
+  "Use the server's placeholder, its range text, or the symbol at point."
+  (let ((range (or (lsp--field result "range") result))
+        (bounds (bounds-of-thing-at-point 'symbol))
+        (unit (get server 'unit)))
+    (or (lsp--field result "placeholder")
+        (when (and (mapp (lsp--field range "start")) (mapp (lsp--field range "end")))
+          (buffer-substring (lsp--position (lsp--field range "start") unit)
+                            (lsp--position (lsp--field range "end") unit)))
+        (when bounds (buffer-substring (car bounds) (nth 1 bounds))))))
+
+(defun lsp--rename-prompt (server params placeholder)
+  "Read the new name and ask SERVER for the edit, while PARAMS still apply."
+  (let ((buffer (current-buffer))
+        (uri (buffer-get 'lsp-uri))
+        (tick (buffer-modified-tick)))
+    (minibuffer-read (if (and (stringp placeholder) (> (length placeholder) 0))
+                         (format "Rename %s to:" placeholder) "New symbol name:")
+                     (lambda (name)
+                       (cond ((= (length (string-trim name)) 0) (message "No new name given"))
+                             ((not (lsp--same-document-p server buffer uri tick))
+                              (message "The document changed. Ask for rename again."))
+                             (t
+                              (let ((ticks (lsp--file-ticks)))
+                                (lsp--request server "textDocument/rename"
+                                              (map-insert params "newName" name)
+                                              (lambda (server edit)
+                                                (if (mapp edit)
+                                                    (let ((why (lsp--apply-edit server edit ticks)))
+                                                      (if why (message "%s" why)
+                                                          (message "Renamed to %s" name)))
+                                                    (message "No rename edits returned")))
+                                              :buffer buffer :timed t)))))))
+  nil)
+
+;; Decorations on the current text.
+
+(defun lsp--field (value key &optional default)
+  "Return KEY of an optional JSON object VALUE, or DEFAULT."
+  (if (mapp value) (map-elt value key default) default))
+
+(defun lsp--range-params (server)
+  "Request parameters for the region, or the whole document when it is inactive."
+  (let ((unit (get server 'unit))
+        (region (use-region-p)))
+    (map-insert (lsp--document-params) "range"
+                (make-map "start" (lsp--position-at (if region (region-beginning) (point-min)) unit)
+                          "end" (lsp--position-at (if region (region-end) (point-max)) unit)))))
+
+(defun lsp--clear-decorations ()
+  "Remove the LSP overlays and virtual text from the current buffer."
+  (remove-overlays 'lsp-highlight)
+  (remove-overlays 'lsp-semantic-tokens)
+  (clear-virtual-text 'lsp-inlay-hints)
+  (buffer-put 'lsp-decoration-tick nil)
+  nil)
+
+(defun lsp--clear-stale-decorations ()
+  "Remove decorations computed for an earlier revision of this buffer."
+  (let ((tick (buffer-get 'lsp-decoration-tick)))
+    (when (and tick (not (equal tick (buffer-modified-tick))))
+      (lsp--clear-decorations))))
+
+(defun lsp--show-highlights (server result)
+  "Draw the document highlights in RESULT as overlays."
+  (let ((unit (get server 'unit)))
+    (remove-overlays 'lsp-highlight)
+    (dolist (item (lsp--list result))
+      (let ((range (lsp--field item "range")))
+        (when (and (mapp (lsp--field range "start")) (mapp (lsp--field range "end")))
+          (make-overlay (lsp--position (map-elt range "start") unit)
+                        (lsp--position (map-elt range "end") unit)
+                        'lazy-highlight 10 'lsp-highlight))))
+    (buffer-put 'lsp-decoration-tick (buffer-modified-tick))))
+
+(defun lsp--inlay-label (label)
+  "The text of an InlayHint label, which may have several parts."
+  (cond ((stringp label) label)
+        ((vectorp label)
+         (apply 'concat (mapcar (lambda (part) (lsp--field part "value" ""))
+                                (lsp--list label))))
+        (t "")))
+
+(defun lsp--show-inlay-hints (server result buffer)
+  "Draw RESULT as virtual text in BUFFER."
+  (with-current-buffer
+   buffer
+   (lambda ()
+     (clear-virtual-text 'lsp-inlay-hints)
+     (dolist (hint (lsp--list result))
+       (let ((text (lsp--inlay-label (lsp--field hint "label")))
+             (position (lsp--field hint "position")))
+         (when (and (mapp position) (> (length text) 0))
+           (make-virtual-text (lsp--position position (get server 'unit))
+                              (concat (if (lsp--true-p (map-elt hint "paddingLeft")) " " "")
+                                      text
+                                      (if (lsp--true-p (map-elt hint "paddingRight")) " " ""))
+                              'preview 0 'lsp-inlay-hints))))
+     (buffer-put 'lsp-decoration-tick (buffer-modified-tick)))))
+
+(defconst lsp--semantic-faces
+  '(("namespace" . type) ("type" . type) ("class" . type) ("enum" . type)
+    ("interface" . type) ("struct" . type) ("typeParameter" . type)
+    ("parameter" . default) ("variable" . default) ("property" . default)
+    ("enumMember" . builtin) ("event" . builtin) ("function" . function)
+    ("method" . function) ("macro" . function) ("keyword" . keyword)
+    ("modifier" . keyword) ("comment" . comment) ("string" . string)
+    ("number" . builtin) ("regexp" . string) ("operator" . keyword)
+    ("decorator" . keyword))
+  "The faces used for standard semantic token types.")
+
+(defun lsp--show-semantic-tokens (server result buffer)
+  "Draw RESULT using SERVER's semantic token legend and position encoding."
+  (let* ((data (lsp--field result "data"))
+         (provider (lsp--provider server "semanticTokensProvider"))
+         (legend (lsp--field (lsp--field provider "legend") "tokenTypes"))
+         (unit (get server 'unit)))
+    (with-current-buffer
+     buffer
+     (lambda ()
+       (remove-overlays 'lsp-semantic-tokens)
+       (when (and (vectorp data) (vectorp legend))
+         (let ((i 0) (line 1) (column 0))
+           (while (< (+ i 4) (length data))
+             (let* ((lines (aref data i))
+                    (start (aref data (+ i 1)))
+                    (width (aref data (+ i 2)))
+                    (kind (aref data (+ i 3)))
+                    (face (and (>= kind 0) (< kind (length legend))
+                               (cdr (assoc (aref legend kind) lsp--semantic-faces)))))
+               (setq line (+ line lines))
+               (setq column (if (= lines 0) (+ column start) start))
+               (when (and face (> width 0))
+                 (make-overlay (line-column-to-position line column unit)
+                               (line-column-to-position line (+ column width) unit)
+                               face 0 'lsp-semantic-tokens)))
+             (setq i (+ i 5)))))
+       (buffer-put 'lsp-decoration-tick (buffer-modified-tick))))))
+
+;; Pull diagnostics use the same findings as publishDiagnostics.
+
+(defun lsp--pulled-diagnostics (server result buffer)
+  "Apply a full document report, or keep the findings of an unchanged one."
+  (let ((kind (lsp--field result "kind")))
+    (when (member kind '("full" "unchanged"))
+      (buffer-put 'lsp-diagnostic-id (lsp--field result "resultId") buffer)
+      (when (equal kind "full")
+        (lsp--diagnostics server (make-map "uri" (buffer-get 'lsp-uri buffer)
+                                          "diagnostics" (map-elt result "items")))))))
+
 (defcommand lsp-shutdown () nil
   "Stop the language server of this buffer, asking it first. Its findings go,
 and its buffers wait for `lsp-restart'."
@@ -1642,6 +2031,136 @@ started at once when it is down, however often it fell."
 buffer says; with more than one, list them for M-g n. `lsp-go-back' returns."
   (lsp--find "textDocument/definition" "definitionProvider" "definition"))
 
+(defcommand lsp-find-declaration () nil
+  "Go to the declaration at point, or list the declarations returned by the server."
+  (lsp--find "textDocument/declaration" "declarationProvider" "declarations"))
+
+(defcommand lsp-find-type-definition () nil
+  "Go to the definition of the type at point, or list the server's destinations."
+  (lsp--find "textDocument/typeDefinition" "typeDefinitionProvider" "type definitions"))
+
+(defcommand lsp-find-implementation () nil
+  "Go to the implementation at point, or list the implementations returned by the server."
+  (lsp--find "textDocument/implementation" "implementationProvider" "implementations"))
+
+(defcommand lsp-hover () nil
+  "Show the language server's documentation for the symbol at point."
+  (lsp--ask-at-point "textDocument/hover" "hoverProvider" "documentation"
+                     (lambda (server result)
+                       (lsp--show-documentation "documentation"
+                                                (lsp--documentation (lsp--field result "contents"))))))
+
+(defcommand lsp-signature-help () nil
+  "Show the active signature and parameter at point, as the language server sees them."
+  (lsp--ask-at-point "textDocument/signatureHelp" "signatureHelpProvider" "signature help"
+                     'lsp--show-signature))
+
+(defcommand lsp-document-symbols () nil
+  "List the language server's named symbols in the current document."
+  (let ((server (lsp--require-provider "documentSymbolProvider" "document symbols"))
+        (uri (buffer-get 'lsp-uri))
+        (directory (working-directory)))
+    (when server
+      (lsp--request server "textDocument/documentSymbol" (lsp--document-params)
+                    (lambda (server result)
+                      (lsp--symbol-results server result "document symbols" uri directory))
+                    :buffer (current-buffer) :timed t :replace t)))
+  nil)
+
+(defcommand lsp-workspace-symbols (query) ("sWorkspace symbol: ")
+  "List the symbols matching QUERY in the language server's workspace."
+  (let ((server (lsp--require-provider "workspaceSymbolProvider" "workspace symbols"))
+        (directory (working-directory)))
+    (when server
+      (lsp--request server "workspace/symbol" (make-map "query" query)
+                    (lambda (server result)
+                      (lsp--symbol-results server result "workspace symbols" nil directory))
+                    :buffer (current-buffer) :timed t :replace t)))
+  nil)
+
+(defcommand lsp-rename () nil
+  "Rename the symbol at point in the files the language server names."
+  (let ((server (lsp--require-provider "renameProvider" "rename")))
+    (when server
+      (let ((params (lsp--point-params server)))
+        (if (lsp--true-p (lsp--field (lsp--provider server "renameProvider") "prepareProvider"))
+            (lsp--ask-at-point "textDocument/prepareRename" "renameProvider" "rename"
+                               (lambda (server result)
+                                 (if (mapp result)
+                                     (lsp--rename-prompt server params
+                                                         (lsp--rename-placeholder server result))
+                                     (message "No symbol to rename here"))))
+            (lsp--rename-prompt server params (lsp--rename-placeholder server nil))))))
+  nil)
+
+(defcommand lsp-highlight-symbol () nil
+  "Mark the server's occurrences of the symbol at point in this document."
+  (lsp--ask-at-point "textDocument/documentHighlight" "documentHighlightProvider"
+                     "document highlights" 'lsp--show-highlights))
+
+(defcommand lsp-inlay-hints () nil
+  "Show the server's inlay hints for the active region or the whole document."
+  (let ((server (lsp--require-provider "inlayHintProvider" "inlay hints"))
+        (buffer (current-buffer)))
+    (when server
+      (lsp--request server "textDocument/inlayHint" (lsp--range-params server)
+                    (lambda (server result) (lsp--show-inlay-hints server result buffer))
+                    :buffer buffer :timed t :replace t)))
+  nil)
+
+(defcommand lsp-semantic-tokens () nil
+  "Colour the document from semantic tokens, or the active region where supported."
+  (let ((server (lsp--require-provider "semanticTokensProvider" "semantic tokens"))
+        (buffer (current-buffer)))
+    (when server
+      (let* ((provider (lsp--provider server "semanticTokensProvider"))
+             (full (lsp--true-p (lsp--field provider "full")))
+             (range (and (lsp--true-p (lsp--field provider "range"))
+                         (or (use-region-p) (not full)))))
+        (if (or full range)
+            (progn
+              (lsp--cancel-requests server buffer '("textDocument/semanticTokens/full"
+                                                   "textDocument/semanticTokens/range"))
+              (lsp--request server (if range "textDocument/semanticTokens/range"
+                                       "textDocument/semanticTokens/full")
+                            (if range (lsp--range-params server) (lsp--document-params))
+                            (lambda (server result) (lsp--show-semantic-tokens server result buffer))
+                            :buffer buffer :timed t))
+            (message "%s does not give full or range semantic tokens" (lsp--label server))))))
+  nil)
+
+(defcommand lsp-clear-decorations () nil
+  "Clear the document's LSP highlights, inlay hints and semantic colours."
+  (let ((server (lsp--server-here)))
+    (when server
+      (lsp--cancel-requests server (current-buffer)
+                            '("textDocument/documentHighlight" "textDocument/inlayHint"
+                              "textDocument/semanticTokens/full" "textDocument/semanticTokens/range"))))
+  (lsp--clear-decorations))
+
+(defcommand lsp-incoming-calls () nil
+  "List the callers of the symbol at point, as the language server sees them."
+  (lsp--call-hierarchy "incomingCalls" "from"))
+
+(defcommand lsp-outgoing-calls () nil
+  "List the callees of the symbol at point, as the language server sees them."
+  (lsp--call-hierarchy "outgoingCalls" "to"))
+
+(defcommand lsp-pull-diagnostics () nil
+  "Ask the language server to refresh its findings for this document."
+  (let ((server (lsp--require-provider "diagnosticProvider" "pull diagnostics"))
+        (buffer (current-buffer)))
+    (when server
+      (let* ((params (lsp--document-params))
+             (identifier (lsp--field (lsp--provider server "diagnosticProvider") "identifier"))
+             (previous (buffer-get 'lsp-diagnostic-id)))
+        (when (stringp identifier) (setq params (map-insert params "identifier" identifier)))
+        (when (stringp previous) (setq params (map-insert params "previousResultId" previous)))
+        (lsp--request server "textDocument/diagnostic" params
+                      (lambda (server result) (lsp--pulled-diagnostics server result buffer))
+                      :buffer buffer :timed t :replace t))))
+  nil)
+
 (defcommand lsp-find-references () nil
   "List the places that use what is at point, its declaration included, as
 the language server of this buffer says, for M-g n to walk."
@@ -1649,7 +2168,7 @@ the language server of this buffer says, for M-g n to walk."
              (make-map "includeDeclaration" t)))
 
 (defcommand lsp-go-back () nil
-  "Go back to where the last `lsp-find-definition' went from."
+  "Go back to where the last LSP jump went from."
   (let ((from (car lsp--places)))
     (setq lsp--places (cdr lsp--places))
     (cond ((null from) (message "No place to go back to"))
@@ -1739,6 +2258,24 @@ changes made as one undo."
 
 ;; And the LSP menu, on the bar of the same buffers.
 (menu-bar-add '("LSP" "Find Definition") 'lsp-find-definition nil :mode 'lsp-mode)
+(dolist (entry '(("Find Declaration" lsp-find-declaration "declarationProvider")
+                 ("Find Type Definition" lsp-find-type-definition "typeDefinitionProvider")
+                 ("Find Implementation" lsp-find-implementation "implementationProvider")
+                 ("Show Documentation" lsp-hover "hoverProvider")
+                 ("Show Signature" lsp-signature-help "signatureHelpProvider")
+                 ("Document Symbols" lsp-document-symbols "documentSymbolProvider")
+                 ("Workspace Symbols..." lsp-workspace-symbols "workspaceSymbolProvider")
+                 ("Rename Symbol..." lsp-rename "renameProvider")
+                 ("Highlight Symbol" lsp-highlight-symbol "documentHighlightProvider")
+                 ("Show Inlay Hints" lsp-inlay-hints "inlayHintProvider")
+                 ("Apply Semantic Colours" lsp-semantic-tokens "semanticTokensProvider")
+                 ("Incoming Calls" lsp-incoming-calls "callHierarchyProvider")
+                 ("Outgoing Calls" lsp-outgoing-calls "callHierarchyProvider")
+                 ("Pull Diagnostics" lsp-pull-diagnostics "diagnosticProvider")))
+  (menu-bar-add (list "LSP" (car entry)) (nth 1 entry)
+                (list 'lsp--supports-p (nth 2 entry)) :mode 'lsp-mode))
+(menu-bar-add '("LSP" "Clear Decorations") 'lsp-clear-decorations
+              '(buffer-get 'lsp-decoration-tick) :mode 'lsp-mode)
 (menu-bar-add '("LSP" "Find References") 'lsp-find-references nil :mode 'lsp-mode)
 (menu-bar-add '("LSP" "Go Back") 'lsp-go-back nil :mode 'lsp-mode)
 (menu-bar-add '("LSP" "Code Action...") 'lsp-code-action nil :mode 'lsp-mode)

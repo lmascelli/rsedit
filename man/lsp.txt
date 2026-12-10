@@ -6,8 +6,23 @@ SYNOPSIS
     (lsp-shutdown)
     (lsp-restart)
     (lsp-find-definition)
+    (lsp-find-declaration)
+    (lsp-find-type-definition)
+    (lsp-find-implementation)
     (lsp-find-references)
     (lsp-go-back)
+    (lsp-hover)
+    (lsp-signature-help)
+    (lsp-document-symbols)
+    (lsp-workspace-symbols QUERY)
+    (lsp-rename)
+    (lsp-highlight-symbol)
+    (lsp-inlay-hints)
+    (lsp-semantic-tokens)
+    (lsp-clear-decorations)
+    (lsp-incoming-calls)
+    (lsp-outgoing-calls)
+    (lsp-pull-diagnostics)
     (lsp-code-action)
     (lsp-complete)
     (lsp-format-buffer)
@@ -176,6 +191,39 @@ GOING TO A DEFINITION
     A server that does not say it can answer is not asked, and the
     message says so. An answer that comes after the buffer has changed is
     not believed: ask again.
+
+OTHER LANGUAGE SERVER COMMANDS
+    The LSP menu and M-x offer more commands. Each checks what the
+    server of the current document advertised at initialization.
+
+    lsp-find-declaration, lsp-find-type-definition and
+    lsp-find-implementation navigate like M-. and share its history.
+    lsp-document-symbols lists the file's symbols. lsp-workspace-symbols
+    prompts for a query and lists the matches across the workspace.
+    lsp-incoming-calls and lsp-outgoing-calls list the callers or callees
+    of the symbol at point. Follow an entry, then run either command
+    again to explore that symbol's calls.
+
+    lsp-hover and lsp-signature-help show documentation or the active
+    signature in a read-only buffer below the document. In a signature,
+    the current parameter is shown when the server supplies it.
+
+    lsp-rename prompts for a new symbol name. When the server supports
+    prepareRename, it first asks whether and what it can rename. The
+    returned edits follow the same rules as code action edits below.
+    Review and save the changed buffers as usual.
+
+    lsp-highlight-symbol marks occurrences in this document.
+    lsp-inlay-hints adds virtual text for the active region or the whole
+    document. lsp-semantic-tokens colours the document, or the active
+    region when the server supports range tokens. These displays are
+    requested on demand and cleared after an edit, when LSP is detached,
+    or by lsp-clear-decorations.
+
+    lsp-pull-diagnostics asks for an updated diagnostic report for the
+    current document. It shares the findings shown for diagnostics the
+    server sends on its own. A report marked unchanged keeps the
+    findings already displayed.
 
 TAKING A CODE ACTION
     C-c a asks the server what it can do at point, or on the region when
