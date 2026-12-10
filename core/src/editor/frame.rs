@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::modes::sexp;
+use crate::ui::{float_rect, scaled_cells, window_scale};
 
 /// The name of the minor mode that pairs the delimiter at point, in the
 /// buffers where it is on.
@@ -287,17 +288,17 @@ impl<B: BufferTrait> EditorState<B> {
                     .find(|text| !text.is_empty())
                     .unwrap_or(&echo_message);
                 let echo_area = crate::ui::echo_rows(said, echo_limit, screen_width);
+                let tiled = Rect {
+                    x: 0,
+                    y: 0,
+                    width: screen_width,
+                    // The bottom rows are the echo area's, one for each line
+                    // it shows, drawn over what is under them: a window's
+                    // status line there would share a row with a message.
+                    height: screen_height.saturating_sub(echo_area.len().max(1)),
+                };
                 windows.root_mut().compute_tiled_views(
-                    Rect {
-                        x: 0,
-                        y: 0,
-                        width: screen_width,
-                        // The bottom rows are the echo area's, one for each
-                        // line it shows, drawn over what is under them: a
-                        // window's status line there would share a row with a
-                        // message.
-                        height: screen_height.saturating_sub(echo_area.len().max(1)),
-                    },
+                    tiled,
                     focus,
                     buffers,
                     settings,
@@ -314,13 +315,28 @@ impl<B: BufferTrait> EditorState<B> {
                     })
                     .collect();
 
-                for float in windows.floating().iter() {
+                for float in windows.floating_mut().iter_mut() {
                     let is_focused = float.window.id == focused_window_id;
+                    // A float holds as many of its buffer's cells as it asked
+                    // for of the frame's: when that buffer's text is scaled,
+                    // it is drawn larger or smaller about its middle, within
+                    // the tiled windows' rectangle, and composed on a grid of
+                    // its own cells, cut where the frame cut it.
+                    let scale = window_scale(&float.window, buffers, settings);
+                    let rect = float_rect(float.rect, scale, tiled, float.has_border);
+                    let grid = Rect {
+                        width: scaled_cells(rect.width, scale).min(float.rect.width),
+                        height: scaled_cells(rect.height, scale).min(float.rect.height),
+                        ..rect
+                    };
+                    // Where the mouse finds it, until the next frame.
+                    float.window.rect = rect;
+                    float.window.scale = scale;
                     // A float is not scrolled to follow the cursor: its offsets
                     // are what whoever opened it set. Its rows are composed as
                     // a tiled window's are, since a prompt can carry virtual
                     // text as a file can.
-                    let layout = compose_layout(&float.window, &float.rect, buffers, &tabs);
+                    let layout = compose_layout(&float.window, &grid, buffers, &tabs);
                     let scroll_x = if layout.is_wrapped() {
                         0
                     } else {
@@ -341,35 +357,25 @@ impl<B: BufferTrait> EditorState<B> {
                         });
                     // What a tiled window draws, in the same order, and then
                     // the virtual text's own faces.
-                    let in_buffer = window_highlights(
-                        &float.window,
-                        &float.rect,
-                        buffers,
-                        settings,
-                        is_focused,
-                    );
+                    let in_buffer =
+                        window_highlights(&float.window, &grid, buffers, settings, is_focused);
                     let mut highlights = crate::ui::hl_line_highlights(
                         &float.window,
                         &layout,
                         buffers,
                         is_focused,
-                        float.rect.width,
+                        grid.width,
                     );
-                    highlights.extend(layout::place(
-                        &layout,
-                        in_buffer,
-                        scroll_x,
-                        float.rect.width,
-                    ));
-                    highlights.extend(layout.virtual_highlights(scroll_x, float.rect.width));
+                    highlights.extend(layout::place(&layout, in_buffer, scroll_x, grid.width));
+                    highlights.extend(layout.virtual_highlights(scroll_x, grid.width));
 
                     views.push(RenderableWindowView {
-                        rect: float.rect,
+                        rect,
                         buffer_name: float.window.buffer_name.clone(),
                         title: float.title.clone(),
                         is_focused,
                         cursor_rel_pos,
-                        lines: layout.visible_text(scroll_x, float.rect.width),
+                        lines: layout.visible_text(scroll_x, grid.width),
                         highlights,
                         // A float says what it is on its border, and a status
                         // line would say it again.
@@ -381,9 +387,7 @@ impl<B: BufferTrait> EditorState<B> {
                         gutter: Vec::new(),
                         gutter_width: 0,
                         cursor_shape: None,
-                        // At the frame's size, whatever its buffer's: a float
-                        // is sized for what it shows, in the frame's cells.
-                        scale: 1.0,
+                        scale,
                     });
                 }
 

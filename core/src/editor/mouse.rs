@@ -220,9 +220,12 @@ impl<B: BufferTrait> EditorState<B> {
             return false;
         };
         // Ctrl and the wheel make the text of the buffer under the pointer
-        // larger or smaller, as in Emacs, over a terminal as over any other.
-        if let (MouseKind::ScrollUp | MouseKind::ScrollDown, Hit::Text { window, .. }) =
-            (event.kind, &hit)
+        // larger or smaller, as in Emacs, over a terminal or a float as over
+        // any other.
+        if let (
+            MouseKind::ScrollUp | MouseKind::ScrollDown,
+            Hit::Text { window, .. } | Hit::Floating { window },
+        ) = (event.kind, &hit)
             && event.modifiers.ctrl
         {
             let steps = if event.kind == MouseKind::ScrollUp {

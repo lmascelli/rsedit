@@ -128,7 +128,8 @@ FLOATING WINDOWS
     for, editing unless it is given, as for `buffer-create'. Floating
     windows stack, and close in the reverse order they opened. C-x o
     reaches them too, after the tiled ones; `count-windows' counts only
-    the tiled ones.
+    the tiled ones. In the GUI, a buffer's text scale (see text-scale)
+    draws its floating window larger or smaller about its middle.
 
     `display-buffer-at-bottom' is the other kind of extra window: a strip
     the width of the frame, of a fixed height, along the bottom, which
@@ -226,4 +227,4 @@ KEYS
     C-l                     recenter
 
 SEE ALSO
-    buffers, tabs, mouse, files, first-steps
+    buffers, tabs, mouse, files, first-steps, text-scale

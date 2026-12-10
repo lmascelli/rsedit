@@ -571,7 +571,7 @@ impl Windows {
             .floating
             .iter()
             .rev()
-            .find(|float| float.rect.contains(x, y))
+            .find(|float| float.drawn_rect().contains(x, y))
         {
             return Some(Hit::Floating {
                 window: float.window.id,

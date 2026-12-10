@@ -474,7 +474,9 @@ pub const MAKE_FLOATING_WINDOW_DOC: &str = "(make-floating-window BUFFER-NAME X 
          Y, WIDTH by HEIGHT, with TITLE on its border, give it the focus, and return its id. \
          TITLE and MODE go either in their place or after their keyword, not both. :role is \
          what the buffer is for, editing by default, as for `buffer-create'; a role no buffer \
-         has is an error, and opens nothing.\n\n\
+         has is an error, and opens nothing. Where the front end draws scaled text, a text \
+         scale on the buffer draws the window larger or smaller about its middle, within the \
+         frame, holding WIDTH by HEIGHT of its own cells.\n\n\
          Example:\n\
          (make-floating-window \"*note*\" 2 1 40 6 \"Note\")\n\
          (make-floating-window \"*peek*\" 2 1 40 6 :title \"Peek\" :role 'view)";

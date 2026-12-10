@@ -49,10 +49,11 @@ ADJUSTING
 THE WHEEL
     Ctrl and the wheel make the text of the buffer under the pointer a
     step larger for each notch up, a step smaller for each notch down,
-    without moving the focus or the cursor, over a terminal too. On a Mac,
-    Command and the wheel do the same. The - and + buttons at the right of
-    the menu bar make the whole window's font smaller or larger: every
-    buffer, the status lines and the echo area, at the scale each has.
+    without moving the focus or the cursor, over a terminal or a floating
+    window too. On a Mac, Command and the wheel do the same. The - and +
+    buttons at the right of the menu bar make the whole window's font
+    smaller or larger: every buffer, the status lines and the echo area,
+    at the scale each has.
 
 WHAT CHANGES WITH THE SIZE
     A window whose text is larger has fewer rows and columns of it: a
@@ -64,9 +65,15 @@ WHAT CHANGES WITH THE SIZE
     columns, as a smaller window would; the wheel reports to the program
     the cell under the pointer at that size.
 
+    A floating window, the floating minibuffer or *Backtrace*, grows or
+    shrinks about its middle and holds as much text as before, moved to
+    stay in the frame and cut only when it cannot. Each opens at the
+    frame's size: C-x C-+ in it, or Ctrl and the wheel over it, makes it
+    larger.
+
 LIMITS
-    The prompt at the bottom of the frame and the floating windows, a
-    prompt's choices among them, are always at the frame's size. With the
+    The prompt at the bottom of the frame is always at the frame's size.
+    With the
     text smaller than the frame's, a click is as precise as a cell of the
     frame, which may hold more than one character.
 

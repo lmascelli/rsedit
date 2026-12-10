@@ -286,7 +286,12 @@ pub enum LayoutNode {
 /// strip, a popup.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FloatingWindow {
+    /// Its window, whose `rect` and `scale` say where and how large the last
+    /// frame drew it.
     pub window: Window,
+    /// Where whoever opened it asked for it, in the frame's cells: as many of
+    /// its buffer's cells as it shows, which a text scale on that buffer draws
+    /// larger or smaller about the middle of this ([`Self::drawn_rect`]).
     pub rect: Rect,
     pub has_border: bool,
     /// What its border is labelled with, the prompt for the minibuffer.
@@ -294,6 +299,19 @@ pub struct FloatingWindow {
     /// The window focused when it opened, which has the focus back when it
     /// closes, another floating window included.
     pub previous_focused_window_id: WindowId,
+}
+
+impl FloatingWindow {
+    /// Returns where it is on the screen: where the last frame drew it, which
+    /// its buffer's text scale may have made larger or smaller than
+    /// [`Self::rect`], or that until a frame has drawn it.
+    pub fn drawn_rect(&self) -> Rect {
+        if self.window.rect.width == 0 || self.window.rect.height == 0 {
+            self.rect
+        } else {
+            self.window.rect
+        }
+    }
 }
 
 /// The fewest rows a drag leaves a stacked window: a row of text and its

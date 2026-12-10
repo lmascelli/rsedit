@@ -7,7 +7,7 @@
 use super::Core;
 use crate::backend::{Backend, Local};
 use crate::front_end::FrontEnd;
-use super::app::{EditorApp, WindowFront, fallback_paths, font_definitions};
+use super::app::{EditorApp, WindowFront, fallback_paths, font_definitions, set_up_context};
 use super::keys::{character_shortcut, special_key};
 use super::menus::beside_in_bar;
 use super::paint::{Grid, colors, paint_view, text_format, underline};
@@ -1100,6 +1100,62 @@ fn ctrl_and_the_wheel_scale_the_text_of_the_buffer_under_the_pointer() {
     );
     app.zoom(-100.);
     assert_eq!(app.font_size, 8., "never too small to read");
+}
+
+#[test]
+fn ctrl_and_plus_scale_the_buffer_and_do_not_zoom_the_window() {
+    let mut app = app();
+    app.core
+        .value("require", vec![Local::<GapBuffer>::quote("text-scale")])
+        .unwrap();
+    let control = egui::Modifiers {
+        ctrl: true,
+        command: true,
+        ..Default::default()
+    };
+    // C-x C-+ in one frame, as egui-winit sends it: Ctrl-X as a Cut.
+    let events = vec![
+        egui::Event::Cut,
+        egui::Event::Key {
+            key: egui::Key::Plus,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: control,
+        },
+    ];
+    let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 640.));
+    let grid = Grid::new(area, Vec2::new(8., 20.));
+    let frame = |app: &mut EditorApp<Local<'static, GapBuffer>>, ctx: &egui::Context| {
+        let _ = ctx.run(
+            egui::RawInput {
+                events: events.clone(),
+                modifiers: control,
+                screen_rect: Some(area),
+                ..Default::default()
+            },
+            |ctx| app.input(ctx, area, grid),
+        );
+        // A zoom egui takes is seen from the next frame on.
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+    };
+    // Left to itself, egui takes Ctrl-+ to zoom everything.
+    let ctx = egui::Context::default();
+    frame(&mut app, &ctx);
+    assert!(ctx.zoom_factor() > 1.0);
+    app.core
+        .value("set-buffer-text-scale", vec![ELispExp::number(0.)])
+        .unwrap();
+    app.core.command("keyboard-quit");
+
+    let ctx = egui::Context::default();
+    set_up_context(&ctx);
+    frame(&mut app, &ctx);
+    assert_eq!(ctx.zoom_factor(), 1.0, "the window is the size it was");
+    assert_eq!(
+        app.core.value("buffer-text-scale", vec![]).unwrap(),
+        ELispExp::number(1.)
+    );
 }
 
 #[test]

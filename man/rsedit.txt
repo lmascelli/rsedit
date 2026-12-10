@@ -110,8 +110,11 @@ IN A WINDOW
     The window is the same editor: keys go through the same keymaps. While
     `menu-bar-mode' is on, its menu bar holds the menus the `menus' page
     describes, greyed out while a prompt is open, and the - and + buttons at
-    its right end make the text smaller and larger, as Ctrl with the wheel
-    does anywhere in the window. A file dropped on the window is opened.
+    its right end make the text of the whole window smaller and larger.
+    Ctrl with the wheel, as C-x C-+, scales the text of the buffer under the
+    pointer instead (see text-scale), and Ctrl with +, - and 0 are keys of
+    the editor, not a zoom of the window. A file dropped on the window is
+    opened.
 
     On Linux and Windows, Ctrl+Shift+C, Ctrl+Shift+X and Ctrl+Shift+V copy,
     cut and paste; Ctrl+C, Ctrl+X and Ctrl+V keep their bindings, so C-x

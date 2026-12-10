@@ -1,8 +1,8 @@
 //! A buffer's text scale: the steps and the cells they make, the windows
 //! composed at it for a front end that draws scaled text and at the frame's
 //! size for one that does not, the gutter, a click, Ctrl and the wheel, a
-//! terminal's size, the keys of the module, the status line, the primitives,
-//! and the scale on the wire.
+//! terminal's size, a floating window grown about its middle, the keys of
+//! the module, the status line, the primitives, and the scale on the wire.
 //!
 //! Design: `doc/architettura-editor.typ, <zoom>`.
 #[cfg(test)]
@@ -13,11 +13,12 @@ mod tests {
     use crate::editor::{EditorState, create_global_env};
     use crate::host::process::Process;
     use crate::input::{KeyModifiers, MouseButton, MouseEvent, MouseKind, parse_key_sequence};
+    use crate::managers::Hit;
     use crate::screen::{FromClient, read_snapshot, write_snapshot};
     use crate::term::terminal::Terminal;
     use crate::ui::{
-        Capabilities, MAX_TEXT_SCALE, MIN_TEXT_SCALE, RenderableWindowView, frame_cells,
-        scaled_cells, text_scale, text_scale_steps_within,
+        Capabilities, MAX_TEXT_SCALE, MIN_TEXT_SCALE, Rect, RenderableWindowView, float_rect,
+        frame_cells, scaled_cells, text_scale, text_scale_steps_within,
     };
     use crate::wire::{Reader, Writer};
     use risp::{Env, EvalError, LispExp, Parser, eval};
@@ -300,6 +301,116 @@ mod tests {
         mouse(&ctx, &env, MouseKind::ScrollDown, 5, 5, false);
         assert_eq!(steps(&ctx), -1);
         assert_eq!(scroll(&ctx), Some(3));
+    }
+
+    // ----------------------------------------------------------------
+    // Floating windows
+    // ----------------------------------------------------------------
+
+    fn rect(x: isize, y: isize, width: usize, height: usize) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn a_float_grows_about_its_middle_and_stays_in_the_frame_with_its_border() {
+        let frame = rect(0, 0, 80, 23);
+        let prompt = rect(10, 9, 60, 3);
+        assert_eq!(float_rect(prompt, 1.0, frame, true), prompt);
+        // 72 by 4: six columns more on each side, the odd row above.
+        assert_eq!(float_rect(prompt, 1.2, frame, true), rect(4, 8, 72, 4));
+        // Smaller about the middle too: 50 columns, 5 fewer on each side.
+        assert_eq!(
+            float_rect(prompt, 1.0 / 1.2, frame, true),
+            rect(15, 9, 50, 3)
+        );
+
+        // Near a corner it grows the other way, its border still in the
+        // frame; without a border, to the frame's edge.
+        let note = rect(2, 1, 40, 6);
+        assert_eq!(float_rect(note, TWO_STEPS, frame, true), rect(1, 1, 58, 9));
+        assert_eq!(float_rect(note, TWO_STEPS, frame, false), rect(0, 0, 58, 9));
+
+        // Larger than the frame, it is cut to it.
+        let backtrace = rect(4, 2, 72, 19);
+        assert_eq!(
+            float_rect(backtrace, TWO_STEPS, frame, true),
+            rect(1, 1, 78, 21)
+        );
+    }
+
+    /// The editor with a float on *scratch*: *note*, 40 by 6 at (20, 8),
+    /// holding a line, its text scaled by STEPS.
+    fn with_note(scaled: bool, steps: i32) -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor(30, scaled);
+        run(
+            r#"(make-floating-window "*note*" 20 8 40 6 "Note")"#,
+            &env,
+            &ctx,
+        );
+        ctx.with_buffer_mut("*note*", |b| {
+            b.text = GapBuffer::from("a note\n");
+            b.text_scale = steps;
+        });
+        (ctx, env)
+    }
+
+    fn note(ctx: &Ctx, env: &Arc<Env<Ctx>>) -> RenderableWindowView {
+        ctx.snapshot(env, W, H)
+            .views
+            .into_iter()
+            .find(|view| view.buffer_name == "*note*")
+            .expect("*note* must be on screen")
+    }
+
+    #[test]
+    fn a_float_of_scaled_text_is_drawn_larger_about_its_middle_holding_what_it_asked_for() {
+        let (ctx, env) = with_note(true, 2);
+        let view = note(&ctx, &env);
+        // 58 by 9 of the frame's cells: (40 by 6) times 1.44, rounded up, the
+        // nine columns and two rows more on the left and above, one row less
+        // below.
+        assert_eq!(view.rect, rect(11, 6, 58, 9));
+        assert!(close(view.scale, TWO_STEPS));
+        assert_eq!(view.text_size(), (40, 6), "the cells it asked for");
+        assert_eq!(view.lines.first().map(String::as_str), Some("a note"));
+        assert!(view.lines.len() <= 6);
+
+        // At the frame's size, where it was asked for.
+        let (ctx, env) = with_note(true, 0);
+        let view = note(&ctx, &env);
+        assert_eq!(view.rect, rect(20, 8, 40, 6));
+        assert_eq!(view.scale, 1.0);
+    }
+
+    #[test]
+    fn a_front_end_that_draws_no_scaled_text_gets_the_float_it_asked_for() {
+        let (ctx, env) = with_note(false, 2);
+        let view = note(&ctx, &env);
+        assert_eq!(view.rect, rect(20, 8, 40, 6));
+        assert_eq!(view.scale, 1.0);
+    }
+
+    #[test]
+    fn the_mouse_finds_a_float_where_it_is_drawn_and_ctrl_and_the_wheel_scale_it() {
+        let (ctx, env) = with_note(true, 0);
+        let _ = note(&ctx, &env);
+        // (12, 7) is outside the float asked for: the window beneath.
+        assert!(matches!(ctx.hit_test(12, 7), Some(Hit::Text { .. })));
+
+        // Ctrl and the wheel over the float scale its buffer, not the one
+        // beneath, and the float grows over (12, 7).
+        mouse(&ctx, &env, MouseKind::ScrollUp, 30, 10, true);
+        mouse(&ctx, &env, MouseKind::ScrollUp, 30, 10, true);
+        let note_steps = ctx.with_buffer("*note*", |b| b.text_scale);
+        assert_eq!(note_steps, Some(2));
+        assert_eq!(steps(&ctx), 0, "*scratch* is as it was");
+        assert_eq!(note(&ctx, &env).rect, rect(11, 6, 58, 9));
+        assert!(matches!(ctx.hit_test(12, 7), Some(Hit::Floating { .. })));
     }
 
     // ----------------------------------------------------------------

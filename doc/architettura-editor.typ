@@ -6081,7 +6081,10 @@ divisione orizzontale o verticale con una `Division` (`Ratio`, `FirstFixed`,
 `SecondFixed`). Sopra l'albero stanno le finestre #emph[flottanti]
 (`FloatingWindow`: una finestra più un rettangolo, un bordo facoltativo, un
 titolo e la finestra a cui restituire il focus quando si chiude): il
-minibuffer, il `*Backtrace*`, i popup dei moduli.
+minibuffer, il `*Backtrace*`, i popup dei moduli. Il rettangolo è quello
+chiesto da chi l'ha aperta; dove l'ultimo frame l'ha disegnata, che la scala
+del testo del suo buffer può fare più grande o più piccolo, lo dice
+`drawn_rect` (@zoom).
 
 #canvas(height: 4.8cm)[
   #node(4.0cm, 0.5cm, 4.2cm, 0.7cm, [`Split` verticale `Ratio(0.5)`], fill: paper)
@@ -7233,7 +7236,10 @@ egui (`egui::MenuBar`), con le etichette dell'ultima fotografia, un separatore
 come la riga verticale di egui, e, in fondo a destra, i pulsanti − e + della
 dimensione del testo di tutta la finestra. Ctrl con la rotella, invece, va al
 core come una rotella con Ctrl, e ingrandisce o rimpicciolisce il testo del
-buffer sotto il puntatore (@zoom); Cmd su macOS vale Ctrl. La barra si risolve con `menu_bar` quando uno dei
+buffer sotto il puntatore (@zoom); Cmd su macOS vale Ctrl. Anche Ctrl con
+`+`, `=`, `-` e `0`, che egui prende alla fine del frame per ingrandire tutta
+la finestra, sono dell'editor: `set_up_context` spegne `zoom_with_keyboard`,
+perché `C-x C-+` e i tasti dopo scalino solo il buffer. La barra si risolve con `menu_bar` quando uno dei
 suoi menu si apre, si tiene finché uno resta aperto, ed è disattivata mentre
 un prompt è aperto. Un clic destro nella griglia passa al core come
 `Down(Right)` al rilascio del tasto, nella cella in cui era stato premuto; il
@@ -7408,13 +7414,30 @@ stato e il bordo restano del frame. La vista porta la scala (`scale`), e
 `Window` la registra con `text_frame_rows`, le righe del frame del testo,
 per il mouse. Una piccola tolleranza (`ROUNDING`) tiene a 6 colonne del
 frame, non a 7, un margine di 5 celle in scala 1,2: in `f32` il prodotto è
-6,0000002. I prompt e le flottanti non hanno scala.
+6,0000002. Il prompt in fondo al frame non ha scala: le sue righe si
+contano per la domanda e per ciò che si scrive.
 
 Un terminale in un buffer in scala è una griglia più piccola o più grande:
 `terminal_view` dimensiona la pty con le celle della finestra, e il programma
 riceve un `SIGWINCH` come quando la finestra cambia misura (@term-disegno).
 La rotella che va al programma ne riporta la cella con `cell_in`, nelle
 stesse celle.
+
+Una flottante ha la misura che le ha dato chi l'ha aperta, in celle del
+frame, attorno a ciò che mostra. Con il testo in scala ne tiene altrettante
+delle sue: `float_rect` (in `ui/text_scale.rs`) la fa più grande o più
+piccola attorno al suo centro, $ceil(w z)$ per $ceil(h z)$, poi la sposta
+perché resti, con il bordo che le si disegna intorno, nel rettangolo delle
+finestre affiancate, e solo se nemmeno così ci sta la taglia. Una cella in
+più si mette prima del centro, a sinistra e sopra. La composizione delle
+flottanti, in `editor/frame.rs`, ne fa le righe su una griglia delle sue
+celle, mai più grande di quella chiesta, e scrive nella sua `Window` il
+rettangolo e la scala disegnati, che `FloatingWindow::drawn_rect` dà al
+mouse fino al frame dopo. Il rettangolo chiesto resta in
+`FloatingWindow::rect`, dove la flottante torna con la scala a 0. Ogni
+flottante si apre su un buffer nuovo, quindi alla misura del frame, come il
+minibuffer di Emacs: cresce se la si ingrandisce mentre è aperta, con
+`C-x C-+` o con Ctrl e la rotella sopra di lei.
 
 Il mouse ritrova la cella della finestra sotto il centro di quella del frame
 (`in_cells`, @mouse); Ctrl con la rotella esegue `mouse-wheel-text-scale`
@@ -7445,6 +7468,15 @@ Le decisioni:
 + *Il margine scala con il testo.* I numeri di riga accanto a un testo grande
   restano alla sua altezza; la riga di stato no, perché è della finestra, non
   del buffer.
++ *Una flottante cresce attorno al suo centro.* Chi la apre la misura per
+  ciò che mostra, e con il testo in scala ne deve mostrare altrettanto: il
+  core ne ingrandisce il rettangolo, senza che il minibuffer, il backtrace o
+  chi chiama `make-floating-window` sappiano della scala. Dal centro, perché
+  il minibuffer è centrato, e una finestra che crescesse da un angolo
+  uscirebbe dal frame da quella parte. Scartati: la scala dentro lo stesso
+  rettangolo, che taglierebbe proprio ciò per cui era stato scelto, e una
+  misura calcolata dal Lisp con il fattore, che ogni chiamante dovrebbe
+  ricordarsi di fare.
 + *Tra un quarto e quattro volte.* Più piccolo il testo non si legge, più
   grande una finestra tiene poche celle; i passi si fermano lì, e un passo
   in più non cambia nulla.
@@ -7458,10 +7490,12 @@ Le decisioni:
 
 `text_scale_tests` prova l'aritmetica dei passi e delle celle, che senza la
 capacità la vista resta nelle celle del frame, la griglia, il margine e la
-pty di una finestra in scala, il clic, Ctrl con la rotella, i tasti e
-l'offerta, l'argomento prefisso, la riga di stato e le primitive; i test
-della finestra grafica che vi disegna il cursore in una cella della sua
-misura, e quelli del server che la scala segue i client attaccati.
+pty di una finestra in scala, il clic, Ctrl con la rotella, una flottante
+che cresce attorno al centro e resta nel frame, il mouse che la trova dove è
+disegnata, i tasti e l'offerta, l'argomento prefisso, la riga di stato e le
+primitive; i test della finestra grafica che vi disegna il cursore in una
+cella della sua misura e che Ctrl con + non ne cambia la misura, e quelli
+del server che la scala segue i client attaccati.
 
 == Il mouse <mouse>
 
@@ -7487,7 +7521,8 @@ perché il testo virtuale fa di una colonna sullo schermo un'altra colonna nel
 buffer. In una finestra con il testo in scala la cella del frame diventa la
 cella della finestra sotto il suo centro (`in_cells`, in `managers/windows.rs`),
 e la riga di stato si riconosce dalle righe del frame (`text_frame_rows`),
-non da quelle del testo. Ctrl con la rotella sul testo esegue
+non da quelle del testo; una flottante, dove l'ultimo frame l'ha disegnata
+(`drawn_rect`). Ctrl con la rotella sul testo o su una flottante esegue
 `mouse-wheel-text-scale`, che cambia la scala del buffer della finestra sotto
 il puntatore, anche sopra un terminale, senza spostare il focus né il punto
 (@zoom). I comandi sono in `primitives/mouse.rs`, e si registrano senza

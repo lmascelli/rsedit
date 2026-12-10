@@ -571,8 +571,9 @@ impl LayoutNode {
 /// Returns how large a cell of WIN's text is, in the frame's: as large as its
 /// buffer's text scale makes it, when SETTINGS say the front end draws scaled
 /// text, and the frame's otherwise -- and in a prompt's window, whose rows
-/// are counted for its lines and its question.
-fn window_scale<B: BufferTrait>(
+/// are counted for its lines and its question. A floating window's too, which
+/// grows about its middle for it.
+pub(crate) fn window_scale<B: BufferTrait>(
     win: &Window,
     buffers: &Buffers<B>,
     settings: ComposeSettings<'_>,

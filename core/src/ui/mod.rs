@@ -23,13 +23,13 @@ pub(crate) mod visual_lines;
 pub mod width;
 mod windows;
 
-pub(crate) use compose::hl_line_highlights;
 #[cfg(test)]
 pub(crate) use compose::region_highlights;
 pub use compose::{
     ComposeSettings, CursorShape, Highlight, NEVER_RECENTER, RenderableWindowView, SearchMarks,
     Separator, SpotMarks, compose_layout, window_highlights,
 };
+pub(crate) use compose::{hl_line_highlights, window_scale};
 pub use echo_area::echo_rows;
 pub use faces::{Color, Face, NAMED_COLORS, Style, Theme, UnderlineStyle, XTERM_COLORS};
 pub use fill_column::FillColumnGuide;
@@ -41,13 +41,11 @@ pub use tab_bar::{
 };
 pub(crate) use terminal::{TERMINAL, TerminalScreen, TerminalScreens, cell_style};
 pub(crate) use text_scale::{
-    DEFAULT_TEXT_SCALE_STEP, MAX_TEXT_SCALE_STEP, text_scale_steps_within,
+    DEFAULT_TEXT_SCALE_STEP, MAX_TEXT_SCALE_STEP, float_rect, scaled_cells, text_scale_steps_within,
 };
 // For the tests, which check the arithmetic on its own.
 #[cfg(test)]
-pub(crate) use text_scale::{
-    MAX_TEXT_SCALE, MIN_TEXT_SCALE, frame_cells, scaled_cells, text_scale,
-};
+pub(crate) use text_scale::{MAX_TEXT_SCALE, MIN_TEXT_SCALE, frame_cells, text_scale};
 // For the tests, which try a registry of their own.
 #[cfg(test)]
 pub(crate) use faces::Registry as FaceRegistry;

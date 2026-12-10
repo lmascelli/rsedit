@@ -193,6 +193,16 @@ pub(super) struct EditorApp<K: Backend> {
     pub(super) tab_wheel: f32,
 }
 
+/// Readies egui's context for the editor: the window dark, and Ctrl, Cmd on
+/// a Mac, with +, =, - and 0 left to the keymaps, where C-x C-+ and the keys
+/// after it scale a buffer's text, rather than taken by egui at the end of
+/// the frame to zoom the whole window as well. The window's size is the menu
+/// bar's - and + buttons'.
+pub(super) fn set_up_context(ctx: &egui::Context) {
+    ctx.set_visuals(egui::Visuals::dark());
+    ctx.options_mut(|options| options.zoom_with_keyboard = false);
+}
+
 impl<K: Backend> EditorApp<K> {
     /// Returns the application for CORE, its window dark and drawn with FONT
     /// when one is given, then with FALLBACK_FONTS and the system's fonts for
@@ -203,7 +213,7 @@ impl<K: Backend> EditorApp<K> {
         font: Option<PathBuf>,
         fallback_fonts: Vec<PathBuf>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        set_up_context(&cc.egui_ctx);
         WindowFront {
             ctx: cc.egui_ctx.clone(),
         }
