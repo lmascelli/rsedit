@@ -150,14 +150,15 @@ primitive!(backward_char, args, _env, ctx, {
 
 pub const PREVIOUS_LINE_DOC: &str = "(previous-line &optional N): Move point up N lines, 1 by \
          default, keeping its column where the line is long enough, and stopping at the first \
-         line. A negative N moves down.";
+         line. A negative N moves down. The lines a closed fold hides are stepped over.";
 
 primitive!(previous_line, args, _env, ctx, {
     move_line(ctx, movement_count(args)?.saturating_neg())
 });
 
 pub const NEXT_LINE_DOC: &str = "(next-line &optional N): Move point down N lines, 1 by default, \
-         keeping its column where the line is long enough. A negative N moves up.";
+         keeping its column where the line is long enough. A negative N moves up. The lines a \
+         closed fold hides are stepped over.";
 
 primitive!(next_line, args, _env, ctx, {
     move_line(ctx, movement_count(args)?)
@@ -191,7 +192,17 @@ pub(super) fn move_line<B: BufferTrait>(
         };
 
         let last_line = buf.text.line_count().saturating_sub(1);
-        let target = if delta < 0 {
+        let shown = crate::ui::Visibility::of(buf);
+        let target = if !shown.is_whole() {
+            // Counted in the lines drawn: a move steps over a closed fold as
+            // over one line, onto the line after it.
+            let rank = shown.rank(line);
+            shown.line_at(if delta < 0 {
+                rank.saturating_sub(delta.unsigned_abs())
+            } else {
+                rank.saturating_add(delta as usize)
+            })
+        } else if delta < 0 {
             line.saturating_sub(delta.unsigned_abs())
         } else {
             line.saturating_add(delta as usize).min(last_line)
@@ -317,20 +328,22 @@ fn move_paragraph<B: BufferTrait>(
 }
 
 pub const BEGINNING_OF_BUFFER_DOC: &str = "(beginning-of-buffer): Move point to the start of the \
-         buffer.";
+         buffer, or of the part it is narrowed to.";
 
 primitive!(beginning_of_buffer, _args, _env, ctx, {
     ctx.with_current_buffer_mut(|buf| {
-        buf.text.cursor_move(0, 0);
+        let start = buf.begv();
+        goto_offset(&mut buf.text, start);
         Ok(ELispExp::nil())
     })
 });
 
-pub const END_OF_BUFFER_DOC: &str = "(end-of-buffer): Move point to the end of the buffer.";
+pub const END_OF_BUFFER_DOC: &str = "(end-of-buffer): Move point to the end of the buffer, or of \
+         the part it is narrowed to.";
 
 primitive!(end_of_buffer, _args, _env, ctx, {
     ctx.with_current_buffer_mut(|buf| {
-        let end = buf.text.len();
+        let end = buf.zv();
         goto_offset(&mut buf.text, end);
         Ok(ELispExp::nil())
     })
@@ -498,20 +511,22 @@ primitive!(point, _args, _env, ctx, {
 });
 
 pub const POINT_MIN_DOC: &str = "(point-min): Return the first position in the buffer, which is \
-         0.";
+         0, or the first of the part it is narrowed to.";
 
-primitive!(point_min, _args, _env, _ctx, { Ok(ELispExp::number(0.0)) });
+primitive!(point_min, _args, _env, ctx, {
+    ctx.with_current_buffer(|buf| Ok(ELispExp::number(buf.begv() as f64)))
+});
 
 pub const POINT_MAX_DOC: &str = "(point-max): Return the position after the last character in the \
-         buffer.";
+         buffer, or in the part it is narrowed to.";
 
 primitive!(point_max, _args, _env, ctx, {
-    ctx.with_current_buffer(|buf| Ok(ELispExp::number(buf.text.len() as f64)))
+    ctx.with_current_buffer(|buf| Ok(ELispExp::number(buf.zv() as f64)))
 });
 
 pub const GOTO_CHAR_DOC: &str = "(goto-char POSITION): Move point to POSITION, a number of \
          characters from the start of the buffer, and return where it went. A position outside \
-         the buffer goes to its nearer end.\n\n\
+         the buffer, or the part it is narrowed to, goes to its nearer end.\n\n\
          Example:\n\
          (goto-char (point-max))";
 
@@ -536,7 +551,7 @@ primitive!(goto_char, args, _env, ctx, {
         // always one computed before an edit, and putting point somewhere
         // real is more useful than refusing.
         let target = requested.max(0.0) as usize;
-        let target = target.min(buf.text.len());
+        let target = target.clamp(buf.begv(), buf.zv());
         let (line, col) = buf.text.cursor_1d_to_2d(target);
         buf.text.cursor_move(line, col);
         target as f64

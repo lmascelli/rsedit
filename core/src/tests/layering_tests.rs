@@ -203,6 +203,7 @@ mod tests {
         ),
         ("buffer/coding.rs", include_str!("../buffer/coding.rs")),
         ("buffer/disk.rs", include_str!("../buffer/disk.rs")),
+        ("buffer/fold.rs", include_str!("../buffer/fold.rs")),
         (
             "buffer/gap_buffer.rs",
             include_str!("../buffer/gap_buffer.rs"),
@@ -210,6 +211,10 @@ mod tests {
         ("buffer/mark.rs", include_str!("../buffer/mark.rs")),
         ("buffer/markers.rs", include_str!("../buffer/markers.rs")),
         ("buffer/overlay.rs", include_str!("../buffer/overlay.rs")),
+        (
+            "buffer/restriction.rs",
+            include_str!("../buffer/restriction.rs"),
+        ),
         ("buffer/role.rs", include_str!("../buffer/role.rs")),
         ("buffer/scan.rs", include_str!("../buffer/scan.rs")),
         ("buffer/syntax.rs", include_str!("../buffer/syntax.rs")),
@@ -280,6 +285,7 @@ mod tests {
         ("ui/tab_bar.rs", include_str!("../ui/tab_bar.rs")),
         ("ui/terminal.rs", include_str!("../ui/terminal.rs")),
         ("ui/text_scale.rs", include_str!("../ui/text_scale.rs")),
+        ("ui/visibility.rs", include_str!("../ui/visibility.rs")),
         ("ui/width.rs", include_str!("../ui/width.rs")),
         ("ui/windows.rs", include_str!("../ui/windows.rs")),
     ];

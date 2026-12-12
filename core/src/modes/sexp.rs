@@ -109,6 +109,9 @@ pub struct Scan<'a, B: BufferTrait> {
     stack: Vec<Frame>,
     prefix: Option<usize>,
     keep: usize,
+    /// The delimiters of the list the last step closed, if it closed one:
+    /// what [`lists`] collects.
+    closed: Option<(usize, usize)>,
 }
 
 impl<'a, B: BufferTrait> Scan<'a, B> {
@@ -133,6 +136,7 @@ impl<'a, B: BufferTrait> Scan<'a, B> {
                 stack: from.stack.clone(),
                 prefix: from.prefix,
                 keep: keep.max(1),
+                closed: None,
             };
         }
         Self {
@@ -150,6 +154,7 @@ impl<'a, B: BufferTrait> Scan<'a, B> {
             }],
             prefix: None,
             keep: keep.max(1),
+            closed: None,
         }
     }
 
@@ -384,6 +389,7 @@ impl<'a, B: BufferTrait> Scan<'a, B> {
                         self.prefix = None;
                         if self.stack.len() > 1 {
                             let frame = self.stack.pop().expect("checked non-empty");
+                            self.closed = Some((frame.delimiter, self.pos - 1));
                             return self.complete(frame.start, self.pos);
                         }
                         Step::Advanced
@@ -601,6 +607,34 @@ pub fn down<B: BufferTrait>(
             _ => {}
         }
     }
+}
+
+/// Returns the lists of TEXT that open at FROM or after it and close before
+/// TO, each by the offsets of its two delimiters, in the order they open: a
+/// delimiter in a string or a comment is text, and a list never closed is
+/// not one. What a fold of every block is made from.
+pub fn lists<B: BufferTrait>(
+    text: &B,
+    table: &SyntaxTable,
+    resume: Option<&Resume>,
+    from: usize,
+    to: usize,
+) -> Vec<(usize, usize)> {
+    let mut scan = Scan::begin(text, table, from, resume, 1);
+    let mut found = Vec::new();
+    while scan.pos < to {
+        if matches!(scan.step(), Step::End) {
+            break;
+        }
+        if let Some((open, close)) = scan.closed.take()
+            && open >= from
+            && close < to
+        {
+            found.push((open, close));
+        }
+    }
+    found.sort_unstable();
+    found
 }
 
 /// Returns what POS is inside, as `syntax-ppss` reports it.

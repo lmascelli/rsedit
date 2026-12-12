@@ -57,9 +57,13 @@ impl<B: BufferTrait> EditorState<B> {
         };
         let tab_width = tab_widths(env, [mode.clone()]).of(&mode);
         self.with_buffer(&name, |buf| {
-            let layout = Layout::compose(&buf.text, &buf.virtual_text, line, 1, tab_width);
+            // The row as the window drew it: cut where a narrowing starts.
+            let shown = crate::ui::Visibility::of(buf);
+            let layout =
+                Layout::compose_shown(&buf.text, &buf.virtual_text, &shown, line, 1, tab_width);
             layout
                 .row(0)
+                .filter(|row| row.line == line)
                 .map(|row| row.to_buffer(screen_column))
                 .unwrap_or(screen_column)
         })

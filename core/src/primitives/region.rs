@@ -143,12 +143,13 @@ primitive!(exchange_point_and_mark, _args, _env, ctx, {
 });
 
 pub const MARK_WHOLE_BUFFER_DOC: &str = "(mark-whole-buffer): Make the whole buffer the region, \
-         with point at its start and the mark at its end.";
+         or the part it is narrowed to, with point at its start and the mark at its end.";
 
 primitive!(mark_whole_buffer, _args, _env, ctx, {
     ctx.with_current_buffer_mut(|buf| {
-        buf.mark = Some(Mark::new(buf.text.len()));
-        buf.text.cursor_move(0, 0);
+        buf.mark = Some(Mark::new(buf.zv()));
+        let start = buf.begv();
+        super::movement::goto_offset(&mut buf.text, start);
     });
     Ok(ELispExp::nil())
 });

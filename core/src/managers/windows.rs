@@ -8,7 +8,7 @@
 //! Design: `doc/architettura-editor.typ, <compartimenti>`.
 use crate::ui::{
     Division, FloatingWindow, LayoutNode, Orientation, Prompt, Rect, Side, SplitPath, TabId,
-    Window, WindowId,
+    Visibility, Window, WindowId,
 };
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -154,6 +154,48 @@ impl Default for Windows {
     }
 }
 
+/// The lines a window scrolls through, counted as the scroll counts them:
+/// by rank among those drawn, so that the arithmetic of a screenful is the
+/// same in a narrowed buffer as in a whole one. With every line drawn, a
+/// line's rank is its number.
+struct Shown<'a> {
+    lines: &'a Visibility,
+    /// How many lines are drawn.
+    count: usize,
+    /// The rank of the window's first line.
+    top: usize,
+}
+
+impl<'a> Shown<'a> {
+    fn new(lines: &'a Visibility, win: &Window) -> Self {
+        let mut shown = Self {
+            lines,
+            count: lines.count(),
+            top: 0,
+        };
+        shown.top = shown.rank(win.scroll_y);
+        shown
+    }
+
+    /// Returns the rank of LINE.
+    fn rank(&self, line: usize) -> usize {
+        if self.lines.is_whole() {
+            line
+        } else {
+            self.lines.rank(line)
+        }
+    }
+
+    /// Returns the line whose rank is RANK.
+    fn line_at(&self, rank: usize) -> usize {
+        if self.lines.is_whole() {
+            rank
+        } else {
+            self.lines.line_at(rank)
+        }
+    }
+}
+
 /// Returns which column of WIN's text the screen column X is over: zero in
 /// the gutter, where a click means the start of the line, and to the left of
 /// the window. One function for the click and the drag, which must agree.
@@ -165,6 +207,10 @@ fn text_position(win: &Window, index: usize, column: usize) -> (usize, usize) {
         if let Some(row) = wrap.layout.rows().last() {
             return (row.line, row.line_screen(row.to_screen(row.last_column())));
         }
+    }
+    // Rows that skip the lines a fold hides: below the last, the last.
+    if let Some(&line) = win.row_lines.get(index).or(win.row_lines.last()) {
+        return (line, win.scroll_x + column);
     }
     (win.scroll_y + index, win.scroll_x + column)
 }
@@ -794,15 +840,20 @@ impl Windows {
     /// Moves the focused window's view by AMOUNT screenfuls, two lines
     /// overlapping, and says where point must go if the view has left it: the
     /// view moves and point follows, as with `C-v` in Emacs.
+    ///
+    /// Counted in the lines LINES draws: a narrowed buffer scrolls within the
+    /// part it is narrowed to.
     pub fn scroll_focused(
         &mut self,
         amount: isize,
-        line_count: usize,
+        lines: &Visibility,
         point_line: usize,
     ) -> Scrolled {
         let Some(win) = self.root.window_mut(self.focused) else {
             return Scrolled::No;
         };
+        let shown = Shown::new(lines, win);
+        let (line_count, point_line) = (shown.count, shown.rank(point_line));
         // A window never drawn has no height yet: one row keeps the arithmetic
         // sane.
         let height = win.text_height.max(1);
@@ -812,11 +863,11 @@ impl Windows {
         // Far enough that the last line sits on the bottom row, and no
         // further: past that is a screen of nothing.
         let furthest = line_count.saturating_sub(height) as isize;
-        let target = (win.scroll_y as isize + amount * step).clamp(0, furthest);
-        if target == win.scroll_y as isize {
+        let target = (shown.top as isize + amount * step).clamp(0, furthest);
+        if target == shown.top as isize {
             return Scrolled::No;
         }
-        win.scroll_y = target as usize;
+        win.scroll_y = shown.line_at(target as usize);
         let top = target as usize;
         let bottom = top + height - 1;
         // Point moves only if it fell outside; inside, it keeps its line.
@@ -828,7 +879,9 @@ impl Windows {
         } else {
             None
         };
-        Scrolled::Yes { drag_point_to }
+        Scrolled::Yes {
+            drag_point_to: drag_point_to.map(|rank| shown.line_at(rank)),
+        }
     }
 
     /// Scrolls the focused window so that point's line sits WHERE_TO of the
@@ -837,12 +890,14 @@ impl Windows {
     pub fn recenter_focused(
         &mut self,
         where_to: f64,
-        line_count: usize,
+        lines: &Visibility,
         point_line: usize,
     ) -> bool {
         let Some(win) = self.root.window_mut(self.focused) else {
             return false;
         };
+        let shown = Shown::new(lines, win);
+        let (line_count, point_line) = (shown.count, shown.rank(point_line));
         let height = win.text_height.max(1);
         let above = ((height - 1) as f64 * where_to.clamp(0.0, 1.0)).round() as usize;
         // Clamped at the top only: near the end of a file, `C-l` still
@@ -850,10 +905,10 @@ impl Windows {
         let target = point_line
             .saturating_sub(above)
             .min(line_count.saturating_sub(1));
-        if target == win.scroll_y {
+        if target == shown.top {
             return false;
         }
-        win.scroll_y = target;
+        win.scroll_y = shown.line_at(target);
         true
     }
 
@@ -865,23 +920,25 @@ impl Windows {
         &mut self,
         window: WindowId,
         lines: isize,
-        line_count: usize,
+        shown_lines: &Visibility,
         point_line: usize,
     ) -> Scrolled {
         let focused = self.focused == window;
         let Some(win) = self.root.window_mut(window) else {
             return Scrolled::No;
         };
+        let shown = Shown::new(shown_lines, win);
+        let (line_count, point_line) = (shown.count, shown.rank(point_line));
         let height = win.text_height.max(1);
         // The last line may reach the top row: further than `scroll_focused`
         // goes, since a wheel looks at the end of a file where a screenful key
         // reads through it.
         let furthest = line_count.saturating_sub(1) as isize;
-        let target = (win.scroll_y as isize + lines).clamp(0, furthest);
-        if target == win.scroll_y as isize {
+        let target = (shown.top as isize + lines).clamp(0, furthest);
+        if target == shown.top as isize {
             return Scrolled::No;
         }
-        win.scroll_y = target as usize;
+        win.scroll_y = shown.line_at(target as usize);
         if !focused {
             return Scrolled::Yes {
                 drag_point_to: None,
@@ -897,7 +954,9 @@ impl Windows {
         } else {
             None
         };
-        Scrolled::Yes { drag_point_to }
+        Scrolled::Yes {
+            drag_point_to: drag_point_to.map(|rank| shown.line_at(rank)),
+        }
     }
 
     /// Moves the boundary of the split at PATH by DELTA cells, and returns

@@ -124,8 +124,10 @@ impl<B: BufferTrait> EditorState<B> {
         // A command that tried to change a read-only buffer and said nothing
         // about it -- a kill, a verb, a comment -- looked broken rather than
         // refused.
-        if refused && !failed {
-            self.set_echo_message("Buffer is read-only");
+        if let Some(why) = refused
+            && !failed
+        {
+            self.set_echo_message(why.message());
         }
         // A move with Shift goes on with the region; any other move ends it.
         let shift_selected = crate::primitives::movement::take_shift_selected();
@@ -150,6 +152,16 @@ impl<B: BufferTrait> EditorState<B> {
             });
         }
 
+        // Point inside the part the current buffer is narrowed to, whatever
+        // the command did with it: a primitive that wrote the buffer through
+        // its lock rather than through `with_current_buffer_mut`, which
+        // clamps, is caught here, before the hooks look at point.
+        self.with_current_buffer_mut(|buf| buf.clamp_point());
+        // And where it is seen: a fold the command left point in -- a jump to
+        // a line, a search, an undo, a step right past the end of a folded
+        // line -- opens. A move a line at a time steps over the folds.
+        self.with_current_buffer_mut(|buf| buf.reveal_point());
+
         let current_mode_name = self.with_current_buffer(|buf| buf.current_mode.clone());
         // Only after a typed character, Return's newline among them, as in
         // Emacs, and before `post-command-hook`: electric-pair hangs here, and
@@ -157,7 +169,7 @@ impl<B: BufferTrait> EditorState<B> {
         // the line Return opened. A paste arrives as `insert-pasted-text`, and
         // is not paired again. Not after a refusal or a failure: nothing was
         // inserted for the hook to act on.
-        if !refused
+        if refused.is_none()
             && !failed
             && runs_post_self_insert_hook(this_command.as_deref().map(String::as_str))
         {

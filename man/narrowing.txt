@@ -1,0 +1,123 @@
+NAME
+    narrowing - a part of the buffer, and nothing else
+
+SYNOPSIS
+    (narrow-to-region START END)
+    (widen)
+    (buffer-narrowed-p)
+    (save-restriction BODY...)
+
+DESCRIPTION
+    Narrowing makes a part of a buffer the only part there is, for as long
+    as you want: the rest is not shown, point cannot go there, nothing
+    there can be changed, and a function that works on the whole buffer
+    works on the part. Widening makes all of it accessible again. Nothing
+    is removed: the rest of the text is still in the buffer, and saving
+    the buffer writes all of it.
+
+    Select a function, C-x n n, and the window shows that function alone:
+    M-< and M-> go to its ends, C-x h selects it, and C-n stops at its
+    last line. C-x n w and the whole file is back.
+
+        (narrow-to-region (region-beginning) (region-end))
+        (widen)
+
+    The status line says Narrow after the modes while the buffer is
+    narrowed, and `buffer-narrowed-p' says t.
+
+POSITIONS
+    Positions are still counted from the start of the whole buffer, as
+    the undo history, the mark and the markers count them: in a buffer
+    narrowed to its second line, `point-min' is where that line starts,
+    not 0, and `point-max' where it ends.
+
+        (narrow-to-region 100 200)
+        (point-min)                             ; 100
+        (point-max)                             ; 200
+        (buffer-string)                         ; the 100 characters
+
+    `buffer-string' gives the text of the part, `buffer-substring' keeps
+    its ends within it, and `goto-char' takes a position outside it to the
+    nearer end. Line numbers, `goto-line' and `line-number-at-point' are
+    counted from the start of the buffer too: a line keeps its number,
+    the one a compiler gives, and `goto-line' to a line outside the part
+    goes to its nearer end.
+
+AS THE TEXT CHANGES
+    Typing inside the part moves its end. Text inserted at either end goes
+    inside it: inserting at `point-min' adds to the start of the part, and
+    inserting at `point-max' to its end.
+
+    An edit outside the part, or one that reaches outside it, is refused,
+    and the echo area says "Text is outside the accessible portion of the
+    buffer", as it says "Buffer is read-only" in a buffer that refuses
+    every edit. So is an undo that would change text outside: widen, and
+    the same undo goes through.
+
+    What the editor writes into a buffer by itself is written whatever it
+    is narrowed to: the output of a shell command or a compilation goes
+    at the end of the buffer, and inside a part that reaches to the end.
+    Reading the file again, with revert-buffer or when it changed on disk,
+    widens the buffer: the part was a part of the old text. So does
+    `clear-buffer'.
+
+ON SCREEN
+    A window shows the part alone. When the part starts or ends inside a
+    line, the window shows that line from where the part starts, or up to
+    where it ends, and nothing of the rest. Scrolling, C-v and M-v, C-l and
+    the wheel move within the part, and so do the rows of a wrapped buffer
+    (`wrapping'). A click past the end of the part lands at its end.
+
+    Line numbers, with display-line-numbers-mode on, are the lines' own,
+    counted from the start of the buffer, and stop at the part's last line.
+
+KEEPING THE NARROWING
+    A function that widens to look at the whole buffer, or narrows to
+    work on a part of it, wraps what it does in `save-restriction', so
+    that the buffer is left narrowed as the person had it:
+
+        (save-restriction
+          (widen)
+          (buffer-substring (point-min) 80))    ; the file's first characters
+
+    `save-restriction' runs BODY, then narrows the buffer back to where it
+    was, or widens it if it was not narrowed, and answers what BODY
+    answers. It does so however BODY ends, an error included. The ends
+    it puts back are kept as markers, and move with what BODY changes.
+    Only the narrowing is put back: point stays where BODY left it, kept
+    inside the part. Wrap BODY in `save-excursion' too to have point
+    back.
+
+LIMITS
+    Searching does not yet stop at the ends of the part: an incremental
+    search, occur or a replacement may find a match outside it, which
+    takes point to the nearer end. Narrow, search with the buffer
+    widened, then narrow again, if that matters.
+
+    There is no narrow-to-defun or narrow-to-page yet.
+
+EXAMPLES
+    Narrow to the region, or widen when the buffer is narrowed already,
+    with one key:
+
+        (defcommand my-narrow-or-widen () nil
+          "Narrow to the region, or widen a narrowed buffer."
+          (if (buffer-narrowed-p)
+              (widen)
+            (narrow-to-region (region-beginning) (region-end))))
+        (define-key nil "C-c n" 'my-narrow-or-widen)
+
+    Count the lines of the whole buffer, from a command that may run in a
+    narrowed one:
+
+        (defun my-total-lines ()
+          (save-restriction
+            (widen)
+            (length (split-string (buffer-string) "\n"))))
+
+KEYS
+    C-x n n                 narrow-to-region
+    C-x n w                 widen
+
+SEE ALSO
+    editing, buffers, markers, wrapping, folding

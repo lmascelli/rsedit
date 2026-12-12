@@ -139,6 +139,15 @@
            ("C-c m l" . mc/edit-lines)
            ("C-c m e" . mc/clear)))
 
+  ;; Folding, on hideshow's keys: the `folding' manual page.
+  (use-package folding
+    :bind (("C-c @ C-c" . fold-toggle)
+           ("C-c @ C-h" . fold-close)
+           ("C-c @ C-s" . fold-open)
+           ("C-c @ C-M-h" . fold-all)
+           ("C-c @ C-M-s" . unfold-all))
+    :commands (fold-region))
+
   (use-package tables
     :bind ("C-c |" . table-align)
     :commands (table-mode global-table-mode table-to-org table-next-field

@@ -225,6 +225,51 @@ Example:
                  (goto-char save-excursion--at)
                  (delete-marker save-excursion--marker)))))))))
 
+(defmacro save-restriction (&rest body)
+  "Run BODY, then put back the narrowing of the buffer that was current, and
+answer what BODY answers.
+
+For a function that widens or narrows to do its work, and should leave the
+buffer showing what the person had narrowed it to. The ends are kept as
+markers, so they move with the text BODY edits; text BODY inserts at the end
+stays inside. A buffer that was not narrowed is widened again.
+
+The narrowing is put back however BODY ends, an error included, and point
+inside it. Only the narrowing is: wrap BODY in `save-excursion' too to have
+point back where it was. In a buffer BODY kills or renames, nothing is put
+back.
+
+Example:
+  (save-restriction
+    (widen)
+    (buffer-string))"
+  ;; No gensym in this Lisp, as for `save-excursion': the buffer and the
+  ;; markers live under names nobody's BODY is going to use. The start does
+  ;; not advance and the end does, as the restriction's own ends: text
+  ;; inserted at either stays inside.
+  `(let ((save-restriction--buffer (current-buffer))
+         (save-restriction--ends
+          (if (buffer-narrowed-p)
+              (list (make-marker (point-min)) (make-marker (point-max) t))
+            nil)))
+     (unwind-protect
+         (progn ,@body)
+       (when (member save-restriction--buffer (all-buffer-names))
+         (with-current-buffer save-restriction--buffer
+           (lambda (&rest ignored)
+             (if save-restriction--ends
+                 (let ((save-restriction--start
+                        (marker-position (car save-restriction--ends)))
+                       (save-restriction--end
+                        (marker-position (car (cdr save-restriction--ends)))))
+                   (delete-marker (car save-restriction--ends))
+                   (delete-marker (car (cdr save-restriction--ends)))
+                   (if (and save-restriction--start save-restriction--end)
+                       (narrow-to-region save-restriction--start
+                                         save-restriction--end)
+                     (widen)))
+               (widen))))))))
+
 (defmacro with-eval-after-load (feature &rest body)
   "Run BODY once FEATURE is loaded: now, if it is already, or else when it is
 provided. FEATURE is evaluated, so a symbol is quoted. `eval-after-load' is

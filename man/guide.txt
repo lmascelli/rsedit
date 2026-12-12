@@ -34,6 +34,8 @@ THE REFERENCE
         risp-base-index   a quick reference of risp base functions
         editing-index     every function that edits, and its page
         buffers           what is being edited
+        narrowing         a part of the buffer, and nothing else
+        folding           blocks folded out of sight, and back
         windows           what shows a buffer
         tabs              layouts of windows, one in view at a time
         dired             a directory in a buffer

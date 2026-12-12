@@ -4,6 +4,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <righe>`.
 use crate::buffer::{BufferTrait, VirtualTextTable};
+use crate::ui::visibility::Visibility;
 use crate::ui::width::{char_cells, cut};
 use crate::ui::{Face, Highlight, Style};
 use std::collections::HashMap;
@@ -74,6 +75,10 @@ pub struct Row {
     pub continuation: usize,
     last: bool,
     wrapped: bool,
+    /// The last column point can be on, when the line is drawn only up to
+    /// it: the end of the part a buffer is narrowed to. `None` for a line
+    /// drawn to its end.
+    limit: Option<usize>,
 }
 
 impl Row {
@@ -92,6 +97,7 @@ impl Row {
             continuation: 0,
             last: true,
             wrapped: false,
+            limit: None,
         }
     }
 
@@ -135,13 +141,14 @@ impl Row {
     /// on virtual text puts point on the character it is in front of.
     pub fn to_buffer(&self, screen: usize) -> usize {
         let column = self.buffer_at(self.from.saturating_add(screen));
-        if !self.wrapped {
+        let column = if !self.wrapped {
             column
         } else if self.last {
             column.min(self.length)
         } else {
             column.min(self.last_column())
-        }
+        };
+        self.limit.map_or(column, |limit| column.min(limit))
     }
 
     fn buffer_at(&self, screen: usize) -> usize {
@@ -170,7 +177,7 @@ impl Row {
 
     pub fn last_column(&self) -> usize {
         if self.last {
-            self.length
+            self.limit.unwrap_or(self.length)
         } else {
             self.buffer_at(self.to.saturating_sub(1)).min(self.length)
         }
@@ -189,13 +196,87 @@ impl Row {
         self.line_cell(self.to_buffer(screen))
     }
 
+    /// Returns this row showing only the columns of its line from FIRST,
+    /// and up to LAST when there is one: the ends of the part a buffer is
+    /// narrowed to, on the line each is on. The cells before and after are
+    /// not drawn, and the row is placed from FIRST's cell, as a continuation
+    /// of a wrapped line is from its own.
+    pub(crate) fn cut(self, first: usize, last: Option<usize>) -> Self {
+        if first == 0 && last.is_none() {
+            return self;
+        }
+        let last = last.map(|last| last.max(first));
+        let from = self.line_cell(first).min(self.cells);
+        let to = last
+            .map_or(self.cells, |last| self.line_cell(last))
+            .clamp(from, self.cells);
+        let mut text = String::new();
+        let mut cell = self.from;
+        for c in self.text.chars() {
+            let next = cell + char_cells(c);
+            if cell >= from && next <= to {
+                text.push(c);
+            }
+            cell = next;
+        }
+        let faces = self
+            .faces
+            .iter()
+            .filter_map(|(start, end, face)| {
+                let a = (start + self.from).max(from);
+                let b = (end + self.from).min(to);
+                (a < b).then(|| (a - from, b - from, *face))
+            })
+            .collect();
+        Self {
+            text,
+            faces,
+            from,
+            to,
+            limit: last,
+            ..self
+        }
+    }
+
+    /// Returns this row with TEXT drawn after the end of its line in FACE,
+    /// as virtual text anchored at the line's end is: the placeholder of a
+    /// fold that starts on the line. Nothing changes on a row cut before the
+    /// end of its line, which does not reach it.
+    pub(crate) fn append(mut self, text: &str, face: Face) -> Self {
+        if text.is_empty() || self.to != self.cells {
+            return self;
+        }
+        // Each column where it was, made explicit: a column past the end of
+        // the line now maps past the text added, as past virtual text.
+        if self.columns.is_none() {
+            self.columns = Some(Arc::new(
+                (0..self.length).map(|column| (column, 1)).collect(),
+            ));
+        }
+        let start = self.cells;
+        for c in text.chars() {
+            // One line of text: what would break it, or reach a Tab stop,
+            // is a space.
+            let c = if c.is_control() { ' ' } else { c };
+            self.text.push(c);
+            self.cells += char_cells(c);
+        }
+        self.faces
+            .push((start - self.from, self.cells - self.from, face));
+        self.to = self.cells;
+        self
+    }
+
     /// Splits a composed line at whitespace when possible. The column map is
     /// shared by its continuations, so a long line does not copy it per row.
+    ///
+    /// A row [`Self::cut`] at the start of a narrowing is split from where it
+    /// was cut, and its last continuation ends where it was cut.
     pub(crate) fn wrap(self, width: usize) -> Vec<Self> {
         let width = width.max(1);
         let chars: Vec<_> = self.text.char_indices().collect();
         let mut ranges = Vec::new();
-        let (mut at, mut cell) = (0, 0);
+        let (mut at, mut cell) = (0, self.from);
         while at < chars.len() {
             let (start, from) = (at, cell);
             let mut word_break = None;
@@ -224,7 +305,7 @@ impl Row {
         }
         // Point at an exact-width end of line needs a cell of its own.
         if ranges.is_empty() || ranges.last().is_some_and(|r| r.3 - r.2 >= width) {
-            ranges.push((self.text.len(), self.text.len(), self.cells, self.cells));
+            ranges.push((self.text.len(), self.text.len(), self.to, self.to));
         }
         let last = ranges.len() - 1;
         ranges
@@ -237,8 +318,10 @@ impl Row {
                     .faces
                     .iter()
                     .filter_map(|(start, end, face)| {
-                        let a = (*start).max(from);
-                        let b = (*end).min(to);
+                        // The faces of the row being split are counted from
+                        // its own first cell.
+                        let a = (start + self.from).max(from);
+                        let b = (end + self.from).min(to);
                         (a < b).then(|| (a - from, b - from, *face))
                     })
                     .collect(),
@@ -250,6 +333,7 @@ impl Row {
                 line: self.line,
                 length: self.length,
                 cells: self.cells,
+                limit: self.limit,
             })
             .collect()
     }
@@ -261,10 +345,9 @@ impl Row {
         if self.wrapped {
             return (false, false);
         }
-        (
-            scroll_x > 0 && self.cells > 0,
-            self.cells > scroll_x + width,
-        )
+        // The cells drawn, which a row cut at a narrowing has fewer of.
+        let cells = self.to - self.from;
+        (scroll_x > 0 && cells > 0, cells > scroll_x + width)
     }
 
     /// Returns the faces the virtual text on this row asked for, as
@@ -315,6 +398,35 @@ impl Layout {
                 compose_row(line_number, &line, line_start, virtual_text, tab_width)
             })
             .collect();
+        Self { rows }
+    }
+
+    /// Composes the rows of the lines VISIBILITY lets a window draw, from
+    /// FIRST_LINE, or the first drawn after it, HEIGHT of them at most: the
+    /// lines not drawn take no row, the first and last are cut where it says,
+    /// a line above folded ones ends in the fold's placeholder, and nothing is
+    /// composed past the last. With every line drawn, the same
+    /// rows as [`Self::compose`].
+    pub fn compose_shown<B: BufferTrait>(
+        text: &B,
+        virtual_text: &VirtualTextTable,
+        visibility: &Visibility,
+        first_line: usize,
+        height: usize,
+        tab_width: usize,
+    ) -> Self {
+        if visibility.is_whole() {
+            return Self::compose(text, virtual_text, first_line, height, tab_width);
+        }
+        let lines: Vec<usize> = visibility.lines_from(first_line).take(height).collect();
+        let mut rows = Vec::with_capacity(lines.len());
+        // Read a run of consecutive lines at a time, as `compose` reads all
+        // of its own: a line at a time costs a search of the text each.
+        for run in lines.chunk_by(|a, b| a + 1 == *b) {
+            let (start, end) = (run[0], run[run.len() - 1] + 1);
+            let composed = Self::compose(text, virtual_text, start, end - start, tab_width);
+            rows.extend(composed.rows.into_iter().map(|row| visibility.shape(row)));
+        }
         Self { rows }
     }
 
@@ -506,6 +618,7 @@ fn compose_row(
         continuation: 0,
         last: true,
         wrapped: false,
+        limit: None,
     }
 }
 
@@ -551,10 +664,15 @@ pub fn place(
                             style: highlight.style,
                         },
                         scroll_x,
-                        if line.last {
+                        if line.last && line.limit.is_none() {
                             width
-                        } else {
+                        } else if line.wrapped {
                             width.min(line.to - line.from)
+                        } else {
+                            // A row cut at the end of a narrowing: nothing
+                            // past its last cell is drawn, the colouring of
+                            // the text hidden there included.
+                            width.min((line.to - line.from).saturating_sub(scroll_x))
                         },
                     )
                 })

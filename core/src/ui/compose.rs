@@ -14,6 +14,7 @@ use crate::ui::gutter::{
 use crate::ui::layout::{self, BufferHighlight, Layout, TabWidths};
 use crate::ui::mode_line::{ModeLineView, expand_mode_line};
 use crate::ui::text_scale::{frame_cells, scaled_cells, text_scale};
+use crate::ui::visibility::{DrawnLines, Visibility};
 use crate::ui::visual_lines::{self, VisualLines, VisualPoint};
 use crate::ui::width::{cells, cut};
 use crate::ui::windows::WrappedWindow;
@@ -276,7 +277,7 @@ impl LayoutNode {
                 // Point, the line count and whether the lines are numbered,
                 // read under one acquisition of the buffer's lock: the gutter
                 // and the scroll both need them.
-                let (point_and_size, numbered) = buffers
+                let (point_and_size, numbered, visibility) = buffers
                     .handle(&win.buffer_name)
                     .map(|buf| {
                         let buf = buf
@@ -286,9 +287,12 @@ impl LayoutNode {
                         (
                             Some((line, col, buf.text.cursor_pos_1d(), buf.text.line_count())),
                             buf.minor_mode_enabled(gutter::MODE),
+                            // The lines the window may draw: those of the
+                            // part the buffer is narrowed to.
+                            Visibility::of(&buf),
                         )
                     })
-                    .unwrap_or((None, false));
+                    .unwrap_or((None, false, Visibility::whole(1)));
                 // No buffer is numbered as an empty one.
                 let (point_line, line_count) = point_and_size
                     .map(|(line, _, _, count)| (line, count))
@@ -354,6 +358,12 @@ impl LayoutNode {
                         .minor_mode_enabled(visual_lines::MODE)
                 });
                 let unwrapped = !wrapping && win.wrap.take().is_some();
+                // A view left on a line no longer drawn -- above the part the
+                // buffer has just been narrowed to -- starts at the nearest
+                // one that is.
+                if !wrapping && !visibility.is_whole() {
+                    win.scroll_y = visibility.nearest(win.scroll_y);
+                }
                 let mut layout = if wrapping {
                     reconcile_wrapped(win, &grid, buffers, settings, follows_points, resized)
                 } else {
@@ -383,8 +393,19 @@ impl LayoutNode {
                         } else {
                             usize::MAX
                         };
-                        win.scroll_y =
-                            follow_point(win.scroll_y, c_line, grid.height, conservatively);
+                        win.scroll_y = if visibility.is_whole() {
+                            follow_point(win.scroll_y, c_line, grid.height, conservatively)
+                        } else {
+                            // Counted in the lines drawn, as the scroll
+                            // commands count: the rows between two lines are
+                            // the lines drawn between them.
+                            visibility.line_at(follow_point(
+                                visibility.rank(win.scroll_y),
+                                visibility.rank(c_line),
+                                grid.height,
+                                conservatively,
+                            ))
+                        };
 
                         // Other lines, so other rows: composed again.
                         if win.scroll_y != scrolled_from {
@@ -418,12 +439,23 @@ impl LayoutNode {
                             .row_of_line(c_line)
                             .map(|(_, row)| row.to_screen(c_col))
                             .unwrap_or(c_col);
-                        cursor_rel_pos = Some((
-                            c_screen.saturating_sub(win.scroll_x),
-                            c_line.saturating_sub(win.scroll_y),
-                        ));
+                        let c_row = if visibility.is_whole() {
+                            c_line.saturating_sub(win.scroll_y)
+                        } else {
+                            visibility
+                                .rank(c_line)
+                                .saturating_sub(visibility.rank(win.scroll_y))
+                        };
+                        cursor_rel_pos = Some((c_screen.saturating_sub(win.scroll_x), c_row));
                     }
                 }
+
+                // The lines of the rows, for a click, where they skip some.
+                win.row_lines = if !wrapping && visibility.hides_lines() {
+                    layout.rows().iter().map(|row| row.line).collect()
+                } else {
+                    Vec::new()
+                };
 
                 // What the window gives back when it is focused again, and
                 // what its status line says, once the view has settled.
@@ -474,12 +506,16 @@ impl LayoutNode {
                     );
                 }
 
-                // After the scroll, which decides the lines numbered.
+                // After the scroll, which decides the lines numbered. Row by
+                // row where a row is not the line after the one above: a
+                // wrapped line's continuations, and the rows of a narrowed
+                // buffer, which end at its last line.
+                let by_row = wrapping || !visibility.is_whole();
                 let gutter_cells = match &win.prompt {
                     Some(prompt) => {
                         prompt_cells(&prompt.text, gutter_width, win.scroll_y, grid.height)
                     }
-                    None if wrapping && numbers_width > 0 => (0..grid.height)
+                    None if by_row && numbers_width > 0 => (0..grid.height)
                         .map(|index| {
                             if let Some(row) = layout.row(index)
                                 && row.continuation == 0
@@ -658,7 +694,8 @@ fn reconcile_wrapped<B: BufferTrait>(
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let tab_width = settings.tabs.of(&buf.current_mode);
-    let visual = VisualLines::new(&buf.text, &buf.virtual_text, rect.width, tab_width);
+    let visual = VisualLines::new(&buf.text, &buf.virtual_text, rect.width, tab_width)
+        .within(Visibility::of(&buf));
     let (line, column) = buf.text.cursor_pos();
     let offset = buf.text.cursor_pos_1d();
     let (point, _) = visual.position(line, column);
@@ -730,7 +767,8 @@ fn sign_cells<B: BufferTrait>(
             let buf = buf
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            findings::line_signs(&buf, found, (win.scroll_y, win.scroll_y + rows))
+            let drawn = DrawnLines::of(&buf, win.scroll_y, rows);
+            findings::line_signs(&buf, found, (drawn.first, drawn.end))
         })
         .unwrap_or_default();
     let mut numbers = numbers.into_iter();
@@ -951,8 +989,8 @@ pub fn trailing_highlights<B: BufferTrait>(
     if buf.file_path.is_none() || !buf.minor_mode_enabled(WHITESPACE_MODE) {
         return Vec::new();
     }
-    let first = win.scroll_y;
-    let last = (win.scroll_y + rect.height).min(buf.text.line_count());
+    let drawn = DrawnLines::of(&buf, win.scroll_y, rect.height);
+    let (first, last) = (drawn.first, drawn.end);
     if first >= last {
         return Vec::new();
     }
@@ -960,6 +998,9 @@ pub fn trailing_highlights<B: BufferTrait>(
     let mut highlights = Vec::new();
     for (index, text) in buf.text.get_lines(first, last).iter().enumerate() {
         let line = first + index;
+        if !drawn.shows(line) {
+            continue;
+        }
         let length = text.chars().count();
         let kept = text.trim_end_matches([' ', '\t']).chars().count();
         if kept == length || (focused && line == point_line && point_column >= kept) {
@@ -976,19 +1017,22 @@ pub fn trailing_highlights<B: BufferTrait>(
     highlights
 }
 
-/// Returns the spans from START to END of TEXT on the lines FIRST_LINE to
-/// LAST_LINE, the last excluded: one per line, a line the span crosses taken
-/// up to its newline, included.
+/// Returns the spans from START to END of TEXT on the lines DRAWN: one per
+/// line, a line the span crosses taken up to its newline, included, and none
+/// on a line a fold hides.
 pub(crate) fn span_highlights<B: BufferTrait>(
     text: &B,
     (start, end): (usize, usize),
-    (first_line, last_line): (usize, usize),
+    drawn: &DrawnLines,
     face: Face,
 ) -> Vec<BufferHighlight> {
     let (start_line, start_col) = text.cursor_1d_to_2d(start);
     let (end_line, end_col) = text.cursor_1d_to_2d(end);
     let mut highlights = Vec::new();
-    for line in start_line.max(first_line)..=end_line.min(last_line.saturating_sub(1)) {
+    for line in start_line.max(drawn.first)..=end_line.min(drawn.end.saturating_sub(1)) {
+        if !drawn.shows(line) {
+            continue;
+        }
         // Only the first and the last line are partial.
         let from = if line == start_line { start_col } else { 0 };
         let to = if line == end_line {
@@ -1030,8 +1074,8 @@ pub fn match_highlights<B: BufferTrait>(
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let text = &buf.text;
-    let first_line = win.scroll_y;
-    let last_line = (win.scroll_y + rect.height).min(text.line_count());
+    let drawn = DrawnLines::of(&buf, win.scroll_y, rect.height);
+    let (first_line, last_line) = (drawn.first, drawn.end);
     if first_line >= last_line {
         return Vec::new();
     }
@@ -1051,7 +1095,7 @@ pub fn match_highlights<B: BufferTrait>(
         highlights.extend(span_highlights(
             text,
             (start, end),
-            (first_line, last_line),
+            &drawn,
             Face::LAZY_HIGHLIGHT,
         ));
     }
@@ -1075,13 +1119,13 @@ pub fn spot_highlights<B: BufferTrait>(
     let buf = buf
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let visible = win.scroll_y..win.scroll_y + rect.height;
+    let drawn = DrawnLines::of(&buf, win.scroll_y, rect.height);
     marks
         .spots
         .iter()
         .filter(|(at, _)| *at < buf.text.len())
         .map(|&(at, face)| (buf.text.cursor_1d_to_2d(at), face))
-        .filter(|((line, _), _)| visible.contains(line))
+        .filter(|((line, _), _)| drawn.shows(*line))
         .map(|((line, column), face)| BufferHighlight {
             line,
             start: column,
@@ -1112,9 +1156,9 @@ pub fn overlay_highlights<B: BufferTrait>(
     }
 
     // The characters on screen, as one span, to the end of the buffer.
-    let first_line = win.scroll_y;
-    let last_line = (win.scroll_y + rect.height).min(buf.text.line_count());
-    if first_line >= last_line {
+    let drawn = DrawnLines::of(&buf, win.scroll_y, rect.height);
+    let first_line = drawn.first;
+    if first_line >= drawn.end {
         return Vec::new();
     }
     let visible_from = buf.text.cursor_2d_to_1d(first_line, 0);
@@ -1126,7 +1170,7 @@ pub fn overlay_highlights<B: BufferTrait>(
             span_highlights(
                 &buf.text,
                 (overlay.start, overlay.end),
-                (first_line, last_line),
+                &drawn,
                 overlay.face,
             )
             .into_iter()
@@ -1161,8 +1205,7 @@ pub fn region_highlights<B: BufferTrait>(
     let (start_line, start_col) = buf.text.cursor_1d_to_2d(start);
     let (end_line, end_col) = buf.text.cursor_1d_to_2d(end);
 
-    let first_visible = win.scroll_y;
-    let last_visible = win.scroll_y + rect.height;
+    let drawn = DrawnLines::of(&buf, win.scroll_y, rect.height);
     let mut highlights = Vec::new();
 
     // A rectangle is the same columns on every line, as the commands take
@@ -1178,7 +1221,10 @@ pub fn region_highlights<B: BufferTrait>(
         .map(|rectangle| (rectangle.top, rectangle.bottom))
         .unwrap_or((start_line, end_line));
 
-    for line in start_line.max(first_visible)..=end_line.min(last_visible.saturating_sub(1)) {
+    for line in start_line.max(drawn.first)..=end_line.min(drawn.end.saturating_sub(1)) {
+        if !drawn.shows(line) {
+            continue;
+        }
         let (from, to): (usize, usize) = if let Some(rectangle) = rectangle {
             // Clamped to the line.
             let width = line_width(&buf.text, line);
@@ -1229,6 +1275,7 @@ pub fn compose_layout<B: BufferTrait>(
     let buf = buf
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let visibility = Visibility::of(&buf);
     if buf.minor_mode_enabled(visual_lines::MODE) {
         return VisualLines::new(
             &buf.text,
@@ -1236,6 +1283,7 @@ pub fn compose_layout<B: BufferTrait>(
             rect.width,
             tabs.of(&buf.current_mode),
         )
+        .within(visibility)
         .compose(
             VisualPoint {
                 line: win.scroll_y,
@@ -1244,9 +1292,10 @@ pub fn compose_layout<B: BufferTrait>(
             rect.height,
         );
     }
-    Layout::compose(
+    Layout::compose_shown(
         &buf.text,
         &buf.virtual_text,
+        &visibility,
         win.scroll_y,
         rect.height,
         tabs.of(&buf.current_mode),
@@ -1269,8 +1318,7 @@ pub fn syntax_highlights<B: BufferTrait>(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     let mut highlights = Vec::new();
-    for row in 0..rect.height {
-        let line = win.scroll_y + row;
+    for line in DrawnLines::of(&buf, win.scroll_y, rect.height).lines() {
         for span in buf.syntax.spans(line) {
             highlights.push(BufferHighlight {
                 line,

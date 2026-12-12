@@ -130,6 +130,52 @@ pub(crate) fn show<B: BufferTrait>(ctx: &EditorState<B>, session: &Isearch, foun
     ctx.with_buffer_mut(&session.buffer, |buf| place(buf, point, Some(mark)));
 }
 
+/// Opens the closed folds of the searched buffer that hide the session's
+/// match, and closes again those it opened for an earlier match that are
+/// not around this one, as Emacs opens invisible text for as long as the
+/// search is in it: a search finds what is folded, and shows it. With no
+/// match, as when the search goes back to where it started, closes them all.
+pub(crate) fn reveal<B: BufferTrait>(ctx: &EditorState<B>, session: &mut Isearch) {
+    let found = session.found.as_ref().map(|found| (found.start, found.end));
+    let opened = std::mem::take(&mut session.opened_folds);
+    if found.is_none() && opened.is_empty() {
+        return;
+    }
+    session.opened_folds = ctx
+        .with_buffer_mut(&session.buffer, |buf| {
+            let lines = found.map(|(start, end)| {
+                let len = buf.text.len();
+                (
+                    buf.text.cursor_1d_to_2d(start.min(len)).0,
+                    buf.text.cursor_1d_to_2d(end.min(len)).0,
+                )
+            });
+            let mut kept = Vec::new();
+            // Opened first and closed after, so that what is closed is never
+            // around the match, and point, at one end of it, stays in sight.
+            if let Some((first, last)) = lines {
+                for line in first..=last {
+                    for id in buf.folds_hiding(line) {
+                        buf.folds.set_closed(id, false);
+                        kept.push(id);
+                    }
+                }
+            }
+            for id in opened {
+                let around = lines.is_some_and(|(first, last)| {
+                    (first..=last).any(|line| buf.fold_spans_line(id, line))
+                });
+                if around {
+                    kept.push(id);
+                } else {
+                    buf.folds.set_closed(id, true);
+                }
+            }
+            kept
+        })
+        .unwrap_or_default();
+}
+
 /// Returns the next match of PATTERN in the searched buffer, from the
 /// session's position in its direction, or `None` when there is none or the
 /// buffer is gone.

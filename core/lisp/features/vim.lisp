@@ -1486,7 +1486,14 @@ says; :tabnext with a number goes to the tab of that number, as in Vim."
             (when selection (buffer-put 'vim-anchor (car selection)) (goto-char (nth 1 selection))
                   (vim--set-state (nth 2 selection)) (vim--show-visual))))
          (t (vim--reset))))
-      ((string= pending "z") (recenter) (vim--reset))
+      ;; The folds' keys, from the `folding' module; any other z recenters.
+      ((string= pending "z")
+       (let ((fold (cdr (assoc key '(("a" . fold-toggle) ("c" . fold-close) ("o" . fold-open)
+                                     ("M" . fold-all) ("R" . unfold-all))))))
+         (if fold
+             (progn (require 'folding) (funcall fold))
+           (recenter)))
+       (vim--reset))
       ((string= pending "Z")
        (cond ((string= key "Z") (vim--save-and-quit))
              ((string= key "Q") (quit-without-saving))) (vim--reset))

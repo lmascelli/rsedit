@@ -122,16 +122,15 @@ pub fn finding_highlights<B: BufferTrait>(
     let buf = buf
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let first = win.scroll_y;
-    let last = (win.scroll_y + rect.height).min(buf.text.line_count());
-    if first >= last {
+    let drawn = super::visibility::DrawnLines::of(&buf, win.scroll_y, rect.height);
+    if drawn.first >= drawn.end {
         return Vec::new();
     }
     let mut highlights = Vec::new();
     for (start, end, mark) in spans(&buf, &found.marks) {
         if start == end {
             let (line, column) = buf.text.cursor_1d_to_2d(start);
-            if (first..last).contains(&line) {
+            if drawn.shows(line) {
                 highlights.push(BufferHighlight {
                     line,
                     start: column,
@@ -145,7 +144,7 @@ pub fn finding_highlights<B: BufferTrait>(
         highlights.extend(super::compose::span_highlights(
             &buf.text,
             (start, end),
-            (first, last),
+            &drawn,
             mark.face,
         ));
     }

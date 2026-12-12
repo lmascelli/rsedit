@@ -383,6 +383,39 @@ impl UndoHistory {
         Some(applied)
     }
 
+    /// Returns the changes the next [`Self::undo`], or with UNDO false the
+    /// next [`Self::redo`], would make, in the order it would make them,
+    /// without making any: what the door asks of a narrowed buffer before it
+    /// lets the history change text the person cannot see.
+    pub fn next_steps(&self, undo: bool) -> Vec<Step> {
+        let group = if undo {
+            // `undo` closes the open group first, and undoes it.
+            self.open
+                .as_ref()
+                .filter(|group| !group.changes.is_empty())
+                .or_else(|| self.done.last())
+        } else {
+            self.undone.last()
+        };
+        group.map_or_else(Vec::new, |group| {
+            group
+                .changes
+                .iter()
+                .rev()
+                .map(|change| match change {
+                    Change::Inserted { at, len } => Step::Delete {
+                        from: *at,
+                        to: at + len,
+                    },
+                    Change::Deleted { at, text } => Step::Insert {
+                        at: *at,
+                        len: text.chars().count(),
+                    },
+                })
+                .collect()
+        })
+    }
+
     /// Redoes the most recently undone group, telling FOLLOW each change as
     /// [`Self::undo`] does, and returns what it returns.
     pub fn redo<B: BufferTrait>(

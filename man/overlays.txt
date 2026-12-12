@@ -54,8 +54,9 @@ CATEGORIES
 
 LIMITS
     An overlay has a face and a priority, and nothing else: it cannot hide
-    text or give it keys of its own. Text that is not in the buffer at all
-    is `virtual-text'.
+    text or give it keys of its own. Lines folded out of sight are
+    `folding', and text that is not in the buffer at all is
+    `virtual-text'.
 
 EXAMPLES
     Draw the next ten characters as an error, as one of your marks:
@@ -71,4 +72,4 @@ EXAMPLES
         (remove-overlays 'my-marks)
 
 SEE ALSO
-    virtual-text, themes, writing-modes, searching
+    virtual-text, folding, themes, writing-modes, searching

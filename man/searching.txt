@@ -119,6 +119,10 @@ SEARCHING AS YOU TYPE
     costs the same in a short file as in a long one. Setting
     `highlight-all-matches' to nil draws the current match alone.
 
+    A match in a fold that is closed opens it, while the search is
+    there: going on to another match closes it again, Return leaves it
+    open, and C-g closes every fold the search opened (see folding).
+
     isearch-mode-hook runs as a search begins, and isearch-mode-end-hook
     as it ends, by Return or a key the search does not use, or by C-g:
     both in the buffer searched, with it current, for the functions of its
@@ -350,4 +354,4 @@ KEYS IN OCCUR MODE
     C-c C-k                 grep-kill
 
 SEE ALSO
-    regexps, compile, editing, buffers, first-steps
+    regexps, compile, editing, buffers, folding, first-steps

@@ -29,10 +29,10 @@ pub struct ModeLineView {
 /// | `%d`   | the buffer's directory, as DIRECTORY's style says |
 /// | `%s`   | buffer-local mode-line-state string          |
 /// | `%m`   | major mode                                   |
-/// | `%n`   | the minor modes' lighters, each after a space, then the text scale, ` +2` or ` -1`, when it is not 0 |
+/// | `%n`   | the minor modes' lighters, each after a space, then the text scale, ` +2` or ` -1`, when it is not 0, then ` Narrow` when the buffer is narrowed |
 /// | `%l`   | the window's point's line, counting from one |
 /// | `%c`   | its column, counting from zero as Emacs does |
-/// | `%p`   | all of it, or how far down the buffer the view starts |
+/// | `%p`   | all of it, or how far down the buffer, or the part it is narrowed to, the view starts |
 /// | `%!`   | the findings about the file, counted by severity |
 /// | `%*`   | `**` when modified, `--` when not, then `(DOS)` or `(Mac)` when the file's lines do not end in LF |
 /// | `%%`   | a literal per cent                           |
@@ -46,7 +46,10 @@ pub fn expand_mode_line<B: BufferTrait>(
     directory: &ModeLineDirectory,
 ) -> String {
     let (line, column) = view.point;
-    let lines = buffer.text.line_count().max(1);
+    // Counted in the part the buffer is narrowed to, as Emacs counts `%p'.
+    let first = buffer.text.cursor_1d_to_2d(buffer.begv()).0;
+    let last = buffer.text.cursor_1d_to_2d(buffer.zv()).0;
+    let lines = (last + 1).saturating_sub(first).max(1);
     let mut out = String::with_capacity(format.len() + 16);
     let mut chars = format.chars().peekable();
 
@@ -73,6 +76,10 @@ pub fn expand_mode_line<B: BufferTrait>(
                 if buffer.text_scale != 0 {
                     out.push_str(&format!(" {:+}", buffer.text_scale));
                 }
+                // Where Emacs says it, after the modes.
+                if buffer.narrowed() {
+                    out.push_str(" Narrow");
+                }
             }
             Some('s') => {
                 if let Some(ELispExp::String(state)) =
@@ -83,7 +90,11 @@ pub fn expand_mode_line<B: BufferTrait>(
             }
             Some('l') => out.push_str(&(line + 1).to_string()),
             Some('c') => out.push_str(&column.to_string()),
-            Some('p') => out.push_str(&position_in_buffer(view.top, view.bottom, lines)),
+            Some('p') => out.push_str(&position_in_buffer(
+                view.top.saturating_sub(first),
+                view.bottom.saturating_sub(first),
+                lines,
+            )),
             Some('!') => out.push_str(findings),
             Some('*') => {
                 out.push_str(if buffer.is_modified { "**" } else { "--" });

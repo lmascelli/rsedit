@@ -109,6 +109,12 @@ pub struct Window {
     pub scroll_y: usize,
     pub wrap: Option<WrappedWindow>,
 
+    /// The line each row showed when the last frame was composed, where the
+    /// rows are not the lines from `scroll_y` on, one a row: where closed
+    /// folds hide lines among them. Empty otherwise, and in a window that
+    /// wraps, whose rows `wrap` keeps. What a click's line is read from.
+    pub row_lines: Vec<usize>,
+
     /// How many rows of text it had when the last frame was composed, or 0
     /// if it has never been on screen: what a screenful is to a scrolling
     /// command. Rows of its own cells, [`Self::scale`] high.
@@ -178,6 +184,7 @@ impl Window {
         self.scroll_x = 0;
         self.scroll_y = 0;
         self.wrap = None;
+        self.row_lines = Vec::new();
         self.point = None;
         self.followed = None;
     }
@@ -191,6 +198,7 @@ impl Window {
             scroll_x: 0,
             scroll_y: 0,
             wrap: None,
+            row_lines: Vec::new(),
             text_height: 0,
             text_frame_rows: 0,
             scale: 1.0,

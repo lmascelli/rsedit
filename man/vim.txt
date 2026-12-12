@@ -359,7 +359,10 @@ WINDOWS AND THE REST
     gt, gT              The next tab, the one before, round the ends;
                         COUNT gt goes to tab COUNT, COUNT gT goes COUNT
                         tabs back. The `tabs' page has the tabs.
-    z KEY               Recenter.
+    za, zc, zo          Toggle, close or open the fold of the line,
+                        as the `folding' page says.
+    zM, zR              Fold every block; open every fold.
+    z KEY               Recenter, for any other KEY.
     K                   The manual page named by the word at point.
 
 SETTINGS
@@ -405,7 +408,7 @@ KEYMAPS
 
 LIMITS
     This is much of Vim and not all of it. There is no Vimscript, no
-    :global and no Ex range but those above, no folds, no jump list, no
+    :global and no Ex range but those above, no jump list, no
     screen-relative motion, and nothing that reads the system clipboard:
     paste with the terminal. C-o in Insert state does what it does without
     vim, and opens a line.
@@ -418,7 +421,9 @@ LIMITS
 
     = reindents with the indent module, which the default init.lisp loads.
     C-w h, j, k and l go to the next window, whichever way it lies, and z
-    followed by any key recenters. The paging keys count by the frame's
+    followed by a key other than a, c, o, M and R recenters. The folds are
+    the folding module's, of whole lines: there is no zf, zj or zk, and
+    no count before z. The paging keys count by the frame's
     height, not the window's.
 
 EXAMPLES

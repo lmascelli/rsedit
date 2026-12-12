@@ -59,7 +59,8 @@ fn move_visual<B: BufferTrait>(
         || (after_ordinary_vertical_move(ctx) && wrapping(ctx));
     let remembered = ctx.goal_column();
     let goal = ctx.with_current_buffer_mut(|buf| {
-        let visual = VisualLines::new(&buf.text, &buf.virtual_text, width, tab_width);
+        let visual = VisualLines::new(&buf.text, &buf.virtual_text, width, tab_width)
+            .within(crate::ui::Visibility::of(buf));
         let (line, column) = buf.text.cursor_pos();
         let (here, screen) = visual.position(line, column);
         let goal = if continuing {
@@ -123,7 +124,8 @@ fn edge<B: BufferTrait>(
 ) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
     let (width, tab_width) = dimensions(ctx, env);
     ctx.with_current_buffer_mut(|buf| {
-        let visual = VisualLines::new(&buf.text, &buf.virtual_text, width, tab_width);
+        let visual = VisualLines::new(&buf.text, &buf.virtual_text, width, tab_width)
+            .within(crate::ui::Visibility::of(buf));
         let (line, column) = buf.text.cursor_pos();
         let (here, _) = visual.position(line, column);
         if let Some(row) = visual.line(line).get(here.row) {

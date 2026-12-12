@@ -176,6 +176,10 @@
 (define-key nil "C-x r c" 'clear-rectangle)
 (define-key nil "C-x r t" 'string-rectangle)
 
+;; Narrowing: the `narrowing' manual page. `C-x n' is where Emacs keeps it.
+(define-key nil "C-x n n" 'narrow-to-region)
+(define-key nil "C-x n w" 'widen)
+
 ;; Replacing, and `case-fold-search': the `searching' manual page.
 (define-key nil "M-%" 'query-replace)
 (define-key nil "C-M-%" 'query-replace-regexp)

@@ -50,12 +50,12 @@ impl<B: BufferTrait> EditorState<B> {
         let Some(name) = self.focused_window_buffer() else {
             return false;
         };
-        let Some((line_count, point_line)) = self.with_buffer(&name, |buf| {
-            (buf.text.line_count(), buf.text.cursor_pos().0)
+        let Some((lines, point_line)) = self.with_buffer(&name, |buf| {
+            (crate::ui::Visibility::of(buf), buf.text.cursor_pos().0)
         }) else {
             return false;
         };
-        self.windows_mut(|windows| windows.recenter_focused(where_to, line_count, point_line))
+        self.windows_mut(|windows| windows.recenter_focused(where_to, &lines, point_line))
     }
 
     /// Moves the focused window's view by AMOUNT screens, forward when AMOUNT
@@ -72,16 +72,16 @@ impl<B: BufferTrait> EditorState<B> {
         let Some(name) = self.focused_window_buffer() else {
             return false;
         };
-        let Some((line_count, point_line, point_column)) = self.with_buffer(&name, |buf| {
+        let Some((lines, point_line, point_column)) = self.with_buffer(&name, |buf| {
             let (line, column) = buf.text.cursor_pos();
-            (buf.text.line_count(), line, column)
+            (crate::ui::Visibility::of(buf), line, column)
         }) else {
             return false;
         };
         // The windows are let go before point moves: moving point changes a
         // buffer, and the compartment, which holds none, only names the line.
         let Scrolled::Yes { drag_point_to } =
-            self.windows_mut(|windows| windows.scroll_focused(amount, line_count, point_line))
+            self.windows_mut(|windows| windows.scroll_focused(amount, &lines, point_line))
         else {
             return false;
         };
@@ -289,16 +289,16 @@ impl<B: BufferTrait> EditorState<B> {
         let Some(name) = self.windows(|windows| windows.buffer_of(window)) else {
             return false;
         };
-        let Some((line_count, point_line, point_column)) = self.with_buffer(&name, |buf| {
+        let Some((shown, point_line, point_column)) = self.with_buffer(&name, |buf| {
             let (line, column) = buf.text.cursor_pos();
-            (buf.text.line_count(), line, column)
+            (crate::ui::Visibility::of(buf), line, column)
         }) else {
             return false;
         };
         // As in `scroll_focused_window`: the windows are let go before point
         // moves.
         let Scrolled::Yes { drag_point_to } =
-            self.windows_mut(|windows| windows.scroll_by(window, lines, line_count, point_line))
+            self.windows_mut(|windows| windows.scroll_by(window, lines, &shown, point_line))
         else {
             return false;
         };

@@ -258,6 +258,11 @@ impl<B: BufferTrait> EditorState<B> {
 
     /// Runs F on the buffer NAME, under its write lock; `None` when there is no
     /// such buffer.
+    ///
+    /// Point is put back inside the part the buffer is narrowed to when F
+    /// left it outside: as in Emacs, nothing leaves point where the person
+    /// cannot see it, and this is the one place a primitive that moves point
+    /// without looking gets it right (`Buffer::clamp_point`).
     pub(crate) fn with_buffer_mut<R>(
         &self,
         name: &str,
@@ -267,7 +272,9 @@ impl<B: BufferTrait> EditorState<B> {
         let mut guard = handle
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Some(f(&mut guard))
+        let result = f(&mut guard);
+        guard.clamp_point();
+        Some(result)
     }
 
     /// Runs F on the current buffer, under its read lock. There is always one:
@@ -280,13 +287,17 @@ impl<B: BufferTrait> EditorState<B> {
         f(&guard)
     }
 
-    /// Runs F on the current buffer, under its write lock.
+    /// Runs F on the current buffer, under its write lock, and puts point
+    /// back inside the part it is narrowed to, as [`Self::with_buffer_mut`]
+    /// does.
     pub(crate) fn with_current_buffer_mut<R>(&self, f: impl FnOnce(&mut Buffer<B>) -> R) -> R {
         let handle = self.buffers(|buffers| buffers.current_handle());
         let mut guard = handle
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        f(&mut guard)
+        let result = f(&mut guard);
+        guard.clamp_point();
+        result
     }
 
     /// Returns whether there is a buffer NAME.

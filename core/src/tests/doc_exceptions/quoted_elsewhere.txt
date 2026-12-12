@@ -19,10 +19,13 @@ table-cell-mode
 
 # Symbols a function takes, returns or keeps as a property
 bold
+brackets
 close
 double-click-command
 escape
 filename
+fold
+fold-method
 hint
 indent-function
 info

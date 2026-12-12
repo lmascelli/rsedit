@@ -19,6 +19,7 @@ mod mode_line;
 mod tab_bar;
 mod terminal;
 mod text_scale;
+pub mod visibility;
 pub(crate) mod visual_lines;
 pub mod width;
 mod windows;
@@ -35,6 +36,7 @@ pub use faces::{Color, Face, NAMED_COLORS, Style, Theme, UnderlineStyle, XTERM_C
 pub use fill_column::FillColumnGuide;
 pub use findings::{BufferFindings, FindingMark, FindingMarks, finding_message_at};
 pub use mode_line::{DirectoryStyle, ModeLineDirectory};
+pub use visibility::Visibility;
 pub use tab_bar::{
     DEFAULT_TAB_BAR_LABEL_FORMAT, TabBar, TabBarAction, TabBarFaces, TabId, TabLabel,
     expand_tab_label,

@@ -8,40 +8,70 @@ use crate::buffer::{Buffer, Mark, undo};
 use crate::primitives::args::movement_count;
 use std::cell::Cell;
 
-thread_local! {
-    /// Whether a door has refused an edit on this thread since the last
-    /// [`take_refusal`]: what the end of a command reads, to say the refusal
-    /// whichever command it was, rather than each command remembering to.
-    static REFUSED: Cell<bool> = const { Cell::new(false) };
+/// Why a door refused an edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// The buffer has `read-only-mode` on.
+    ReadOnly,
+    /// The edit reaches outside the part of the buffer it is narrowed to.
+    Restricted,
 }
 
-/// Records that a door refused an edit, and returns false, what the door
-/// answers.
-fn refuse() -> bool {
-    REFUSED.with(|refused| refused.set(true));
+impl Refusal {
+    /// What the echo area says of it.
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Refusal::ReadOnly => "Buffer is read-only",
+            Refusal::Restricted => "Text is outside the accessible portion of the buffer",
+        }
+    }
+}
+
+thread_local! {
+    /// Why a door has refused an edit on this thread since the last
+    /// [`take_refusal`], if one has: what the end of a command reads, to say
+    /// the refusal whichever command it was, rather than each command
+    /// remembering to.
+    static REFUSED: Cell<Option<Refusal>> = const { Cell::new(None) };
+}
+
+/// Records that a door refused an edit, and why, and returns false, what the
+/// door answers.
+fn refuse(why: Refusal) -> bool {
+    REFUSED.with(|refused| refused.set(Some(why)));
     false
 }
 
-/// Returns whether a door has refused an edit on this thread since the last
-/// call, and forgets it.
+/// Returns why a door has refused an edit on this thread since the last
+/// call, if one has, and forgets it.
 ///
 /// `run_command_form` asks before a command, to start clean, and after it, to
 /// say "Buffer is read-only" for a command that tried to change a read-only
 /// buffer and said nothing: a kill, a verb, a comment. One that said it
 /// itself, with [`edited`], says it twice with the same words.
-pub(crate) fn take_refusal() -> bool {
-    REFUSED.with(|refused| refused.replace(false))
+pub(crate) fn take_refusal() -> Option<Refusal> {
+    REFUSED.with(|refused| refused.take())
+}
+
+/// Returns why the last door to refuse on this thread did, without
+/// forgetting it: read-only when none has, the reason a caller that was told
+/// `false` gives otherwise.
+fn last_refusal() -> Refusal {
+    REFUSED
+        .with(|refused| refused.get())
+        .unwrap_or(Refusal::ReadOnly)
 }
 
 /// Deletes the text between FROM and TO, in either order and clamped to the
 /// text, and records it so that it can be undone.
 ///
-/// Returns false, and changes nothing, in a read-only buffer: the caller says
-/// so, with [`edited`]. An empty range is not a refusal.
+/// Returns false, and changes nothing, in a read-only buffer, and for a
+/// range that reaches outside the part the buffer is narrowed to: the caller
+/// says so, with [`edited`]. An empty range is not a refusal.
 #[must_use]
 pub(crate) fn delete_range<B: BufferTrait>(buf: &mut Buffer<B>, from: usize, to: usize) -> bool {
     if buf.read_only() {
-        return refuse();
+        return refuse(Refusal::ReadOnly);
     }
     let start = from.min(to);
     let end = from.max(to).min(buf.text.len());
@@ -49,6 +79,9 @@ pub(crate) fn delete_range<B: BufferTrait>(buf: &mut Buffer<B>, from: usize, to:
         // Nothing to remove, which is not a refusal: a command that asked to
         // delete an empty range got what it wanted.
         return true;
+    }
+    if !buf.accessible(start, end) {
+        return refuse(Refusal::Restricted);
     }
     let point = buf.text.cursor_pos_1d();
     let whole_buffer = start == 0 && end == buf.text.len();
@@ -64,6 +97,7 @@ pub(crate) fn delete_range<B: BufferTrait>(buf: &mut Buffer<B>, from: usize, to:
     buf.mark = deactivated(buf.mark);
     buf.overlays.adjust_for_delete(start, end);
     buf.virtual_text.adjust_for_delete(start, end);
+    buf.folds.adjust_for_delete(start, end);
     buf.markers.adjust_for_delete(start, end);
     if whole_buffer {
         // One step rather than a deletion per character: see
@@ -81,25 +115,31 @@ pub(crate) fn delete_range<B: BufferTrait>(buf: &mut Buffer<B>, from: usize, to:
 /// Inserts CONTENT at offset AT, clamped to the text, and records it so that
 /// it can be undone.
 ///
-/// Returns false, and changes nothing, in a read-only buffer.
+/// Returns false, and changes nothing, in a read-only buffer, and at an
+/// offset outside the part the buffer is narrowed to. Either end of that part
+/// is inside it: what is inserted there is accessible.
 #[must_use]
 pub(crate) fn insert_text<B: BufferTrait>(buf: &mut Buffer<B>, at: usize, content: &str) -> bool {
     if buf.read_only() {
-        return refuse();
+        return refuse(Refusal::ReadOnly);
     }
     if content.is_empty() {
         return true;
     }
     let at = at.min(buf.text.len());
+    if !buf.accessible(at, at) {
+        return refuse(Refusal::Restricted);
+    }
     let point = buf.text.cursor_pos_1d();
     let inserted = content.chars().count();
     buf.undo.record_insert(at, inserted, point);
     buf.touched.note(&buf.text, at, at);
     buf.mark = deactivated(buf.mark);
     // Before the text moves, each by its table's own rule (`buffer::overlay`,
-    // `buffer::virtual_text`).
+    // `buffer::virtual_text`, `buffer::fold`).
     buf.overlays.adjust_for_insert(at, inserted);
     buf.virtual_text.adjust_for_insert(at, inserted);
+    buf.folds.adjust_for_insert(at, inserted);
     buf.markers.adjust_for_insert(at, inserted);
     undo::apply_insert(&mut buf.text, at, content);
     buf.is_modified = true;
@@ -143,13 +183,18 @@ pub(crate) enum Replayed {
 
 /// The third door: undoes or redoes the latest group of BUF's history, doing
 /// for each change what the two doors do for an edit, except recording it --
-/// the history writes its own inverse. Refuses a read-only buffer, moves the
-/// overlays, the virtual text and the markers with the text, tells what is
-/// watching the edits, ends a selection, and tells the buffer with
-/// [`changed`].
+/// the history writes its own inverse. Refuses a read-only buffer, and a
+/// group that would change text outside the part the buffer is narrowed to,
+/// as Emacs does; moves the overlays, the virtual text, the folds and the
+/// markers with the text, tells what is watching the edits, ends a selection, and tells
+/// the buffer with [`changed`].
 pub(crate) fn replay<B: BufferTrait>(buf: &mut Buffer<B>, way: Replay) -> Replayed {
     if buf.read_only() {
-        refuse();
+        refuse(Refusal::ReadOnly);
+        return Replayed::Refused;
+    }
+    if buf.narrowed() && !replay_accessible(buf, way) {
+        refuse(Refusal::Restricted);
         return Replayed::Refused;
     }
     // Split borrow: the history writes the text, and each change it is about
@@ -159,6 +204,7 @@ pub(crate) fn replay<B: BufferTrait>(buf: &mut Buffer<B>, way: Replay) -> Replay
         undo,
         overlays,
         virtual_text,
+        folds,
         markers,
         touched,
         ..
@@ -170,6 +216,7 @@ pub(crate) fn replay<B: BufferTrait>(buf: &mut Buffer<B>, way: Replay) -> Replay
         undo::Step::Insert { at, len } => {
             overlays.adjust_for_insert(at, len);
             virtual_text.adjust_for_insert(at, len);
+            folds.adjust_for_insert(at, len);
             markers.adjust_for_insert(at, len);
             touched.note_unread(at, at, length);
             length += len;
@@ -177,6 +224,7 @@ pub(crate) fn replay<B: BufferTrait>(buf: &mut Buffer<B>, way: Replay) -> Replay
         undo::Step::Delete { from, to } => {
             overlays.adjust_for_delete(from, to);
             virtual_text.adjust_for_delete(from, to);
+            folds.adjust_for_delete(from, to);
             markers.adjust_for_delete(from, to);
             touched.note_unread(from, to, length);
             length -= to.saturating_sub(from).min(length);
@@ -207,14 +255,41 @@ fn deactivated(mark: Option<Mark>) -> Option<Mark> {
     })
 }
 
-/// Returns what an editing primitive answers, nil, having said "Buffer is
-/// read-only" in the echo area when HAPPENED is false.
+/// Returns whether replaying the next group of BUF's history the way WAY
+/// changes only text inside the part BUF is narrowed to: each step is
+/// checked against the restriction as the steps before it have moved it, as
+/// the markers that bound it will be moved.
+fn replay_accessible<B: BufferTrait>(buf: &Buffer<B>, way: Replay) -> bool {
+    // Nothing is inserted or deleted before the start of an accessible
+    // group, so only the end moves.
+    let begv = buf.begv();
+    let mut zv = buf.zv();
+    buf.undo
+        .next_steps(way == Replay::Undo)
+        .into_iter()
+        .all(|step| match step {
+            undo::Step::Insert { at, len } => {
+                let inside = (begv..=zv).contains(&at);
+                zv += len;
+                inside
+            }
+            undo::Step::Delete { from, to } => {
+                let inside = begv <= from && to <= zv;
+                zv = zv.saturating_sub(to.saturating_sub(from));
+                inside
+            }
+        })
+}
+
+/// Returns what an editing primitive answers, nil, having said in the echo
+/// area why a door refused when HAPPENED is false: "Buffer is read-only", or
+/// that the edit reached outside the part the buffer is narrowed to.
 ///
 /// Called once the buffer's closure has returned: the echo area is a
 /// compartment of its own, never taken under a buffer's lock.
 pub(crate) fn edited<B: BufferTrait>(ctx: &EditorState<B>, happened: bool) -> ELispExp<B> {
     if !happened {
-        ctx.set_echo_message("Buffer is read-only");
+        ctx.set_echo_message(last_refusal().message());
     }
     ELispExp::nil()
 }

@@ -52,8 +52,10 @@ WHERE POINT IS
     On the `editing' page:
 
         point                     where point is, counted from 0
-        point-min                 the first position, 0
-        point-max                 the position after the last character
+        point-min                 the first position, 0, or the first of
+                                  the part the buffer is narrowed to
+        point-max                 the position after the last character,
+                                  or after the part
         line-number-at-point      the number of point's line, from 1
         current-line              the text of point's line
         position-to-line-column   a position as a line and a column in
@@ -321,6 +323,30 @@ EVALUATING
                                   the expressions before point, their
                                   value written under them
 
+NARROWING
+    On the `narrowing' page:
+
+        narrow-to-region          make a part the only part there is
+        widen                     make all of the buffer accessible again
+        buffer-narrowed-p         whether the buffer is narrowed
+        save-restriction          run code, then put the narrowing back
+
+FOLDING
+    On the `folding' page:
+
+        fold-toggle               fold the block point is in, or open it
+        fold-close                fold the block point is in
+        fold-open                 show the lines folded under point's
+        fold-all                  fold every block of the buffer
+        unfold-all                open every fold
+        fold-region               fold the lines of the region after
+                                  its first
+        make-fold                 fold lines from Lisp, with a handle
+        open-fold                 show a fold's lines again, keeping it
+        close-fold                hide them again
+        delete-fold               remove a fold
+        remove-folds              remove the folds of a category
+
 PROTECTING A BUFFER
     On the `buffers' page:
 
@@ -332,4 +358,4 @@ PROTECTING A BUFFER
 
 SEE ALSO
     editing, killing, indentation, rectangles, searching, buffers,
-    writing-modes, macros, repl
+    narrowing, folding, writing-modes, macros, repl

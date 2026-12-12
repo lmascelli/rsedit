@@ -1,0 +1,155 @@
+NAME
+    folding - blocks folded out of sight, and back
+
+SYNOPSIS
+    (fold-toggle)
+    (fold-close)
+    (fold-open)
+    (fold-all)
+    (unfold-all)
+    (fold-region START END)
+    (make-fold START END &optional CATEGORY PLACEHOLDER)
+    (delete-fold HANDLE)
+    (remove-folds &optional CATEGORY)
+    (folds-at POSITION)
+    (folds-in START END)
+    (fold-start HANDLE)
+    (fold-end HANDLE)
+    (fold-closed-p HANDLE)
+    (open-fold HANDLE)
+    (close-fold HANDLE)
+    (fold-blocks &optional METHOD)
+
+DESCRIPTION
+    A fold hides the lines of a block under its first one, which stays
+    showing with ... after it: a function becomes its first line, a
+    section of a Markdown file its heading. Nothing is removed: the text
+    is still in the buffer, saving writes all of it, and opening the fold
+    shows the lines again.
+
+        fn main() {...
+        }
+
+    C-c @ C-c on a line of a block folds it, and on a folded line opens
+    it again. C-c @ C-M-h folds every block of the buffer, and leaves the
+    first line of each outermost one; C-c @ C-M-s opens them all. The
+    module is `folding', which the default init.lisp loads.
+
+    An open fold is kept, to be closed again: C-c @ C-c twice gives back
+    the same fold, and fold-open opens one level, leaving the blocks
+    inside it as they were.
+
+BLOCKS
+    The commands fold the blocks `fold-blocks' finds in the buffer, in
+    the way the major mode's `fold-method' property names:
+
+        brackets         a list between brackets that spans lines, as
+                         the mode's syntax pairs them: what is not in a
+                         string or a comment. The default.
+        indentation      a line, and the lines after it indented deeper:
+                         Python, YAML and MATLAB
+        a regexp         a heading: a line it matches at its start, and
+                         the lines after it up to the next heading as
+                         deep or less. Its depth is the length of the
+                         match. Markdown's is "#+ ".
+
+    A block is folded from the end of its first line to the end of its
+    last, so its first line shows. A closing bracket that starts its own
+    line is left showing under the fold, as } is above; one at the end of
+    a line goes with it. The blank lines at the end of an indented block
+    or a section stay showing.
+
+        (put 'my-mode 'fold-method 'indentation)
+
+    fold-close folds the innermost block point's line is in, and takes
+    point to the end of that block's first line. fold-region folds the
+    lines of the region after its first, whatever the mode's blocks are.
+
+MOVING AND SEARCHING
+    C-n and C-p step over the lines a fold hides, and so do C-v and M-v,
+    the line numbers of display-line-numbers-mode and the rows of a
+    wrapped window. A click on the ... lands at the end of the folded
+    line.
+
+    Point is never in a fold that is closed. Closing one around point
+    takes point to the end of the line that shows; a command that leaves
+    point on a hidden line, C-f at the end of a folded line, M-> or an
+    undo there, opens the folds that hide it.
+
+    An incremental search opens the folds around the match it is at, and
+    closes them again when it goes on to another match: Return leaves open
+    the ones around the match it stops at, C-g closes them all.
+
+AS THE TEXT CHANGES
+    A fold moves with the text as an overlay does: text typed before it
+    carries it along, text typed at either end stays outside it, and text
+    typed inside makes it longer. Typing at the end of a folded line, then,
+    adds to the line that shows and leaves the fold closed. Deleting all
+    the text a fold holds removes it for good: undo brings the text back
+    and not the fold. Reverting the buffer removes every fold in it.
+
+FROM LISP
+    `make-fold' folds the lines from the one START is on to the one END
+    is on, the first left showing, and returns a handle: a number that
+    names the fold. The fold is made closed. START and END on the same
+    line make nothing, and return nil. CATEGORY names whatever made it,
+    and is fold when it is not given; the commands' folds are in folding.
+    PLACEHOLDER is what is drawn after the first line, "..." when it is
+    not given, in the face comment.
+
+        (make-fold 120 480 'my-folds " [+12 lines]")
+
+    `open-fold' and `close-fold' show and hide its lines again, and
+    `fold-closed-p' says which it is; `fold-start' and `fold-end' say where
+    it is now. `folds-at' gives the handles of the folds that cover a
+    position, outermost first -- a fold covers its START and its END --
+    and `folds-in' those that start between START and END. `delete-fold'
+    removes one, `remove-folds' every fold of a category, or every fold of
+    the buffer with no category, and says how many went.
+
+    `fold-blocks' gives the blocks of the buffer as conses (START . END),
+    ready for `make-fold', found in the way METHOD names: one of those of
+    BLOCKS, or brackets when it is nil.
+
+LIMITS
+    A fold hides whole lines, under one that shows: it cannot hide part of
+    a line. The folds are not saved with the file or the session, and the
+    language servers' foldingRange is not asked for: the blocks are those
+    the buffer's text shows.
+
+    Only an incremental search opens folds and closes them again. Its
+    count, occur and a replacement find the text a fold hides as well.
+
+    With point at the end of a folded line, the cursor is drawn after
+    the ... rather than before it.
+
+EXAMPLES
+    Fold every block of a Rust file as it opens:
+
+        (add-hook 'rust-mode "find-file-hook" 'fold-all)
+
+    Fold the N lines after point's, with a count before the key:
+
+        (defcommand my-fold-lines (n) ("p")
+          "Fold the N lines after point's out of sight."
+          (fold-region (point) (save-excursion (next-line n) (point))))
+        (define-key nil "C-c @ C-l" 'my-fold-lines)
+
+    Take your folds away, and leave the commands' alone:
+
+        (remove-folds 'my-folds)
+
+KEYS
+    C-c @ C-c               fold-toggle
+    C-c @ C-h               fold-close
+    C-c @ C-s               fold-open
+    C-c @ C-M-h             fold-all
+    C-c @ C-M-s             unfold-all
+
+WITH VIM
+    In Normal state za toggles the fold of point's line, zc closes it and
+    zo opens it, zM folds every block and zR opens every fold: the `vim'
+    page has the rest of z.
+
+SEE ALSO
+    narrowing, overlays, searching, vim, keymaps

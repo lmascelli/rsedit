@@ -44,7 +44,8 @@ impl<B: BufferTrait> EditorState<B> {
             if !buf.minor_mode_enabled(MODE) {
                 return None;
             }
-            let visual = VisualLines::new(&buf.text, &buf.virtual_text, width, tab_width);
+            let visual = VisualLines::new(&buf.text, &buf.virtual_text, width, tab_width)
+                .within(crate::ui::Visibility::of(buf));
             let old = visual.normalize(VisualPoint {
                 line: win.scroll_y,
                 row: win.wrap.as_ref().map_or(0, |wrap| wrap.row),

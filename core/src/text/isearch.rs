@@ -92,6 +92,10 @@ pub struct Isearch {
     /// `C-s` or `C-r` with nothing typed searches for again; `None` when
     /// there has been none.
     pub last: Option<String>,
+    /// The handles of the folds of the searched buffer opened to show the
+    /// match, closed again when the search moves off them or is abandoned,
+    /// and left open where it ends.
+    pub opened_folds: Vec<usize>,
 }
 
 impl Isearch {
@@ -109,6 +113,7 @@ impl Isearch {
             wrapped: false,
             counting: None,
             last: None,
+            opened_folds: Vec::new(),
         }
     }
 

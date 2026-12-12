@@ -176,7 +176,7 @@ lì e nella mappa di `lib.rs`.
   [`lib.rs`], [Ordine dei moduli e superficie pubblica (`pub use`). Tutto il resto è `pub(crate)`.],
   [`paths.rs`], [Le directory dell'editor, configurazione, dati, cache e stato, secondo le convenzioni di ogni sistema: `app_dir` (@directory); quella in cui l'editor scrive i propri dati, `shipped_data_dir`; e i nomi dei file, resi assoluti e smontati senza chiedere al disco (@nomi-file).],
   [`shipped_data.rs`], [I moduli, i temi e le pagine che l'eseguibile porta con sé, e la loro scrittura nella directory dei dati: `ensure_in`, `restore_data` (@dati-distribuiti).],
-  [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, undo, mark, overlay, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
+  [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, undo, mark, overlay, fold, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
   [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
   [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); un pty e il programma che vi gira (`pty.rs`, con `pty/unix.rs` e `pty/windows.rs`, @term-pty); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento); un'altra macchina attraverso il suo agente, in `remote/`: la connessione, i suoi thread e le richieste in volo (`connection.rs`), i canali dei processi (`channel.rs`) (@remoto-connessione), la memoria breve delle sue risposte (`cache.rs`, @remoto-file).],
   [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), i processi, i loro thread e le finestre dei loro canali (`processes.rs`), l'ambiente di login e `print_env` (`environment.rs`), la sorveglianza dei file (`watch.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
@@ -2755,6 +2755,134 @@ questo una tabella a parte: il layout delle righe lo inserisce nel testo
 mostrato (`ui/layout.rs`), e un clic su di esso viene riportato alla posizione
 vera del buffer. Le primitive sono in `primitives/overlays.rs`,
 `primitives/virtual_text.rs` e `primitives/markers.rs`.
+
+== La restrizione <restrizione>
+
+La restrizione (il #emph[narrowing] di Emacs) fa di una parte del buffer
+l'unica accessibile: `point-min` e `point-max` diventano le sue estremità, il
+punto non ne esce, le porte rifiutano le modifiche fuori di essa e una finestra
+non disegna altro. Le posizioni restano quelle del testo intero, come le
+contano l'undo, il mark, gli overlay, i marcatori e le cache: la restrizione
+cambia dove si può andare, non come si conta. È la scelta di Emacs (BEGV e
+ZV), ed è l'unica che non costringe a tradurre ogni posizione conservata
+quando si allarga di nuovo.
+
+Lo stato sta sul buffer, `restriction: Option<Restriction>`
+(`buffer/restriction.rs`), e sono due marcatori del buffer stesso (@mark-overlay):
+le tre porte li spostano con il testo come spostano ogni altro marcatore, senza
+codice in più. L'inizio non avanza e la fine sì, così il testo inserito a
+una delle due estremità finisce dentro. Il campo è privato: si legge con
+`Buffer::begv` e `Buffer::zv`, che lo limitano al testo, e si cambia con
+`narrow` e `widen`. `adopt_text` allarga, perché la parte apparteneva al testo
+di prima.
+
+Tre punti fanno rispettare la restrizione.
+
+- *Le porte* (@due-porte) rifiutano un inserimento fuori da `[begv, zv]` e una
+  cancellazione che ne esce, come rifiutano un buffer in sola lettura, e
+  ricordano il perché (`Refusal::Restricted`): la fine del comando dice
+  "Text is outside the accessible portion of the buffer". La terza porta
+  chiede a `UndoHistory::next_steps` i passi del gruppo prima di applicarlo, li
+  confronta con la restrizione come la sposterebbero, e rifiuta il gruppo
+  intero se uno esce: un undo a metà lascerebbe il testo in uno stato che
+  nessun comando ha mai prodotto. Chi scrive in un buffer da sé --- l'output di
+  una shell, una trascrizione --- passa da `Buffer::writable`, che toglie la
+  restrizione per la durata della scrittura con `Buffer::widened` e la
+  rimette.
+- *Il punto* torna dentro alla fine di `with_buffer_mut` e
+  `with_current_buffer_mut`, con `Buffer::clamp_point`, e ancora dopo ogni
+  comando, prima di `post-command-hook`. Così una primitiva che muove il punto
+  senza guardare --- le righe, le parole, i paragrafi --- si ferma alle
+  estremità senza saperne nulla, e solo quelle che hanno un significato
+  proprio (`point-min`, `beginning-of-buffer`, `goto-char`, `buffer-string`,
+  `mark-whole-buffer`) chiedono `begv` e `zv`.
+- *Il disegno* passa da `Visibility` (`ui/visibility.rs`): le righe che una
+  finestra può disegnare, la colonna da cui parte la prima e quella a cui si
+  ferma l'ultima, e serie di righe intere nascoste in mezzo, che sono i fold
+  chiusi (@fold). `Layout::compose_shown` compone solo le righe
+  visibili, e `Row::cut` taglia la prima e l'ultima come una continuazione di
+  riga a capo è tagliata dalla sua (`from`, `to`), con `limit` come ultima
+  colonna per il punto. `VisualLines::within` fa lo stesso per le righe a
+  capo. Lo scroll conta per #emph[rango] tra le righe visibili
+  (`Visibility::rank` e `line_at`): `follow_point`, `C-v`, `C-l` e la rotella
+  fanno gli stessi conti di un buffer intero. Con tutte le righe visibili
+  (`Visibility::is_whole`) ogni percorso è quello di prima.
+
+`save-restriction` è una macro in `commands.lisp`, come `save-excursion`: tiene
+le due estremità in due marcatori, con lo stesso verso di quelli della
+restrizione, e la rimette in `unwind-protect`. I numeri di riga, `goto-line` e
+`line-number-at-point` contano dall'inizio del buffer, non della parte: una
+riga tiene il numero che le dà un compilatore. La ricerca non si ferma ancora
+alle estremità: è il passo successivo.
+
+== I fold <fold>
+
+Un #emph[fold] nasconde le righe di un blocco sotto la prima, che resta in
+vista con un segnaposto ("..." se non se ne dà un altro) dopo il suo testo. È
+un intervallo `[start, end)` del buffer, con un flag `closed`, un segnaposto e
+una categoria (`buffer/fold.rs`): chiuso, nasconde le righe da quella dopo
+`line(start)` fino a `line(end)` compresa. Chi li produce --- il modulo
+`folding` (@mod-folding) e `fold-blocks` --- piega dalla fine della prima riga
+di un blocco alla fine dell'ultima, così la prima riga resta intera. Il testo
+non si tocca: la ricerca, le modifiche e il salvataggio lo vedono tutto.
+
++ *Una tabella come quella degli overlay.* `FoldTable` sta sul buffer, ordinata
+  per inizio, e le tre porte (@due-porte) la adattano con `adjust_for_insert` e
+  `adjust_for_delete`, con le regole degli overlay (@mark-overlay): un
+  inserimento all'inizio sposta il fold, uno alla fine lo lascia com'è, uno
+  dentro lo allunga, e un fold il cui testo è cancellato tutto se ne va; l'undo
+  rimette il testo e non il fold. Scrivere alla fine di una riga piegata
+  allunga così la riga che si vede, e il fold resta chiuso. Un fold aperto
+  resta nella tabella, per essere richiuso: aprire e chiudere cambia un flag.
+  `adopt_text` svuota la tabella, come la restrizione.
++ *Righe nascoste, non testo invisibile.* Un fold nasconde righe intere, ed è
+  per questo che il disegno non ha dovuto cambiare forma: `Visibility::of`
+  aggiunge alle estremità della restrizione le serie di `Buffer::hidden_runs`,
+  quando c'è un fold chiuso (`FoldTable::any_closed`), e tutto ciò che conta
+  per rango --- lo scroll, `C-v`, i numeri di riga, le righe a capo --- salta
+  quelle righe senza saperne nulla. La prima riga del buffer non si nasconde
+  mai, l'ultima sì. Due serie che si sovrappongono si fondono, e il segnaposto
+  è quello del fold più esterno.
++ *Il segnaposto si aggiunge nel comporre.* `Visibility::shape` taglia una riga
+  come la restrizione e le appende il segnaposto della serie che la segue
+  (`Row::append`), nella faccia `PLACEHOLDER_FACE`, il commento. Non è testo
+  virtuale (@mark-overlay): sarebbe una seconda tabella da tenere al passo con
+  la prima, e un segnaposto rimasto indietro dopo una modifica. Un clic sul
+  segnaposto cade alla fine della riga, come un clic dopo il suo testo.
++ *Le evidenziazioni seguono le righe disegnate.* Con dei fold chiusi le righe di
+  una finestra non sono più consecutive: `DrawnLines` dice quali sono, dalla
+  prima della finestra fino a quante ne entrano, e le evidenziazioni ---
+  overlay, regione, colorazione, corrispondenze, segni del margine,
+  segnalazioni --- guardano quelle invece di un intervallo alto quanto la
+  finestra. `Window::row_lines` tiene la riga di ogni rango, perché un clic
+  in una finestra senza a capo trovi la riga disegnata lì.
++ *Il punto non sta mai in un fold chiuso.* Chiudere o fare un fold che nasconde
+  il punto lo porta alla fine della riga in vista sopra (`Buffer::lift_point`);
+  `next-line` e `previous-line` contano per rango e scavalcano le righe
+  nascoste. Ciò che porta il punto in un fold per altra via --- `C-f` alla fine
+  della riga piegata, `M->`, un undo, un salto --- lo apre: dopo ogni comando,
+  accanto a `clamp_point`, `Buffer::reveal_point` apre i fold chiusi che
+  nascondono la riga del punto, come la `foldopen` di Vim. Un fold si apre
+  quando il punto ci entra, invece di rifiutare il movimento: un movimento
+  rifiutato sarebbe un comando che non fa ciò che dice.
++ *La ricerca incrementale li apre per il tempo che serve.* Durante la ricerca
+  il buffer corrente è il minibuffer, e il passo dopo il comando non tocca il
+  buffer cercato: `feature/isearch.rs::reveal` apre i fold chiusi intorno alla
+  corrispondenza, se li ricorda in `Isearch::opened_folds`, e richiude quelli
+  aperti prima che non la circondano più. `Invio` lascia aperti quelli intorno
+  alla corrispondenza su cui si ferma; `C-g` richiude tutti quelli che ha
+  aperto, come rimette il punto dove era.
+
+Le primitive sono in `primitives/folds.rs`, sul modello di quelle degli overlay:
+`make-fold` dà un numero che nomina il fold e non si riusa, `folds-at` dà i più
+esterni per primi, e `remove-folds` toglie quelli di una categoria. Chiudere un
+fold guarda soltanto quello: `fold-all` costa quanto i blocchi, non il loro
+quadrato. `fold-blocks` trova i blocchi in tre modi: le liste tra parentesi
+che occupano più righe, con lo scanner delle espressioni bilanciate
+(`modes/sexp.rs::lists`, che salta stringhe e commenti), lasciando in vista una
+parentesi di chiusura che apre la sua riga; l'indentazione, una riga e quelle
+più indentate che la seguono; i titoli, le righe che un'espressione regolare
+riconosce all'inizio, la cui profondità è la lunghezza della corrispondenza.
 
 == Le cache del testo <cache-testo>
 
@@ -8866,6 +8994,7 @@ rimanda; le sezioni che seguono dicono ciò che non è scritto altrove.
   [`syntax_table.rs`], [La tabella sintattica e le domande allo scanner: `syntax-ppss`, `balance-point`, `bounds-of-enclosing-list` (@lessici).],
   [`theme.rs`], [Le facce e i loro stili (@facce).],
   [`overlays.rs`, `virtual_text.rs`, `markers.rs`], [Overlay, testo virtuale e marcatori (@mark-overlay).],
+  [`folds.rs`], [I fold e i blocchi da piegare (@fold).],
   [`evaluation.rs`, `diagnostics.rs`], [Valutare un file o un testo, e riferire: il log, il backtrace, l'area dei messaggi (@valutazione).],
   [`loading.rs`], [Caricare un modulo una volta, e ciò che si sa di quelli caricati e dei plugin (@moduli-lisp).],
 )
@@ -13541,6 +13670,25 @@ quelle sotto una directory.
   resti corta.
 + *La riga si conta, non si legge.* Come in `occur` (@mod-occur): un percorso
   con i due punti si legge in due modi, e la voce sa già dov'è.
+
+=== `folding` <mod-folding>
+
+I comandi che piegano un blocco e lo riaprono (`C-c @`), sul modello di
+hideshow e outline di Emacs, e `za`, `zc`, `zo`, `zM`, `zR` del modulo `vim`.
+Il meccanismo è in Rust (@fold); qui si sceglie che cosa piegare.
+
++ *Il modo dice come si trovano i suoi blocchi.* La proprietà `fold-method` del
+  modo maggiore, letta con `get`, è `indentation` per Python, YAML e MATLAB, e
+  un'espressione regolare per i titoli di Markdown; senza, le parentesi. Un
+  modo nuovo sceglie la sua con una riga, senza toccare il modulo.
++ *Il più interno, poi il più esterno.* `fold-close` chiude il fold aperto più
+  interno intorno alla riga, o ne fa uno del blocco più interno; `fold-open`
+  apre i fold chiusi che partono dalla riga e lascia com'erano quelli dentro.
+  È ciò che serve per scendere di un livello alla volta in un file piegato
+  tutto.
++ *Una categoria propria.* I fold dei comandi sono nella categoria `folding`:
+  `fold-all` toglie i suoi prima di rifarli, e non quelli fatti da altri con
+  `make-fold`, che chiude soltanto.
 
 === `hl-line` <mod-hl-line>
 

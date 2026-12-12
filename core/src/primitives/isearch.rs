@@ -146,7 +146,8 @@ pub const ISEARCH_FORWARD_DOC: &str = "(isearch-forward): Search forward as you 
          searches again for the last search's pattern; Return stops at the match, and so does \
          any key the search does not use, C-n or M-x, which then runs as usual; C-g or Escape \
          goes back to where the search started. Case is ignored unless `case-fold-search' is \
-         nil or the pattern has a capital letter.";
+         nil or the pattern has a capital letter. A match in a closed fold opens it for as long \
+         as the search is on it, and it stays open where the search ends.";
 
 primitive!(isearch_forward, _args, env, ctx, {
     begin(env, ctx, Direction::Forward, false)
@@ -200,6 +201,7 @@ primitive!(isearch_update, _args, env, ctx, {
         session.counting = None;
         session.failing = false;
         ctx.work().cancel_named(COUNT_WORK);
+        isearch::reveal(ctx, &mut session);
         let report = session.report("");
         ctx.begin_isearch(session);
         ctx.set_echo_message(&report);
@@ -220,6 +222,7 @@ primitive!(isearch_update, _args, env, ctx, {
                     isearch::show(ctx, &session, &found);
                     session.found = Some(found);
                     session.failing = false;
+                    isearch::reveal(ctx, &mut session);
                 }
                 None => {
                     session.found = None;
@@ -366,12 +369,15 @@ pub const ISEARCH_ABORT_DOC: &str = "(isearch-abort): Abandon the search and put
          it started. What C-g and Escape in a search run, once the prompt has closed.";
 
 primitive!(isearch_abort, _args, env, ctx, {
-    let Some(session) = ctx.take_isearch() else {
+    let Some(mut session) = ctx.take_isearch() else {
         return Ok(ELispExp::nil());
     };
     ctx.work().cancel_named(COUNT_WORK);
     let origin = session.origin;
     ctx.with_buffer_mut(&session.buffer, |buf| isearch::place(buf, origin, None));
+    // Back where it started, with what it opened closed again.
+    session.found = None;
+    isearch::reveal(ctx, &mut session);
     ctx.set_echo_message("Quit");
     ctx.run_buffer_hook(&session.buffer, "isearch-mode-end-hook", &env);
     Ok(ELispExp::nil())

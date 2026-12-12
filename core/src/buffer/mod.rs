@@ -7,11 +7,13 @@
 mod buffer_trait;
 pub mod coding;
 pub mod disk;
+pub mod fold;
 pub mod gap_buffer;
 pub(crate) mod io_status;
 pub mod mark;
 pub mod markers;
 pub mod overlay;
+pub mod restriction;
 pub mod role;
 pub mod scan;
 pub mod syntax;
@@ -22,9 +24,11 @@ pub mod virtual_text;
 pub use buffer_trait::BufferTrait;
 pub use coding::{Coding, Eol};
 pub use disk::{FileStamp, OnDisk};
+pub use fold::FoldTable;
 pub use mark::Mark;
 pub use markers::Markers;
 pub use overlay::OverlayTable;
+pub use restriction::Restriction;
 pub use role::BufferRole;
 pub use touched::Watchers;
 pub use undo::UndoHistory;
@@ -63,6 +67,10 @@ pub struct Buffer<B: BufferTrait> {
     /// it: see [`crate::buffer::virtual_text`], and [`crate::ui::layout`] for
     /// how a window draws it and takes clicks on it.
     pub virtual_text: VirtualTextTable,
+
+    /// Spans whose lines a window does not draw while they are closed: see
+    /// [`crate::buffer::fold`]. The three doors move them with the text.
+    pub folds: FoldTable,
 
     /// Places that follow the text: see [`crate::buffer::markers`]. The three
     /// doors move them, as they move the overlays.
@@ -144,6 +152,10 @@ pub struct Buffer<B: BufferTrait> {
     /// buffer joins the table, and read with [`Buffer::role`]. Private, so
     /// that nothing changes it once the buffer is behind its lock.
     role: BufferRole,
+    /// The accessible part of the text, when the buffer is narrowed: see
+    /// [`crate::buffer::restriction`]. Private, so that it is read through
+    /// [`Buffer::begv`] and [`Buffer::zv`], which clamp it to the text.
+    restriction: Option<Restriction>,
 }
 
 /// The name of the minor mode a buffer that refuses to have its text changed
@@ -189,15 +201,19 @@ impl<B: BufferTrait> Buffer<B> {
     }
 
     /// Returns what EDIT returns, called with this buffer accepting changes,
-    /// read-only or not, and left afterwards as read-only as it was, with
-    /// [`READ_ONLY_MODE`] where it was among the minor modes.
+    /// read-only or not, narrowed or not, and left afterwards as read-only
+    /// and as narrowed as it was, with [`READ_ONLY_MODE`] where it was among
+    /// the minor modes.
+    ///
+    /// What the writers of a transcript use, who append at its end whatever
+    /// the person has done to the buffer: see [`Self::widened`].
     pub(crate) fn writable<R>(&mut self, edit: impl FnOnce(&mut Self) -> R) -> R {
         let at = self
             .minor_modes
             .iter()
             .position(|mode| mode.name == READ_ONLY_MODE);
         let held = at.map(|at| self.minor_modes.remove(at));
-        let result = edit(self);
+        let result = self.widened(edit);
         if let (Some(at), Some(held)) = (at, held) {
             self.minor_modes
                 .insert(at.min(self.minor_modes.len()), held);
@@ -232,6 +248,7 @@ impl<B: BufferTrait> Buffer<B> {
             mark: None,
             overlays: OverlayTable::default(),
             virtual_text: VirtualTextTable::default(),
+            folds: FoldTable::default(),
             markers: Markers::default(),
             touched: Watchers::default(),
             version: 0,
@@ -247,6 +264,7 @@ impl<B: BufferTrait> Buffer<B> {
             minor_modes: Vec::new(),
             text_scale: 0,
             role: BufferRole::Editing,
+            restriction: None,
         }
     }
 
@@ -297,14 +315,17 @@ impl<B: BufferTrait> Buffer<B> {
     /// Replaces everything in this buffer with TEXT, as though it had just
     /// been read from the file.
     ///
-    /// The undo history, the mark, the overlays and the virtual text go: they
-    /// describe positions in text that no longer exists. The mode stays, as
-    /// does the undo history's limit, which is a setting; point keeps its line
-    /// and column, clamped to the new text.
+    /// The undo history, the mark, the overlays, the virtual text, the folds
+    /// and the restriction go: they describe positions in text that no longer exists.
+    /// The mode stays, as does the undo history's limit, which is a setting;
+    /// point keeps its line and column, clamped to the new text.
     pub fn adopt_text(&mut self, text: &str) {
         // Taken before the text is replaced: a fresh `B` starts with its cursor
         // at the top, so asking afterwards would always answer line zero.
         let (line, column) = self.text.cursor_pos();
+        // The restriction described the old text: whatever it bounded may
+        // not be there any more.
+        self.widen();
         self.text = B::from(text);
         self.version = self.version.wrapping_add(1);
         // From line zero: every line is new.
@@ -312,6 +333,7 @@ impl<B: BufferTrait> Buffer<B> {
         self.scan.invalidate_from(self.version, 0);
         self.overlays = OverlayTable::default();
         self.virtual_text = VirtualTextTable::default();
+        self.folds = FoldTable::default();
         self.mark = None;
         // Still watching, with every character changed: what was being
         // watched for is no longer in the text.
@@ -364,6 +386,7 @@ impl<B: BufferTrait> Buffer<B> {
             mark: None,
             overlays: OverlayTable::default(),
             virtual_text: VirtualTextTable::default(),
+            folds: FoldTable::default(),
             markers: Markers::default(),
             touched: Watchers::default(),
             version: 0,
@@ -379,6 +402,7 @@ impl<B: BufferTrait> Buffer<B> {
             minor_modes: Vec::new(),
             text_scale: 0,
             role: BufferRole::Editing,
+            restriction: None,
         }
     }
 }

@@ -359,17 +359,22 @@ primitive!(close_buffer_confirmed, args, env, ctx, {
 });
 
 pub const BUFFER_STRING_DOC: &str = "(buffer-string): Return the whole text of the current \
-         buffer.";
+         buffer, or of the part it is narrowed to.";
 
 primitive!(buffer_string, _args, _env, ctx, {
-    Ok(ELispExp::string(
-        ctx.with_current_buffer(|buf| buf.text.to_string()),
-    ))
+    Ok(ELispExp::string(ctx.with_current_buffer(|buf| {
+        if buf.narrowed() {
+            buf.text.slice(buf.begv(), buf.zv())
+        } else {
+            // In one pass, where `slice` pays a lookup per character.
+            buf.text.to_string()
+        }
+    })))
 });
 
 pub const BUFFER_SUBSTRING_DOC: &str = "(buffer-substring START END): Return the current buffer's \
          text between START and END, which may come in either order and are kept within the \
-         buffer.\n\n\
+         buffer, or the part it is narrowed to.\n\n\
          Example:\n\
          (buffer-substring (point-min) (point))";
 
@@ -385,11 +390,14 @@ primitive!(buffer_substring, args, _env, ctx, {
     let (from, to) = (bound(&args[0])?, bound(&args[1])?);
 
     Ok(ELispExp::string(ctx.with_current_buffer(|buf| {
-        buf.text.slice(from.min(to), from.max(to))
+        let (begv, zv) = (buf.begv(), buf.zv());
+        buf.text
+            .slice(from.min(to).clamp(begv, zv), from.max(to).clamp(begv, zv))
     })))
 });
 
-pub const CLEAR_BUFFER_DOC: &str = "(clear-buffer): Delete the whole text of the current buffer.";
+pub const CLEAR_BUFFER_DOC: &str = "(clear-buffer): Delete the whole text of the current buffer, \
+         narrowed or not: a narrowed buffer is widened first, as Emacs does.";
 
 primitive!(clear_buffer, _args, _env, ctx, {
     let happened = ctx.with_current_buffer_mut(|buf| {
@@ -397,6 +405,9 @@ primitive!(clear_buffer, _args, _env, ctx, {
         // a buffer is undoable like any other deletion. The door uses `clear`
         // underneath for a whole-buffer range, so this costs one pass rather
         // than one deletion per character.
+        if !buf.read_only() {
+            buf.widen();
+        }
         let len = buf.text.len();
         super::edits::delete_range(buf, 0, len)
     });
