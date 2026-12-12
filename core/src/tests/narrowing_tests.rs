@@ -11,7 +11,7 @@ mod tests {
     use crate::tests::shipped::module_source;
     use crate::ui::layout::Layout;
     use crate::ui::visual_lines::{VisualLines, VisualPoint};
-    use crate::ui::{RenderableWindowView, Visibility};
+    use crate::ui::{Face, RenderableWindowView, Visibility};
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
 
@@ -727,6 +727,177 @@ mod tests {
             visual.normalize(VisualPoint { line: 4, row: 0 }),
             VisualPoint { line: 6, row: 0 },
             "a view left on a hidden line starts at the next drawn"
+        );
+    }
+
+    // ---------------- searching ----------------
+
+    /// Four lines of "needle", each starting at 7 * N.
+    const NEEDLES: &str = "needle\nneedle\nneedle\nneedle\n";
+
+    fn echo(ctx: &Ctx, env: &Arc<Env<Ctx>>) -> String {
+        ctx.snapshot(env, W, H).echo_message
+    }
+
+    fn type_text(text: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        for c in text.chars() {
+            ctx.handle_key_event(
+                crate::input::KeyEvent::new(crate::input::KeyCode::Char(c)),
+                env,
+            );
+        }
+    }
+
+    #[test]
+    fn an_incremental_search_stays_inside_the_part_and_counts_its_matches() {
+        let (ctx, env) = editor(NEEDLES);
+        narrow_lines(1, 3, &env, &ctx);
+        run("(isearch-forward)", &env, &ctx);
+        type_text("needle", &env, &ctx);
+        assert_eq!(point(&ctx), 13);
+        assert!(echo(&ctx, &env).starts_with("1/2 "), "{}", echo(&ctx, &env));
+        press("C-s", &env, &ctx);
+        assert_eq!(point(&ctx), 20);
+        press("C-s", &env, &ctx);
+        assert_eq!(point(&ctx), 20, "the line after the part is not found");
+        assert!(echo(&ctx, &env).contains("Failing"), "{}", echo(&ctx, &env));
+        press("C-s", &env, &ctx);
+        assert_eq!(
+            point(&ctx),
+            13,
+            "round to the top of the part, not of the buffer"
+        );
+        assert!(
+            echo(&ctx, &env).starts_with("1/2 Wrapped"),
+            "{}",
+            echo(&ctx, &env)
+        );
+    }
+
+    #[test]
+    fn a_search_backward_stops_at_the_start_of_the_part() {
+        let (ctx, env) = editor(NEEDLES);
+        narrow_lines(1, 3, &env, &ctx);
+        run("(goto-char (point-max))", &env, &ctx);
+        run("(isearch-backward)", &env, &ctx);
+        type_text("needle", &env, &ctx);
+        assert_eq!(point(&ctx), 14);
+        press("C-r", &env, &ctx);
+        assert_eq!(point(&ctx), 7);
+        press("C-r", &env, &ctx);
+        assert_eq!(point(&ctx), 7);
+        assert!(echo(&ctx, &env).contains("Failing"), "{}", echo(&ctx, &env));
+        press("C-r", &env, &ctx);
+        assert_eq!(point(&ctx), 14, "round to the end of the part");
+    }
+
+    #[test]
+    fn a_match_across_the_end_of_the_part_is_not_drawn() {
+        let (ctx, env) = editor("needle needle\n");
+        // "needle nee": the second needle starts inside and ends outside,
+        // where the search cannot go.
+        run("(narrow-to-region 0 10)", &env, &ctx);
+        run("(isearch-forward)", &env, &ctx);
+        type_text("needle", &env, &ctx);
+        let lazy = Face::LAZY_HIGHLIGHT;
+        let drawn = view(&ctx, &env);
+        let spans: Vec<(usize, usize)> = drawn
+            .highlights
+            .iter()
+            .filter(|h| h.face == lazy)
+            .map(|h| (h.start_col, h.end_col))
+            .collect();
+        assert_eq!(spans, vec![(0, 6)], "{:?}", drawn.highlights);
+    }
+
+    #[test]
+    fn scan_buffer_finds_the_part_and_numbers_lines_from_the_top() {
+        let (ctx, env) = editor("abc needle def needle\nneedle\n");
+        // From "c needle" to "def n": the second needle runs past the end.
+        run("(narrow-to-region 2 16)", &env, &ctx);
+        assert_eq!(
+            run("(nth 1 (scan-buffer \"needle\"))", &env, &ctx),
+            run(
+                "(list (list \"buffer\" \"*scratch*\" 1 4 4 \"abc needle def needle\" 4 10))",
+                &env,
+                &ctx
+            ),
+            "the whole line, and the column from where it starts"
+        );
+        run("(widen) (narrow-to-region 22 29)", &env, &ctx);
+        assert_eq!(
+            number("(nth 2 (car (nth 1 (scan-buffer \"needle\"))))", &env, &ctx),
+            2,
+            "the line is the buffer's second"
+        );
+    }
+
+    #[test]
+    fn occur_lists_the_lines_of_the_part() {
+        let (ctx, env) = editor(NEEDLES);
+        narrow_lines(1, 3, &env, &ctx);
+        run("(occur--scan \"needle\")", &env, &ctx);
+        let listing = ctx
+            .with_buffer("*Occur*", |buf| buf.text.to_string())
+            .expect("*Occur*");
+        assert!(listing.contains("*scratch*:2: needle"), "{listing}");
+        assert!(listing.contains("*scratch*:3: needle"), "{listing}");
+        assert!(listing.contains("--- 2 matches ---"), "{listing}");
+    }
+
+    #[test]
+    fn a_replacement_changes_the_part_alone() {
+        let (ctx, env) = editor("cat\ncat\ncat\ncat\n");
+        narrow_lines(1, 3, &env, &ctx);
+        run("(goto-char (point-min))", &env, &ctx);
+        run("(replace-string \"cat\" \"dog\")", &env, &ctx);
+        assert_eq!(text(&ctx), "cat\ndog\ndog\ncat\n");
+    }
+
+    #[test]
+    fn a_replacement_in_a_region_reaching_outside_keeps_to_the_part() {
+        let (ctx, env) = editor("cat\ncat\ncat\ncat\n");
+        narrow_lines(1, 3, &env, &ctx);
+        // A mark left from before the narrowing, made active again, as
+        // C-x C-x makes it: the region reaches the top of the buffer.
+        ctx.with_buffer_mut("*scratch*", |buf| {
+            let mut mark = crate::buffer::Mark::new(0);
+            mark.active = true;
+            buf.mark = Some(mark);
+            buf.text.cursor_move(3, 0);
+        });
+        run("(replace-string \"cat\" \"dog\")", &env, &ctx);
+        assert_eq!(text(&ctx), "cat\ndog\ndog\ncat\n");
+        assert!(
+            !ctx.snapshot(&env, W, H)
+                .echo_message
+                .contains("outside the accessible"),
+            "nothing outside was tried"
+        );
+    }
+
+    #[test]
+    fn a_part_scanned_keeps_its_limit_whatever_lies_outside_it() {
+        use crate::text::search::{Part, Pattern};
+        // "x" at 0, 2, 4, 6, 8 and 10; the part is 3 to 9.
+        let text = GapBuffer::from("x x x x x x\nx\n");
+        let part = Part::of(&text, 3, 9);
+        let pattern = Pattern::new("x", false, false).expect("a pattern");
+        let scan = pattern.scan_part(&part, 2);
+        let starts: Vec<usize> = scan.found.iter().map(|found| found.start).collect();
+        assert_eq!(starts, vec![4, 6]);
+        assert!(scan.truncated, "8 is left");
+        let scan = pattern.scan_part(&part, 3);
+        assert_eq!(scan.found.len(), 3);
+        assert!(!scan.truncated);
+        assert_eq!(scan.found[0].line_text, "x x x x x x");
+        assert_eq!(
+            pattern.starts_part(&part, 10, || true),
+            Some((vec![4, 6, 8], false))
+        );
+        assert_eq!(
+            pattern.starts_part(&part, 2, || true),
+            Some((vec![4, 6], true))
         );
     }
 }

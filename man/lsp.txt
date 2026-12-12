@@ -220,6 +220,10 @@ OTHER LANGUAGE SERVER COMMANDS
     requested on demand and cleared after an edit, when LSP is detached,
     or by lsp-clear-decorations.
 
+    The folding commands, C-c @ C-c and the others, fold the folding
+    ranges of a server that gives them, in place of the blocks the mode
+    finds: see folding.
+
     lsp-pull-diagnostics asks for an updated diagnostic report for the
     current document. It shares the findings shown for diagnostics the
     server sends on its own. A report marked unchanged keeps the
@@ -426,5 +430,5 @@ KEYS IN LSP LOCATIONS MODE
     q                       results-quit
 
 SEE ALSO
-    searching, findings, completion, project, processes, remote, modes,
-    configuration
+    searching, findings, completion, folding, project, processes, remote,
+    modes, configuration

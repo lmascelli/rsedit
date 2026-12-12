@@ -12,13 +12,14 @@ SYNOPSIS
     (delete-fold HANDLE)
     (remove-folds &optional CATEGORY)
     (folds-at POSITION)
-    (folds-in START END)
+    (folds-in START END &optional CATEGORY)
     (fold-start HANDLE)
     (fold-end HANDLE)
     (fold-closed-p HANDLE)
     (open-fold HANDLE)
     (close-fold HANDLE)
     (fold-blocks &optional METHOD)
+    save-folds
 
 DESCRIPTION
     A fold hides the lines of a block under its first one, which stays
@@ -40,7 +41,14 @@ DESCRIPTION
     inside it as they were.
 
 BLOCKS
-    The commands fold the blocks `fold-blocks' finds in the buffer, in
+    In a buffer with lsp-mode on, whose language server gives folding
+    ranges, the commands fold the server's: a function, an import list, a
+    comment, a region, as the server sees the language. The command
+    asks the server, and folds when the answer comes, a moment later; an
+    answer that comes after the text has changed is dropped, and the
+    command does nothing: press the key again.
+
+    Otherwise they fold the blocks `fold-blocks' finds in the buffer, in
     the way the major mode's `fold-method' property names:
 
         brackets         a list between brackets that spans lines, as
@@ -80,6 +88,21 @@ MOVING AND SEARCHING
     closes them again when it goes on to another match: Return leaves open
     the ones around the match it stops at, C-g closes them all.
 
+KEPT FROM ONE RUN TO THE NEXT
+    With `save-folds' on, the default, the folds the commands made in a
+    file are kept in the session (see session) when its buffer closes and
+    whenever the session is written, open or closed as they were. The next
+    time the file is opened, in this run or a later one, they are made
+    again, before the file is shown and after point is put back where it
+    was.
+
+    Only a file as long as it was gets them back, and only the folds whose
+    first line reads as it did: a file another program changed may get
+    back some of them, or none. The folds of the last 400 files are kept.
+    Folds made by other code, in a category of its own, are not kept: what
+    made them makes them again. With `save-folds' nil, nothing is kept or
+    made again.
+
 AS THE TEXT CHANGES
     A fold moves with the text as an overlay does: text typed before it
     carries it along, text typed at either end stays outside it, and text
@@ -103,7 +126,8 @@ FROM LISP
     `fold-closed-p' says which it is; `fold-start' and `fold-end' say where
     it is now. `folds-at' gives the handles of the folds that cover a
     position, outermost first -- a fold covers its START and its END --
-    and `folds-in' those that start between START and END. `delete-fold'
+    and `folds-in' those that start between START and END, of CATEGORY
+    alone when it is given. `delete-fold'
     removes one, `remove-folds' every fold of a category, or every fold of
     the buffer with no category, and says how many went.
 
@@ -111,11 +135,24 @@ FROM LISP
     ready for `make-fold', found in the way METHOD names: one of those of
     BLOCKS, or brackets when it is nil.
 
+    The commands ask folding-blocks-functions for the blocks first, a
+    hook of the current buffer whose functions are called with the
+    function to give them to: one that takes them on returns non-nil, and
+    calls that function, now or later, in the buffer, with a list of
+    conses as `fold-blocks' gives them; one that returns nil leaves them to
+    the next, and then to `fold-method'. The lsp module is on it for
+    lsp-mode:
+
+        (defun my-blocks (give)
+          (when (my-mode-p)
+            (funcall give (my-find-blocks))
+            t))
+        (add-hook nil "folding-blocks-functions" 'my-blocks)
+
 LIMITS
     A fold hides whole lines, under one that shows: it cannot hide part of
-    a line. The folds are not saved with the file or the session, and the
-    language servers' foldingRange is not asked for: the blocks are those
-    the buffer's text shows.
+    a line. A folding range from a server that starts or ends inside a
+    line is folded from the end of its first line to the end of its last.
 
     Only an incremental search opens folds and closes them again. Its
     count, occur and a replacement find the text a fold hides as well.
@@ -152,4 +189,4 @@ WITH VIM
     page has the rest of z.
 
 SEE ALSO
-    narrowing, overlays, searching, vim, keymaps
+    narrowing, overlays, searching, vim, lsp, session, keymaps

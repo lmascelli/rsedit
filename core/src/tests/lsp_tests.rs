@@ -7,7 +7,7 @@
 //! one to be resolved, one a command that it carries out with applyEdit;
 //! completions, on line 1 with changes elsewhere, on line 2 with a range;
 //! a formatting that puts "fmt " before line 0, of a range "range " before
-//! line 1.
+//! line 1; folding ranges over lines 0 to 1, 3 to 4, and 5 alone.
 //! It keeps the document's text as it is told it, rebuilt from the changes
 //! it receives, with columns in bytes.
 //!
@@ -34,7 +34,7 @@ dir="${log%/*}"
 send() { printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"; }
 at() { printf '{"end":{"character":0,"line":%s},"start":{"character":0,"line":%s}}' "$1" "$1"; }
 nav='"declarationProvider":true,"typeDefinitionProvider":{},"implementationProvider":true'
-info='"hoverProvider":true,"signatureHelpProvider":{},"documentSymbolProvider":true,"workspaceSymbolProvider":true,"callHierarchyProvider":true'
+info='"hoverProvider":true,"signatureHelpProvider":{},"documentSymbolProvider":true,"workspaceSymbolProvider":true,"callHierarchyProvider":true,"foldingRangeProvider":true'
 edits='"renameProvider":{"prepareProvider":true},"documentHighlightProvider":true,"inlayHintProvider":true,"diagnosticProvider":{"identifier":"fake"}'
 tokens='"semanticTokensProvider":{"full":true,"range":true,"legend":{"tokenTypes":["function","keyword"],"tokenModifiers":[]}}'
 len=0
@@ -88,6 +88,8 @@ while IFS= read -r line; do
           target="file://$dir/target.txt"
           case "$body" in *incomingCalls*) member=from; name=caller ;; *) member=to; name=callee ;; esac
           send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":[{\"$member\":{\"name\":\"$name\",\"kind\":12,\"uri\":\"$target\",\"range\":$(at 0),\"selectionRange\":$(at 0)},\"fromRanges\":[$(at 0)]}]}" ;;
+        *'"method":"textDocument/foldingRange"'*)
+          send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":[{\"startLine\":0,\"endLine\":1},{\"startLine\":3,\"endLine\":4,\"kind\":\"comment\"},{\"startLine\":5,\"endLine\":5}]}" ;;
         *'"method":"textDocument/documentHighlight"'*)
           send "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}}}]}" ;;
         *'"method":"textDocument/inlayHint"'*)
@@ -2058,5 +2060,52 @@ BEGIN {
             finding_says(&a, "version 1", &env, &ctx);
             finding_says(&b, "version 1", &env, &ctx);
         }
+    }
+
+    #[test]
+    fn the_folding_commands_fold_the_ranges_the_server_gives() {
+        let sandbox = Sandbox::new("folding");
+        // Lines 0 to 1 end at 8 and 17; lines 3 to 4 at 21 and 23.
+        let file = sandbox.file("a.fake", "fn a() {\n    b();\n}\nc\nd\ne\n");
+        let (ctx, env) = editor_syncing(
+            &sandbox,
+            "utf-32",
+            "1",
+            &[include_str!("../../lisp/features/folding.lisp")],
+        );
+        let name = open(&file, &env, &ctx);
+        ready(&sandbox, &env, &ctx);
+        run(
+            &format!(r#"(with-current-buffer "{name}" (lambda () (fold-all)))"#),
+            &env,
+            &ctx,
+        );
+        logged(&sandbox, &["textDocument/foldingRange"], &env, &ctx);
+        let folds = format!(
+            r#"(with-current-buffer "{name}"
+                 (lambda ()
+                   (mapcar (lambda (fold) (cons (fold-start fold) (fold-end fold)))
+                           (folds-in (point-min) (point-max)))))"#
+        );
+        tick_until(&folds, &env, &ctx);
+        assert_eq!(
+            run(&folds, &env, &ctx),
+            run("(list (cons 8 17) (cons 21 23))", &env, &ctx),
+            "the range of one line is left out"
+        );
+        // The innermost range around point, asked for again.
+        run(
+            &format!(
+                r#"(with-current-buffer "{name}"
+                     (lambda () (remove-folds) (goto-char 22) (fold-close)))"#
+            ),
+            &env,
+            &ctx,
+        );
+        tick_until(&folds, &env, &ctx);
+        assert_eq!(
+            run(&folds, &env, &ctx),
+            run("(list (cons 21 23))", &env, &ctx)
+        );
     }
 }

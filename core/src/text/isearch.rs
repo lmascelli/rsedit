@@ -131,15 +131,16 @@ impl Isearch {
         };
     }
 
-    /// Starts again from the far end of the buffer.
+    /// Starts again from the far end of the text searched, START or END:
+    /// the buffer's, or those of the part it is narrowed to.
     ///
     /// Only for a repeat of a search that is already failing, as in Emacs: the
     /// "Failing" report is the warning that makes the second press a decision
     /// rather than an accident.
-    pub fn wrap(&mut self, buffer_len: usize) {
+    pub fn wrap(&mut self, start: usize, end: usize) {
         self.from = match self.direction {
-            Direction::Forward => 0,
-            Direction::Backward => buffer_len,
+            Direction::Forward => start,
+            Direction::Backward => end,
         };
         self.wrapped = true;
         self.failing = false;

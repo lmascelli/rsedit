@@ -88,12 +88,17 @@ KEEPING THE NARROWING
     inside the part. Wrap BODY in `save-excursion' too to have point
     back.
 
-LIMITS
-    Searching does not yet stop at the ends of the part: an incremental
-    search, occur or a replacement may find a match outside it, which
-    takes point to the nearer end. Narrow, search with the buffer
-    widened, then narrow again, if that matters.
+SEARCHING
+    A search goes through the part alone. C-s and C-r find the matches
+    inside it, go round to the top or the bottom of the part after a
+    failure, and count its matches only. M-s o lists the lines of the
+    part, numbered from the start of the buffer, and M-% and
+    replace-string change the matches of the part, the region kept
+    within it. `scan-buffer' scans the part. A match that starts inside
+    and runs past one end is not found, as point could not reach all of
+    it.
 
+LIMITS
     There is no narrow-to-defun or narrow-to-page yet.
 
 EXAMPLES

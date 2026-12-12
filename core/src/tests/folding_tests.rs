@@ -625,4 +625,137 @@ mod tests {
         assert_eq!(point(&ctx), 0);
         assert_eq!(closed(&ctx), vec![true]);
     }
+
+    // ---------------- kept from one run to the next ----------------
+
+    /// A directory of the test's own, with a state directory under it.
+    struct Sandbox(std::path::PathBuf);
+
+    impl Sandbox {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("rsedit-folds-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("state")).expect("creating the sandbox");
+            Sandbox(dir)
+        }
+
+        fn file(&self, name: &str, contents: &str) -> String {
+            let path = self.0.join(name);
+            std::fs::write(&path, contents).expect("writing a file");
+            path.display().to_string()
+        }
+
+        fn state(&self) -> Result<std::path::PathBuf, crate::paths::DirError> {
+            Ok(self.0.join("state"))
+        }
+    }
+
+    impl Drop for Sandbox {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Opens PATH, and returns whether each of its folds is closed.
+    fn open_folds(path: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> Vec<bool> {
+        run(&format!("(find-file {path:?})"), env, ctx);
+        ctx.with_current_buffer(|b| b.folds.iter().map(|f| f.closed).collect())
+    }
+
+    /// Folds every block of the file at PATH, then opens the outermost one
+    /// on its first line: fn a open, the if in it and fn b closed.
+    fn fold_and_open_one(path: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        run(
+            &format!("(find-file {path:?}) (fold-all) (goto-char 0) (fold-open)"),
+            env,
+            ctx,
+        );
+        assert_eq!(
+            ctx.with_current_buffer(|b| b.folds.iter().map(|f| f.closed).collect::<Vec<_>>()),
+            vec![false, true, true]
+        );
+    }
+
+    #[test]
+    fn the_folds_of_a_file_come_back_in_the_next_run() {
+        let sandbox = Sandbox::new("next-run");
+        let path = sandbox.file("a.rs", RUST);
+        {
+            let (ctx, env) = editor("");
+            fold_and_open_one(&path, &env, &ctx);
+            assert!(ctx.save_session(&env, sandbox.state()));
+        }
+        let (ctx, env) = editor("");
+        assert!(ctx.load_session(&env, sandbox.state()));
+        assert_eq!(open_folds(&path, &env, &ctx), vec![false, true, true]);
+    }
+
+    #[test]
+    fn a_file_changed_since_gets_no_folds_back() {
+        let sandbox = Sandbox::new("changed");
+        let path = sandbox.file("a.rs", RUST);
+        {
+            let (ctx, env) = editor("");
+            fold_and_open_one(&path, &env, &ctx);
+            assert!(ctx.save_session(&env, sandbox.state()));
+        }
+        sandbox.file("a.rs", &format!("// new\n{RUST}"));
+        let (ctx, env) = editor("");
+        assert!(ctx.load_session(&env, sandbox.state()));
+        assert_eq!(open_folds(&path, &env, &ctx), Vec::<bool>::new());
+    }
+
+    #[test]
+    fn a_fold_whose_first_line_reads_otherwise_is_left_out() {
+        let sandbox = Sandbox::new("header");
+        let path = sandbox.file("a.rs", RUST);
+        {
+            let (ctx, env) = editor("");
+            fold_and_open_one(&path, &env, &ctx);
+            assert!(ctx.save_session(&env, sandbox.state()));
+        }
+        // As long as it was, with "fn b" now "fn c".
+        sandbox.file("a.rs", &RUST.replace("fn b", "fn c"));
+        let (ctx, env) = editor("");
+        assert!(ctx.load_session(&env, sandbox.state()));
+        assert_eq!(open_folds(&path, &env, &ctx), vec![false, true]);
+    }
+
+    #[test]
+    fn closing_the_buffer_keeps_its_folds_for_the_next_time_it_opens() {
+        let sandbox = Sandbox::new("close");
+        let path = sandbox.file("a.rs", RUST);
+        let (ctx, env) = editor("");
+        fold_and_open_one(&path, &env, &ctx);
+        run("(close-buffer (current-buffer))", &env, &ctx);
+        assert_eq!(open_folds(&path, &env, &ctx), vec![false, true, true]);
+        // Every fold taken away, and the buffer closed: nothing comes back.
+        run("(remove-folds) (close-buffer (current-buffer))", &env, &ctx);
+        assert_eq!(open_folds(&path, &env, &ctx), Vec::<bool>::new());
+    }
+
+    #[test]
+    fn with_save_folds_nil_nothing_is_kept() {
+        let sandbox = Sandbox::new("off");
+        let path = sandbox.file("a.rs", RUST);
+        let (ctx, env) = editor("");
+        run("(setq save-folds nil)", &env, &ctx);
+        fold_and_open_one(&path, &env, &ctx);
+        run("(close-buffer (current-buffer))", &env, &ctx);
+        assert_eq!(open_folds(&path, &env, &ctx), Vec::<bool>::new());
+        assert!(run("(session-value 'folding-files)", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn folds_in_a_category_and_the_others() {
+        let (ctx, env) = editor(SIX);
+        let mine = number("(make-fold 6 13 'mine)", &env, &ctx);
+        run("(make-fold 20 27)", &env, &ctx);
+        assert_eq!(
+            run("(folds-in 0 100 'mine)", &env, &ctx),
+            run(&format!("(list {mine})"), &env, &ctx)
+        );
+        assert_eq!(number("(length (folds-in 0 100))", &env, &ctx), 2);
+    }
 }

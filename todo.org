@@ -12,9 +12,9 @@
 - [ ] Comandi di testo
       - sort-lines, spostare una riga su o giù, align-regexp.
       - Registri e segnalibri: C-x r è libero per questo.
-      - Narrowing (C-x n n) e fold (C-c @): fatti; restano la ricerca
-        ristretta (isearch, occur, replace), i foldingRange dell'LSP e i
-        fold salvati con la sessione.
+      - Narrowing (C-x n n) e fold (C-c @): fatti, con la ricerca ristretta,
+        i foldingRange dell'LSP e i fold salvati con la sessione; restano
+        narrow-to-defun e narrow-to-page.
 - [ ] ristrutturazione dei manuali + manuali associati ad i plugins
 - [ ] gestione dei file molto grandi.
 

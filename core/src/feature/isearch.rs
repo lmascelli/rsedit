@@ -178,21 +178,29 @@ pub(crate) fn reveal<B: BufferTrait>(ctx: &EditorState<B>, session: &mut Isearch
 
 /// Returns the next match of PATTERN in the searched buffer, from the
 /// session's position in its direction, or `None` when there is none or the
-/// buffer is gone.
+/// buffer is gone. Only the part of a narrowed buffer is searched: a match
+/// outside it is one point could not go to.
 pub(crate) fn scan<B: BufferTrait>(
     ctx: &EditorState<B>,
     session: &Isearch,
     pattern: &Pattern,
 ) -> Option<Match> {
-    ctx.with_buffer(&session.buffer, |buf| match session.direction {
-        Direction::Forward => pattern.search_forward(&buf.text, session.from, buf.text.len()),
-        Direction::Backward => pattern.search_backward(&buf.text, session.from, 0),
+    ctx.with_buffer(&session.buffer, |buf| {
+        let (begv, zv) = (buf.begv(), buf.zv());
+        match session.direction {
+            Direction::Forward => pattern.search_forward(&buf.text, session.from.max(begv), zv),
+            Direction::Backward => pattern.search_backward(&buf.text, session.from.min(zv), begv),
+        }
     })?
 }
 
-/// Returns how long the searched buffer is, for wrapping.
-pub(crate) fn searched_len<B: BufferTrait>(ctx: &EditorState<B>, session: &Isearch) -> usize {
-    ctx.with_buffer(&session.buffer, |buf| buf.text.len())
+/// Returns the ends of the part of the searched buffer a search may go
+/// round: the whole of it unless it is narrowed.
+pub(crate) fn searched_bounds<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    session: &Isearch,
+) -> (usize, usize) {
+    ctx.with_buffer(&session.buffer, |buf| (buf.begv(), buf.zv()))
         .unwrap_or_default()
 }
 

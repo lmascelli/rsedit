@@ -2812,8 +2812,25 @@ Tre punti fanno rispettare la restrizione.
 le due estremità in due marcatori, con lo stesso verso di quelli della
 restrizione, e la rimette in `unwind-protect`. I numeri di riga, `goto-line` e
 `line-number-at-point` contano dall'inizio del buffer, non della parte: una
-riga tiene il numero che le dà un compilatore. La ricerca non si ferma ancora
-alle estremità: è il passo successivo.
+riga tiene il numero che le dà un compilatore.
+
+Le ricerche passano per la parte sola. La ricerca incrementale cerca tra
+`begv` e `zv` (`feature/isearch.rs::scan`) e ci gira intorno
+(`Isearch::wrap` riceve le due estremità, non la lunghezza); `query-replace` e
+`replace-string` tengono dentro la parte l'inizio e il limite, anche quando la
+regione arriva fuori (un mark di prima della restrizione, riattivato), così
+le porte non hanno niente da rifiutare. Il conteggio, `occur` e `scan-buffer`
+leggono un `Part` (`text/search.rs`): le righe intere in cui la parte comincia
+e finisce, con dove cominciano nel testo e la riga di partenza. La scansione
+ne scarta le corrispondenze fuori dalla parte e riporta posizioni e righe a
+quelle del buffer, perché una riga di `occur` sia tutta e abbia il numero
+che il file le dà, e `^` voglia dire l'inizio di una riga come nel testo
+intero; chiede al motore, oltre al limite, quante corrispondenze possono stare
+nei pezzi di riga fuori, perché quelle scartate non tolgano posto alle altre.
+Il conteggio taglia il testo alla fine della parte, come `search_forward` lo
+taglia al suo limite: conta ciò che la ricerca trova, non una corrispondenza
+che comincia dentro ed esce. Il disegno delle altre corrispondenze lascia
+fuori per la stessa ragione quella a cavallo di un'estremità.
 
 == I fold <fold>
 
@@ -2875,7 +2892,8 @@ non si tocca: la ricerca, le modifiche e il salvataggio lo vedono tutto.
 
 Le primitive sono in `primitives/folds.rs`, sul modello di quelle degli overlay:
 `make-fold` dà un numero che nomina il fold e non si riusa, `folds-at` dà i più
-esterni per primi, e `remove-folds` toglie quelli di una categoria. Chiudere un
+esterni per primi, `folds-in` quelli di un intervallo, di una categoria se la si
+dà, e `remove-folds` toglie quelli di una categoria. Chiudere un
 fold guarda soltanto quello: `fold-all` costa quanto i blocchi, non il loro
 quadrato. `fold-blocks` trova i blocchi in tre modi: le liste tra parentesi
 che occupano più righe, con lo scanner delle espressioni bilanciate
@@ -13689,6 +13707,23 @@ Il meccanismo è in Rust (@fold); qui si sceglie che cosa piegare.
 + *Una categoria propria.* I fold dei comandi sono nella categoria `folding`:
   `fold-all` toglie i suoi prima di rifarli, e non quelli fatti da altri con
   `make-fold`, che chiude soltanto.
++ *I blocchi chiesti con una funzione da chiamare.* I comandi non chiamano
+  `fold-blocks` direttamente: chiedono a `folding-blocks-functions`, un hook
+  del buffer, passandogli la funzione che piega, e solo se nessuno se ne
+  prende carico usano il `fold-method` del modo. Così una fonte che risponde
+  più tardi --- un server LSP (@mod-lsp) --- e una che risponde subito
+  stanno dietro la stessa domanda, e il modulo non sa nulla dei server. Il
+  comando guarda la riga del punto quando i blocchi arrivano, non quando li
+  ha chiesti.
++ *Tenuti nella sessione, rifatti se il file è lo stesso.* I fold della
+  categoria `folding` di un file vanno nella sessione (@memoria) come valore
+  per nome, `folding-files`, alla chiusura del buffer e prima di ogni
+  scrittura, con la lunghezza del testo e la prima riga di ciascuno; aprendo
+  il file, `find-file-hook` li rifà, dopo che il punto è tornato al suo posto,
+  se la lunghezza è la stessa e per i soli fold la cui prima riga si legge
+  ancora uguale. Un hash del testo direbbe di più, ma non c'è da Lisp, e un
+  fold sbagliato nasconde righe che non dovrebbe: meglio non rifarlo. Per
+  questo il modulo si carica all'avvio (`:demand t`) e non al primo tasto.
 
 === `hl-line` <mod-hl-line>
 
@@ -14172,6 +14207,15 @@ che va.
   senza voce, il modo si spegne da sé dal suo `minor-mode-hook`; il messaggio
   del comando, che arriva dopo, coprirebbe il motivo, che il corpo del comando
   ridice.
++ *I `foldingRange` dietro i comandi di `folding`.* Il modulo si mette su
+  `folding-blocks-functions` per `lsp-mode`, quando `folding` è caricato: con
+  un server pronto che li dà, chiede `textDocument/foldingRange` e passa ai
+  comandi i blocchi dalla fine della prima riga alla fine dell'ultima di ogni
+  intervallo, come li dà `fold-blocks` (@mod-folding). Il client dichiara
+  `lineFoldingOnly`, perché un fold nasconde righe intere e il server lasci
+  fuori la riga della parentesi di chiusura. La risposta vale solo per il
+  testo per cui è stata chiesta (`:buffer`): arrivata dopo una modifica, si
+  scarta, e il comando non fa niente.
 
 === `manpage` <mod-manpage>
 

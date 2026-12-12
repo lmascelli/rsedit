@@ -126,19 +126,30 @@ primitive!(folds_at, args, _env, ctx, {
     Ok(handles(found))
 });
 
-pub const FOLDS_IN_DOC: &str = "(folds-in START END): Return the handles of the folds of the \
-         current buffer that start between START and END, both included, in the order they \
-         start.\n\n\
+pub const FOLDS_IN_DOC: &str = "(folds-in START END &optional CATEGORY): Return the handles of \
+         the folds of the current buffer that start between START and END, both included, in \
+         the order they start; with CATEGORY, only those made in it.\n\n\
          Example:\n\
-         (mapcar 'open-fold (folds-in (point-min) (point-max)))";
+         (mapcar 'open-fold (folds-in (point-min) (point-max) 'folding))";
 
 primitive!(folds_in, args, _env, ctx, {
-    exact_arity(args, 2)?;
+    if args.len() < 2 || args.len() > 3 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 2,
+            got: args.len(),
+        });
+    }
     let (from, to) = (position(args.first())?, position(args.get(1))?);
+    let category = args::optional_name(args.get(2), "Symbol naming a category")?;
     let found = ctx.with_current_buffer(|buf| {
         buf.folds
             .starting_in(from.min(to), from.max(to))
             .into_iter()
+            .filter(|fold| {
+                category
+                    .as_deref()
+                    .is_none_or(|wanted| &*fold.category == wanted)
+            })
             .map(|fold| fold.id)
             .collect::<Vec<_>>()
     });

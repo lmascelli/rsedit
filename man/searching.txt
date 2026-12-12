@@ -119,7 +119,9 @@ SEARCHING AS YOU TYPE
     costs the same in a short file as in a long one. Setting
     `highlight-all-matches' to nil draws the current match alone.
 
-    A match in a fold that is closed opens it, while the search is
+    In a narrowed buffer the search goes through the part alone, and goes
+    round its ends (see narrowing). A match in a fold that is closed
+    opens it, while the search is
     there: going on to another match closes it again, Return leaves it
     open, and C-g closes every fold the search opened (see folding).
 
@@ -151,7 +153,9 @@ REPLACING
     ! are undone together.
 
     Replacing goes from the cursor to the end of the buffer, or through the
-    region when there is one: go to the top first to do a whole buffer. A
+    region when there is one: go to the top first to do a whole buffer. In
+    a narrowed buffer the end is the part's, and a region is kept within
+    the part. A
     match that would run past the end of the region is looked for within
     it, so a+ in a region holding aa of aaaa finds aa. M-x replace-string
     and M-x replace-regexp replace every match there without asking, say
@@ -208,6 +212,9 @@ EVERY MATCH AT ONCE
     file wherever you are, since each entry keeps the full path. The list
     of findings and a language server's list of places name their files
     the same way.
+
+    In a narrowed buffer M-s o lists the lines of the part, numbered from
+    the top of the buffer (see narrowing).
 
     M-x occur-regexp and M-x grep-regexp take a regular expression, and
     M-x grep-in asks which directory to search. Each search makes a new
@@ -354,4 +361,4 @@ KEYS IN OCCUR MODE
     C-c C-k                 grep-kill
 
 SEE ALSO
-    regexps, compile, editing, buffers, folding, first-steps
+    regexps, compile, editing, buffers, narrowing, folding, first-steps

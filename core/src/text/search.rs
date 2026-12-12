@@ -1,5 +1,6 @@
 //! Finding text: what to look for ([`Pattern`]), the next match from a
-//! position, every match in one pass ([`Pattern::scan`]), and the regular
+//! position, every match in one pass ([`Pattern::scan`]), or in the part of
+//! a text a narrowed buffer leaves accessible ([`Part`]), and the regular
 //! expressions `string-match` compiles once. Positions are characters; the
 //! regexp engine's bytes are converted here, and nowhere else.
 //!
@@ -381,6 +382,60 @@ impl Pattern {
         Some((starts, false))
     }
 
+    /// Returns every match within PART, as [`Pattern::scan`] finds them in
+    /// a whole text: offsets in the whole text, lines counted from its
+    /// first, each match's whole line, at most LIMIT of them.
+    pub fn scan_part(&self, part: &Part, limit: usize) -> Scan {
+        let mut scan = self.scan(&part.text, limit.saturating_add(part.slack()));
+        scan.found.retain_mut(|found| {
+            found.start += part.start;
+            found.end += part.start;
+            found.line += part.line;
+            part.from <= found.start && found.end <= part.to
+        });
+        // Asked for more than LIMIT, for those outside the part: past
+        // LIMIT once they are dropped, there were more than it.
+        if scan.found.len() > limit {
+            scan.found.truncate(limit);
+            scan.truncated = true;
+        }
+        scan
+    }
+
+    /// Returns where each match within PART starts, as [`Pattern::starts`]
+    /// does for a whole text, in offsets of the whole text. The text is
+    /// matched up to the part's end, as [`Pattern::search_forward`] matches
+    /// it up to its limit, so that what is counted is what a search finds.
+    pub fn starts_part(
+        &self,
+        part: &Part,
+        limit: usize,
+        keep_going: impl Fn() -> bool,
+    ) -> Option<(Vec<usize>, bool)> {
+        // Nothing to cut when the part reaches the end of what was copied,
+        // as a buffer not narrowed does.
+        let cut = if part.to == part.end {
+            part.text.len()
+        } else {
+            char_to_byte(&part.text, part.to - part.start).unwrap_or(part.text.len())
+        };
+        let before = part.from - part.start;
+        let (mut starts, mut truncated) = self.starts(
+            &part.text[..cut],
+            limit.saturating_add(before + 1),
+            keep_going,
+        )?;
+        starts.retain_mut(|start| {
+            *start += part.start;
+            *start >= part.from
+        });
+        if starts.len() > limit {
+            starts.truncate(limit);
+            truncated = true;
+        }
+        Some((starts, truncated))
+    }
+
     /// Returns the next match at or after byte FROM, as (start, end, groups)
     /// in bytes.
     fn next_match(
@@ -421,6 +476,58 @@ impl Pattern {
                 None
             }
         }
+    }
+}
+
+/// The part of a text a scan may find matches in, FROM to TO, copied with
+/// the whole lines it starts and ends in: so that a match's line is the
+/// whole of it, its column counted from where the line starts, and `^`
+/// means what it means in the whole text. What a narrowed buffer is
+/// scanned as; with nothing narrowed, the whole text.
+#[derive(Clone, Debug, Default)]
+pub struct Part {
+    /// The lines, from the start of the one FROM is on to the end of the
+    /// one TO is on.
+    pub text: String,
+    /// Where `text` starts and ends in the whole text, in characters.
+    pub start: usize,
+    pub end: usize,
+    /// The line `text` starts on, counted from 0.
+    pub line: usize,
+    /// The characters a match must lie within.
+    pub from: usize,
+    pub to: usize,
+}
+
+impl Part {
+    /// Returns the part of TEXT from FROM to TO, both kept within it.
+    pub fn of<B: BufferTrait>(text: &B, from: usize, to: usize) -> Self {
+        let len = text.len();
+        let (from, to) = (from.min(len), to.min(len).max(from.min(len)));
+        let line = text.cursor_1d_to_2d(from).0;
+        let start = text.cursor_2d_to_1d(line, 0);
+        let last = text.cursor_1d_to_2d(to).0;
+        let end = if last + 1 < text.line_count() {
+            text.cursor_2d_to_1d(last + 1, 0).saturating_sub(1).max(to)
+        } else {
+            len
+        };
+        Self {
+            text: text.slice(start, end),
+            start,
+            end,
+            line,
+            from,
+            to,
+        }
+    }
+
+    /// Returns how many matches the ends of the lines copied, outside the
+    /// part, can hold at most, one that runs across each end of it
+    /// included: what a scan asks for beyond its limit, so that dropping
+    /// them leaves it the matches it was asked for.
+    fn slack(&self) -> usize {
+        (self.from - self.start) + self.end.saturating_sub(self.to) + 2
     }
 }
 

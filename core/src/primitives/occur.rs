@@ -8,7 +8,7 @@ use crate::host::remote::connection::Connection;
 use crate::primitives::args;
 use crate::primitives::results::attach;
 use crate::text::results::{Entry, KIND_BUFFER, KIND_FILE, RESULTS_KEY, Results};
-use crate::text::search::Pattern;
+use crate::text::search::{Part, Pattern, Scan};
 use crate::work::{Stop, WorkId};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -128,7 +128,18 @@ fn collect<B: BufferTrait>(
     if room == 0 {
         return 0;
     }
-    let scan = pattern.scan(text, room);
+    collect_scan(ctx, listing, searched, pattern.scan(text, room))
+}
+
+/// Adds what SCAN found in SEARCHED to the set of LISTING's buffer, writes
+/// each line into the buffer, and returns how many were added, as
+/// [`collect`] does.
+fn collect_scan<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    listing: Listing,
+    searched: Searched,
+    scan: Scan,
+) -> usize {
     if scan.found.is_empty() {
         return 0;
     }
@@ -348,7 +359,7 @@ fn open_results<B: BufferTrait>(
 
 pub const OCCUR_SCAN_DOC: &str = "(occur--scan PATTERN &optional REGEXP MODE): List every line of \
          this buffer matching PATTERN in an output buffer, in MODE or `occur-mode', and return its \
-         name.";
+         name. In a narrowed buffer, the lines of the part.";
 
 primitive!(occur_scan, args, env, ctx, {
     let source_pattern = args::text(args.first())?;
@@ -361,8 +372,10 @@ primitive!(occur_scan, args, env, ctx, {
     )
     .map_err(EvalError::RuntimeMessage)?;
     let source = ctx.get_current_buffer_name();
-    let text = ctx.with_current_buffer(|buf| buf.text.to_string());
-    ctx.consume_fuel(u32::try_from(text.chars().count()).unwrap_or(u32::MAX))?;
+    // The part of a narrowed buffer, whole lines around it, and the lines
+    // still numbered from the top of the buffer.
+    let part = ctx.with_current_buffer(|buf| Part::of(&buf.text, buf.begv(), buf.zv()));
+    ctx.consume_fuel(u32::try_from(part.to - part.from).unwrap_or(u32::MAX))?;
 
     let Some(buffer) = open_results(
         ctx,
@@ -379,17 +392,15 @@ primitive!(occur_scan, args, env, ctx, {
         buffer: &buffer,
         writer: None,
     };
-    let found = collect(
+    let found = collect_scan(
         ctx,
         listing,
-        &pattern,
         Searched {
             kind: KIND_BUFFER,
             source: &source,
             name: &source,
         },
-        &text,
-        DEFAULT_LIMIT,
+        pattern.scan_part(&part, DEFAULT_LIMIT),
     );
     finish(ctx, listing, found);
     ctx.set_current_results(Some(buffer.clone()));

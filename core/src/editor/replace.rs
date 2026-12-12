@@ -20,8 +20,8 @@ pub(crate) const REPLACE_QUESTION: &str = "query-replace";
 
 impl<B: BufferTrait> EditorState<B> {
     /// Begins replacing SOURCE with REPLACEMENT in the current buffer -- in
-    /// the region when the mark is active, from point to the end otherwise --
-    /// and finds the first match.
+    /// the region when the mark is active, from point to the end otherwise,
+    /// the end of the part when it is narrowed -- and finds the first match.
     ///
     /// Returns the error a bad pattern gave, or `None` for a replace begun.
     /// Whether it found anything is for [`Self::replace_match`] to answer.
@@ -38,15 +38,18 @@ impl<B: BufferTrait> EditorState<B> {
             Err(why) => return Some(why),
         };
         let buffer = self.get_current_buffer_name();
+        // Within the part of a narrowed buffer, which alone can be changed: a
+        // mark set before narrowing may lie outside it.
         let (origin, limit) = self.with_current_buffer(|buf| {
-            match crate::buffer::mark::region_bounds(
+            let (begv, zv) = (buf.begv(), buf.zv());
+            let (start, end) = crate::buffer::mark::region_bounds(
                 buf.mark,
                 buf.text.cursor_pos_1d(),
                 buf.text.len(),
-            ) {
-                Some((start, end)) => (start, end),
-                None => (buf.text.cursor_pos_1d(), buf.text.len()),
-            }
+            )
+            .unwrap_or((buf.text.cursor_pos_1d(), zv));
+            let start = start.clamp(begv, zv);
+            (start, end.clamp(start, zv))
         });
         let mut session = Replace::new(
             buffer,

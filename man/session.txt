@@ -28,7 +28,9 @@ DESCRIPTION
     (setq save-tabs nil), and the `tabs' page says what comes back.
 
     Lisp code -- your init.lisp, a module, a plugin -- can keep values of
-    its own there too, each under a name: see VALUES KEPT BY NAME.
+    its own there too, each under a name: see VALUES KEPT BY NAME. The
+    folding module keeps the folds of each file there, as the `folding'
+    page says.
 
     They are kept in one file, `session', in the state directory: the
     `configuration' page says where that is. The file is the editor's:
@@ -190,4 +192,4 @@ KEYS
     M-g r                   find-recent-file
 
 SEE ALSO
-    files, minibuffer, configuration
+    files, minibuffer, folding, configuration

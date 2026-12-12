@@ -5,7 +5,7 @@
 use super::*;
 use crate::primitives::results::entry_form;
 use crate::text::results::{Entry, KIND_BUFFER};
-use crate::text::search::{Pattern, Scan};
+use crate::text::search::{Part, Pattern, Scan};
 
 /// How many matches a scan collects before it gives up, when nothing says.
 const DEFAULT_LIMIT: usize = 10_000;
@@ -38,7 +38,7 @@ pub const SCAN_BUFFER_DOC: &str = "(scan-buffer PATTERN &optional REGEXP LIMIT B
          entry is (KIND SOURCE LINE COLUMN OFFSET TEXT MATCH-START MATCH-END), the last two being \
          where the match is in its line, TEXT. TRUNCATED is t when LIMIT, 10000 if not given, \
          stopped the scan. With REGEXP non-nil, PATTERN is a regular expression; case follows \
-         `case-fold-search'.\n\n\
+         `case-fold-search'. A narrowed buffer is scanned in its part.\n\n\
          Example:\n\
          (scan-buffer \"TODO\") => (nil ((\"buffer\" \"notes.txt\" 3 4 57 \"    TODO: this\" 4 8)))";
 
@@ -61,15 +61,18 @@ primitive!(scan_buffer, args, env, ctx, {
     };
     let pattern = Pattern::new(&pattern, regexp, crate::feature::isearch::case_fold(&env))
         .map_err(EvalError::RuntimeMessage)?;
-    let Some(haystack) = ctx.with_buffer(&source, |buf| buf.text.to_string()) else {
+    // A narrowed buffer's part, as every function that reads a whole buffer
+    // reads it.
+    let Some(part) = ctx.with_buffer(&source, |buf| Part::of(&buf.text, buf.begv(), buf.zv()))
+    else {
         ctx.log_diagnostic(&format!("scan-buffer: no buffer called {source}"));
         return Ok(ELispExp::nil());
     };
     // Priced by the characters walked, not by the call: a megabyte for one
     // unit would let a loop do unbounded work inside a budget meant to bound
     // it.
-    ctx.consume_fuel(u32::try_from(haystack.chars().count()).unwrap_or(u32::MAX))?;
-    let scan = pattern.scan(&haystack, limit);
+    ctx.consume_fuel(u32::try_from(part.to - part.from).unwrap_or(u32::MAX))?;
+    let scan = pattern.scan_part(&part, limit);
     Ok(answer(KIND_BUFFER, &source, &scan))
 });
 

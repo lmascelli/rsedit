@@ -11,8 +11,14 @@ use crate::buffer::Mark;
 use crate::feature::isearch::{self, COUNT_AT_ONCE, COUNT_WORK};
 use crate::feature::minibuffer::PROMPT_BUFFER;
 use crate::text::isearch::{COUNT_LIMIT, Counting, Direction, Isearch, MatchCount};
-use crate::text::search::Pattern;
+use crate::text::search::{Part, Pattern};
 use std::sync::Arc;
+
+/// Returns the part of BUF a search goes through, copied: all of it, or the
+/// part it is narrowed to.
+fn accessible<B: BufferTrait>(buf: &crate::buffer::Buffer<B>) -> Part {
+    Part::of(&buf.text, buf.begv(), buf.zv())
+}
 
 /// Makes SESSION's count of PATTERN, typed as TYPED, or asks for it, unless
 /// it already has it for this version of the buffer: at once in a buffer of
@@ -46,10 +52,10 @@ fn count<B: BufferTrait>(
     if len <= COUNT_AT_ONCE {
         // A count still being made for an earlier pattern is of no use now.
         ctx.work().cancel_named(COUNT_WORK);
-        let text = ctx
-            .with_buffer(&session.buffer, |buf| buf.text.to_string())
+        let part = ctx
+            .with_buffer(&session.buffer, accessible)
             .unwrap_or_default();
-        if let Some((starts, truncated)) = pattern.starts(&text, COUNT_LIMIT, || true) {
+        if let Some((starts, truncated)) = pattern.starts_part(&part, COUNT_LIMIT, || true) {
             let _ = counting.result.set(MatchCount { starts, truncated });
         }
         return;
@@ -59,8 +65,7 @@ fn count<B: BufferTrait>(
     let result = counting.result;
     ctx.spawn_work(COUNT_WORK, move |state, stop, id| {
         // Copied under the buffer's lock, and counted with it given back.
-        let Some((text, now)) =
-            state.with_buffer(&buffer, |buf| (buf.text.to_string(), buf.version))
+        let Some((part, now)) = state.with_buffer(&buffer, |buf| (accessible(buf), buf.version))
         else {
             return;
         };
@@ -68,7 +73,8 @@ fn count<B: BufferTrait>(
         if now != version {
             return;
         }
-        let Some((starts, truncated)) = pattern.starts(&text, COUNT_LIMIT, || !stop.is_cancelled())
+        let Some((starts, truncated)) =
+            pattern.starts_part(&part, COUNT_LIMIT, || !stop.is_cancelled())
         else {
             return;
         };
@@ -147,7 +153,8 @@ pub const ISEARCH_FORWARD_DOC: &str = "(isearch-forward): Search forward as you 
          any key the search does not use, C-n or M-x, which then runs as usual; C-g or Escape \
          goes back to where the search started. Case is ignored unless `case-fold-search' is \
          nil or the pattern has a capital letter. A match in a closed fold opens it for as long \
-         as the search is on it, and it stays open where the search ends.";
+         as the search is on it, and it stays open where the search ends. In a narrowed \
+         buffer only the part is searched.";
 
 primitive!(isearch_forward, _args, env, ctx, {
     begin(env, ctx, Direction::Forward, false)
@@ -285,8 +292,8 @@ fn repeat<B: BufferTrait>(
     } else if session.failing {
         // Already run out once, and asked again: that second press is the
         // decision to go round. See `Isearch::wrap`.
-        let len = isearch::searched_len(ctx, &session);
-        session.wrap(len);
+        let (start, end) = isearch::searched_bounds(ctx, &session);
+        session.wrap(start, end);
     } else {
         session.advance();
     }
@@ -300,7 +307,7 @@ fn repeat<B: BufferTrait>(
 
 pub const ISEARCH_REPEAT_FORWARD_DOC: &str = "(isearch-repeat-forward): Go on to the next match, \
          turning the search round if it was going backward; after a failed search, start again \
-         from the top of the buffer; with nothing typed, search for the last search's pattern. \
+         from the top of the buffer, or of the part it is narrowed to; with nothing typed, search for the last search's pattern. \
          C-s inside a search.";
 
 primitive!(isearch_repeat_forward, _args, _env, ctx, {
@@ -309,7 +316,7 @@ primitive!(isearch_repeat_forward, _args, _env, ctx, {
 
 pub const ISEARCH_REPEAT_BACKWARD_DOC: &str = "(isearch-repeat-backward): Go back to the previous \
          match, turning the search round if it was going forward; after a failed search, start \
-         again from the end of the buffer; with nothing typed, search back for the last search's \
+         again from the end of the buffer, or of its part; with nothing typed, search back for the last search's \
          pattern. C-r inside a search.";
 
 primitive!(isearch_repeat_backward, _args, _env, ctx, {

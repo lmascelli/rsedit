@@ -111,7 +111,8 @@ WHAT A FUNCTION IS TOLD
     where it has nothing to say, and the next is asked, so that two
     modules need not know of each other. listed-buffers-functions,
     eshell-open-functions, compile-run-functions,
-    shell-command-run-functions and lsp-root-functions are of that kind.
+    shell-command-run-functions, lsp-root-functions and
+    folding-blocks-functions are of that kind.
     Others stop at the first function that answers nil, and nil means no:
     a function answers t when it has nothing against.
     close-buffer-query-functions and kill-editor-query-functions are of
@@ -315,6 +316,10 @@ THE GLOBAL HOOKS
                                 the directory a language server for FILE
                                 runs in, or timeout to be asked again
                                 (see lsp)
+        folding-blocks-functions CALLBACK
+                                the blocks a folding command folds;
+                                non-nil when a function gives them to
+                                CALLBACK, now or later (see folding)
 
     The last group is how a module that gives each tab buffers, a shell
     or a build of its own, as project-tab-mode does (see project), answers

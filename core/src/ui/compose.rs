@@ -1086,10 +1086,14 @@ pub fn match_highlights<B: BufferTrait>(
         text.len()
     };
     let haystack = text.slice(visible_from, visible_to);
+    // A search goes through a narrowed buffer's part alone, and the matches
+    // drawn are those it can go to: not those on the part of its first or
+    // last line that the window does not show.
+    let (begv, zv) = (buf.begv(), buf.zv());
     let mut highlights = Vec::new();
     for found in marks.pattern.scan(&haystack, MATCHES_PER_WINDOW).found {
         let (start, end) = (visible_from + found.start, visible_from + found.end);
-        if start == end || start < marks.from || end > marks.to {
+        if start == end || start < marks.from.max(begv) || end > marks.to.min(zv) {
             continue;
         }
         highlights.extend(span_highlights(

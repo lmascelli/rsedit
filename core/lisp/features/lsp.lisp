@@ -407,6 +407,7 @@ buffer has the same text; :timed, it is dropped after `lsp-request-timeout';
                                                   "regexp" "operator" "decorator")
                              "tokenModifiers" (vector)
                              "formats" (vector "relative"))
+                   "foldingRange" (make-map "lineFoldingOnly" t)
                    "formatting" (make-map)
                    "rangeFormatting" (make-map)
                    "completion" (make-map "completionItem"
@@ -2128,6 +2129,51 @@ buffer says; with more than one, list them for M-g n. `lsp-go-back' returns."
                             :buffer buffer :timed t))
             (message "%s does not give full or range semantic tokens" (lsp--label server))))))
   nil)
+
+;; ---------------------------------------------------------------------------
+;; Folding ranges
+;; ---------------------------------------------------------------------------
+
+(defun lsp--line-end (line)
+  "The offset where LINE of the current buffer, counted from 0 as the
+server counts it, ends before its newline."
+  (save-excursion
+    (goto-char (line-column-to-position (+ 1 line) 0))
+    (end-of-line)
+    (point)))
+
+(defun lsp--fold-blocks (result)
+  "The blocks of RESULT, an answer to textDocument/foldingRange, in the
+current buffer, as `fold-blocks' gives them: (START . END) from the end of
+each range's first line to the end of its last, those of one line left
+out, in the order the server gave them."
+  (let ((blocks nil))
+    (dolist (range (lsp--list result))
+      (let ((first (lsp--field range "startLine"))
+            (last (lsp--field range "endLine")))
+        (when (and (numberp first) (numberp last) (> last first))
+          (setq blocks (cons (cons (lsp--line-end first) (lsp--line-end last))
+                             blocks)))))
+    (reverse blocks)))
+
+(defun lsp--folding-blocks (callback)
+  "t, after asking the server of the current buffer for its folding ranges,
+which go to CALLBACK as blocks once they arrive, in the buffer; nil when it
+has no ready server that gives them, so that the folding commands find the
+blocks themselves. On folding-blocks-functions, for lsp-mode."
+  (let ((server (lsp--server-here))
+        (buffer (current-buffer)))
+    (when (lsp--provider server "foldingRangeProvider")
+      (lsp--request server "textDocument/foldingRange" (lsp--document-params)
+                    (lambda (server result)
+                      (with-current-buffer
+                       buffer
+                       (lambda () (funcall callback (lsp--fold-blocks result)))))
+                    :buffer buffer :timed t :replace t)
+      t)))
+
+(with-eval-after-load 'folding
+  (add-hook 'lsp-mode "folding-blocks-functions" 'lsp--folding-blocks))
 
 (defcommand lsp-clear-decorations () nil
   "Clear the document's LSP highlights, inlay hints and semantic colours."

@@ -139,8 +139,10 @@
            ("C-c m l" . mc/edit-lines)
            ("C-c m e" . mc/clear)))
 
-  ;; Folding, on hideshow's keys: the `folding' manual page.
+  ;; Folding, on hideshow's keys: the `folding' manual page. Loaded at once,
+  ;; so that a file opened gets back the folds the session kept for it.
   (use-package folding
+    :demand t
     :bind (("C-c @ C-c" . fold-toggle)
            ("C-c @ C-h" . fold-close)
            ("C-c @ C-s" . fold-open)
