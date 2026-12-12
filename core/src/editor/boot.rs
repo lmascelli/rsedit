@@ -434,6 +434,12 @@ pub fn create_global_env<B: BufferTrait>()
         ELispExp::t(),
     );
 
+    // The line a page ends at: one that starts with a Control-L.
+    env.set_variable(
+        crate::primitives::narrowing::PAGE_DELIMITER.into(),
+        ELispExp::string(crate::primitives::narrowing::DEFAULT_PAGE_DELIMITER.to_string()),
+    );
+
     // The column paragraphs are filled to.
     env.set_variable(
         crate::primitives::fill::FILL_COLUMN.into(),

@@ -58,6 +58,10 @@
 (put 'python-mode 'tab-width 4)
 (put 'python-mode 'indent-function 'python-indent-line)
 (put 'python-mode 'indent-levels-function 'python-indent-levels)
+;; Its blocks are its indentation, for folding and `narrow-to-defun', and a
+;; definition starts with def or class.
+(put 'python-mode 'fold-method 'indentation)
+(put 'python-mode 'defun-start "\\s*(async\\s+)?(def|class)\\b")
 ;; The line Return ends is left where it is, as in Emacs: in Python where it
 ;; belongs is a choice, made with Tab, that indenting it again would undo.
 (put 'python-mode 'electric-indent-inhibit t)

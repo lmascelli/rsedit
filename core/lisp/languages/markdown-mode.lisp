@@ -32,6 +32,10 @@
 (set-comment-syntax 'markdown-mode '(("<!--" "-->")))
 (put 'markdown-mode 'tab-width 4)
 (put 'markdown-mode 'indent-function 'markdown-indent-line)
+;; Its blocks are its sections, for folding and `narrow-to-defun', which
+;; narrows to the innermost one.
+(put 'markdown-mode 'fold-method "#+ ")
+(put 'markdown-mode 'defun-start "#+ ")
 (put 'markdown-mode 'electric-indent-inhibit t)
 (put 'markdown-mode 'electric-indent-keep-trailing-space t)
 (put 'markdown-mode 'lsp-server-default '("marksman" ("marksman" "server")))

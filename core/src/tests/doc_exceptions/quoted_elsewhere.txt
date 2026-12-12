@@ -21,6 +21,7 @@ table-cell-mode
 bold
 brackets
 close
+defun-start
 double-click-command
 escape
 filename

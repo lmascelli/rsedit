@@ -18,6 +18,7 @@ use crate::jobs::watcher::WATCH_FILE_INTERVAL;
 use crate::primitives::fill::{
     FILL_COLUMN, FILL_COMMENTS, FILL_SEPARATE_COMMENTS, FILL_SEPARATE_LIST_ITEMS,
 };
+use crate::primitives::narrowing::PAGE_DELIMITER;
 use crate::primitives::terminals::{TERM_NAME, TERM_PALETTE, TERM_SCROLLBACK_LINES};
 use crate::primitives::verbs::DELETE_TRAILING_LINES;
 use risp::VARIABLE_DOCUMENTATION;
@@ -565,6 +566,15 @@ pub const SETTINGS: &[Setting] = &[
               Example:\n\
               \x20 (setq tab-width 8)\n\
               \x20 (put 'makefile-mode 'tab-width 8)",
+    },
+    Setting {
+        name: PAGE_DELIMITER,
+        doc: "The regexp a page of a buffer ends at, for `narrow-to-page': a line that starts \
+              with a Control-L, \"^\\\\x0c\", unless you change it, as in Emacs. Its `^' is the \
+              start of any line. A mode can have its own, as a page-delimiter property, which \
+              wins over this in its buffers; anything but a string counts as the default.\n\n\
+              Example:\n\
+              \x20 (setq page-delimiter \"^(\\\\x0c|;;; )\")",
     },
     Setting {
         name: REMOTE_SSH_PROGRAM,

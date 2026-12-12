@@ -159,6 +159,10 @@ on, going back over the lines it continues. Point ends at that line's start."
 
 (put 'rust-mode 'tab-width 4)
 (put 'rust-mode 'indent-function 'rust-indent-line)
+;; What `narrow-to-defun' narrows to: the innermost item, a method and not
+;; the impl around it.
+(put 'rust-mode 'defun-start
+     "\\s*(pub(\\([^)]*\\))?\\s+)?((default|async|const|unsafe|extern(\\s+\"[^\"]*\")?)\\s+)*((fn|struct|enum|union|trait|impl|mod)\\b|macro_rules!)")
 ;; A brace typed first on its line puts it in its place at once.
 (put 'rust-mode 'electric-indent-chars '("{" "}"))
 

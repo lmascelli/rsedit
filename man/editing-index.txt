@@ -327,6 +327,8 @@ NARROWING
     On the `narrowing' page:
 
         narrow-to-region          make a part the only part there is
+        narrow-to-defun           narrow to the definition point is in
+        narrow-to-page            narrow to the page point is on
         widen                     make all of the buffer accessible again
         buffer-narrowed-p         whether the buffer is narrowed
         save-restriction          run code, then put the narrowing back

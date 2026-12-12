@@ -1,19 +1,67 @@
 ;;; common-keymaps --- the default bindings, on Emacs' keys.
 ;;;
-;;; The global keymap, a group of keys for each manual page that tells them;
-;;; a mode's own keys are in its module. User manual: the `keymaps' page.
+;;; The global keymap, a section for each keymap a key goes through: the keys
+;;; typed alone, then those after a prefix, C-x and the prefixes under it,
+;;; C-x r, C-x n and C-x C-k, and M-g; then the keys that repeat a command
+;;; just run. Within a section the keys come in groups, each with the manual
+;;; page that tells them. A mode's own keys, and a module's, are in its
+;;; module: C-x b in buffer-list, M-s o in occur, Return in indent.
+;;; User manual: the `keymaps' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-common-keymaps>`.
+;;;
+;;; Sections:
+;;;   The commands of this file
+;;;   Keys typed alone
+;;;   C-x: files, buffers, windows and the rest
+;;;   C-x r: rectangles
+;;;   C-x n: narrowing
+;;;   C-x C-k: keyboard macros
+;;;   M-g: going to a place
+;;;   Repeat keys
+;;;   Without a key here
 
 (require 'debug)
 (require 'indent)
 
-(define-key nil "<backspace>" 'delete-backward-char)
+;; ---------------------------------------------------------------------------
+;; The commands of this file
+;; ---------------------------------------------------------------------------
 
-;; Moving, typing and the small verbs: the `editing' manual page. The keys
-;; for lines run the `move-' commands, by visual rows where the buffer wraps
-;; (the `wrapping' page) and by lines elsewhere; the Lisp commands
-;; `next-line', `beginning-of-line' and the others always move by lines.
-;; The arrows, bound in the core, run the same two vertical ones.
+;; M-:, an expression evaluated at a prompt: the `minibuffer' manual page.
+(defun eval-expression-confirm (input)
+  "Evaluate INPUT, a string, and show it in the echo area with its value, or
+with the error when it fails."
+  ;; At the top level, so that what INPUT defines outlives this function; and
+  ;; with the failure caught, so that a bad expression is reported rather than
+  ;; ending the confirm.
+  (let ((outcome (eval-string-top-level input)))
+    (if (car outcome)
+        (message "%s => %s" input (nth 1 outcome))
+        (message "%s !! %s" input (nth 1 outcome)))))
+
+(defun eval-expression-prompt ()
+  "Ask for a Lisp expression, and evaluate it in the running editor. M-:."
+  (minibuffer-read "Eval:" 'eval-expression-confirm nil nil))
+(register-command "eval-expression-prompt" nil)
+
+;; Background workers, by name with M-x: the `background' manual page.
+(defun list-workers ()
+  "Say in the echo area which workers and jobs started from Lisp are running."
+  (let ((names (running-workers)))
+    (if (null names)
+        (message "No workers running")
+        (message "Workers: %s" names))))
+(register-command "list-workers" nil)
+
+;; ---------------------------------------------------------------------------
+;; Keys typed alone
+;; ---------------------------------------------------------------------------
+
+;; Moving: the `editing' manual page. The keys for lines run the `move-'
+;; commands, by visual rows where the buffer wraps (the `wrapping' page) and
+;; by lines elsewhere; the Lisp commands `next-line', `beginning-of-line' and
+;; the others always move by lines. The arrows, bound in the core, run the
+;; same two vertical ones.
 (define-key nil "C-a" 'move-beginning-of-line)
 (define-key nil "C-e" 'move-end-of-line)
 (define-key nil "C-f" 'forward-char)
@@ -32,47 +80,48 @@
 (define-key nil "C-<home>" 'beginning-of-buffer)
 (define-key nil "C-<end>" 'end-of-buffer)
 
-;; As in Emacs: the line splits at point, and point stays. `open-line-above'
-;; and `open-line-below' are there by name.
-(define-key nil "C-o" 'open-line)
+;; Motion over balanced expressions: the `editing' manual page. `up-list' is
+;; left unbound, as in Emacs.
+(define-key nil "C-M-f" 'forward-sexp)
+(define-key nil "C-M-b" 'backward-sexp)
+(define-key nil "C-M-k" 'kill-sexp)
+(define-key nil "C-M-<backspace>" 'backward-kill-sexp)
+(define-key nil "C-M-u" 'backward-up-list)
+(define-key nil "C-M-d" 'down-list)
 
-;; Going to a line. M-g is a prefix in Emacs, and both of the keys after it
-;; reach the same command, so both are bound.
-(define-key nil "M-g g" 'goto-line)
-(define-key nil "M-g M-g" 'goto-line)
-
-;; Completion at point: the `completion' manual page. C-M-i is the same
-;; keystroke as M-<tab> on most terminals, so both are bound.
-(define-key nil "C-M-i" 'completion-at-point)
-(define-key nil "M-tab" 'completion-at-point)
-
-;; Scrolling: the `windows' manual page.
+;; Scrolling, and C-l: the `windows' manual page.
 (define-key nil "C-v" 'scroll-up-command)
 (define-key nil "M-v" 'scroll-down-command)
 (define-key nil "<next>" 'scroll-up-command)
 (define-key nil "<prior>" 'scroll-down-command)
 (define-key nil "C-M-v" 'scroll-other-window)
 (define-key nil "C-M-S-v" 'scroll-other-window-down)
+(define-key nil "C-l" 'recenter)
 
 ;; Deleting and killing: the `editing' and `killing' manual pages.
 ;; electric-pair.lisp takes Backspace, C-d and Delete over when it is loaded.
+(define-key nil "<backspace>" 'delete-backward-char)
 (define-key nil "C-d" 'delete-char)
 (define-key nil "<delete>" 'delete-char)
 (define-key nil "C-k" 'kill-line)
 (define-key nil "M-d" 'kill-word)
 (define-key nil "M-<backspace>" 'backward-kill-word)
 
+;; As in Emacs: the line splits at point, and point stays. `open-line-above'
+;; and `open-line-below' are there by name.
+(define-key nil "C-o" 'open-line)
+
 ;; Undo and redo: the `editing' manual page. Both C-/ and C-_, since most
-;; terminals report C-/ as C-_.
+;; terminals report C-/ as C-_. Redo on `C-?', where Emacs 28 put
+;; `undo-redo'; some terminals cannot send it, and the page says what to do
+;; then.
 (define-key nil "C-/" 'undo)
 (define-key nil "C-_" 'undo)
-(define-key nil "C-x u" 'undo)
-
-;; Redo on `C-?', where Emacs 28 put `undo-redo'. Some terminals cannot send
-;; it: the `editing' manual page says what to do then.
 (define-key nil "C-?" 'redo)
 
-;; The mark, the region and the kill ring: the `killing' manual page.
+;; The mark, the region and the kill ring: the `killing' manual page. The
+;; region is drawn in the face region, reverse video unless a theme says
+;; otherwise: the `themes' manual page says how to change a face.
 (define-key nil "C-<space>" 'set-mark)
 (define-key nil "C-w" 'kill-region)
 (define-key nil "M-w" 'kill-ring-save)
@@ -93,12 +142,51 @@
 (define-key nil "C-S-<up>" '(shift-select 'backward-paragraph))
 (define-key nil "C-S-<down>" '(shift-select 'forward-paragraph))
 
-;; The region is drawn in the face region, reverse video unless a theme says
-;; otherwise: the `themes' manual page says how to change a face.
+;; The small verbs: the `editing' manual page. `duplicate-line' is left
+;; unbound, wanted too seldom to spend a key on.
+(define-key nil "M-u" 'upcase-word)
+(define-key nil "M-l" 'downcase-word)
+(define-key nil "M-c" 'capitalize-word)
+(define-key nil "M-\\" 'delete-horizontal-space)
+(define-key nil "M-<space>" 'just-one-space)
+(define-key nil "M-m" 'back-to-indentation)
+(define-key nil "M-^" 'join-line)
+(define-key nil "C-t" 'transpose-chars)
+(define-key nil "M-t" 'transpose-words)
+(define-key nil "M-z" 'zap-to-char)
 
-;; Keys, and sequences of them: the `keymaps' manual page.
-(define-key nil "C-x C-x" 'exchange-point-and-mark)
-(define-key nil "C-x h" 'mark-whole-buffer)
+;; Comments: the `editing' manual page. `comment-indent' is left unbound:
+;; the key most fingers reach for is the toggle.
+(define-key nil "M-;" 'comment-dwim)
+
+;; Searching and replacing, and `case-fold-search': the `searching' manual
+;; page.
+(define-key nil "C-s" 'isearch-forward)
+(define-key nil "C-r" 'isearch-backward)
+(define-key nil "C-M-s" 'isearch-forward-regexp)
+(define-key nil "C-M-r" 'isearch-backward-regexp)
+(define-key nil "M-%" 'query-replace)
+(define-key nil "C-M-%" 'query-replace-regexp)
+
+;; Completion at point: the `completion' manual page. C-M-i is the same
+;; keystroke as M-<tab> on most terminals, so both are bound.
+(define-key nil "C-M-i" 'completion-at-point)
+(define-key nil "M-tab" 'completion-at-point)
+
+;; Tab and Shift-Tab: the `indentation' manual page. Return is bound in
+;; indent.lisp, beside the command it runs.
+(define-key nil "tab" 'indent-for-tab-command)
+(define-key nil "S-<tab>" 'indent-rigidly-left)
+
+;; C-g: the `editing' manual page.
+(define-key nil "C-g" 'keyboard-quit)
+
+;; M-:, with its command above: the `minibuffer' manual page.
+(define-key nil "M-:" 'eval-expression-prompt)
+
+;; ---------------------------------------------------------------------------
+;; C-x: files, buffers, windows and the rest
+;; ---------------------------------------------------------------------------
 
 ;; Files and buffers: the `files' and `buffers' manual pages.
 (define-key nil "C-x C-f" 'find-file)
@@ -108,7 +196,7 @@
 (define-key nil "C-x k" 'kill-buffer)
 (define-key nil "C-x C-q" 'read-only-mode)
 
-;; Windows: the `windows' manual page. After C-x o, a bare o goes on.
+;; Windows: the `windows' manual page.
 (define-key nil "C-x 2" 'split-window-below)
 (define-key nil "C-x 3" 'split-window-right)
 (define-key nil "C-x 0" 'delete-window)
@@ -119,55 +207,34 @@
 (define-key nil "C-x {" 'shrink-window-horizontally)
 (define-key nil "C-x +" 'balance-windows)
 
-(define-repeat-key 'other-window "o")
+;; The mark: the `keymaps' manual page.
+(define-key nil "C-x C-x" 'exchange-point-and-mark)
+(define-key nil "C-x h" 'mark-whole-buffer)
 
-;; Repeating: the `keymaps' manual page. C-x z repeats any command, and undo
-;; and redo, often wanted several times running, have repeat keys of their own.
+;; Undo, and repeating any command: the `editing' and `keymaps' manual
+;; pages.
+(define-key nil "C-x u" 'undo)
 (define-key nil "C-x z" 'repeat)
-(define-repeat-key 'repeat "z")
-(define-repeat-key 'undo "u")
-(define-repeat-key 'redo "r")
 
-;; Searching, and walking a list of places: the `searching' manual page.
-(define-key nil "C-s" 'isearch-forward)
-(define-key nil "C-r" 'isearch-backward)
-(define-key nil "C-M-s" 'isearch-forward-regexp)
-
-(define-key nil "M-g n" 'next-error)
-(define-key nil "M-g p" 'previous-error)
-
-;; The small verbs, on Emacs' keys: the `editing' manual page.
-;; `duplicate-line' is left unbound, wanted too seldom to spend a key on.
-(define-key nil "M-u" 'upcase-word)
-(define-key nil "M-l" 'downcase-word)
-(define-key nil "M-c" 'capitalize-word)
-(define-key nil "M-\\" 'delete-horizontal-space)
-(define-key nil "M-<space>" 'just-one-space)
+;; The small verbs and comments on C-x: the `editing' manual page.
 (define-key nil "C-x C-o" 'delete-blank-lines)
-(define-key nil "M-m" 'back-to-indentation)
-(define-key nil "M-^" 'join-line)
-(define-key nil "C-t" 'transpose-chars)
-(define-key nil "M-t" 'transpose-words)
 (define-key nil "C-x C-t" 'transpose-lines)
-(define-key nil "M-z" 'zap-to-char)
-
-;; Comments: the `editing' manual page. `comment-indent' is left unbound:
-;; the key most fingers reach for is the toggle.
-(define-key nil "M-;" 'comment-dwim)
 (define-key nil "C-x C-;" 'comment-line)
 
-;; Keyboard macros: the `macros' manual page. After C-x e, a bare e plays it
-;; again.
+;; Recording and playing a keyboard macro: the `macros' manual page.
 (define-key nil "C-x (" 'kmacro-start-macro)
 (define-key nil "C-x )" 'kmacro-end-macro)
 (define-key nil "C-x e" 'kmacro-end-and-call-macro)
-(define-repeat-key 'kmacro-end-and-call-macro "e")
-(define-key nil "C-x C-k C-i" 'kmacro-insert-counter)
-(define-key nil "C-x C-k C-c" 'kmacro-set-counter)
 
-;; Rectangles: the `rectangles' manual page. `C-x r' is where Emacs keeps
-;; them, and its registers too; the letters registers use are free here.
+;; The rectangle the region makes: the `rectangles' manual page.
 (define-key nil "C-x <space>" 'rectangle-mark-mode)
+
+;; ---------------------------------------------------------------------------
+;; C-x r: rectangles
+;; ---------------------------------------------------------------------------
+
+;; The `rectangles' manual page. `C-x r' is where Emacs keeps them, and its
+;; registers too; the letters registers use are free here.
 (define-key nil "C-x r k" 'kill-rectangle)
 (define-key nil "C-x r d" 'delete-rectangle)
 (define-key nil "C-x r M-w" 'copy-rectangle-as-kill)
@@ -176,68 +243,62 @@
 (define-key nil "C-x r c" 'clear-rectangle)
 (define-key nil "C-x r t" 'string-rectangle)
 
-;; Narrowing: the `narrowing' manual page. `C-x n' is where Emacs keeps it.
+;; ---------------------------------------------------------------------------
+;; C-x n: narrowing
+;; ---------------------------------------------------------------------------
+
+;; The `narrowing' manual page. `C-x n' is where Emacs keeps it.
 (define-key nil "C-x n n" 'narrow-to-region)
+(define-key nil "C-x n d" 'narrow-to-defun)
+(define-key nil "C-x n p" 'narrow-to-page)
 (define-key nil "C-x n w" 'widen)
 
-;; Replacing, and `case-fold-search': the `searching' manual page.
-(define-key nil "M-%" 'query-replace)
-(define-key nil "C-M-%" 'query-replace-regexp)
-(define-key nil "C-M-r" 'isearch-backward-regexp)
+;; ---------------------------------------------------------------------------
+;; C-x C-k: keyboard macros
+;; ---------------------------------------------------------------------------
 
-;; Motion over balanced expressions: the `editing' manual page.
-(define-key nil "C-M-f" 'forward-sexp)
-(define-key nil "C-M-b" 'backward-sexp)
-(define-key nil "C-M-k" 'kill-sexp)
-(define-key nil "C-M-<backspace>" 'backward-kill-sexp)
-(define-key nil "C-M-u" 'backward-up-list)
-(define-key nil "C-M-d" 'down-list)
+;; The macro's counter: the `macros' manual page.
+(define-key nil "C-x C-k C-i" 'kmacro-insert-counter)
+(define-key nil "C-x C-k C-c" 'kmacro-set-counter)
 
-;; `up-list' is left unbound, as in Emacs.
+;; ---------------------------------------------------------------------------
+;; M-g: going to a place
+;; ---------------------------------------------------------------------------
 
-;; C-l: the `windows' manual page.
-(define-key nil "C-l" 'recenter)
+;; Going to a line: the `editing' manual page. M-g is a prefix in Emacs, and
+;; both of the keys after it reach the same command, so both are bound.
+(define-key nil "M-g g" 'goto-line)
+(define-key nil "M-g M-g" 'goto-line)
 
-;; Tab and Shift-Tab: the `indentation' manual page. Return is bound in
-;; indent.lisp, beside the command it runs.
-(define-key nil "tab" 'indent-for-tab-command)
-(define-key nil "S-<tab>" 'indent-rigidly-left)
+;; Walking a list of places, the errors of a compilation or the lines `occur'
+;; found: the `searching' manual page.
+(define-key nil "M-g n" 'next-error)
+(define-key nil "M-g p" 'previous-error)
 
-;; C-g: the `editing' manual page.
-(define-key nil "C-g" 'keyboard-quit)
+;; ---------------------------------------------------------------------------
+;; Repeat keys
+;; ---------------------------------------------------------------------------
 
-;; M-:, an expression evaluated at a prompt: the `minibuffer' manual page.
-(defun eval-expression-confirm (input)
-  "Evaluate INPUT, a string, and show it in the echo area with its value, or
-with the error when it fails."
-  ;; At the top level, so that what INPUT defines outlives this function; and
-  ;; with the failure caught, so that a bad expression is reported rather than
-  ;; ending the confirm.
-  (let ((outcome (eval-string-top-level input)))
-    (if (car outcome)
-        (message "%s => %s" input (nth 1 outcome))
-        (message "%s !! %s" input (nth 1 outcome)))))
+;; A key that runs a command again when it comes right after it, typed
+;; alone: the `keymaps' manual page. After C-x o, a bare o goes on to the
+;; next window; after C-x z, z repeats again; undo and redo, often wanted
+;; several times running, go on with u and r; after C-x e, e plays the macro
+;; again.
+(define-repeat-key 'other-window "o")
+(define-repeat-key 'repeat "z")
+(define-repeat-key 'undo "u")
+(define-repeat-key 'redo "r")
+(define-repeat-key 'kmacro-end-and-call-macro "e")
 
-(defun eval-expression-prompt ()
-  "Ask for a Lisp expression, and evaluate it in the running editor. M-:."
-  (minibuffer-read "Eval:" 'eval-expression-confirm nil nil))
-(register-command "eval-expression-prompt" nil)
-(define-key nil "M-:" 'eval-expression-prompt)
+;; ---------------------------------------------------------------------------
+;; Without a key here
+;; ---------------------------------------------------------------------------
 
 ;; The mode line: `mode-line-format', documented where `C-h v' finds it, and
 ;; the `configuration' manual page.
 
 ;; Auto-saving: `auto-save', documented where `C-h v' finds it, and the
 ;; `files' manual page.
-
-;; Background workers: the `background' manual page.
-(defun list-workers ()
-  "Say in the echo area which workers and jobs started from Lisp are running."
-  (let ((names (running-workers)))
-    (if (null names)
-        (message "No workers running")
-        (message "Workers: %s" names))))
-(register-command "list-workers" nil)
 
 (log "End of the common-keymaps.lisp")
 (provide 'common-keymaps)

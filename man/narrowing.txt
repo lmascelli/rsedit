@@ -3,9 +3,12 @@ NAME
 
 SYNOPSIS
     (narrow-to-region START END)
+    (narrow-to-defun)
+    (narrow-to-page &optional ARG)
     (widen)
     (buffer-narrowed-p)
     (save-restriction BODY...)
+    page-delimiter
 
 DESCRIPTION
     Narrowing makes a part of a buffer the only part there is, for as long
@@ -88,6 +91,46 @@ KEEPING THE NARROWING
     inside the part. Wrap BODY in `save-excursion' too to have point
     back.
 
+DEFINITIONS AND PAGES
+    C-x n d narrows to the definition point is in, the whole of its
+    lines: the function, the method, the section of a document. Between
+    two definitions it narrows to the next; after the last, to the last.
+    The buffer is widened first, so it works in a narrowed buffer too,
+    and point stays where it was when it is inside.
+
+    A definition is one of the blocks folding finds, the way the major
+    mode's `fold-method' property says (`folding'): a list between
+    brackets, a line and the lines indented under it, or a heading and
+    its section. When the mode has a `defun-start' property, a regexp,
+    the definition is the innermost block whose first line it matches
+    at its start; without one, it is the outermost block around point,
+    which is what a form at the top of a Lisp file is.
+
+        rust-mode       fn, struct, enum, union, trait, impl, mod and
+                        macro_rules!: the method, or the impl between
+                        two of its methods
+        python-mode     def and class
+        matlab-mode     function
+        markdown-mode   the innermost section
+
+    A block whose closer is on the line another block opens on goes
+    with it, so an if with its } else {, and a signature over several
+    lines with the body under it, are taken whole.
+
+        (put 'my-mode 'fold-method 'indentation)
+        (put 'my-mode 'defun-start "\\s*(proc|func)\\b")
+
+    C-x n p narrows to the page point is on: the text between two lines
+    that start with a Control-L, the delimiters left out, as in Emacs.
+    `page-delimiter' is the regexp a page ends at, "^\\x0c" unless you
+    change it; a mode can have its own as a page-delimiter property. With
+    a prefix argument, C-u 2 C-x n p, it narrows to the page that many
+    pages after, or before when it is negative; past the last page, to
+    the last.
+
+        (setq page-delimiter "^(\\x0c|;;; )")
+        (narrow-to-page 1)                      ; the next page
+
 SEARCHING
     A search goes through the part alone. C-s and C-r find the matches
     inside it, go round to the top or the bottom of the part after a
@@ -99,7 +142,11 @@ SEARCHING
     it.
 
 LIMITS
-    There is no narrow-to-defun or narrow-to-page yet.
+    narrow-to-defun leaves out the comments above a definition, and the
+    attributes and decorators, #[test] or @property, on their own lines.
+    In MATLAB, the end that closes a function is not part of it, as
+    folding leaves it in sight. There is no C-x [ or C-x ] to move by
+    pages.
 
 EXAMPLES
     Narrow to the region, or widen when the buffer is narrowed already,
@@ -122,6 +169,8 @@ EXAMPLES
 
 KEYS
     C-x n n                 narrow-to-region
+    C-x n d                 narrow-to-defun
+    C-x n p                 narrow-to-page
     C-x n w                 widen
 
 SEE ALSO

@@ -62,7 +62,7 @@ mod minibuffer;
 mod modes;
 pub(crate) mod mouse;
 pub(crate) mod movement;
-mod narrowing;
+pub(crate) mod narrowing;
 pub(crate) mod occur;
 mod overlays;
 pub(crate) mod password;

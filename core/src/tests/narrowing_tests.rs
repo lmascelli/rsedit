@@ -900,4 +900,242 @@ mod tests {
             Some((vec![4, 6], true))
         );
     }
+
+    // ---------------- a definition, a page ----------------
+
+    /// Returns an editor whose *scratch* holds TEXT in MODE, point at AT,
+    /// with indentation and the file of MODE loaded, when it has one.
+    fn editor_in(mode: &str, text: &str, at: usize) -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor(text);
+        if mode != "fundamental-mode" {
+            for module in ["indent", mode] {
+                eval_str(&module_source(module), &env, &ctx).expect("loading the shipped lisp");
+            }
+        }
+        ctx.with_buffer_mut("*scratch*", |b| {
+            b.current_mode = mode.into();
+            let (line, column) = b.text.cursor_1d_to_2d(at);
+            b.text.cursor_move(line, column);
+        });
+        (ctx, env)
+    }
+
+    /// Returns what (narrow-to-defun) leaves accessible, with point at AT,
+    /// in a buffer in MODE that holds TEXT.
+    fn defun_at(mode: &str, text: &str, at: usize) -> String {
+        let (ctx, env) = editor_in(mode, text, at);
+        run("(narrow-to-defun)", &env, &ctx);
+        string("(buffer-string)", &env, &ctx)
+    }
+
+    const FORMS: &str = "(defun a ()\n  (b (c)))\n\n(defun d ()\n  e)\n";
+
+    #[test]
+    fn narrow_to_defun_takes_the_outermost_list_around_point() {
+        let inside = FORMS.find("(c)").expect("(c)") + 1;
+        assert_eq!(
+            defun_at("fundamental-mode", FORMS, inside),
+            "(defun a ()\n  (b (c)))\n"
+        );
+        // The first line, before the opener: still the first form.
+        assert_eq!(
+            defun_at("fundamental-mode", FORMS, 0),
+            "(defun a ()\n  (b (c)))\n"
+        );
+    }
+
+    #[test]
+    fn narrow_to_defun_keeps_point_and_reads_the_whole_buffer() {
+        let inside = FORMS.find("(c)").expect("(c)") + 1;
+        let (ctx, env) = editor_in("fundamental-mode", FORMS, inside);
+        // Narrowed to the second line alone, which no form fits in.
+        run("(narrow-to-region 12 23)", &env, &ctx);
+        assert_eq!(string("(buffer-string)", &env, &ctx), "  (b (c)))\n");
+        run("(narrow-to-defun)", &env, &ctx);
+        assert_eq!(
+            string("(buffer-string)", &env, &ctx),
+            "(defun a ()\n  (b (c)))\n"
+        );
+        assert_eq!(point(&ctx), inside, "point inside stays where it was");
+    }
+
+    #[test]
+    fn between_two_definitions_the_next_and_after_the_last_the_last() {
+        let blank = FORMS.find("\n\n").expect("a blank line") + 1;
+        assert_eq!(
+            defun_at("fundamental-mode", FORMS, blank),
+            "(defun d ()\n  e)\n"
+        );
+        let text = format!("{FORMS}\n\n");
+        assert_eq!(
+            defun_at("fundamental-mode", &text, text.len()),
+            "(defun d ()\n  e)\n"
+        );
+    }
+
+    #[test]
+    fn narrow_to_defun_says_so_when_there_is_none() {
+        let (ctx, env) = editor_in("fundamental-mode", "plain words\nand more\n", 3);
+        let why = eval_str("(narrow-to-defun)", &env, &ctx).expect_err("nothing to narrow to");
+        assert!(format!("{why:?}").contains("No definition here"), "{why:?}");
+        assert_eq!(run("(buffer-narrowed-p)", &env, &ctx), LispExp::nil());
+    }
+
+    const RUST: &str = "impl Foo {
+    fn a(
+        x: i32,
+    ) -> i32 {
+        if x > 0 {
+            1
+        } else {
+            2
+        }
+    }
+
+    fn b() {}
+}
+";
+
+    #[test]
+    fn in_rust_the_innermost_item_its_signature_and_its_else_included() {
+        let a = "    fn a(
+        x: i32,
+    ) -> i32 {
+        if x > 0 {
+            1
+        } else {
+            2
+        }
+    }
+";
+        let in_else = RUST.find("2\n").expect("the else branch");
+        assert_eq!(defun_at("rust-mode", RUST, in_else), a);
+        let in_signature = RUST.find("x: i32").expect("the parameters");
+        assert_eq!(defun_at("rust-mode", RUST, in_signature), a);
+        let on_b = RUST.find("fn b").expect("fn b");
+        assert_eq!(defun_at("rust-mode", RUST, on_b), "    fn b() {}\n");
+        // Between the two methods, inside the impl: the impl.
+        let between = RUST.find("\n\n").expect("a blank line") + 1;
+        assert_eq!(defun_at("rust-mode", RUST, between), RUST);
+    }
+
+    const PYTHON: &str = "class A:
+    def f(self):
+        return 1
+
+    def g(self):
+        pass
+x = 1
+";
+
+    #[test]
+    fn in_python_the_innermost_def_or_class_by_its_indentation() {
+        let in_f = PYTHON.find("return").expect("return");
+        assert_eq!(
+            defun_at("python-mode", PYTHON, in_f),
+            "    def f(self):\n        return 1\n"
+        );
+        let in_class = PYTHON.find("\n\n").expect("a blank line") + 1;
+        assert_eq!(
+            defun_at("python-mode", PYTHON, in_class),
+            &PYTHON[..PYTHON.find("x = 1").expect("x")]
+        );
+        // A statement after the last definition: the last.
+        let after = PYTHON.find("x = 1").expect("x");
+        assert_eq!(defun_at("python-mode", PYTHON, after), &PYTHON[..after]);
+    }
+
+    #[test]
+    fn in_markdown_the_innermost_section_up_to_the_next_heading() {
+        let text = "# A\ntext\n## B\nb text\n\n# C\nc\n";
+        let in_b = text.find("b text").expect("b text");
+        assert_eq!(defun_at("markdown-mode", text, in_b), "## B\nb text\n\n");
+        let in_a = text.find("text").expect("text");
+        assert_eq!(
+            defun_at("markdown-mode", text, in_a),
+            "# A\ntext\n## B\nb text\n\n"
+        );
+    }
+
+    #[test]
+    fn a_mode_says_what_a_definition_starts_with() {
+        // Indented blocks, of which only those that start with "def ".
+        let text = "x:\n  y\ndef f:\n  if g:\n    h\n";
+        let (ctx, env) = editor_in("fundamental-mode", text, text.find('h').expect("h"));
+        run(
+            "(put 'fundamental-mode 'fold-method 'indentation) \
+             (put 'fundamental-mode 'defun-start \"def \")",
+            &env,
+            &ctx,
+        );
+        run("(narrow-to-defun)", &env, &ctx);
+        assert_eq!(
+            string("(buffer-string)", &env, &ctx),
+            "def f:\n  if g:\n    h\n"
+        );
+    }
+
+    /// Three pages, the second's delimiter alone on its line.
+    const PAGES: &str = "page 0\n\x0cpage 1\nmore\n\x0c\npage 2\n";
+
+    /// Returns what (narrow-to-page ARG) leaves accessible with point at AT.
+    fn page_at(at: usize, arg: &str) -> String {
+        let (ctx, env) = editor_in("fundamental-mode", PAGES, at);
+        run(&format!("(narrow-to-page {arg})"), &env, &ctx);
+        string("(buffer-string)", &env, &ctx)
+    }
+
+    #[test]
+    fn narrow_to_page_takes_the_page_point_is_on_without_its_delimiters() {
+        assert_eq!(page_at(0, ""), "page 0\n");
+        assert_eq!(
+            page_at(PAGES.find("more").expect("more"), ""),
+            "page 1\nmore\n"
+        );
+        // After a delimiter alone on its line, the page starts on the next.
+        assert_eq!(page_at(PAGES.len(), ""), "page 2\n");
+    }
+
+    #[test]
+    fn narrow_to_page_with_an_argument_counts_pages_from_point() {
+        assert_eq!(page_at(0, "1"), "page 1\nmore\n");
+        assert_eq!(page_at(PAGES.len(), "-2"), "page 0\n");
+        assert_eq!(page_at(0, "10"), "page 2\n", "no further than the last");
+        assert_eq!(page_at(PAGES.len(), "-10"), "page 0\n");
+    }
+
+    #[test]
+    fn a_page_without_delimiters_is_the_whole_buffer_and_the_delimiter_can_change() {
+        let (ctx, env) = editor_in("fundamental-mode", SIX, 0);
+        run("(narrow-to-page)", &env, &ctx);
+        assert_eq!(string("(buffer-string)", &env, &ctx), SIX);
+        run(
+            "(widen) (setq page-delimiter \"^line [24]\") (goto-char 21) (narrow-to-page)",
+            &env,
+            &ctx,
+        );
+        assert_eq!(string("(buffer-string)", &env, &ctx), "line 3\n");
+        // The match is left out, and the rest of its line kept.
+        run(
+            "(widen) (setq page-delimiter \"^line\") (goto-char 12) (narrow-to-page)",
+            &env,
+            &ctx,
+        );
+        assert_eq!(string("(buffer-string)", &env, &ctx), " 1\n");
+    }
+
+    #[test]
+    fn the_keys_of_a_definition_and_a_page() {
+        let (ctx, env) = editor_in("fundamental-mode", FORMS, 3);
+        press("C-x n d", &env, &ctx);
+        assert_eq!(
+            string("(buffer-string)", &env, &ctx),
+            "(defun a ()\n  (b (c)))\n"
+        );
+        let (ctx, env) = editor_in("fundamental-mode", PAGES, 0);
+        press("C-x n p", &env, &ctx);
+        assert_eq!(string("(buffer-string)", &env, &ctx), "page 0\n");
+        press("C-u 2 C-x n p", &env, &ctx);
+        assert_eq!(string("(buffer-string)", &env, &ctx), "page 2\n");
+    }
 }

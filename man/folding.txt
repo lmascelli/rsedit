@@ -69,6 +69,9 @@ BLOCKS
 
         (put 'my-mode 'fold-method 'indentation)
 
+    The same property tells narrow-to-defun, C-x n d, what a definition
+    is (`narrowing').
+
     fold-close folds the innermost block point's line is in, and takes
     point to the end of that block's first line. fold-region folds the
     lines of the region after its first, whatever the mode's blocks are.

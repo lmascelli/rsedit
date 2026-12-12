@@ -5,18 +5,12 @@
 ;;; gives, as the language server's do, or else those the major mode's
 ;;; `fold-method' property finds with `fold-blocks': lists between brackets
 ;;; unless it says otherwise, the indentation for Python and YAML, the
-;;; headings for Markdown. The folds are the buffer's, made with
+;;; headings for Markdown, as each language's file says, where
+;;; `narrow-to-defun' reads it too. The folds are the buffer's, made with
 ;;; `make-fold', in the category `folding'. User manual: the `folding' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-folding>`.
 
 (require 'commands)
-
-;; How each mode's blocks are found. A mode without the property has its
-;; blocks between brackets.
-(put 'python-mode 'fold-method 'indentation)
-(put 'yaml-mode 'fold-method 'indentation)
-(put 'matlab-mode 'fold-method 'indentation)
-(put 'markdown-mode 'fold-method "#+ ")
 
 (define-hook "folding-blocks-functions"
   "Asked in a buffer for its blocks, found in a way of its own, with the

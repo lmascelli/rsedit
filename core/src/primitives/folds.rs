@@ -213,7 +213,7 @@ primitive!(close_fold, args, _env, ctx, {
 });
 
 /// How a buffer's blocks are found: what a mode's `fold-method` names.
-enum Method {
+pub(super) enum Method {
     /// Lists between delimiters of the mode's syntax table: braces,
     /// brackets, parentheses.
     Brackets,
@@ -225,18 +225,113 @@ enum Method {
     Headings(Arc<regex::Regex>),
 }
 
-/// Returns the lines from FIRST to LAST, both included, each with the offset
-/// it starts at.
-fn lines_with_starts<B: BufferTrait>(text: &B, first: usize, last: usize) -> Vec<(usize, String)> {
-    let mut at = text.cursor_2d_to_1d(first, 0);
-    text.get_lines(first, last + 1)
-        .into_iter()
-        .map(|line| {
-            let start = at;
-            at += line.chars().count() + 1;
-            (start, line)
+impl Method {
+    /// Returns the method EXP names: nil or `brackets', `indentation', or a
+    /// regexp for the headings.
+    pub(super) fn of<B: BufferTrait>(
+        exp: Option<&ELispExp<B>>,
+    ) -> Result<Self, EvalError<EditorState<B>>> {
+        match exp {
+            None => Ok(Method::Brackets),
+            Some(exp) if exp.is_nil() => Ok(Method::Brackets),
+            Some(ELispExp::Symbol(name)) if name.as_str() == "brackets" => Ok(Method::Brackets),
+            Some(ELispExp::Symbol(name)) if name.as_str() == "indentation" => {
+                Ok(Method::Indentation)
+            }
+            Some(ELispExp::String(source)) => Ok(Method::Headings(
+                crate::text::search::compiled(source).map_err(EvalError::RuntimeMessage)?,
+            )),
+            Some(other) => Err(EvalError::WrongArgumentType {
+                expected: "`brackets', `indentation' or a regexp".into(),
+                got: other.clone(),
+            }),
+        }
+    }
+}
+
+/// Returns how many columns a Tab is worth in a buffer of MODE: the mode's
+/// `tab-width' property, else the variable, else 4.
+pub(super) fn tab_width<B: BufferTrait>(env: &Env<EditorState<B>>, mode: &str) -> usize {
+    env.get_property(mode, "tab-width")
+        .filter(|value| value.is_truthy())
+        .or_else(|| env.get_variable("tab-width"))
+        .and_then(|value| match value {
+            ELispExp::Number(n) if n.is_finite() && n >= 1.0 => Some(n as usize),
+            _ => None,
         })
-        .collect()
+        .unwrap_or(4)
+}
+
+/// The lines of a span of a buffer, each with the offset it starts at: what
+/// its blocks are found in.
+pub(super) struct Lines {
+    /// The number of the first line.
+    first: usize,
+    /// Each line, from the first, with where it starts.
+    lines: Vec<(usize, String)>,
+    /// Where the span starts and ends: no line is taken before or after.
+    from: usize,
+    to: usize,
+}
+
+impl Lines {
+    /// Returns the lines of TEXT that FROM to TO is on.
+    pub(super) fn of<B: BufferTrait>(text: &B, from: usize, to: usize) -> Self {
+        let first = text.cursor_1d_to_2d(from).0;
+        let last = text.cursor_1d_to_2d(to).0;
+        let mut at = text.cursor_2d_to_1d(first, 0);
+        let lines = text
+            .get_lines(first, last + 1)
+            .into_iter()
+            .map(|line| {
+                let start = at;
+                at += line.chars().count() + 1;
+                (start, line)
+            })
+            .collect();
+        Lines {
+            first,
+            lines,
+            from,
+            to,
+        }
+    }
+
+    /// Returns the text of LINE.
+    pub(super) fn text(&self, line: usize) -> &str {
+        &self.lines[line - self.first].1
+    }
+
+    /// Returns where LINE starts, within the span.
+    pub(super) fn start(&self, line: usize) -> usize {
+        self.lines[line - self.first].0.max(self.from)
+    }
+
+    /// Returns where LINE ends, before its newline, within the span.
+    pub(super) fn end(&self, line: usize) -> usize {
+        let (start, text) = &self.lines[line - self.first];
+        (start + text.chars().count()).min(self.to)
+    }
+}
+
+/// A block of a buffer, by its offsets and by the lines it is on, each
+/// counted from the start of the buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Block {
+    /// Where it starts: at its opener, for a list; at the start of its first
+    /// line, for the others.
+    pub start: usize,
+    /// Where it ends: after its closer, for a list; at the end of its last
+    /// line, for the others.
+    pub end: usize,
+    /// The line it starts on.
+    pub head: usize,
+    /// The last line a fold of it hides: the one above a closer that
+    /// starts its line, the last that is not blank in a section.
+    pub tail: usize,
+    /// The line it ends on: its closer's, or a section's last before the
+    /// next heading, blank lines included.
+    pub last: usize,
 }
 
 /// Returns whether LINE has nothing but blanks.
@@ -258,56 +353,44 @@ fn indentation(line: &str, tab_width: usize) -> usize {
     column
 }
 
-/// Returns the folds of every block of BUF's accessible part that spans more
-/// than one line, each from the end of its first line to the end of its
-/// last, the outermost first of those that start together.
-fn blocks<B: BufferTrait>(
+/// Returns every block of BUF in LINES, those on one line included, in no
+/// particular order: what folds and `narrow-to-defun' are made of.
+pub(super) fn block_lines<B: BufferTrait>(
     buf: &crate::buffer::Buffer<B>,
+    lines: &Lines,
     method: &Method,
     table: &SyntaxTable,
     tab_width: usize,
-) -> Vec<(usize, usize)> {
+) -> Vec<Block> {
     let text = &buf.text;
-    let (begv, zv) = (buf.begv(), buf.zv());
-    let first = text.cursor_1d_to_2d(begv).0;
-    let last = text.cursor_1d_to_2d(zv).0;
-    let lines = lines_with_starts(text, first, last);
-    // The end of line LINE, before its newline: where a fold starts, and
-    // where one ends.
-    let end_of = |line: usize| {
-        let (start, text) = &lines[line - first];
-        (start + text.chars().count()).min(zv)
-    };
-    // A block from line HEAD whose last line, blanks dropped, is LAST.
-    let mut found: Vec<(usize, usize)> = Vec::new();
+    let (from, to) = (lines.from, lines.to);
+    let first = lines.first;
+    let mut found = Vec::new();
     match method {
         Method::Brackets => {
-            for (open, close) in sexp::lists(text, table, buf.scan_resume(begv, table), begv, zv) {
+            for (open, close) in sexp::lists(text, table, buf.scan_resume(from, table), from, to) {
                 let head = text.cursor_1d_to_2d(open).0;
-                let (end_line, column) = text.cursor_1d_to_2d(close);
-                if end_line <= head {
-                    continue;
-                }
+                let (last, column) = text.cursor_1d_to_2d(close);
                 // A closer that starts its line stays in sight, under the
                 // first: `}` below `fn main() {...`.
-                let alone = lines[end_line - first]
-                    .1
-                    .chars()
-                    .take(column)
-                    .all(char::is_whitespace);
-                let tail = if alone { end_line - 1 } else { end_line };
-                if tail > head {
-                    found.push((end_of(head), end_of(tail)));
-                }
+                let alone = last > head
+                    && lines
+                        .text(last)
+                        .chars()
+                        .take(column)
+                        .all(char::is_whitespace);
+                found.push(Block {
+                    start: open,
+                    end: close + 1,
+                    head,
+                    tail: if alone { last - 1 } else { last },
+                    last,
+                });
             }
-            // Of the lists that open on one line and fold the same way, one;
-            // and of those that start together the innermost, which leaves
-            // the closers of the others in sight: `})` under `f({...`.
-            found.sort_unstable_by_key(|&(start, end)| (start, end));
-            found.dedup_by_key(|(start, _)| *start);
         }
         Method::Indentation => {
             let depths: Vec<Option<usize>> = lines
+                .lines
                 .iter()
                 .map(|(_, line)| (!blank(line)).then(|| indentation(line, tab_width)))
                 .collect();
@@ -321,13 +404,19 @@ fn blocks<B: BufferTrait>(
                         Some(_) => break,
                     }
                 }
-                if tail > head {
-                    found.push((end_of(first + head), end_of(first + tail)));
-                }
+                let (head, tail) = (first + head, first + tail);
+                found.push(Block {
+                    start: lines.start(head),
+                    end: lines.end(tail),
+                    head,
+                    tail,
+                    last: tail,
+                });
             }
         }
         Method::Headings(heading) => {
             let levels: Vec<Option<usize>> = lines
+                .lines
                 .iter()
                 .map(|(_, line)| {
                     heading
@@ -341,17 +430,47 @@ fn blocks<B: BufferTrait>(
                 let next = levels[head + 1..]
                     .iter()
                     .position(|other| other.is_some_and(|other| other <= *level))
-                    .map_or(lines.len(), |offset| head + 1 + offset);
+                    .map_or(levels.len(), |offset| head + 1 + offset);
                 // The blank lines before the next heading stay in sight.
                 let tail = (head + 1..next)
                     .rev()
-                    .find(|line| !blank(&lines[*line].1))
+                    .find(|line| !blank(&lines.lines[*line].1))
                     .unwrap_or(head);
-                if tail > head {
-                    found.push((end_of(first + head), end_of(first + tail)));
-                }
+                let (head, tail, last) = (first + head, first + tail, first + next - 1);
+                found.push(Block {
+                    start: lines.start(head),
+                    end: lines.end(last),
+                    head,
+                    tail,
+                    last,
+                });
             }
         }
+    }
+    found
+}
+
+/// Returns the folds of every block of BUF's accessible part that spans more
+/// than one line, each from the end of its first line to the end of its
+/// last, the outermost first of those that start together.
+fn blocks<B: BufferTrait>(
+    buf: &crate::buffer::Buffer<B>,
+    method: &Method,
+    table: &SyntaxTable,
+    tab_width: usize,
+) -> Vec<(usize, usize)> {
+    let lines = Lines::of(&buf.text, buf.begv(), buf.zv());
+    let mut found: Vec<(usize, usize)> = block_lines(buf, &lines, method, table, tab_width)
+        .into_iter()
+        .filter(|block| block.tail > block.head)
+        .map(|block| (lines.end(block.head), lines.end(block.tail)))
+        .collect();
+    if matches!(method, Method::Brackets) {
+        // Of the lists that open on one line and fold the same way, one;
+        // and of those that start together the innermost, which leaves
+        // the closers of the others in sight: `})` under `f({...`.
+        found.sort_unstable_by_key(|&(start, end)| (start, end));
+        found.dedup_by_key(|(start, _)| *start);
     }
     found.sort_unstable_by_key(|&(start, end)| (start, std::cmp::Reverse(end)));
     found
@@ -376,33 +495,11 @@ primitive!(fold_blocks, args, env, ctx, {
             got: args.len(),
         });
     }
-    let method = match args.first() {
-        None => Method::Brackets,
-        Some(exp) if exp.is_nil() => Method::Brackets,
-        Some(ELispExp::Symbol(name)) if name.as_str() == "brackets" => Method::Brackets,
-        Some(ELispExp::Symbol(name)) if name.as_str() == "indentation" => Method::Indentation,
-        Some(ELispExp::String(source)) => Method::Headings(
-            crate::text::search::compiled(source).map_err(EvalError::RuntimeMessage)?,
-        ),
-        Some(other) => {
-            return Err(EvalError::WrongArgumentType {
-                expected: "`brackets', `indentation' or a regexp".into(),
-                got: other.clone(),
-            });
-        }
-    };
+    let method = Method::of(args.first())?;
     // Read before the buffer is: the table and the width are the mode's.
     let table = ctx.current_syntax_table();
     let mode = ctx.with_current_buffer(|buf| buf.current_mode.clone());
-    let tab_width = env
-        .get_property(&mode, "tab-width")
-        .filter(|value| value.is_truthy())
-        .or_else(|| env.get_variable("tab-width"))
-        .and_then(|value| match value {
-            ELispExp::Number(n) if n.is_finite() && n >= 1.0 => Some(n as usize),
-            _ => None,
-        })
-        .unwrap_or(4);
+    let tab_width = tab_width(&env, &mode);
     let found = ctx.with_current_buffer(|buf| blocks(buf, &method, &table, tab_width));
     Ok(ELispExp::proper_list(
         found

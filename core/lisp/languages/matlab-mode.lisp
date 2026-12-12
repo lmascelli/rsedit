@@ -46,6 +46,10 @@
 (set-comment-syntax 'matlab-mode '(("%{" "%}") ("%")))
 (put 'matlab-mode 'tab-width 4)
 (put 'matlab-mode 'indent-function 'matlab-indent-line)
+;; Its blocks are its indentation, for folding and `narrow-to-defun', and a
+;; definition starts with function.
+(put 'matlab-mode 'fold-method 'indentation)
+(put 'matlab-mode 'defun-start "\\s*function\\b")
 (put 'matlab-mode 'electric-indent-chars '(")" "]" "}"))
 (put 'matlab-mode 'lsp-server-default
      '("matlab-language-server" ("matlab-language-server" "--stdio")))

@@ -28,6 +28,8 @@
 (set-comment-syntax 'yaml-mode '(("#")))
 (put 'yaml-mode 'tab-width 2)
 (put 'yaml-mode 'indent-function 'yaml-indent-line)
+;; Its blocks are its indentation, for folding and `narrow-to-defun'.
+(put 'yaml-mode 'fold-method 'indentation)
 (put 'yaml-mode 'electric-indent-inhibit t)
 (put 'yaml-mode 'electric-indent-keep-trailing-space t)
 (put 'yaml-mode 'lsp-server-default '("yaml-language-server" ("yaml-language-server" "--stdio")))

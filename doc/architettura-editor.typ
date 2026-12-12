@@ -2832,6 +2832,23 @@ taglia al suo limite: conta ciò che la ricerca trova, non una corrispondenza
 che comincia dentro ed esce. Il disegno delle altre corrispondenze lascia
 fuori per la stessa ragione quella a cavallo di un'estremità.
 
+`narrow-to-defun` e `narrow-to-page` (`primitives/narrowing.rs`) allargano
+prima di cercare, come in Emacs: guardano il buffer intero e restringono con
+`narrow`. Una definizione è uno dei blocchi del folding (@mod-folding):
+`folds.rs::block_lines` li dà tutti, anche quelli di una riga, con le righe di
+inizio e di fine e le posizioni, e `fold-blocks` ne prende i fold, così i due
+comandi non possono vedere blocchi diversi. Il blocco si allarga a quelli che
+chiudono sulla riga in cui apre e a quelli che aprono sulla riga in cui
+chiude, perché una firma su più righe e un `} else {` restino interi. Fra i
+blocchi intorno al punto vince il più interno la cui prima riga comincia con
+la proprietà `defun-start` del modo, o, senza, il più esterno: il metodo e non
+l'`if` in Rust, la forma in cima a un file Lisp. Lontano da ogni blocco, il
+seguente, poi il precedente, come fa Emacs con `end-of-defun` e
+`beginning-of-defun`. La pagina è il testo fra due corrispondenze di
+`page-delimiter` (la proprietà del modo, poi la variabile, poi `^\x0c`),
+cercate come le altre in un `Part`; quella prima del punto conta solo se vi
+finisce prima o al punto.
+
 == I fold <fold>
 
 Un #emph[fold] nasconde le righe di un blocco sotto la prima, che resta in
@@ -12948,10 +12965,14 @@ l'errore intero e la pila delle chiamate in una flottante `*Backtrace*`.
 
 === `common-keymaps` <mod-common-keymaps>
 
-I legami della keymap globale, sui tasti di Emacs, a gruppi: ogni gruppo
-comincia con un commento che nomina la pagina che lo descrive. I tasti di un
-modo stanno nel suo modulo; Return sta in `indent`, accanto al comando che
-esegue.
+I legami della keymap globale, sui tasti di Emacs, in una sezione per ogni
+keymap che un tasto attraversa: i tasti da soli, poi quelli dopo un prefisso,
+`C-x` e i prefissi sotto di lui (`C-x r`, `C-x n`, `C-x C-k`), `M-g`; poi i
+tasti che ripetono un comando appena eseguito. I comandi del file stanno in
+testa, prima dei tasti che li legano. Dentro una sezione i tasti vanno a
+gruppi, e ogni gruppo comincia con un commento che nomina la pagina che lo
+descrive. I tasti di un modo stanno nel suo modulo; Return sta in `indent`,
+accanto al comando che esegue.
 
 + *`M-:` è qui, con il suo comando.* Valutare un'espressione è un tasto di
   base, che deve esserci anche senza il modulo `minibuffer`: il prompt che usa
@@ -12959,9 +12980,11 @@ esegue.
   perché ciò che l'espressione definisce sopravviva al comando, e con l'errore
   catturato, perché un'espressione sbagliata si riferisca invece di chiudere
   il prompt.
-+ *Un gruppo per pagina.* Il file fa da indice dei tasti: chi cerca dove un
-  tasto è spiegato lo trova qui, e `guide_tests` controlla le sezioni KEYS
-  delle pagine contro questi legami.
++ *Una sezione per keymap, un gruppo per pagina.* Il file fa da indice dei
+  tasti: chi cerca che cosa c'è dopo `C-x n` legge una sezione sola, chi cerca
+  dove un tasto è spiegato trova la pagina in testa al gruppo, e `guide_tests`
+  controlla le sezioni KEYS delle pagine contro questi legami. Nessun tasto è
+  legato due volte, così l'ordine delle sezioni non cambia nulla.
 + *Due tasti dove i terminali ne mandano uno.* `C-/` e `C-_`, `C-M-i` e
   `M-<tab>` arrivano come lo stesso tasto su molti terminali: si legano
   entrambi.
@@ -13697,8 +13720,10 @@ Il meccanismo è in Rust (@fold); qui si sceglie che cosa piegare.
 
 + *Il modo dice come si trovano i suoi blocchi.* La proprietà `fold-method` del
   modo maggiore, letta con `get`, è `indentation` per Python, YAML e MATLAB, e
-  un'espressione regolare per i titoli di Markdown; senza, le parentesi. Un
-  modo nuovo sceglie la sua con una riga, senza toccare il modulo.
+  un'espressione regolare per i titoli di Markdown; senza, le parentesi. La
+  mette il file di ciascun linguaggio, non il modulo, perché la legge anche
+  `narrow-to-defun` (@restrizione), che c'è anche senza folding. Un modo nuovo
+  sceglie la sua con una riga, senza toccare il modulo.
 + *Il più interno, poi il più esterno.* `fold-close` chiude il fold aperto più
   interno intorno alla riga, o ne fa uno del blocco più interno; `fold-open`
   apre i fold chiusi che partono dalla riga e lascia com'erano quelli dentro.
