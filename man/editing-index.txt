@@ -191,6 +191,13 @@ CHANGING TEXT IN PLACE
         transpose-chars           swap the characters either side of point
         transpose-words           swap the words either side of point
         transpose-lines           swap this line with the one above
+        move-line-up              move this line, or the region's lines,
+                                  up past the line above
+        move-line-down            the same, down past the line below
+        sort-lines                put the lines between START and END in
+                                  order
+        align-regexp              line the lines between START and END up
+                                  on a regexp
         upcase-word               upcase the word, or the region
         downcase-word             downcase the word, or the region
         capitalize-word           capitalize the word, or the region

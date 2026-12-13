@@ -558,6 +558,14 @@ pub const SETTINGS: &[Setting] = &[
               end, all but the newline that ends the last line of text.",
     },
     Setting {
+        name: crate::primitives::lines::SORT_FOLD_CASE,
+        doc: "Whether `sort-lines' ignores case. nil, as in Emacs, sorts by the codes of the \
+              characters, capitals before small letters; t sorts \"apple\" and \"Apple\" \
+              together, in the order they had.\n\n\
+              Example:\n\
+              \x20 (setq sort-fold-case t)",
+    },
+    Setting {
         name: TAB_WIDTH,
         doc: "How many columns a Tab is worth: how far Tab indents, and how far a Tab in the \
               text reaches when it is drawn, to the next multiple of it. A mode can have its \

@@ -434,6 +434,12 @@ pub fn create_global_env<B: BufferTrait>()
         ELispExp::t(),
     );
 
+    // Lines sorted by their characters' codes, case and all, as in Emacs.
+    env.set_variable(
+        crate::primitives::lines::SORT_FOLD_CASE.into(),
+        ELispExp::nil(),
+    );
+
     // The comments above a definition left out of narrow-to-defun's part.
     env.set_variable(
         crate::primitives::narrowing::NARROW_TO_DEFUN_INCLUDE_COMMENTS.into(),

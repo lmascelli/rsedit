@@ -52,6 +52,7 @@ mod indentation;
 mod isearch;
 mod keymaps;
 mod killing;
+pub(crate) mod lines;
 pub(crate) mod lisp_job;
 mod loading;
 mod macros;
@@ -168,6 +169,7 @@ pub fn install_primitives<B: BufferTrait>(
     isearch::install(&into);
     keymaps::install(&into);
     killing::install(&into);
+    lines::install(&into);
     loading::install(&into);
     macros::install(&into);
     markers::install(&into);

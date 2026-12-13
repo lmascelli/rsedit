@@ -21,7 +21,7 @@ use crate::text::kill_ring::Direction;
 /// When the text is TEXT already, only point moves: an edit that changed no
 /// character would still mark the buffer modified, add an undo step and wake
 /// the colouring.
-fn replace_span<B: BufferTrait>(
+pub(super) fn replace_span<B: BufferTrait>(
     buf: &mut Buffer<B>,
     from: usize,
     to: usize,

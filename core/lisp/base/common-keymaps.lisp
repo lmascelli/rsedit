@@ -155,6 +155,12 @@ with the error when it fails."
 (define-key nil "M-t" 'transpose-words)
 (define-key nil "M-z" 'zap-to-char)
 
+;; Moving lines, or the region's, past the ones next to them: the `editing'
+;; manual page. `sort-lines' and `align-regexp' are left unbound, as in
+;; Emacs: they work on a region, and are asked for by name.
+(define-key nil "M-<up>" 'move-line-up)
+(define-key nil "M-<down>" 'move-line-down)
+
 ;; Comments: the `editing' manual page. `comment-indent' is left unbound:
 ;; the key most fingers reach for is the toggle.
 (define-key nil "M-;" 'comment-dwim)

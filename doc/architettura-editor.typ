@@ -8157,6 +8157,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`modes`], [4], [`make-mode`, `add-hook`, `remove-hook`, `add-auto-mode`.],
   [`shell`], [4], [Comandi di shell, in background o fino alla fine; `parse-overstrike`.],
   [`text_scale`], [4], [La scala del testo di un buffer, letta, scritta e cambiata dalla rotella; `frame-capability` (@zoom).],
+  [`lines`], [4], [Le righe intere: `sort-lines`, `move-line-up`, `move-line-down`, `align-regexp` (@righe-intere).],
   [`virtual_text`], [4], [Testo virtuale: metterlo, cercarlo, toglierlo.],
   [`evaluation`], [2], [`eval-file`, `eval-string-top-level`.],
   [`grammar`], [2], [`add-syntax-rule`, `add-syntax-region`.],
@@ -8165,13 +8166,13 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`scan`], [1], [`scan-buffer`: tutte le corrispondenze di un modello in un buffer, come voci di una lista di risultati.],
 )
 
-Il totale è 331, a cui si aggiungono le 86 primitive di base dell'interprete.
+Il totale è 335, a cui si aggiungono le 86 primitive di base dell'interprete.
 I nomi li elenca l'editor stesso: `C-h a` cerca fra tutti, e `C-h f` ne
 descrive uno.
 
 == Le primitive di modifica <primitive-modifica>
 
-Le primitive che cambiano il testo o spostano il punto stanno in tredici file,
+Le primitive che cambiano il testo o spostano il punto stanno in quattordici file,
 uno per concetto. Tutte cambiano il testo soltanto dalle due porte, e `undo` e
 `redo` dalla terza (@due-porte), e nessuna prende il lock di un altro compartimento dentro la
 closure di un buffer: chiede prima ciò che le serve, lavora nella closure e
@@ -8187,6 +8188,7 @@ riferisce dopo (@ordine-lock).
   [`sexp.rs`], [Il movimento per espressioni bilanciate, dentro e fuori dalle liste, e le due kill di espressioni.],
   [`indentation.rs`], [Lettura e scrittura del rientro; consultazione delle regole, Tab con cycling e `newline-and-indent`.],
   [`verbs.rs`], [Maiuscole, spazi, righe, trasposizioni, `zap-to-char`.],
+  [`lines.rs`], [Le righe intere: ordinarle, spostarle, allinearle su un'espressione (@righe-intere).],
   [`region.rs`], [Il mark e la regione, `keyboard-quit`.],
   [`rectangle.rs`], [I comandi sui rettangoli, la cui geometria è in `text/rectangle.rs` (@rettangoli).],
   [`comments.rs`], [Commentare e decommentare.],
@@ -8366,6 +8368,57 @@ può riportare il testo com'era. Le copie periodiche restano copie del buffer.
 `zap-to-char` legge il suo carattere con una cattura di tasti (@cattura),
 armata con il nome di `zap-to-char--do`: la cattura cita ciò che riceve prima
 di chiamarlo, e un simbolo si cerca tra le funzioni.
+
+=== Le righe intere <righe-intere>
+
+`sort-lines`, `move-line-up`, `move-line-down` e `align-regexp`, in
+`lines.rs`, lavorano su righe intere: quelle che la regione tocca, o quella del
+punto. `touched_lines` le trova con la regola di `delete-trailing-whitespace`:
+una fine all'inizio di una riga che viene dopo quella dell'inizio non la
+raggiunge, così una regione fatta di righe intere, che finisce all'inizio della
+successiva, non la prende. L'ordinamento e i due spostamenti leggono le righe
+senza i loro a capo e le riscrivono unite da `\n`: gli a capo restano dove
+sono, e un'ultima riga che non ne ha continua a non averne, dovunque vada.
+
+`sort-lines` ordina gli indici delle righe con `sort_by`, che è stabile: le
+righe uguali tengono il loro ordine anche al contrario, dove il confronto è
+solo rovesciato, come in Emacs. Con `sort-fold-case` le chiavi sono le righe in
+minuscolo. Poi toglie dall'intervallo da riscrivere le righe in testa e in
+coda che sono rimaste al loro posto, e passa il resto a `replace_span`
+(@verbi): i marker, gli overlay e i fold delle righe ferme non si toccano, e un
+ordinamento che non cambia nulla non segna il buffer come modificato. Il testo
+ha la stessa lunghezza, e il punto resta allo stesso offset.
+
+`move_lines` sposta il blocco oltre le righe accanto: l'intervallo dal blocco
+alle righe che attraversa diventa le stesse righe nell'altro ordine, con una
+`replace_span`. `whole_lines` dice fin dove si può andare: le righe intere
+della parte accessibile (@restrizione), senza la riga vuota dopo l'ultimo a
+capo, che Emacs non conta e che, attraversata, porterebbe via l'a capo in
+fondo al file. Il punto e il mark si spostano quanto il blocco, della
+lunghezza delle righe attraversate più un a capo: sono sul blocco, o
+all'inizio della riga dopo, dove finisce una regione di righe intere, e in
+tutti e due i casi seguono il blocco. Una porta disattiva il mark (@due-porte);
+se la regione era attiva, il comando ne rimette uno attivo sulle stesse righe,
+senza il segno di Shift, che il comando dopo, non essendo un movimento con
+Shift, toglierebbe.
+
+`align-regexp` costruisce il modello `([ \t]*)(?:REGEXP)` e usa il gruppo 1
+quando GROUP manca, e altrimenti usa REGEXP e GROUP così come sono.
+`alignment` trova le corrispondenze sulle righe com'erano, una per riga o, con
+REPEAT, tutte, e poi allinea colonna per colonna: misura dove comincia il
+gruppo nella riga come l'hanno lasciata le colonne prima, con le regole del
+disegno (`Measure::column_after`, il Tab fino al suo stop di `tab-width`, i
+caratteri larghi con `char_cells`), prende il più lontano, aggiunge SPACING e
+sostituisce il testo di ogni gruppo con gli spazi che portano lì ciò che lo
+segue. Trovare le corrispondenze prima è sicuro perché allineare cambia solo
+il testo dei gruppi, che viene prima di dove si cerca la corrispondenza
+seguente, e garantisce la fine: una corrispondenza vuota non può ripetersi
+sugli spazi appena messi. Le sostituzioni diventano `Edit` di
+`comments.rs`, applicati da `apply` come i commenti fanno
+(@modifiche-multiple): solo i gruppi cambiano, e il punto resta sul suo testo.
+La parte accessibile si controlla prima di tutto, per tutte le modifiche
+insieme: le porte rifiuterebbero solo quelle fuori, e lascerebbero allineato il
+resto.
 
 === Mark e regione <regione>
 
@@ -9189,10 +9242,31 @@ dell'utente li descrive.
 
 == Le decisioni <decisioni-primitive>
 
-+ *Un file per concetto.* Le primitive di modifica stanno in tredici file, e
++ *Un file per concetto.* Le primitive di modifica stanno in quattordici file, e
   ognuno ha il nome di ciò che contiene: `kill-word` si trova in `killing.rs`,
   accanto a `yank` e a `cut_out`, e `indent-line-to` in `indentation.rs`, il
   nome della pagina che lo descrive.
++ *Le righe intere, non il testo della regione.* `sort-lines` in Emacs ordina
+  il testo tra START ed END diviso agli a capo, così una regione che comincia a
+  metà riga ordina mezza riga. Qui si prendono le righe intere che la regione
+  tocca: è ciò che si vuole quasi sempre, ed è la stessa regola di
+  `delete-trailing-whitespace` e di `move-line-up`.
++ *Senza GROUP, gli spazi prima della corrispondenza.* In Emacs è il comando
+  interattivo che mette `\(\s-*\)` davanti all'espressione, e la funzione
+  vuole il modello intero. Qui le specifiche degli argomenti non sanno chi
+  chiama, e il comando passa a `align-regexp` ciò che l'utente ha scritto:
+  il gruppo mancante dice di costruire il modello. Le chiamate di Emacs che
+  danno GROUP funzionano uguali, una volta scritte con la sintassi delle
+  espressioni di Rust; e un modello che comincia già con un gruppo di spazi,
+  senza GROUP, si allinea come prima, perché il primo gruppo prende tutti gli
+  spazi. C-u, che in Emacs chiede il resto, qui non c'è: chi vuole REPEAT si fa
+  il suo comando, come mostra la pagina `editing`.
++ *La regione resta sulle righe spostate.* Ogni modifica la termina, come in
+  Emacs; `move-line-up` e `move-line-down` la rimettono, perché spostare un
+  blocco è premere il tasto più volte, e senza la regione la seconda volta
+  sposterebbe una riga sola. L'alternativa, lasciare alle porte un'eccezione,
+  avrebbe tolto la garanzia che un mark attivo non ha avuto modifiche sotto di
+  sé, su cui `Mark::at` conta.
 + *Le porte prendono il `Buffer` intero, e il loro risultato non si ignora.*
   Registrare una modifica richiede la storia che sta accanto al testo, e
   prenderli insieme rende impossibile tenere l'uno senza l'altra. Il `bool` è
