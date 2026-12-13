@@ -43,7 +43,7 @@
        (error               "#cc6666" nil       ("bold"))
 
        ;; Marks: search and replace, result listings, inline previews
-       (replace-match       "#c5c8c6" "#f0c674" ("bold"))
+       (replace-match       "#1d1f21" "#f0c674" ("bold"))
        (lazy-highlight      "#1d1f21" "#81a2be" nil)
        (show-paren-match    "#1d1f21" "#b5bd68" ("bold"))
        (show-paren-mismatch "#c5c8c6" "#cc6666" ("bold"))

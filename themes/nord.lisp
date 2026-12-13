@@ -15,14 +15,14 @@
 (put 'nord-theme 'faces
      '(;; The page itself
        (default             "#d8dee9" "#2e3440" nil)
-       (region              nil       "#434c5e" nil)
+       (region              "#eceff4" "#475873" nil)
        (hl-line             nil       "#3b4252" nil)
 
        ;; Furniture: the gutter, the status line, the rule between windows
        (line-number         "#4c566a" nil       nil)
        (line-number-current "#eceff4" nil       ("bold"))
        (mode-line           "#e5e9f0" "#3b4252" ("bold"))
-       (mode-line-inactive  "#4c566a" "#3b4252" nil)
+       (mode-line-inactive  "#a7b3c9" "#3b4252" nil)
        (window-separator    "#4c566a" nil       nil)
 
        ;; The menus a terminal draws: the bar and its boxes as the status
@@ -44,7 +44,7 @@
        (error               "#bf616a" nil       ("bold"))
 
        ;; Marks: search and replace, result listings, inline previews
-       (replace-match       "#e5e9f0" "#ebcb8b" ("bold"))
+       (replace-match       "#2e3440" "#ebcb8b" ("bold"))
        (lazy-highlight      "#2e3440" "#88c0d0" nil)
        (show-paren-match    "#2e3440" "#a3be8c" ("bold"))
        (show-paren-mismatch "#eceff4" "#bf616a" ("bold"))
@@ -61,7 +61,7 @@
        (finding-hint        "#616e88" nil       ("underline"))
        (finding-hint-sign   "#616e88" nil       ("bold"))
        (preview             "#4c566a" nil       ("italic"))
-       (completion-annotation "#616e88" nil       ("italic"))
+       (completion-annotation "#a7b3c9" nil       ("italic"))
 
        ;; `man' pages, which have no grammar -- only emphasis
        (manpage-bold        "#eceff4" nil       ("bold"))

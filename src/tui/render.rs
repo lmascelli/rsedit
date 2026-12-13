@@ -9,7 +9,8 @@ use super::tab_bar::draw_tab_bar;
 use crossterm::{
     QueueableCommand, cursor, execute,
     style::{
-        Attribute, Print, SetAttribute, SetBackgroundColor, SetForegroundColor, SetUnderlineColor,
+        Attribute, Colored, Print, SetAttribute, SetBackgroundColor, SetForegroundColor,
+        SetUnderlineColor,
     },
     terminal,
 };
@@ -493,16 +494,34 @@ fn draw_highlight<W: Write>(
     let mut style = highlight
         .style
         .unwrap_or_else(|| theme.style(highlight.face));
-    if style.bg.is_none()
-        && !style.reverse
-        && view.highlights.iter().any(|base| {
+    let on_current_line = || {
+        view.highlights.iter().any(|base| {
             base.face == Face::HL_LINE
                 && base.row == highlight.row
                 && base.start_col <= highlight.start_col
                 && base.end_col >= highlight.end_col
         })
-    {
+    };
+    if style.bg.is_none() && !style.reverse && on_current_line() {
         style.bg = theme.style(Face::HL_LINE).bg;
+    } else if let Some(bg) = style.bg
+        && !style.reverse
+        && matches!(
+            highlight.face,
+            Face::REGION | Face::HL_LINE | Face::LAZY_HIGHLIGHT | Face::REPLACE_MATCH
+        )
+    {
+        // Distinct backgrounds can share one terminal palette entry.
+        let merges = |other| bg != other && resolve(bg, depth) == resolve(other, depth);
+        if Colored::ansi_color_disabled_memoized()
+            || (depth != ColorDepth::TrueColor
+                && (base.bg.is_some_and(merges)
+                    || (theme.style(Face::HL_LINE).bg.is_some_and(merges) && on_current_line())))
+        {
+            style.reverse = matches!(highlight.face, Face::REGION | Face::REPLACE_MATCH);
+            style.underline |= !style.reverse;
+            style.bold |= matches!(highlight.face, Face::LAZY_HIGHLIGHT | Face::REPLACE_MATCH);
+        }
     }
     if style.is_plain() {
         return Ok(());
@@ -545,6 +564,9 @@ pub(crate) fn page(theme: &Theme) -> Style {
 /// doing both, and puts back those of the page, BASE, for what is drawn next.
 pub(crate) fn reset<W: Write>(out: &mut W, base: &Style, depth: ColorDepth) -> std::io::Result<()> {
     out.queue(SetAttribute(Attribute::Reset))?;
+    if Colored::ansi_color_disabled_memoized() {
+        return Ok(());
+    }
     if let Some(color) = base.fg {
         out.queue(SetForegroundColor(resolve(color, depth)))?;
     }
@@ -582,6 +604,10 @@ pub(crate) fn apply_style<W: Write>(
         if on {
             out.queue(SetAttribute(attribute))?;
         }
+    }
+    // With NO_COLOR a colour command emits SGR 0, cancelling the attributes.
+    if Colored::ansi_color_disabled_memoized() {
+        return Ok(());
     }
     if let Some(color) = style.underline_color.filter(|_| style.underline) {
         out.queue(SetUnderlineColor(resolve(color, depth)))?;

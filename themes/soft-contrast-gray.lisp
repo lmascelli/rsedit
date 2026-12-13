@@ -5,7 +5,8 @@
 
 (put 'soft-contrast-gray-theme 'faces
      ;; Entry format: (FACE FOREGROUND BACKGROUND ATTRIBUTES)
-     '((keyword          "#e0e0e0" nil       ("bold"))
+     '((default          "#eeeeee" "#1e1e1e" nil)
+       (keyword          "#e0e0e0" nil       ("bold"))
        (type             "#cccccc" nil       nil)
        (function         "#ffffff" nil       ("bold"))
        (builtin          "#e0e0e0" nil       nil)
@@ -20,7 +21,7 @@
        (region           nil       "#444444" nil)
        (hl-line          nil       "#2a2a2a" nil)
        (mode-line        "#ffffff" "#333333" ("bold"))
-       (mode-line-inactive "#888888" "#222222" nil)
+       (mode-line-inactive "#aaaaaa" "#222222" nil)
        (window-separator "#555555" nil       nil)
 
        ;; The menus a terminal draws: the bar and its boxes as the status
@@ -43,9 +44,10 @@
        (finding-info-sign "#bbbbbb" nil       ("bold"))
        (finding-hint     "#888888" nil       ("underline"))
        (finding-hint-sign "#888888" nil       ("bold"))
+       (replace-match    "#1e1e1e" "#eeeeee" ("bold"))
        (lazy-highlight   "#ffffff" "#555555" nil)
        (show-paren-match "#000000" "#cccccc" ("bold"))
        (show-paren-mismatch "#ffffff" "#4a2828" ("bold" "underline"))
        (trailing-whitespace nil "#4a2828" nil)
        (preview          "#888888" nil       ("italic"))
-       (completion-annotation "#888888" nil       ("italic"))))
+       (completion-annotation "#aaaaaa" nil       ("italic"))))

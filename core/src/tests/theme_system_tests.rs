@@ -7,6 +7,7 @@ mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
     use crate::tests::shipped::load_default_modules;
+    use crate::ui::{Color, Face, XTERM_COLORS};
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
 
@@ -411,6 +412,86 @@ mod tests {
                     line.1,
                     style("default", &env, &ctx).1,
                     "{theme}: the line would not show on the page"
+                );
+            }
+        }
+    }
+
+    /// Relative luminance of an sRGB colour, as defined by WCAG 2.
+    fn luminance(color: Color) -> f64 {
+        let linear = |channel: u8| {
+            let c = f64::from(channel) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let (r, g, b) = color.to_rgb(&XTERM_COLORS);
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    #[test]
+    fn shipped_themes_keep_text_legible_and_marks_distinct() {
+        let (ctx, env) = editor_with_modules();
+        let names = run("(available-themes)", &env, &ctx);
+        for name in ["modus-operandi", "modus-vivendi"] {
+            assert!(
+                names
+                    .iter()
+                    .any(|item| item == LispExp::string(name.into()))
+            );
+        }
+        let marks = [
+            Face::HL_LINE,
+            Face::REGION,
+            Face::LAZY_HIGHLIGHT,
+            Face::REPLACE_MATCH,
+        ];
+        for name in names.iter() {
+            let LispExp::String(name) = name else {
+                panic!("expected a theme name")
+            };
+            assert!(run(&format!("(select-theme {name:?})"), &env, &ctx).is_truthy());
+            let theme = ctx.theme();
+            let page = theme.style(Face::DEFAULT);
+            let mono = name.as_str() == "monochrome";
+            for (i, face) in marks.iter().enumerate() {
+                let mark = theme.style(*face);
+                for other in &marks[..i] {
+                    let prior = theme.style(*other);
+                    if mono {
+                        assert_ne!(mark, prior, "{name}: {face:?} and {other:?}");
+                    } else {
+                        assert_ne!(mark.bg, prior.bg, "{name}: {face:?} and {other:?}");
+                    }
+                }
+                if !mono {
+                    assert!(mark.bg.is_some() && mark.bg != page.bg, "{name}: {face:?}");
+                }
+            }
+            for face in marks.into_iter().chain([
+                Face::DEFAULT,
+                Face::MODE_LINE,
+                Face::MODE_LINE_INACTIVE,
+                Face::intern("completion-annotation"),
+            ]) {
+                let style = theme.style(face);
+                if mono {
+                    assert_eq!((style.fg, style.bg), (None, None), "{name}: {face:?}");
+                    assert!(
+                        face == Face::DEFAULT || !style.is_plain(),
+                        "{name}: {face:?}"
+                    );
+                    continue;
+                }
+                let fg = luminance(style.fg.or(page.fg).expect("foreground"));
+                let bg = luminance(style.bg.or(page.bg).expect("background"));
+                let contrast = (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+                assert!(
+                    contrast >= 4.5,
+                    "{name}: {} has contrast {contrast:.3}",
+                    face.name()
                 );
             }
         }

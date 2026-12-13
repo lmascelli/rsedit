@@ -1,7 +1,4 @@
-# Classic themes for rsedit
-
-Ten of the colour schemes editors have settled on over the last twenty years,
-written in rsedit's own theme format.
+# Themes for rsedit
 
 | theme | ground | character |
 |---|---|---|
@@ -15,11 +12,12 @@ written in rsedit's own theme format.
 | `dracula` | `#282a36` | pastel accents on violet-grey; comments are blue, not grey |
 | `tomorrow-night` | `#1d1f21` | the scheme Base16 grew out of; the most muted of the three near-blacks |
 | `tango-dark` | `#2e3436` | the 2005 GNOME icon palette, which is why your terminal already looks like it |
+| `modus-operandi` | `#ffffff` | high contrast on white, inspired by Emacs Modus |
+| `modus-vivendi` | `#10131a` | high contrast on deep blue-black, inspired by Emacs Modus |
+| `soft-contrast-gray` | `#1e1e1e` | a dark page with restrained grey tones |
+| `monochrome` | terminal | emphasis through attributes alone |
 
-Each styles all 40 faces the editor and its shipped modules name, so switching
-between any two of them leaves nothing behind from the last. The build puts
-them in the executable, and the editor writes them out into the `themes` folder
-of its data directory, where `C-c t` finds them.
+The build includes every theme in the executable. Use `C-c t` to choose one.
 
 How a theme is applied, written and installed, the names of the faces, and
 what the terminal front end does not draw: the `themes` manual page,

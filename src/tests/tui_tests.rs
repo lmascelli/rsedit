@@ -1164,6 +1164,42 @@ fn the_same_face_renders_differently_on_different_terminals() {
     );
 }
 
+#[test]
+fn palette_rounding_cannot_hide_the_region_or_the_current_line() {
+    let mut theme = Theme::default();
+    for (face, level) in [(Face::DEFAULT, 50), (Face::HL_LINE, 51), (Face::REGION, 52)] {
+        theme.set(
+            face,
+            Style {
+                bg: Some(Color::rgb(level, level, level)),
+                ..Style::plain()
+            },
+        );
+    }
+    let render = |depth| {
+        let highlights = [Face::HL_LINE, Face::REGION]
+            .into_iter()
+            .map(|face| Highlight {
+                face,
+                row: 0,
+                start_col: 0,
+                end_col: 4,
+                style: None,
+            })
+            .collect();
+        frame_at_depth(&["text"], highlights, theme.clone(), depth)
+    };
+    for depth in [Ansi16, Ansi256] {
+        let frame = render(depth);
+        assert!(frame.contains("\u{1b}[4m"), "current line at {depth:?}");
+        assert!(frame.contains("\u{1b}[7m"), "region at {depth:?}");
+    }
+    let frame = render(TrueColor);
+    let no_colour = crossterm::style::Colored::ansi_color_disabled_memoized();
+    assert_eq!(frame.contains("\u{1b}[4m"), no_colour);
+    assert_eq!(frame.contains("\u{1b}[7m"), no_colour);
+}
+
 /// Guessing low is the safe direction: a truecolor terminal sent a palette
 /// index shows an approximate colour, while a sixteen-colour terminal sent
 /// a 24-bit escape shows nothing useful at all.

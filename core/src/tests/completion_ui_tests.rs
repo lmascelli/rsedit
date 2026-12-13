@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn a_long_candidate_leaves_the_last_column_of_its_cell_blank() {
         let (ctx, env) = with_module();
-        let cell = |src: &str| text_of(&run(src, &env, &ctx));
+        let cell = |src: &str| text_of(&run(&format!("(car {src})"), &env, &ctx));
         assert_eq!(
             cell(r#"(completion--cell (cons "abcdef" "a description") 8)"#),
             "abcdef  "
@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn a_description_begins_after_the_value_width_it_is_given() {
         let (ctx, env) = with_module();
-        let cell = |src: &str| text_of(&run(src, &env, &ctx));
+        let cell = |src: &str| text_of(&run(&format!("(car {src})"), &env, &ctx));
         assert_eq!(
             cell(r#"(completion--cell (cons "ab" "function") 20 6)"#),
             "ab      function    "
@@ -825,6 +825,81 @@ mod tests {
             4,
             "with no descriptions, after the longest value"
         );
+    }
+
+    #[test]
+    fn wide_and_combining_characters_change_offsets_but_not_columns() {
+        let (ctx, env) = with_module();
+        run(
+            r#"(setq completion-window-height 2)
+               (completion--present
+                 (list (cons "日本" "名前") "beta" "gamma"
+                       (cons "é" "accent") "next" "😀" "other")
+                 (lambda (v) (setq *test-answer* v)))"#,
+            &env,
+            &ctx,
+        );
+        let shown = strip(&env, &ctx);
+        for (row, next, description) in [(0, "beta", "名前"), (1, "next", "accent")] {
+            let line = shown.lines().nth(row).unwrap();
+            let columns = |s: &str| crate::ui::width::cells(s);
+            assert_eq!(columns(line), W);
+            assert_eq!(columns(line.split_once(next).unwrap().0), 20);
+            assert_eq!(columns(line.split_once(description).unwrap().0), 6);
+            let start = shown.split_once(description).unwrap().0.chars().count();
+            let end = start + description.chars().count();
+            let annotated = |pos| {
+                !run(
+                    &format!(
+                        r#"(with-current-buffer "*Completions*"
+                             (lambda () (overlays-at {pos})))"#
+                    ),
+                    &env,
+                    &ctx,
+                )
+                .is_nil()
+            };
+            assert!(!annotated(start - 1) && annotated(start));
+            assert!(annotated(end - 1) && !annotated(end));
+        }
+        for expected in ["日本", "beta", "gamma", "e\u{301}", "next", "😀", "other"] {
+            assert_eq!(selected(&env, &ctx), expected);
+            press_ctrl(&ctx, &env, KeyCode::Char('n'));
+        }
+        assert_eq!(selected(&env, &ctx), "日本");
+        press_ctrl(&ctx, &env, KeyCode::Char('p'));
+        assert_eq!(selected(&env, &ctx), "other");
+    }
+
+    #[test]
+    fn truncation_keeps_whole_cells_and_the_value_chosen_is_uncut() {
+        let (ctx, env) = with_module();
+        for (text, width, expected) in [
+            ("日本語", 4, "日…"),
+            ("日本語", 1, "…"),
+            ("日本語", 0, ""),
+            ("e\u{301}xx", 2, "e\u{301}…"),
+            ("日本", 4, "日本"),
+        ] {
+            let shown = run(
+                &format!(r#"(completion--fit "{text}" {width})"#),
+                &env,
+                &ctx,
+            );
+            assert_eq!(text_of(&shown), expected);
+        }
+        let cell = run(
+            r#"(car (completion--cell (cons "a" "日本語名") 8 1))"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(text_of(&cell), "a  日…  ");
+        let name = "日本語日本語日本語日本語";
+        prompt_offering(&[name, "abc"], &env, &ctx);
+        press(&ctx, &env, KeyCode::Tab);
+        assert_eq!(selected(&env, &ctx), "日本語日本語日本語…");
+        press(&ctx, &env, KeyCode::Enter);
+        assert_eq!(minibuffer_text(&env, &ctx), name);
     }
 
     /// A description is drawn in `completion-annotation', and the value

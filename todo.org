@@ -5,6 +5,11 @@
 
 --------------------------------------------------
 * Fixes todo
+- [ ] ancora quando si chiudono più buffer in buffer list capita
+      che alla conferma scrivendo yes sul minibuffer, questo rimanga
+      aperto mostrando sia la richiesta che un buffer nella finestra.
+      Succede sempre con un solo buffer nella lista. Per chiudere il
+      buffer in questione è necessario scriverne il nome con C-x k.
 
 --------------------------------------------------
 * Macro todo

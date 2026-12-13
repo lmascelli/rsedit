@@ -87,7 +87,9 @@ THE STRIP
     page at a time, with a candidate's description after its name where
     there is one: the descriptions of a column line up, in the face
     completion-annotation (see themes). A name or a description too long
-    for its column is cut short, and ends in an ellipsis.
+    for its column ends in an ellipsis. An ideogram takes two screen
+    columns and a combining accent takes none. Return takes the whole
+    name even when only part of it fits.
 
 WHAT MATCHES
     At M-x, C-x b, C-h f, C-h v, C-h w and C-h m, and for C-M-i, what you

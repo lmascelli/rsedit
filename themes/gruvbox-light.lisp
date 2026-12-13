@@ -20,7 +20,7 @@
        (line-number         "#928374" nil       nil)
        (line-number-current "#282828" nil       ("bold"))
        (mode-line           "#3c3836" "#ebdbb2" ("bold"))
-       (mode-line-inactive  "#928374" "#ebdbb2" nil)
+       (mode-line-inactive  "#665542" "#ebdbb2" nil)
        (window-separator    "#bdae93" nil       nil)
 
        ;; The menus a terminal draws: the bar and its boxes as the status
@@ -42,7 +42,7 @@
        (error               "#9d0006" nil       ("bold"))
 
        ;; Marks: search and replace, result listings, inline previews
-       (replace-match       "#3c3836" "#b57614" ("bold"))
+       (replace-match       "#1d2021" "#d79921" ("bold"))
        (lazy-highlight      "#fbf1c7" "#076678" nil)
        (show-paren-match    "#fbf1c7" "#427b58" ("bold"))
        (show-paren-mismatch "#fbf1c7" "#9d0006" ("bold"))
@@ -59,7 +59,7 @@
        (finding-hint        "#928374" nil       ("underline"))
        (finding-hint-sign   "#928374" nil       ("bold"))
        (preview             "#928374" nil       ("italic"))
-       (completion-annotation "#928374" nil       ("italic"))
+       (completion-annotation "#665542" nil       ("italic"))
 
        ;; `man' pages, which have no grammar -- only emphasis
        (manpage-bold        "#282828" nil       ("bold"))

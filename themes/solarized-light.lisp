@@ -13,15 +13,15 @@
 
 (put 'solarized-light-theme 'faces
      '(;; The page itself
-       (default             "#657b83" "#fdf6e3" nil)
-       (region              nil       "#eee8d5" nil)
+       (default             "#485c63" "#fdf6e3" nil)
+       (region              "#002b36" "#c6dce1" nil)
        (hl-line             nil       "#f5efdc" nil)
 
        ;; Furniture: the gutter, the status line, the rule between windows
        (line-number         "#93a1a1" nil       nil)
        (line-number-current "#586e75" nil       ("bold"))
-       (mode-line           "#586e75" "#eee8d5" ("bold"))
-       (mode-line-inactive  "#93a1a1" "#eee8d5" nil)
+       (mode-line           "#073642" "#eee8d5" ("bold"))
+       (mode-line-inactive  "#485c63" "#eee8d5" nil)
        (window-separator    "#93a1a1" nil       nil)
 
        ;; The menus a terminal draws: the bar and its boxes as the status
@@ -43,8 +43,8 @@
        (error               "#dc322f" nil       ("bold"))
 
        ;; Marks: search and replace, result listings, inline previews
-       (replace-match       "#586e75" "#b58900" ("bold"))
-       (lazy-highlight      "#fdf6e3" "#2aa198" nil)
+       (replace-match       "#001b22" "#b58900" ("bold"))
+       (lazy-highlight      "#001b22" "#2aa198" nil)
        (show-paren-match    "#fdf6e3" "#859900" ("bold"))
        (show-paren-mismatch "#fdf6e3" "#dc322f" ("bold"))
        (trailing-whitespace nil       "#dc322f" nil)
@@ -60,7 +60,7 @@
        (finding-hint        "#93a1a1" nil       ("underline"))
        (finding-hint-sign   "#93a1a1" nil       ("bold"))
        (preview             "#93a1a1" nil       ("italic"))
-       (completion-annotation "#93a1a1" nil       ("italic"))
+       (completion-annotation "#485c63" nil       ("italic"))
 
        ;; `man' pages, which have no grammar -- only emphasis
        (manpage-bold        "#586e75" nil       ("bold"))

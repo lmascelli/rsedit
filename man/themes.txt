@@ -33,11 +33,16 @@ DESCRIPTION
 
         (select-theme 'gruvbox-dark)
 
-    Twelve themes come with the editor: dracula, gruvbox-dark,
-    gruvbox-light, monochrome, monokai, nord, soft-contrast-gray,
-    solarized-dark, solarized-light, tango-dark, tomorrow-night and
-    zenburn. monochrome sets no colour at all, only bold, italic, underline
-    and reverse video, so it reads the same on any terminal.
+    For high contrast, try modus-operandi on a light page or
+    modus-vivendi on a dark one. Both take their cue from the Modus
+    themes of GNU Emacs. For example, in init.lisp:
+
+        (select-theme 'modus-vivendi)
+
+    The other themes are dracula, gruvbox-dark, gruvbox-light, monochrome,
+    monokai, nord, soft-contrast-gray, solarized-dark, solarized-light,
+    tango-dark, tomorrow-night and zenburn. monochrome uses bold, italic,
+    underline and reverse video alone, leaving the colours to the terminal.
 
 THE LIST OF THEMES
     C-c t shows the themes installed, one to a line, with a * beside the one
@@ -170,6 +175,10 @@ WRITING A THEME
     source tree the editor's themes are in themes/, which the build copies.
 
 LIMITS
+    A terminal with 16 or 256 colours can give two different backgrounds
+    the same colour. When this hides the region, rsedit uses reverse video.
+    For the current line and other search matches it adds an underline.
+
     In a terminal the background of the face default fills the frame
     because the terminal erases in the colour in force, as nearly all do.
     One that does not leaves the cells no window covers in its own colour.
