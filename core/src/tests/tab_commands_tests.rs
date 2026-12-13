@@ -70,7 +70,7 @@ mod tests {
         let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
         env.set_variable("frame-width".into(), LispExp::number(80.0));
         env.set_variable("frame-height".into(), LispExp::number(24.0));
-        load(&["commands", "debug", "buffer-list", "tabs"], &env, &ctx);
+        load(&["commands", "debug", "buffer-list", "tabs", "winner"], &env, &ctx);
         (ctx, env)
     }
 

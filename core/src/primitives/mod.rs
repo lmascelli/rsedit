@@ -37,7 +37,8 @@ mod diagnostics;
 pub(crate) mod edits;
 mod environment;
 mod evaluation;
-mod file_io;
+pub(crate) mod file_io;
+mod desktop;
 pub(crate) mod file_names;
 pub(crate) mod files;
 mod findings;
@@ -204,6 +205,7 @@ pub fn install_primitives<B: BufferTrait>(
     verbs::install(&into);
     virtual_text::install(&into);
     visual_lines::install(&into);
+    desktop::install(&into);
     windows::install(&into);
     workers::install(&into);
 }

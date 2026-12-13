@@ -175,7 +175,9 @@ or nil for numbered names. Set this before opening files.")
            ("C-x t r" . tab-rename) ("C-x t m" . tab-move)
            ("C-x t b" . switch-to-buffer-other-tab)
            ("C-x t f" . find-file-other-tab) ("C-x t d" . dired-other-tab)))
+  (use-package winner)
   (use-package registers)
+  (use-package desktop)
   (use-package recent-files
     :bind ("M-g r" . find-recent-file))
   (use-package shell

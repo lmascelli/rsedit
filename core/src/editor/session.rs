@@ -1,5 +1,5 @@
 //! What the editor carries from one run to the next -- the answers given at
-//! the prompts, the files visited, where point was left in each, the tabs,
+//! the prompts, the files visited, where point was left in each,
 //! and the values Lisp code keeps by name -- in one file of the state directory, read by [`EditorState::load_session`] at start
 //! and written by [`EditorState::save_session`] at exit and, in between, by
 //! the [`SessionSaver`](crate::jobs::session_saver::SessionSaver). Each write
@@ -28,9 +28,9 @@ pub(crate) const SESSION_SAVE_INTERVAL: &str = "session-save-interval";
 /// How often the session is written when nothing says otherwise.
 pub const DEFAULT_SESSION_SAVE_INTERVAL: f64 = 60.0;
 
-/// The name of the Lisp variable that turns keeping the tabs from one run to
-/// the next off.
-pub(crate) const SAVE_TABS: &str = "save-tabs";
+pub(crate) const SAVE_RECENT: &str = "save-recent-files";
+pub(crate) const SAVE_BOOKMARKS: &str = "save-bookmarks";
+const BOOKMARKS: &str = "registers-bookmarks";
 
 /// The session file's first line: what it is, and the version of what follows.
 const HEADER: &str = "rsedit-session 1";
@@ -39,12 +39,6 @@ const HEADER: &str = "rsedit-session 1";
 /// Lisp has it now; unset counts as on.
 pub(crate) fn saving_history<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> bool {
     env.flag(SAVE_HISTORY, true)
-}
-
-/// Returns whether the tabs are kept from one run to the next, as Lisp has
-/// it now; unset counts as on.
-pub(crate) fn saving_tabs<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> bool {
-    env.flag(SAVE_TABS, true)
 }
 
 /// What a session file holds, each list newest first.
@@ -211,7 +205,7 @@ fn unescape(text: &str) -> String {
 /// Writes TEXT to PATH whole or not at all. A file made here is readable by
 /// its owner only, since the answers at a prompt can be anything typed; one
 /// that is there keeps its permissions.
-fn write_session_file(path: &Path, text: &str) -> std::io::Result<()> {
+pub(super) fn write_session_file(path: &Path, text: &str) -> std::io::Result<()> {
     #[cfg(unix)]
     if !path.exists() {
         use std::os::unix::fs::OpenOptionsExt;
@@ -286,22 +280,11 @@ impl<B: BufferTrait> EditorState<B> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = session.clone();
         self.restore_session(env, session);
-        // The tabs, given back once, as the editor starts: a later read of
-        // the file, which takes in what another editor wrote, leaves them.
-        if saving_tabs(env)
-            && let Some(text) = self.kept_values(|kept| kept.get(super::tabs::TABS_VALUE))
-        {
-            self.restore_tabs(&text);
-        }
-        *self
-            .session_tabs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(self.tabs_text());
         true
     }
 
     /// Gives back what SESSION holds, as the settings say now.
-    fn restore_session(&self, env: &Arc<Env<EditorState<B>>>, session: Session) {
+    fn restore_session(&self, env: &Arc<Env<EditorState<B>>>, mut session: Session) {
         if saving_history(env) {
             let limit = history_length(env);
             self.history_mut(|history| {
@@ -316,6 +299,12 @@ impl<B: BufferTrait> EditorState<B> {
             Vec::new()
         };
         let limit = recent_files_length(env);
+        if !env.flag(SAVE_RECENT, true) {
+            session.recent.clear();
+        }
+        if !env.flag(SAVE_BOOKMARKS, true) {
+            session.values.remove(BOOKMARKS);
+        }
         self.visits_mut(|visits| visits.restore(session.recent, places, limit));
         self.kept_values_mut(|kept| kept.restore(session.values));
     }
@@ -457,28 +446,20 @@ impl<B: BufferTrait> EditorState<B> {
         };
         let limit = recent_files_length(env);
         let mut recent = self.visits(|visits| visits.recent());
-        recent.truncate(limit);
-        // The tabs, among the values, when they have changed since they were
-        // last read or written: as for a value Lisp keeps, what another editor
-        // wrote stands while this one's are as they were.
-        if saving_tabs(env) {
-            let tabs = self.tabs_text();
-            let mut last = self
-                .session_tabs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if last.as_deref() != Some(tabs.as_str()) {
-                self.kept_values_mut(|kept| kept.set(super::tabs::TABS_VALUE, tabs.clone()));
-                *last = Some(tabs);
-            }
+        recent.truncate(if env.flag(SAVE_RECENT, true) {
+            limit
         } else {
-            self.kept_values_mut(|kept| kept.forget(super::tabs::TABS_VALUE));
+            0
+        });
+        let mut values = self.kept_values(|kept| kept.all());
+        if !env.flag(SAVE_BOOKMARKS, true) {
+            values.remove(BOOKMARKS);
         }
         Session {
             history,
             recent,
             places,
-            values: self.kept_values(|kept| kept.all()),
+            values,
         }
     }
 }

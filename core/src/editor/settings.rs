@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::editor::frame::HIGHLIGHT_ALL_MATCHES;
-use crate::editor::session::{SAVE_HISTORY, SAVE_TABS, SESSION_SAVE_INTERVAL};
+use crate::editor::session::{SAVE_HISTORY, SAVE_RECENT, SAVE_BOOKMARKS, SESSION_SAVE_INTERVAL};
 use crate::editor::visits::{RECENT_FILES_LENGTH, SAVE_PLACE};
 use crate::feature::isearch::{CASE_FOLD, ISEARCH_LAZY_COUNT};
 use crate::feature::minibuffer::HISTORY_LENGTH;
@@ -368,12 +368,16 @@ pub const SETTINGS: &[Setting] = &[
               at its start.",
     },
     Setting {
-        name: SAVE_TABS,
-        doc: "Whether the tabs -- their names, their order, the one selected and what they \
-              keep with `tab-put' -- are written to the session file, and made again when the \
-              editor starts: nil starts with the one tab. Their windows are not kept: each \
-              starts with one window, on the buffer the editor starts in. See the `tabs' \
-              page.",
+        name: SAVE_RECENT,
+        doc: "Whether recent files are read and written between runs. With nil the list lives for this run only.",
+    },
+    Setting {
+        name: SAVE_BOOKMARKS,
+        doc: "Whether file bookmarks are read and written between runs. With nil they live for this run only.",
+    },
+    Setting {
+        name: "startup-files",
+        doc: "The files named on the command line, available to the startup hooks.",
     },
     Setting {
         name: SESSION_SAVE_INTERVAL,

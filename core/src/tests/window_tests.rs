@@ -25,6 +25,9 @@ mod tests {
         let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
         env.set_variable("frame-width".into(), LispExp::number(W as f64));
         env.set_variable("frame-height".into(), LispExp::number(H as f64));
+        for name in ["commands", "debug", "winner"] {
+            eval_str(&crate::tests::shipped::module_source(name), &env, &ctx).unwrap();
+        }
         (ctx, env)
     }
 

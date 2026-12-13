@@ -15,7 +15,7 @@
 (defun registers--load ()
   "Read the session on demand, after startup has restored it."
   (unless registers--loaded
-    (let ((saved (session-value 'registers-bookmarks)))
+    (let ((saved (and save-bookmarks (session-value 'registers-bookmarks))))
       (dolist (entry saved)
         (when (and (consp entry) (stringp (car entry))
                    (stringp (nth 1 entry)) (numberp (nth 2 entry)))
@@ -139,14 +139,23 @@
                  (when (and buffer (equal buffer (current-buffer)))
                    (goto-char (min offset (point-max))))))))))
 
+(defcommand window-configuration-to-register (&optional key) nil
+  "Keep the selected tab's window configuration in register KEY."
+  (registers--read key "Window configuration to register:"
+    (lambda (k)
+      (let ((cfg (current-window-configuration)))
+        (when cfg (registers--store (list k 'windows cfg)))))))
+
 (defcommand jump-to-register (&optional key) nil
   "Go to the position saved in register KEY."
   (registers--read key "Jump to register:"
     (lambda (k)
       (let ((entry (assoc k registers--slots)))
-        (if (eq (nth 1 entry) 'position)
-            (registers--goto entry)
-            (message "Register %s does not hold a position" k))))))
+        (cond ((eq (nth 1 entry) 'position) (registers--goto entry))
+              ((eq (nth 1 entry) 'windows)
+               (unless (set-window-configuration (nth 2 entry))
+                 (message "Window configuration unavailable")))
+              (t (message "Register %s does not hold a position" k)))))))
 
 (defun registers--description (entry)
   "Describe ENTRY on one line."
@@ -154,6 +163,7 @@
     (cond ((eq kind 'position)
            (format "%s  @%s" (or (nth 4 entry) value "closed")
                    (or (registers--live entry) (nth 5 entry))))
+          ((eq kind 'windows) "window configuration")
           ((eq kind 'rectangle) (format "rectangle, %d rows" (length value)))
           ((eq kind 'text)
            (let ((preview (substring value 0 (min 56 (length value)))))
@@ -171,7 +181,7 @@
 ;; Only the serializable part of a file position belongs in the session.
 (defun registers--save ()
   "Refresh the saved file locations before the session is written."
-  (when registers--loaded
+  (when (and save-bookmarks registers--loaded)
     (let ((saved nil))
       (dolist (entry registers--bookmarks)
         (when (nth 4 entry)
@@ -330,7 +340,7 @@ A place in a file is kept across sessions."
   (let ((key (registers--here)))
     (when key
       (cond ((buffer-get 'registers--named) (bookmark-jump key))
-            ((eq (nth 1 (assoc key registers--slots)) 'position)
+            ((member (nth 1 (assoc key registers--slots)) '(position windows))
              (jump-to-register key))
             (t (view-register key))))))
 
@@ -358,6 +368,7 @@ A place in a file is kept across sessions."
 (define-key nil "C-x r r" 'copy-rectangle-to-register)
 (define-key nil "C-x r i" 'insert-register)
 (define-key nil "C-x r <space>" 'point-to-register)
+(define-key nil "C-x r w" 'window-configuration-to-register)
 (define-key nil "C-x r j" 'jump-to-register)
 (define-key nil "C-x r n" 'number-to-register)
 (define-key nil "C-x r +" 'increment-register)

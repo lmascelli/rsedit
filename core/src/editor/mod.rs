@@ -58,6 +58,8 @@ mod change_signals;
 mod commands;
 mod connections;
 mod directory;
+pub(crate) mod desktop;
+pub(crate) mod configuration;
 pub(crate) mod file_index;
 pub(crate) mod file_io;
 pub(crate) mod findings;
@@ -367,11 +369,6 @@ pub struct EditorState<B: BufferTrait> {
     /// this one forgot. Held for the whole of a write, so that there is one
     /// at a time.
     session_base: Arc<std::sync::Mutex<session::Session>>,
-
-    /// The tabs as the session last had them from this editor, read or
-    /// written: they go into the session's values only when they have
-    /// changed since.
-    session_tabs: Arc<std::sync::Mutex<Option<String>>>,
 
     /// The execution budget, the call stack, the theme, the goal column, and
     /// the search or replace in progress. See [`Runtime`].

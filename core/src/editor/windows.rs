@@ -154,45 +154,6 @@ impl<B: BufferTrait> EditorState<B> {
         }
     }
 
-    /// Restore a tiled layout without moving point in a surviving window.
-    pub(crate) fn restore_layout(&self, redo: bool) -> bool {
-        let restored = self.windows_mut_with_buffers(|windows, buffers| {
-            let mut old = windows
-                .root()
-                .window_ids()
-                .into_iter()
-                .filter_map(|id| {
-                    let w = windows.root().window(id)?;
-                    Some((id, w.buffer_name.clone(), w.point?))
-                })
-                .collect::<Vec<_>>();
-            let focused = windows.restore_layout(redo)?;
-            windows.root_mut().each_window_mut(&mut |w| {
-                if let Some(i) = old
-                    .iter()
-                    .position(|(id, name, _)| *id == w.id && name == &w.buffer_name)
-                {
-                    w.point = Some(old.swap_remove(i).2);
-                } else if let Some(offset) = w.followed
-                    && let Some(handle) = buffers.handle(&w.buffer_name)
-                {
-                    let mut buf = handle
-                        .write()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let at = offset.min(buf.text.len());
-                    w.point = Some(buf.markers.add(at));
-                }
-            });
-            Some((focused, old))
-        });
-        let Some((focused, old)) = restored else {
-            return false;
-        };
-        self.forget_window_points(old.into_iter().map(|(_, name, id)| (name, id)).collect());
-        self.follow_focus(focused);
-        true
-    }
-
     /// Moves focus COUNT windows on, round the end; a negative count goes the
     /// other way, so that one command serves `C-x o` both ways.
     pub(crate) fn focus_other_window(&self, count: isize) -> bool {

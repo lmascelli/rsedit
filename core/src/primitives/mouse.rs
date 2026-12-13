@@ -192,15 +192,17 @@ pub const MOUSE_RESIZE_DOC: &str = "(mouse-resize DELTA): Move the border being 
          cells, towards the second window when DELTA is positive, and return t if it moved. What \
          dragging a border runs.";
 
-primitive!(mouse_resize, args, _env, ctx, {
+primitive!(mouse_resize, args, env, ctx, {
     let delta = number_arg(args, 0)? as isize;
     let Some(MouseDrag::Divider { path, .. }) = ctx.mouse_drag() else {
         return Ok(ELispExp::nil());
     };
-    Ok(if ctx.resize_dragged_split(&path, delta) {
-        ELispExp::symbol("t".into())
-    } else {
-        ELispExp::nil()
+    super::windows::changed(ctx, &env, || {
+        Ok(if ctx.resize_dragged_split(&path, delta) {
+            ELispExp::symbol("t".into())
+        } else {
+            ELispExp::nil()
+        })
     })
 });
 

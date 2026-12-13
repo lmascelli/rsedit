@@ -29,7 +29,7 @@ fn read(host: &Host, path: &str) -> std::io::Result<Read> {
         .map(|(text, coding, eol, stamp)| Read::File(text, coding, eol, stamp))
 }
 
-pub(super) fn visiting<B: BufferTrait>(ctx: &EditorState<B>, path: &str) -> Option<String> {
+pub(crate) fn visiting<B: BufferTrait>(ctx: &EditorState<B>, path: &str) -> Option<String> {
     ctx.buffer_names().into_iter().find(|name| {
         ctx.with_buffer(name, |buf| buf.file_path.clone())
             .flatten()
@@ -140,6 +140,22 @@ primitive!(startup_open_files, args, env, ctx, {
 });
 
 primitive!(find_file_async, args, env, ctx, {
+    begin_open(args, env, ctx, false)
+});
+
+// A desktop load uses the same SSH handshake, decoding, recovery notices
+// and file hooks but never selects the caller's window or creates a file.
+primitive!(desktop_open, args, env, ctx, {
+    exact_arity(args, 2)?;
+    begin_open(args, env, ctx, true)
+});
+
+fn begin_open<B: BufferTrait>(
+    args: &[ELispExp<B>],
+    env: Arc<Env<EditorState<B>>>,
+    ctx: &EditorState<B>,
+    background: bool,
+) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
     let Some(ELispExp::String(path)) = args.first() else {
         return Err(EvalError::RuntimeMessage(
             "find-file-async needs a path".into(),
@@ -148,7 +164,9 @@ primitive!(find_file_async, args, env, ctx, {
     let path = ctx.expand_path(path);
     let callback = args.get(1).cloned().unwrap_or_else(ELispExp::nil);
     if let Some(name) = visiting(ctx, &path) {
-        ctx.switch_to_buffer(&name);
+        if !background {
+            ctx.switch_to_buffer(&name);
+        }
         after(ctx, &env, &callback, &[ELispExp::string(name)]);
         return Ok(ELispExp::t());
     }
@@ -161,7 +179,7 @@ primitive!(find_file_async, args, env, ctx, {
         let waiting = path.clone();
         let accepted = ctx.after_connection(connection, move |state, env, hello| {
             let opened = match hello {
-                Ok(_) => open(state, env, path.clone(), callback.clone(), asked),
+                Ok(_) => open(state, env, path.clone(), callback.clone(), asked, background),
                 Err(why) => {
                     let message = format!("Cannot open {path}: {why}");
                     state.set_echo_message(&message);
@@ -179,8 +197,8 @@ primitive!(find_file_async, args, env, ctx, {
         }
         return Ok(ELispExp::boolean(accepted));
     }
-    Ok(ELispExp::boolean(open(ctx, &env, path, callback, asked)))
-});
+    Ok(ELispExp::boolean(open(ctx, &env, path, callback, asked, background)))
+}
 
 /// Opens PATH, on this machine or on a host that has said hello, as
 /// `find-file-async` was asked to from ASKED, and returns whether the read
@@ -193,6 +211,7 @@ fn open<B: BufferTrait>(
     path: String,
     callback: ELispExp<B>,
     asked: Asked<B>,
+    background: bool,
 ) -> bool {
     let (path, host, target) = match super::files::connected_host(ctx, &path) {
         Ok(found) => found,
@@ -204,7 +223,7 @@ fn open<B: BufferTrait>(
         }
     };
     if let Some(name) = visiting(ctx, &path) {
-        if asked.still(ctx) {
+        if !background && asked.still(ctx) {
             ctx.select_window(asked.window);
             ctx.switch_to_buffer(&name);
         }
@@ -224,7 +243,7 @@ fn open<B: BufferTrait>(
             file_io::timeout(env),
             move || read(&host, &target).map(|read| (read, recovery.is_some_and(|copy| copy.exists()))),
             move |state, env, result| {
-                let may_show = asked.still(state);
+                let may_show = !background && asked.still(state);
                 let window = asked.window;
                 let origin = asked.handle;
                 let (result, recovery_exists) = match result {
@@ -233,7 +252,7 @@ fn open<B: BufferTrait>(
                         let message = format!("Cannot open {path}: {why}");
                         state.set_echo_message(&message);
                         state.log_diagnostic(&message);
-                        if state.file_handle_name(&origin).is_some() {
+                        if !background && state.file_handle_name(&origin).is_some() {
                             let mut issue = FileIssue::from_io(&why);
                             issue.message = format!("opening {path}: {why}");
                             origin
@@ -245,6 +264,11 @@ fn open<B: BufferTrait>(
                         return;
                     }
                 };
+                if background && !matches!(result, Read::File(..)) {
+                    state.log_diagnostic(&format!("Desktop file unavailable: {path}"));
+                    after(state, env, &callback, &[ELispExp::nil()]);
+                    return;
+                }
                 if matches!(result, Read::Directory) {
                     if may_show {
                         state.select_window(window);
@@ -307,7 +331,9 @@ fn open<B: BufferTrait>(
                 } else {
                     name
                 };
-                state.record_visit(&path, env);
+                if !background {
+                    state.record_visit(&path, env);
+                }
                 let (coding, at) = state
                     .with_buffer(&name, |buf| {
                         // Where, only of a text just read: one edited since

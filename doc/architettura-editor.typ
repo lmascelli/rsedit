@@ -546,9 +546,9 @@ Cinque decisioni:
 
 === La memoria tra un avvio e l'altro <memoria>
 
-L'editor ricorda cinque cose da un avvio al successivo: le risposte date a
-ogni prompt, i file visitati, dal più recente, dove era il punto in ognuno, le
-tab, e i valori che il codice Lisp vi tiene per nome. Stanno in tre compartimenti
+La sessione ordinaria ricorda le risposte ai prompt, i file recenti,
+le posizioni nei file e i valori che il codice Lisp tiene per nome.
+Stanno in tre compartimenti
 --- le risposte in `History`, i file e le posizioni in `Visits`, i valori in
 `KeptValues` --- e su disco in un file solo, `session`, nella
 directory dello stato (@directory). `load_session` lo legge in `main.rs` dopo
@@ -562,10 +562,10 @@ secondi. Lettura e scrittura stanno in `editor/session.rs`; ciò che registra un
   columns: (2.6cm, 1.9cm, 1fr, 3.3cm),
   header: ([Che cosa], [Dove], [Quando si registra], [Impostazione]),
   [Le risposte ai prompt], [`History`], [`minibuffer-confirm`, con `History::remember`, come in ogni avvio (@minibuffer).], [`save-history`],
-  [I file recenti], [`Visits`], [`find-file`, anche per un file già aperto o che non esiste, e `write-file` verso un percorso nuovo: `record_visit` mette il percorso in testa e taglia la lista a `recent-files-length`.], [`recent-files-length`],
+  [I file recenti], [`Visits`], [`find-file`, anche per un file già aperto o che non esiste, e `write-file` verso un percorso nuovo: `record_visit` mette il percorso in testa e taglia la lista a `recent-files-length`.], [`save-recent-files`],
   [Le posizioni], [`Visits`], [`close_buffer`, per il buffer che si chiude, e `save_session`, per ogni buffer aperto con un file: `record_place`. Un punto all'inizio toglie la voce invece di scriverla.], [`save-place`],
   [I valori per nome], [`KeptValues`], [`set-session-value`, che scrive il valore con `write_readable` di risp e tiene il testo; `nil` toglie il nome. `session-value` rilegge il testo con `Parser::for_data`, senza valutarlo.], [---],
-  [Le tab], [`KeptValues`, sotto `tabs`], [`session_to_save`, con `tabs_text`: per ogni tab, nell'ordine della barra, il nome, se è la scelta e i dati che `write_readable` scrive; solo quando il testo è cambiato da quello che questo editor ha letto o scritto (`EditorState::session_tabs`). `restore_tabs` le rifà in `load_session`.], [`save-tabs`],
+  [I segnalibri], [`KeptValues`], [Il modulo `registers` salva nome, percorso e posizione per i segnalibri associati a file.], [`save-bookmarks`],
 )
 
 Una posizione torna in `new_buffer`: `place_for` dà il punto ricordato per il
@@ -598,14 +598,11 @@ l'intestazione, e lo dice nel log; salta, contandole, le righe che non
 capisce, un tipo che non conosce compreso. Un file che manca, o una
 directory che manca, è il primo avvio, e non dice nulla.
 
-`load_session` restituisce ciò che legge come dicono le impostazioni in quel
-momento, cioè dopo `init.lisp`: con `save-history` a `nil` la storia letta si
-scarta, con `save-place` a `nil` le posizioni, con `save-tabs` a `nil` le
-tab. Le tab tornano solo se l'editor ha ancora la sola tab con cui parte, e
-senza dati: un `init.lisp` che ne fa di sue le tiene. `restore_tabs` rinomina
-la prima, aggiunge le altre nell'ordine, dà a ciascuna i suoi dati e crea le
-finestre delle tab nascoste sul buffer corrente. Poi porta in vista la tab
-scelta, senza hook. Le disposizioni e i file non tornano. `History::restore` e
+Dopo `init.lisp`, `load_session` applica le quattro preferenze indipendenti
+della tabella, tutte attive in origine. Il filtro dei recenti e dei segnalibri
+agisce in lettura e scrittura. Le due liste restano disponibili durante
+l'esecuzione anche quando la persistenza è disattivata.
+`History::restore` e
 `Visits::restore` mettono ciò che arriva dal file #emph[dietro] a ciò che
 l'avvio conosce già, e un percorso già noto tiene la voce più nuova; i limiti
 sono `history-length`, `recent-files-length` e `PLACES_LIMIT`, 400
@@ -6782,12 +6779,9 @@ chiede: i buffer di una tab di progetto, per esempio, all'apertura di `C-x b`
 + *`g` riesegue dove ha eseguito.* `compilation-recompile` passa il buffer
   d'uscita, e `compile-run-functions` non è chiesto: la build resta nel buffer
   che si sta guardando.
-+ *Le tab si salvano, le loro finestre no.* Nella sessione vanno il nome,
-  l'ordine, la scelta e i dati leggibili di ogni tab (@memoria): una tab di
-  progetto torna del suo progetto. L'editor non riapre i buffer a un nuovo
-  avvio, e rifare le disposizioni vorrebbe dire riaprire i loro file: ogni
-  tab riparte con una finestra sul buffer corrente. Scartato: riaprire i
-  file, che sarebbe un `desktop` di Emacs, una funzione a sé.
++ *Le schede appartengono al desktop.* Il ripristino esplicito
+  ricostruisce anche i dati delle schede di progetto (@mod-desktop).
+  Un avvio ordinario lascia la disposizione stabilita da `init.lisp`.
 
 == `snapshot`: dalla memoria alla fotografia <snapshot>
 
@@ -8139,7 +8133,8 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   header: ([Modulo], [N.], [Contenuto]),
   [`movement`], [20], [Movimenti per carattere, riga, parola e paragrafo, ai bordi della riga e del buffer, `goto-line`; il punto come numero (`point`, `goto-char`, `current-column`).],
   [`buffers`], [18], [Creare, cambiare, chiudere buffer; contenuto; sola lettura; dati appesi (`buffer-put`, `buffer-get`).],
-  [`windows`], [21], [Dividere, chiudere, scegliere, scorrere finestre; `recenter`, `display-buffer-at-bottom`, finestre flottanti.],
+  [`desktop`], [12], [Configurazioni delle finestre e persistenza esplicita dei desktop (@mod-desktop).],
+  [`windows`], [19], [Dividere, chiudere, scegliere, scorrere finestre; `recenter`, `display-buffer-at-bottom`, finestre flottanti.],
   [`killing`], [14], [Le kill, `kill-ring-save`, `yank`, `yank-pop`, `kill-new` e il resto del kill ring.],
   [`loading`], [9], [`require`, `provide`, ciò che è caricato e da dove, `eval-after-load`, i plugin (@moduli-lisp).],
   [`verbs`], [14], [Maiuscole, spazi, righe vuote, unione e duplicazione di righe, trasposizioni, `zap-to-char`.],
@@ -8184,7 +8179,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`scan`], [1], [`scan-buffer`: tutte le corrispondenze di un modello in un buffer, come voci di una lista di risultati.],
 )
 
-Il totale è 346, a cui si aggiungono le 86 primitive di base dell'interprete.
+Il totale è 356, a cui si aggiungono le 86 primitive di base dell'interprete.
 I nomi li elenca l'editor stesso: `C-h a` cerca fra tutti, e `C-h f` ne
 descrive uno.
 
@@ -9080,19 +9075,32 @@ con `split_rects` come durante il disegno, anche fra due frame. Esclude
 prompt e strisce e richiede una sovrapposizione sul lato interessato.
 A parità di distanza dal bordo sceglie il centro più vicino.
 
-`winner-undo` e `winner-redo`, su `C-c <left>` e `C-c <right>`, usano una
-cronologia di 32 configurazioni per scheda. Prima di una divisione, chiusura,
-ridimensionamento da tastiera o bilanciamento, `saved_tree` copia la struttura,
-il focus, lo scorrimento, la posizione e la cronologia dei buffer. Le cache
-di disegno e gli identificatori dei marcatori restano nelle finestre attive.
-Una modifica riuscita azzera il ramo delle ripetizioni. Con prompt, strisce
-o finestre flottanti aperte la cronologia rimane sospesa.
+Il modulo `editor/configuration.rs` rappresenta una divisione con un asse,
+un criterio di misura, un valore e due sottoalberi. Una foglia conserva il
+riferimento al buffer, il punto in caratteri, lo scorrimento orizzontale e
+verticale, la selezione e, in memoria, la cronologia della finestra.
+Le misure sono proporzioni o dimensioni fisse di uno dei due lati.
 
-Il ripristino mantiene i marcatori delle finestre sopravvissute che mostrano
-lo stesso buffer. Le finestre ricreate ricevono identificatori nuovi e
-ricavano il punto dall'ultimo offset disponibile. Le rinomine raggiungono
-anche le configurazioni salvate. La chiusura di un buffer scarta le
-configurazioni che lo mostrano e lo toglie dalle cronologie delle altre.
+`current-window-configuration` e `set-window-configuration` identificano
+ogni buffer con un numero che resta valido dopo una rinomina e scade
+alla chiusura. `window-state-get` e `window-state-put` usano invece
+percorsi di file o nomi di buffer. La seconda coppia permette di scrivere
+lo stato con `prin1-to-string`. Si applica quando i buffer sono aperti.
+Il desktop gestisce anche la riapertura asincrona (@mod-desktop).
+
+`decode` convalida l'albero e verifica che ci sia una sola foglia
+selezionata prima di sostituire le finestre. `Layout::install` assegna
+nuovi identificatori e crea i marcatori nelle posizioni richieste.
+Il codice rilascia quelli delle vecchie finestre e segue il focus.
+
+Il modulo `winner.lisp` tiene le pile di annullamento e ripetizione nelle
+singole schede. `winner-history-size` vale 32 in origine. Una modifica
+riuscita consegna a `winner--record` la configurazione precedente.
+`window-configuration-change-hook` registra il cambiamento in sospeso.
+Se un comando Lisp esegue più operazioni, la successiva conclude la
+precedente anche prima dell'hook. `winner--restoring` impedisce che
+il ripristino generi nuove voci. Le configurazioni che mostrano un buffer
+chiuso vengono saltate. Le pile restano in memoria.
 
 `windows.rs` divide e chiude le finestre (`split-window-below`,
 `split-window-right`, `delete-window`, `delete-other-windows`,
@@ -12896,6 +12904,8 @@ e aggiunge il nome del modulo in fondo all'elenco.
   [`features`], [`clipboard`], [Copia le uccisioni negli appunti di sistema.],
   [`features`], [`electric-pair`], [Chiusura automatica di parentesi e virgolette.],
   [`features`], [`buffer-list`], [`C-x b` e `C-x C-b`.],
+  [`features`], [`winner`], [Cronologia delle finestre per scheda (@primitive-finestre).],
+  [`features`], [`desktop`], [Desktop con nome e ripristino differito (@mod-desktop).],
   [`features`], [`registers`], [Registri e segnalibri su `C-x r` (@mod-registers).],
   [`features`], [`tabs`], [`C-x t`, `C-<tab>`: i comandi delle tab (@mod-tabs).],
   [`features`], [`shell`], [`M-!`.],
@@ -15016,7 +15026,9 @@ tornano normali e di nuovo dei progetti quando lo si riaccende.
 Il prefisso `C-x r` riunisce i rettangoli, i registri e i segnalibri.
 `read-key-sequence` consegna al comando il carattere del registro.
 `registers--slots` associa a ciascun carattere un testo, un numero,
-un rettangolo o una posizione. `extract-rectangle` e `insert-rectangle`
+un rettangolo, una posizione o una configurazione delle finestre.
+`C-x r w` cattura la disposizione corrente e `C-x r j` la ripristina
+nella scheda selezionata (@primitive-finestre). `extract-rectangle` e `insert-rectangle`
 riusano la geometria dei rettangoli e lasciano intatto il blocco di
 `yank-rectangle`. Il testo si inserisce con `insert-pasted-text`.
 
@@ -15028,12 +15040,43 @@ marcatore. Alla riapertura lo ricrea. Il salto a un file chiuso passa
 per `find-file-async` e il callback verifica che il buffer sia ancora
 quello corrente prima di spostare il punto.
 
-La sessione conserva solo i segnalibri di file, sotto la chiave
+Con `save-bookmarks` attivo la sessione conserva i segnalibri di file sotto la chiave
 `registers-bookmarks`, come triple di nome, percorso e offset.
 L'hook `before-session-save-hook` aggiorna gli offset spostati dalle
 modifiche. La lista dei segnalibri e quella dei registri conservano le
 chiavi separatamente dal testo mostrato, così i nomi con spazi restano
 selezionabili.
+
+=== `desktop` <mod-desktop>
+
+`M-x desktop-save` e `M-x desktop-read` agiscono sul desktop
+`default`. Con un prefisso chiedono il nome nel minibuffer. Da Lisp
+accettano una stringa. Il modulo lascia all'utente la scelta di
+aggiungerli a `kill-editor-hook` e `editor-startup-hook`. Quest'ultimo
+gira dopo l'apertura dei file elencati in `startup-files`.
+
+`editor/desktop.rs` scrive ogni desktop nella sottodirectory privata
+`desktops` della directory di stato. Usa una scrittura atomica
+indipendente da `session`, che all'uscita è già stato scritto quando
+gira `kill-editor-hook`. Dopo l'intestazione `rsedit-desktop 1` viene
+un valore Lisp che `Parser::for_data` legge senza valutare. Contiene
+le schede nell'ordine della barra, con nome, selezione, dati leggibili
+e albero delle finestre, e l'elenco dei percorsi aperti. Le posizioni
+delle finestre fanno parte del desktop anche con `save-place` a `nil`.
+`desktop-import-tabs` recupera esplicitamente le schede dal vecchio
+valore `tabs`, senza scrivere un nuovo desktop.
+
+Il modulo controlla i dati prima della conferma. Se l'utente accetta,
+ricostruisce tutte le schede, conserva i buffer modificati e riutilizza
+quelli che visitano file già aperti. Per gli altri crea viste provvisorie
+in sola lettura. `desktop--open` usa il percorso asincrono di
+`find-file-async`, compresa la richiesta delle credenziali SSH.
+Un file assente lascia la vista disponibile per `desktop-retry`.
+I percorsi della finestra selezionata e di quelle visibili precedono
+le altre richieste, rimandate a un timer di inattività.
+`desktop--resolve` sostituisce solo le viste ancora in attesa di quel
+file. Il numero di generazione rende innocui i callback di un
+ripristino precedente.
 
 === `recent-files` <mod-recent-files>
 
@@ -15510,7 +15553,7 @@ Le variabili che l'editor legge da Lisp:
   [`watch-file-interval`], [3], [I secondi tra un controllo dei file e il seguente (@mod-auto-revert).],
   [`auto-save`, `auto-save-interval`, `auto-save-directory`], [`t`, 30, cache/autosave], [L'autosalvataggio.],
   [`history-length`], [100], [Voci per storia di prompt.],
-  [`save-history`, `recent-files-length`, `save-place`], [`t`, 50, `t`], [Che cosa la sessione tiene da un avvio all'altro (@memoria).],
+  [`save-history`, `save-recent-files`, `save-place`, `save-bookmarks`], [`t`], [Che cosa la sessione tiene da un avvio all'altro (@memoria).],
   [`session-save-interval`], [60], [Ogni quanti secondi la sessione si scrive mentre l'editor gira; `nil` solo all'uscita (@memoria).],
   [`highlight-all-matches`], [`t`], [Le corrispondenze di una ricerca, disegnate tutte (@evidenziazioni).],
   [`isearch-lazy-count`], [`t`], [Il conteggio `3/17` nel prompt di una ricerca (@conteggio).],

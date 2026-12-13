@@ -13,6 +13,7 @@ SYNOPSIS
     (eval-file FILE)
     (display-line-numbers-mode &optional ARG)
     (global-display-line-numbers-mode &optional ARG)
+    startup-files
     default-configuration-modules
     default-configuration-skip
     lisp-path
@@ -39,7 +40,8 @@ DESCRIPTION
     for the functions added with nil in place of the mode (see hooks):
     after-init-hook once the session is read, and then
     editor-startup-hook once each file of the command line has been
-    opened, or has failed to, in the order given.
+    opened, or has failed to, in the order given. Both hooks can read
+    startup-files, the list of paths from the command line, nil if none.
 
         (defun my-greeting () (message "Ready."))
         (add-hook nil "editor-startup-hook" 'my-greeting)

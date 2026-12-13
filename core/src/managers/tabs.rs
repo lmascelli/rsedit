@@ -65,6 +65,19 @@ impl<B: BufferTrait> Tabs<B> {
     // Asking
     // ------------------------------------------------------------------
 
+    /// Start a replacement desktop. Old tab ids must never refer to a new tab.
+    pub(crate) fn restart(&mut self, name: String) {
+        let id = TabId(self.next_id);
+        self.next_id += 1;
+        self.tabs = vec![Tab {
+            id,
+            name,
+            data: HashMap::new(),
+        }];
+        self.recent = vec![id];
+        self.selected = id;
+    }
+
     /// Returns the tabs' ids, in the order of the bar.
     pub fn ids(&self) -> Vec<TabId> {
         self.tabs.iter().map(|tab| tab.id).collect()

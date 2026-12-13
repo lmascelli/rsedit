@@ -169,7 +169,6 @@ impl<B: BufferTrait> EditorState<B> {
             menus: Arc::new(RwLock::new(Menus::default())),
             findings: Arc::new(RwLock::new(Findings::default())),
             session_base: Arc::default(),
-            session_tabs: Arc::default(),
             loader: Arc::new(RwLock::new(Loader::default())),
             working_directory: Arc::new(RwLock::new(
                 crate::paths::starting_directory()
@@ -379,8 +378,9 @@ impl<B: BufferTrait> EditorState<B> {
     /// has been opened or has failed to (`startup--open-files`). An error is
     /// said in the echo area.
     pub fn finish_startup(&self, env: &Arc<Env<Self>>, files: &[String]) {
-        self.run_hook_with("after-init-hook", &[], HookRun::All, env);
         let files = ELispExp::proper_list(files.iter().cloned().map(ELispExp::string).collect());
+        env.set_variable("startup-files".into(), files.clone());
+        self.run_hook_with("after-init-hook", &[], HookRun::All, env);
         let open = ELispExp::form(vec![
             ELispExp::symbol("startup--open-files".into()),
             ELispExp::form(vec![ELispExp::symbol("quote".into()), files]),
@@ -568,7 +568,9 @@ pub fn create_global_env<B: BufferTrait>()
         ELispExp::number(crate::managers::DEFAULT_RECENT_FILES_LENGTH as f64),
     );
     env.set_variable(super::visits::SAVE_PLACE.into(), ELispExp::t());
-    env.set_variable(super::session::SAVE_TABS.into(), ELispExp::t());
+    env.set_variable(super::session::SAVE_RECENT.into(), ELispExp::t());
+    env.set_variable(super::session::SAVE_BOOKMARKS.into(), ELispExp::t());
+    env.set_variable("startup-files".into(), ELispExp::nil());
 
     // How candidates are shown and matched, and where the next keys go: the
     // editor's own way until a module sets one of these.

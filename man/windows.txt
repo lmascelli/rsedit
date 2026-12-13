@@ -11,6 +11,13 @@ SYNOPSIS
     (windmove-right)
     (windmove-up)
     (windmove-down)
+    (current-window-configuration)
+    (set-window-configuration CONFIG)
+    (window-state-get)
+    (window-state-put STATE)
+    (window-configuration-ready-p)
+    (winner-mode &optional ARG)
+    winner-history-size
     (winner-undo)
     (winner-redo)
     (enlarge-window &optional N)
@@ -79,13 +86,36 @@ MOVING AND RESTORING WINDOWS
     Where two windows share an edge, the nearer centre wins. Movement
     stops at the frame edge and skips prompts and completion strips.
 
-    C-c <left> undoes a split, deletion, keyboard resize or balance in
+    C-c <left> undoes a split, deletion, resize or balance in
     the selected tab. C-c <right> redoes it. Each tab keeps its last 32
-    layouts. A new change discards the redo history. Closing a buffer
-    forgets layouts that show it. Renaming a buffer updates them.
+    layouts by default. Change winner-history-size for another limit.
+    A new change discards the redo history. Closing a buffer makes
+    layouts that show it unavailable. Renaming it keeps them valid.
+    Winner is on by default. (winner-mode -1) disables it and clears
+    its history. (winner-mode 1) enables it.
 
     Layout changes leave the text and its undo history alone. Dismiss
     prompts, pop-ups and completion strips before restoring a layout.
+
+WINDOW CONFIGURATIONS
+    Save the selected tab's tiled windows in memory and restore them:
+
+        (setq saved (current-window-configuration))
+        (delete-other-windows)
+        (set-window-configuration saved)
+
+    C-x r w and a register name keep such a configuration too. A live
+    configuration identifies buffers even when renamed. For data that
+    can be written and read back, use (window-state-get). The result
+    identifies files by path and other buffers by name. Apply it with
+    (window-state-put state) once the buffers are open.
+
+    Both record the divisions, ratios or fixed sizes, selected window,
+    scroll and character offset of each view. A malformed tree or a
+    missing buffer returns nil without replacing any windows. Close
+    prompts, pop-ups and strips before applying a layout. The function
+    window-configuration-ready-p tests for that. See the session page
+    for desktop-read, which opens files for you.
 
 RESIZING
         C-x ^           make this window a row taller

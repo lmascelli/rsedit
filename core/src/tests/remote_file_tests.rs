@@ -271,6 +271,43 @@ mod tests {
     }
 
     #[test]
+    fn desktop_reconnects_remote_views_and_can_exclude_them() {
+        let Some(agent) = built_agent() else {
+            return;
+        };
+        let machine = Machine::new("desktop", &agent);
+        machine.write("notes.txt", "over there\n");
+        let desktop = || {
+            let (ctx, env) = machine.editor();
+            for name in ["commands", "debug", "desktop"] {
+                let body = crate::tests::shipped::module_source(name);
+                run(&format!("(progn {body})"), &env, &ctx);
+            }
+            ctx.start_session_saver(&env, Ok(machine.here()));
+            (ctx, env)
+        };
+        let (ctx, env) = desktop();
+        open(&ctx, &env, "/ssh:dev:~/notes.txt").expect("remote file");
+        run("(goto-char 4)", &env, &ctx);
+        run("(desktop-save)", &env, &ctx);
+        close_all(&ctx);
+        let (ctx, env) = desktop();
+        run("(desktop-read)", &env, &ctx);
+        assert!(ctx.get_current_buffer_name().starts_with("*Desktop "));
+        until(&ctx, &env, "reading the remote desktop", || {
+            run("desktop--queue", &env, &ctx).is_nil()
+        });
+        assert_eq!(ctx.get_current_buffer_name(), "notes.txt", "{:?}", ctx.get_logs());
+        assert!(run("(= (point) 4)", &env, &ctx).is_truthy());
+        close_all(&ctx);
+        let (ctx, env) = desktop();
+        run("(setq desktop-include-remote nil)", &env, &ctx);
+        run("(desktop-read)", &env, &ctx);
+        assert!(ctx.all_connections().is_empty());
+        assert_eq!(ctx.get_current_buffer_name(), "*scratch*");
+    }
+
+    #[test]
     fn find_file_async_opens_a_remote_file_once_connected_with_tilde_from_its_home() {
         let Some(agent) = built_agent() else {
             return;

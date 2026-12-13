@@ -30,6 +30,7 @@ mod tests {
         ("editor/boot.rs", "makes the plugin directory and writes the first init.lisp"),
         ("editor/loader.rs", "reads the configuration, the Lisp modules and the plugins"),
         ("editor/session.rs", "reads and writes the session"),
+        ("editor/desktop.rs", "lists and reads the editor's own desktop files in its state directory"),
         ("editor/log.rs", "opens the log"),
         ("managers/log.rs", "writes the log"),
         ("editor/file_io.rs", "writes the recovery copy of a buffer"),

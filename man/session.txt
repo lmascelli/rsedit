@@ -7,25 +7,32 @@ SYNOPSIS
     (find-recent-file)
     (session-value NAME &optional DEFAULT)
     (set-session-value NAME VALUE)
+    (desktop-save &optional NAME)
+    (desktop-read &optional NAME)
+    (desktop-import-tabs)
+    (desktop-status)
+    (desktop-retry)
+    desktop-include-remote
+    desktop-include-temporary
     save-history
+    save-recent-files
+    save-bookmarks
     recent-files-length
     save-place
     session-save-interval
 
 DESCRIPTION
-    The editor writes down four things, when it quits and every minute
-    while it runs, and when it starts it reads them back:
+    Four independent switches, all on by default, control what is kept
+    between runs. Set any of them to nil in init.lisp to turn it off.
 
-        the answers given at each prompt, which C-p walks back through
-        the files opened, newest first, which M-g r opens again
-        where point was in each file, which is where the file opens
-        the tabs, their names and what they keep, which are made again
+        save-history         answers typed at the minibuffer
+        save-recent-files    recent files offered by M-g r
+        save-place           where to start when visiting a file again
+        save-bookmarks       named places in files, on C-x r b
 
-    So M-x then C-p offers the command you ran last time, C-x C-f then C-p
-    the file you opened last, a file you were reading opens on the line
-    you left it at, and the tab of each project you worked on is there
-    again. Each of the four can be turned off on its own: the tabs with
-    (setq save-tabs nil), and the `tabs' page says what comes back.
+    With save-recent-files or save-bookmarks off, the list still works
+    for the current run. The length of the list of recent files is set
+    independently. The desktop has its own files and commands below.
 
     Lisp code -- your init.lisp, a module, a plugin -- can keep values of
     its own there too, each under a name: see VALUES KEPT BY NAME. The
@@ -36,20 +43,62 @@ DESCRIPTION
     `configuration' page says where that is. The file is the editor's:
     deleting it loses this memory and nothing else.
 
-WHEN IT IS WRITTEN
-    The file is written when the editor quits, and, while it runs, every
-    `session-save-interval' seconds, 60 unless you change it, when there
-    is something new to write. So an editor that is killed, or that stops
-    on an error of its own, loses at most the last minute of its memory.
-    nil, or a number under 1, writes the file only at exit.
+DESKTOPS
+    M-x desktop-save writes the default desktop. M-x desktop-read
+    brings it back. With a prefix argument either asks for a name,
+    offering the existing ones. From Lisp, for example:
 
-    Several editors open at once share the file. Each, before it writes,
-    reads what the others have added since it last looked, and takes it
-    in behind what it knows itself: the answers another editor was given
-    turn up at this one's prompts, after its own, and the files another
-    opened among its recent files. What an editor forgets on purpose --
-    with `clear-recent-files', or by leaving a file at its start -- it
-    does not take back from the file it wrote itself.
+        (desktop-save "work")
+        (desktop-read "work")
+
+    Each name, up to 128 bytes of letters, digits, hyphens and
+    underscores, has its own file under desktops in the state directory.
+    The name without an argument is always default. M-x desktop-import-tabs
+    reads old tab names and data from the session when available. It
+    cannot recover layouts that the old version never wrote.
+
+    A read checks the format before asking to replace existing tabs.
+    Answer n or C-g to leave them alone. A yes restores every tab,
+    its selected window, splits, file views and scroll positions.
+    Modified buffers stay open even when no new window shows them.
+    A desktop holds paths and positions, never the text of the buffers.
+    Use recover-file for unsaved text after a crash.
+
+    The selected file opens first. The other visible files follow.
+    Files in hidden tabs and those without a window wait for idle time.
+    A missing file leaves a waiting view. M-x desktop-status reports
+    failures and M-x desktop-retry tries them again.
+
+    Remote files reconnect through the usual SSH prompts. No password
+    is stored in the desktop. To leave remote files out when reading
+    and writing set desktop-include-remote to nil. Non-file views fall
+    back to *scratch*. With desktop-include-temporary on, the editor
+    reuses a non-file buffer of that name if present. It never restores
+    a prompt or starts a shell to fill a window.
+
+    No desktop is written or read automatically. To opt in, use one
+    or both of these lines in init.lisp:
+
+        (add-hook nil "editor-startup-hook" 'desktop-read)
+        (add-hook nil "kill-editor-hook" 'desktop-save)
+
+    To leave a quick command-line visit out of both operations, use
+    these functions instead:
+
+        (defun my-read () (unless startup-files (desktop-read)))
+        (defun my-save () (unless startup-files (desktop-save)))
+        (add-hook nil "editor-startup-hook" 'my-read)
+        (add-hook nil "kill-editor-hook" 'my-save)
+
+WHEN THE SESSION IS WRITTEN
+    The ordinary session is written on exit and when something changed
+    every session-save-interval seconds, 60 by default. Set it to nil
+    or below 1 to write only at exit. These writes never save a desktop.
+
+    Several editors share the session. Each takes in additions by the
+    others before writing, behind its own answers and recent files.
+    Things forgotten on purpose, such as a cleared list of recent files,
+    are not taken back from the editor's own previous write.
 
 THE ANSWERS AT THE PROMPTS
     Each prompt keeps its own answers, as the `minibuffer' page says, up to
@@ -89,8 +138,8 @@ WHERE POINT WAS
     where a file opens anyway. The last 400 files are remembered, whether
     or not they are still among the recent files.
 
-    With `save-place' nil every file opens at its start, and nothing is
-    written.
+    With save-place nil a normal visit starts at the beginning. An
+    explicit desktop still keeps the position of each window.
 
 VALUES KEPT BY NAME
     (set-session-value NAME VALUE) keeps VALUE under NAME, a symbol or a

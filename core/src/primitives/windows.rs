@@ -8,6 +8,39 @@ use crate::ui::Division;
 use crate::ui::Orientation;
 use crate::ui::WindowId;
 
+/// Record a successful permanent change even when several calls are made
+/// within a single Lisp command, before the next change hook runs.
+pub(super) fn changed<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    env: &std::sync::Arc<Env<EditorState<B>>>,
+    action: impl FnOnce() -> Result<ELispExp<B>, EvalError<EditorState<B>>>,
+) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
+    let recorder = env.get_function("winner--record");
+    let before = if recorder.is_some() && env.flag("winner-mode", false) && ctx.permanent_layout() {
+        ctx.capture(
+            ctx.selected_tab(),
+            crate::editor::configuration::Capture::Live,
+        )
+    } else {
+        None
+    };
+    let result = action()?;
+    if result.is_truthy()
+        && let (Some(before), Some(record)) = (before, recorder)
+        && ctx
+            .capture(
+                ctx.selected_tab(),
+                crate::editor::configuration::Capture::Live,
+            )
+            .as_ref()
+            != Some(&before)
+        && let Err(why) = risp::call_callable(&record, &[before], env.clone(), ctx)
+    {
+        ctx.log_diagnostic(&format!("Winner: {why:?}"));
+    }
+    Ok(result)
+}
+
 /// Reads a window count from a `p` argument, 1 when there is none.
 fn count(args: &[ELispExp<impl BufferTrait>]) -> isize {
     match args.first() {
@@ -40,14 +73,16 @@ pub const SPLIT_WINDOW_BELOW_DOC: &str = "(split-window-below &optional ROWS): S
          window in two, one above the other, the new one showing the same buffer; the focus \
          stays. With ROWS, this window keeps that many rows and the new one takes the rest.";
 
-primitive!(split_window_below, args, _env, ctx, {
-    let division = split_division(args.first())?;
-    Ok(
-        match ctx.split_focused_window(Orientation::Horizontal, division) {
-            Some(_) => ELispExp::t(),
-            None => ELispExp::nil(),
-        },
-    )
+primitive!(split_window_below, args, env, ctx, {
+    changed(ctx, &env, || {
+        let division = split_division(args.first())?;
+        Ok(
+            match ctx.split_focused_window(Orientation::Horizontal, division) {
+                Some(_) => ELispExp::t(),
+                None => ELispExp::nil(),
+            },
+        )
+    })
 });
 
 pub const SPLIT_WINDOW_RIGHT_DOC: &str = "(split-window-right &optional COLUMNS): Split the \
@@ -56,39 +91,43 @@ pub const SPLIT_WINDOW_RIGHT_DOC: &str = "(split-window-right &optional COLUMNS)
          Example:\n\
          (split-window-right 40)";
 
-primitive!(split_window_right, args, _env, ctx, {
-    let division = split_division(args.first())?;
-    Ok(
-        match ctx.split_focused_window(Orientation::Vertical, division) {
-            Some(_) => ELispExp::t(),
-            None => ELispExp::nil(),
-        },
-    )
+primitive!(split_window_right, args, env, ctx, {
+    changed(ctx, &env, || {
+        let division = split_division(args.first())?;
+        Ok(
+            match ctx.split_focused_window(Orientation::Vertical, division) {
+                Some(_) => ELispExp::t(),
+                None => ELispExp::nil(),
+            },
+        )
+    })
 });
 
 pub const DELETE_WINDOW_DOC: &str = "(delete-window &optional ID): Close the window with ID, the \
          focused one by default, giving its space back, and return t. Closing the only window is \
          an error.";
 
-primitive!(delete_window, args, _env, ctx, {
-    let closed = match args.first() {
-        None => ctx.delete_focused_window(),
-        Some(exp) if exp.is_nil() => ctx.delete_focused_window(),
-        Some(ELispExp::Number(id)) => ctx.delete_window_by_id((*id as usize).into()),
-        Some(other) => {
-            return Err(EvalError::WrongArgumentType {
-                expected: "Number naming a window".into(),
-                got: other.clone(),
-            });
+primitive!(delete_window, args, env, ctx, {
+    changed(ctx, &env, || {
+        let closed = match args.first() {
+            None => ctx.delete_focused_window(),
+            Some(exp) if exp.is_nil() => ctx.delete_focused_window(),
+            Some(ELispExp::Number(id)) => ctx.delete_window_by_id((*id as usize).into()),
+            Some(other) => {
+                return Err(EvalError::WrongArgumentType {
+                    expected: "Number naming a window".into(),
+                    got: other.clone(),
+                });
+            }
+        };
+        if closed {
+            Ok(ELispExp::t())
+        } else {
+            Err(EvalError::RuntimeMessage(
+                "Attempt to delete minibuffer or sole ordinary window".into(),
+            ))
         }
-    };
-    if closed {
-        Ok(ELispExp::t())
-    } else {
-        Err(EvalError::RuntimeMessage(
-            "Attempt to delete minibuffer or sole ordinary window".into(),
-        ))
-    }
+    })
 });
 
 pub const DISPLAY_BUFFER_AT_BOTTOM_DOC: &str = "(display-buffer-at-bottom BUFFER HEIGHT): Show \
@@ -128,10 +167,12 @@ primitive!(display_buffer_at_bottom, args, _env, ctx, {
 pub const DELETE_OTHER_WINDOWS_DOC: &str = "(delete-other-windows): Close every window but the \
          focused one, which then fills the frame.";
 
-primitive!(delete_other_windows, _args, _env, ctx, {
-    Ok(match ctx.delete_other_windows() {
-        true => ELispExp::t(),
-        false => ELispExp::nil(),
+primitive!(delete_other_windows, _args, env, ctx, {
+    changed(ctx, &env, || {
+        Ok(match ctx.delete_other_windows() {
+            true => ELispExp::t(),
+            false => ELispExp::nil(),
+        })
     })
 });
 
@@ -192,24 +233,6 @@ primitive!(windmove_up, _args, env, ctx, {
 
 primitive!(windmove_down, _args, env, ctx, {
     Ok(windmove(ctx, &env, false, true))
-});
-
-primitive!(winner_undo, _args, _env, ctx, {
-    if ctx.restore_layout(false) {
-        Ok(ELispExp::t())
-    } else {
-        ctx.set_echo_message("No window layout to undo");
-        Ok(ELispExp::nil())
-    }
-});
-
-primitive!(winner_redo, _args, _env, ctx, {
-    if ctx.restore_layout(true) {
-        Ok(ELispExp::t())
-    } else {
-        ctx.set_echo_message("No window layout to redo");
-        Ok(ELispExp::nil())
-    }
 });
 
 /// Reads the optional window id at INDEX of ARGS: `None` for the focused
@@ -300,8 +323,10 @@ pub const ENLARGE_WINDOW_DOC: &str = "(enlarge-window &optional N): Make the foc
          Example:\n\
          (enlarge-window 3)";
 
-primitive!(enlarge_window, args, _env, ctx, {
-    Ok(resized(ctx, Orientation::Horizontal, count(args)))
+primitive!(enlarge_window, args, env, ctx, {
+    changed(ctx, &env, || {
+        Ok(resized(ctx, Orientation::Horizontal, count(args)))
+    })
 });
 
 pub const ENLARGE_WINDOW_HORIZONTALLY_DOC: &str = "(enlarge-window-horizontally &optional N): \
@@ -309,16 +334,20 @@ pub const ENLARGE_WINDOW_HORIZONTALLY_DOC: &str = "(enlarge-window-horizontally 
          beside it; a negative N makes it narrower. No window is left narrower than four \
          columns.";
 
-primitive!(enlarge_window_horizontally, args, _env, ctx, {
-    Ok(resized(ctx, Orientation::Vertical, count(args)))
+primitive!(enlarge_window_horizontally, args, env, ctx, {
+    changed(ctx, &env, || {
+        Ok(resized(ctx, Orientation::Vertical, count(args)))
+    })
 });
 
 pub const SHRINK_WINDOW_HORIZONTALLY_DOC: &str = "(shrink-window-horizontally &optional N): \
          Make the focused window N columns narrower, 1 by default, giving them to the window \
          beside it; a negative N makes it wider. No window is left narrower than four columns.";
 
-primitive!(shrink_window_horizontally, args, _env, ctx, {
-    Ok(resized(ctx, Orientation::Vertical, -count(args)))
+primitive!(shrink_window_horizontally, args, env, ctx, {
+    changed(ctx, &env, || {
+        Ok(resized(ctx, Orientation::Vertical, -count(args)))
+    })
 });
 
 /// Resizes the focused window by N along ORIENTATION, and says so when it
@@ -348,10 +377,12 @@ pub const BALANCE_WINDOWS_DOC: &str = "(balance-windows): Make the tiled windows
          t when anything changed. A window given a size of its own -- a strip, a split made with \
          ROWS or COLUMNS -- keeps it.";
 
-primitive!(balance_windows, _args, _env, ctx, {
-    Ok(match ctx.windows_mut(|windows| windows.balance()) {
-        true => ELispExp::t(),
-        false => ELispExp::nil(),
+primitive!(balance_windows, _args, env, ctx, {
+    changed(ctx, &env, || {
+        Ok(match ctx.windows_mut(|windows| windows.balance()) {
+            true => ELispExp::t(),
+            false => ELispExp::nil(),
+        })
     })
 });
 
@@ -651,8 +682,6 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.command("windmove-right", windmove_right, &[], "(windmove-right): Select the adjacent tiled window in the right direction. Skip prompts and completion strips. Return nil at the edge.");
     into.command("windmove-up", windmove_up, &[], "(windmove-up): Select the adjacent tiled window in the up direction. Skip prompts and completion strips. Return nil at the edge.");
     into.command("windmove-down", windmove_down, &[], "(windmove-down): Select the adjacent tiled window in the down direction. Skip prompts and completion strips. Return nil at the edge.");
-    into.command("winner-undo", winner_undo, &[], "(winner-undo): Undo a tiled window layout change in this tab. Return nil if no layout is available.");
-    into.command("winner-redo", winner_redo, &[], "(winner-redo): Redo a tiled window layout change in this tab. Return nil if no layout is available.");
     into.command("other-window", other_window, &["p"], OTHER_WINDOW_DOC);
     into.function("selected-window", selected_window, SELECTED_WINDOW_DOC);
     into.function("select-window", select_window, SELECT_WINDOW_DOC);

@@ -708,85 +708,384 @@ mod tests {
         .join(" ")
     }
 
+    fn desktop(sandbox: &Sandbox) -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor();
+        load_registers(&env, &ctx);
+        for module in ["winner", "desktop"] {
+            run(&crate::tests::shipped::module_source(module), &env, &ctx);
+        }
+        ctx.load_session(&env, sandbox.state());
+        ctx.start_session_saver(&env, sandbox.state());
+        (ctx, env)
+    }
+
     #[test]
-    fn the_next_run_has_the_tabs_their_order_their_data_and_the_one_selected() {
-        let sandbox = Sandbox::new("tabs");
+    fn desktop_manual_tabs_retain_order_metadata_selection_and_hidden_trees() {
+        let sandbox = Sandbox::new("desk-tabs");
         {
-            let (ctx, env) = editor();
+            let (ctx, env) = desktop(&sandbox);
             run(
                 r#"(tab-new "app") (tab-put 'project-root "/src/app/")
                    (tab-put 'note '(1 "two" three))
                    (tab-put 'unreadable (lambda () 1))
-                   (tab-new "lib") (tab-move -2)
-                   (tab-select "app")"#,
+                   (tab-new "lib") (tab-move -2) (split-window-below)
+                   (tab-select "app") (split-window-right 27) (other-window)
+                   (desktop-save "work") (tab-rename "changed") (desktop-save)"#,
                 &env,
                 &ctx,
             );
-            assert_eq!(tab_bar(&env, &ctx), "lib 1 [app]");
             assert!(ctx.save_session(&env, sandbox.state()));
+            assert!(
+                !std::fs::read_to_string(sandbox.session_file())
+                    .unwrap()
+                    .contains("value\ttabs\t")
+            );
         }
-        let (ctx, env) = editor();
-        assert!(ctx.load_session(&env, sandbox.state()));
+        let (ctx, env) = desktop(&sandbox);
+        assert_eq!(tab_bar(&env, &ctx), "[1]");
+        assert!(run(r#"(desktop-read "work")"#, &env, &ctx).is_truthy());
         assert_eq!(tab_bar(&env, &ctx), "lib 1 [app]");
+        assert_eq!(ctx.window_count(), 2);
+        assert!(
+            run(
+                "(equal (selected-window) (nth 1 (window-list)))",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
         assert_eq!(
-            run(r#"(tab-get 'project-root)"#, &env, &ctx),
+            run("(tab-get 'project-root)", &env, &ctx),
             LispExp::string("/src/app/".into())
         );
         assert!(run(r#"(equal (tab-get 'note) '(1 "two" three))"#, &env, &ctx).is_truthy());
-        assert!(run(r#"(tab-get 'unreadable)"#, &env, &ctx).is_nil());
-        // Each with one window, on the buffer the editor starts in.
-        assert_eq!(ctx.get_current_buffer_name(), "*scratch*");
-        let frame = ctx.snapshot(&env, 80, 24);
-        let bar = frame.tab_bar.unwrap();
-        let labels: Vec<_> = bar.tabs.iter().map(|tab| tab.text.as_str()).collect();
-        assert_eq!(labels, ["*scratch*", "*scratch*", "*scratch*"]);
-        run(r#"(buffer-create "work") (switch-to-buffer "work")"#, &env, &ctx);
+        assert!(run("(tab-get 'unreadable)", &env, &ctx).is_nil());
+        assert!(run("(winner-undo)", &env, &ctx).is_nil());
         run(r#"(tab-select "lib")"#, &env, &ctx);
+        assert_eq!(ctx.window_count(), 2);
+        let (next, e) = desktop(&sandbox);
+        run("(desktop-read)", &e, &next);
+        assert_eq!(tab_bar(&e, &next), "lib 1 [changed]");
+    }
+
+    #[test]
+    fn desktop_confirmation_and_legacy_import_preserve_modified_buffers() {
+        let sandbox = Sandbox::new("desk-legacy");
+        std::fs::write(
+            sandbox.session_file(),
+            "rsedit-session 1\nvalue\ttabs\t((\"old\" t nil))\n",
+        )
+        .unwrap();
+        let (ctx, env) = desktop(&sandbox);
+        assert_eq!(tab_bar(&env, &ctx), "[1]");
+        run(
+            r#"(tab-new "mine") (insert "personal") (desktop-import-tabs)"#,
+            &env,
+            &ctx,
+        );
+        let key = |key| {
+            ctx.handle_key_event(
+                crate::input::parse_key_sequence(key).unwrap()[0].clone(),
+                &env,
+            )
+        };
+        key("C-g");
+        assert_eq!(tab_bar(&env, &ctx), "1 [mine]");
+        run("(desktop-import-tabs)", &env, &ctx);
+        key("y");
+        assert_eq!(tab_bar(&env, &ctx), "[old]");
+        assert!(run(r#"(equal (buffer-string) "personal")"#, &env, &ctx).is_truthy());
+        assert!(ctx.with_current_buffer(|b| b.is_modified));
+    }
+
+    #[test]
+    fn desktop_rejects_unknown_versions_bad_names_and_invalid_layouts_before_changes() {
+        let sandbox = Sandbox::new("desk-invalid");
+        let (ctx, env) = desktop(&sandbox);
+        run("(desktop-save)", &env, &ctx);
+        let path = sandbox.0.join("state/desktops/default");
+        for text in [
+            "rsedit-desktop 99\nnil",
+            "rsedit-desktop 1\n((bad) nil)",
+            "rsedit-desktop 1\n(",
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert!(try_run("(desktop-read)", &env, &ctx).is_err());
+            assert_eq!(tab_bar(&env, &ctx), "[1]");
+            assert_eq!(ctx.window_count(), 1);
+        }
+        assert!(try_run(r#"(desktop-save "../session")"#, &env, &ctx).is_err());
+    }
+
+    #[test]
+    fn desktop_views_reopen_independent_of_place_and_defer_hidden_files() {
+        let sandbox = Sandbox::new("desk-views");
+        let a = sandbox.file("main.rs", "αβγδεζηθ");
+        let b = sandbox.file("later.txt", "deferred");
+        {
+            let (ctx, env) = desktop(&sandbox);
+            open(&b, &env, &ctx);
+            open(&a, &env, &ctx);
+            run("(goto-char 2) (split-window-right)", &env, &ctx);
+            ctx.snapshot(&env, 80, 24);
+            run("(other-window) (goto-char 6) (desktop-save)", &env, &ctx);
+        }
+        let (ctx, env) = desktop(&sandbox);
+        run("(setq save-place nil) (desktop-read)", &env, &ctx);
+        crate::tests::file_io_tests::settle(&ctx, &env);
+        assert_eq!(
+            ctx.get_current_buffer_name(),
+            "main.rs",
+            "{:?}",
+            ctx.get_logs()
+        );
+        assert_eq!(point(&ctx), 6);
+        run("(other-window)", &env, &ctx);
+        assert_eq!(point(&ctx), 2);
+        assert!(!ctx.has_buffer("later.txt"));
+        ctx.next_redraw_in(&env, &ctx.snapshot(&env, 80, 24));
+        wait(&ctx, &env, std::time::Duration::from_millis(200));
+        assert!(ctx.has_buffer("later.txt"), "{:?}", ctx.get_logs());
+        assert_eq!(ctx.get_current_buffer_name(), "main.rs");
+    }
+
+    #[test]
+    fn desktop_missing_files_can_be_retried_without_stealing_focus() {
+        let sandbox = Sandbox::new("desk-missing");
+        let file = sandbox.file("absent.txt", "abc");
+        {
+            let (ctx, env) = desktop(&sandbox);
+            open(&file, &env, &ctx);
+            run("(desktop-save)", &env, &ctx);
+        }
+        std::fs::remove_file(&file).unwrap();
+        let (ctx, env) = desktop(&sandbox);
+        run("(desktop-read)", &env, &ctx);
+        crate::tests::file_io_tests::settle(&ctx, &env);
+        assert!(!ctx.has_buffer("absent.txt"));
+        assert!(!std::path::Path::new(&file).exists());
+        assert!(
+            run("desktop--failed", &env, &ctx).is_truthy(),
+            "{:?}",
+            ctx.get_logs()
+        );
+        sandbox.file("absent.txt", "abc");
+        run(
+            r#"(desktop-retry) (switch-to-buffer "*scratch*") (insert "mine")"#,
+            &env,
+            &ctx,
+        );
+        crate::tests::file_io_tests::settle(&ctx, &env);
+        assert_eq!(ctx.get_current_buffer_name(), "*scratch*");
+        assert!(ctx.has_buffer("absent.txt"));
+        assert!(run(r#"(equal (buffer-string) "mine")"#, &env, &ctx).is_truthy());
+    }
+
+    #[test]
+    fn desktop_hooks_are_independent_and_a_cancelled_read_protects_the_previous_save() {
+        let sandbox = Sandbox::new("desk-hooks");
+        let (ctx, env) = desktop(&sandbox);
+        // Both hooks may be enabled before the first desktop exists.
+        run(
+            r#"(add-hook nil "editor-startup-hook" 'desktop-read)"#,
+            &env,
+            &ctx,
+        );
+        ctx.finish_startup(&env, &[]);
+        assert!(run("(desktop-read)", &env, &ctx).is_nil());
+        run(
+            r#"(tab-new "source") (add-hook nil "kill-editor-hook" 'desktop-save)"#,
+            &env,
+            &ctx,
+        );
+        let path = sandbox.0.join("state/desktops/default");
+        assert!(!path.exists());
+        ctx.exit(&env, std::time::Duration::from_secs(1));
+        let before = std::fs::read(&path).unwrap();
+        let (next, e) = desktop(&sandbox);
+        run(
+            r#"(add-hook nil "editor-startup-hook" 'desktop-read)"#,
+            &e,
+            &next,
+        );
+        next.finish_startup(&e, &[]);
+        assert_eq!(tab_bar(&e, &next), "1 [source]");
+        run(
+            r#"(tab-rename "edited") (add-hook nil "kill-editor-hook" 'desktop-save)
+               (desktop-read)"#,
+            &e,
+            &next,
+        );
+        next.handle_key_event(
+            crate::input::parse_key_sequence("n").unwrap()[0].clone(),
+            &e,
+        );
+        assert_eq!(tab_bar(&e, &next), "1 [edited]");
+        next.exit(&e, std::time::Duration::from_secs(1));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn desktop_winner_history_is_bounded_and_can_be_disabled() {
+        let sandbox = Sandbox::new("desk-winner");
+        let (ctx, env) = desktop(&sandbox);
+        run(
+            "(setq winner-history-size 1) (split-window-below) (split-window-right)",
+            &env,
+            &ctx,
+        );
+        assert!(run("(winner-undo)", &env, &ctx).is_truthy());
+        assert_eq!(ctx.window_count(), 2);
+        assert!(run("(winner-undo)", &env, &ctx).is_nil());
+        run(
+            "(winner-mode -1) (delete-other-windows) (winner-mode 1)",
+            &env,
+            &ctx,
+        );
+        assert!(run("(winner-undo)", &env, &ctx).is_nil());
+        assert!(run("(winner-redo)", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn desktop_restores_window_scroll_after_resize_and_skips_temporary_windows() {
+        let sandbox = Sandbox::new("desk-scroll");
+        let (ctx, env) = desktop(&sandbox);
+        run(
+            "(split-window-right) (other-window) (split-window-below)",
+            &env,
+            &ctx,
+        );
+        let id = ctx.get_focused_window_id();
+        ctx.windows_mut(|ws| {
+            let w = ws.root_mut().window_mut(id).unwrap();
+            w.scroll_x = 12;
+            w.scroll_y = 33;
+        });
+        run(
+            r#"(buffer-create "strip") (display-buffer-at-bottom "strip" 2)
+               (setq saved (window-state-get)) (delete-window (nth 3 (window-list)))
+               (delete-other-windows)"#,
+            &env,
+            &ctx,
+        );
+        ctx.snapshot(&env, 110, 30);
+        assert!(run("(window-state-put saved)", &env, &ctx).is_truthy());
+        assert_eq!(ctx.window_count(), 3);
+        ctx.windows(|ws| {
+            let w = ws.root().window(ws.focused()).unwrap();
+            assert_eq!((w.scroll_x, w.scroll_y), (12, 33));
+        });
+        assert!(run("(equal saved (window-state-get))", &env, &ctx).is_truthy());
+    }
+
+    #[test]
+    fn desktop_loading_an_existing_file_preserves_its_modified_buffer() {
+        let sandbox = Sandbox::new("desk-edits");
+        let file = sandbox.file("data.txt", "a");
+        let (ctx, env) = desktop(&sandbox);
+        open(&file, &env, &ctx);
+        run(
+            r#"(desktop-save) (insert "extra") (split-window-below) (desktop-read)"#,
+            &env,
+            &ctx,
+        );
+        ctx.handle_key_event(
+            crate::input::parse_key_sequence("y").unwrap()[0].clone(),
+            &env,
+        );
+        assert_eq!(ctx.window_count(), 1);
+        assert!(ctx.with_current_buffer(|b| b.is_modified));
+        assert!(run(r#"(equal (buffer-string) "extraa")"#, &env, &ctx).is_truthy());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "a");
+    }
+
+    #[test]
+    fn desktop_session_switches_cover_all_sixteen_combinations() {
+        for mask in 0..16 {
+            let sandbox = Sandbox::new(&format!("flags-{mask}"));
+            let file = sandbox.file("note.txt", "abcde");
+            let (ctx, env) = editor();
+            load_registers(&env, &ctx);
+            for (bit, key) in [
+                "save-history",
+                "save-recent-files",
+                "save-place",
+                "save-bookmarks",
+            ]
+            .iter()
+            .enumerate()
+            {
+                env.set_variable((*key).into(), LispExp::boolean(mask & (1 << bit) != 0));
+            }
+            answer("Colour:", "violet", &env, &ctx);
+            open(&file, &env, &ctx);
+            run(r#"(goto-char 3) (bookmark-set "spot")"#, &env, &ctx);
+            assert!(ctx.save_session(&env, sandbox.state()));
+            let saved = Session::parse(&std::fs::read_to_string(sandbox.session_file()).unwrap())
+                .unwrap()
+                .0;
+            assert_eq!(!saved.history.is_empty(), mask & 1 != 0);
+            assert_eq!(!saved.recent.is_empty(), mask & 2 != 0);
+            assert_eq!(!saved.places.is_empty(), mask & 4 != 0);
+            assert_eq!(
+                saved.values.contains_key("registers-bookmarks"),
+                mask & 8 != 0
+            );
+            assert!(run("(recent-files)", &env, &ctx).is_truthy());
+            assert!(run("registers--bookmarks", &env, &ctx).is_truthy());
+        }
+    }
+
+    #[test]
+    fn desktop_window_registers_follow_renames_and_reject_reused_names() {
+        let sandbox = Sandbox::new("desk-registers");
+        let (ctx, env) = desktop(&sandbox);
+        run(
+            r#"(buffer-create "a") (switch-to-buffer "a") (split-window-right)
+               (window-configuration-to-register "w") (rename-buffer "later")
+               (delete-other-windows) (jump-to-register "w")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(ctx.window_count(), 2);
+        assert_eq!(ctx.get_current_buffer_name(), "later");
+        run(
+            r#"(kill-buffer "later") (buffer-create "later") (delete-other-windows) (jump-to-register "w")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(ctx.window_count(), 1);
         assert_eq!(ctx.get_current_buffer_name(), "*scratch*");
     }
 
     #[test]
-    fn the_tabs_are_given_back_only_to_an_editor_that_has_made_none() {
-        let sandbox = Sandbox::new("tabs-made");
-        {
-            let (ctx, env) = editor();
-            run(r#"(tab-new "app")"#, &env, &ctx);
-            assert!(ctx.save_session(&env, sandbox.state()));
-        }
-        let (ctx, env) = editor();
-        // As init.lisp would.
-        run(r#"(tab-new "mine")"#, &env, &ctx);
-        assert!(ctx.load_session(&env, sandbox.state()));
-        assert_eq!(tab_bar(&env, &ctx), "1 [mine]");
-        // Nor are they written over by this editor's, which have not changed.
-        assert!(ctx.save_session(&env, sandbox.state()));
-        let written = std::fs::read_to_string(sandbox.session_file()).unwrap();
-        assert!(written.contains("app"), "{written:?}");
-        // Until they do.
-        run(r#"(tab-rename "yours")"#, &env, &ctx);
-        assert!(ctx.save_session(&env, sandbox.state()));
-        let written = std::fs::read_to_string(sandbox.session_file()).unwrap();
-        assert!(
-            !written.contains("app") && written.contains("yours"),
-            "{written:?}"
+    fn desktop_writable_state_round_trips_and_rejects_invalid_trees() {
+        let sandbox = Sandbox::new("desk-state");
+        let (ctx, env) = desktop(&sandbox);
+        run(
+            "(split-window-right 17) (other-window) (split-window-below) (setq state (window-state-get)) (delete-other-windows)",
+            &env,
+            &ctx,
         );
-    }
-
-    #[test]
-    fn with_save_tabs_off_the_tabs_are_neither_written_nor_read() {
-        let sandbox = Sandbox::new("tabs-off");
-        {
-            let (ctx, env) = editor();
-            run(r#"(tab-new "app")"#, &env, &ctx);
-            assert!(ctx.save_session(&env, sandbox.state()));
-        }
-        let (ctx, env) = editor();
-        run("(setq save-tabs nil)", &env, &ctx);
-        assert!(ctx.load_session(&env, sandbox.state()));
-        assert_eq!(tab_bar(&env, &ctx), "[1]");
-        assert!(ctx.save_session(&env, sandbox.state()));
-        let written = std::fs::read_to_string(sandbox.session_file()).unwrap();
-        assert!(!written.contains("value\ttabs\t"), "{written:?}");
+        assert!(
+            run(
+                "(window-state-put (read (prin1-to-string state)))",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        assert_eq!(ctx.window_count(), 3);
+        assert!(run("(equal state (window-state-get))", &env, &ctx).is_truthy());
+        assert!(
+            run(
+                r#"(window-state-put '("rows" "ratio" 1.5 nil nil))"#,
+                &env,
+                &ctx
+            )
+            .is_nil()
+        );
+        assert!(run("(equal state (window-state-get))", &env, &ctx).is_truthy());
     }
 
     #[test]
