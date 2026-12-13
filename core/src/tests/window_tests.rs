@@ -28,6 +28,76 @@ mod tests {
         (ctx, env)
     }
 
+    #[test]
+    fn windmove_obeys_geometry_and_skips_temporary_windows() {
+        let (ctx, env) = editor();
+        let run = |s| eval_str(s, &env, &ctx).unwrap();
+        run("(split-window-right) (windmove-right) (split-window-below)");
+        let ids = ctx.windows(|w| w.tiled_ids());
+        assert_eq!(ctx.get_focused_window_id(), ids[1]);
+        tiled(&ctx, &env);
+        run("(windmove-down)");
+        assert_eq!(ctx.get_focused_window_id(), ids[2]);
+        run(r#"(buffer-create "strip") (display-buffer-at-bottom "strip" 3)"#);
+        assert!(run("(windmove-down)").is_nil());
+        run("(windmove-left)");
+        assert_eq!(ctx.get_focused_window_id(), ids[0]);
+        assert!(run("(windmove-left)").is_nil());
+    }
+
+    #[test]
+    fn winner_restores_the_topology_buffers_and_focus_and_branches_on_a_new_split() {
+        let (ctx, env) = editor();
+        let run = |s| eval_str(s, &env, &ctx).unwrap();
+        run(
+            r#"(split-window-right 31) (other-window) (buffer-create "note")
+               (switch-to-buffer "note") (split-window-below)"#,
+        );
+        let before = tiled(&ctx, &env);
+        run("(delete-other-windows) (winner-undo)");
+        let after = tiled(&ctx, &env);
+        assert_eq!(before, after);
+        assert_eq!(ctx.get_current_buffer_name(), "note");
+        run("(winner-redo)");
+        assert_eq!(windows(&ctx), 1);
+        run("(winner-undo) (split-window-right)");
+        assert!(run("(winner-redo)").is_nil());
+        assert_eq!(windows(&ctx), 4);
+    }
+
+    #[test]
+    fn winner_preserves_distinct_window_points_and_does_not_undo_text() {
+        let (ctx, env) = editor();
+        let run = |s| eval_str(s, &env, &ctx).unwrap();
+        run(r#"(insert "abcdef") (goto-char 2) (split-window-right)"#);
+        tiled(&ctx, &env);
+        run("(other-window) (goto-char 4)");
+        tiled(&ctx, &env);
+        run("(delete-window) (winner-undo)");
+        assert!(run("(= (point) 4)").is_truthy());
+        run("(other-window)");
+        assert!(run("(= (point) 2)").is_truthy());
+        run(r#"(insert "Q")"#);
+        tiled(&ctx, &env);
+        run("(winner-redo)");
+        assert!(run(r#"(equal (buffer-string) "abQcdef")"#).is_truthy());
+    }
+
+    #[test]
+    fn winner_does_not_restore_prompts_or_dead_buffers() {
+        let (ctx, env) = editor();
+        let run = |s| eval_str(s, &env, &ctx).unwrap();
+        run(
+            r#"(split-window-right) (other-window) (buffer-create "note")
+               (switch-to-buffer "note") (delete-window) (kill-buffer "note")"#,
+        );
+        run(r#"(buffer-create "strip") (display-buffer-at-bottom "strip" 3)"#);
+        assert!(run("(winner-undo)").is_nil());
+        run("(delete-window (nth 1 (window-list))) (winner-undo)");
+        assert_eq!(windows(&ctx), 1);
+        assert!(ctx.has_buffer(&ctx.get_current_buffer_name()));
+    }
+
     fn windows(ctx: &Ctx) -> usize {
         ctx.window_count()
     }

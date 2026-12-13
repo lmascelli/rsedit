@@ -117,6 +117,156 @@ struct HiddenTree {
     focused: WindowId,
 }
 
+/// A tab's bounded history of permanent tiled layouts. Never keep live
+/// markers, text layouts, completion strips or prompts here.
+#[derive(Default)]
+struct LayoutHistory {
+    undo: Vec<HiddenTree>,
+    redo: Vec<HiddenTree>,
+}
+
+impl LayoutHistory {
+    fn record(&mut self, tree: HiddenTree) {
+        if self.undo.len() == 32 {
+            self.undo.remove(0);
+        }
+        self.undo.push(tree);
+        self.redo.clear();
+    }
+}
+
+/// A saved leaf has a scroll, last known offset and buffer history, but no
+/// ownership of the live window's point. A temporary window vetoes the save.
+fn saved_tree(node: &LayoutNode) -> Option<LayoutNode> {
+    Some(match node {
+        LayoutNode::Leaf(w) => {
+            if w.is_prompt() || !w.show_mode_line {
+                return None;
+            }
+            LayoutNode::Leaf(Window {
+                scroll_x: w.scroll_x,
+                scroll_y: w.scroll_y,
+                followed: w.followed,
+                history: w.history.clone(),
+                ..Window::new(w.id, &w.buffer_name)
+            })
+        }
+        LayoutNode::Split {
+            orientation,
+            division,
+            left,
+            right,
+        } => LayoutNode::Split {
+            orientation: *orientation,
+            division: *division,
+            left: Box::new(saved_tree(left)?),
+            right: Box::new(saved_tree(right)?),
+        },
+    })
+}
+
+impl Windows {
+    fn checkpoint(&self) -> Option<HiddenTree> {
+        if !self.floating.is_empty() {
+            return None;
+        }
+        Some(HiddenTree {
+            root: saved_tree(&self.root)?,
+            focused: self.focused,
+        })
+    }
+
+    fn remember(&mut self, before: Option<HiddenTree>) {
+        if let Some(tree) = before {
+            self.layouts.entry(self.tab).or_default().record(tree);
+        }
+    }
+
+    /// Restore the shape and the buffers of this tab. The editor supplies
+    /// new markers for the restored views and releases the old ones.
+    pub(crate) fn restore_layout(&mut self, redo: bool) -> Option<WindowId> {
+        let current = self.checkpoint()?;
+        let history = self.layouts.get_mut(&self.tab)?;
+        let (from, to) = if redo {
+            (&mut history.redo, &mut history.undo)
+        } else {
+            (&mut history.undo, &mut history.redo)
+        };
+        let mut saved = from.pop()?;
+        to.push(current);
+        // Keep surviving ids. A delayed operation for a deleted window
+        // must never reach the new one in the same place.
+        saved.root.each_window_mut(&mut |w| {
+            if self.root.window(w.id).is_none() {
+                let fresh = self.next_id();
+                if saved.focused == w.id {
+                    saved.focused = fresh;
+                }
+                w.id = fresh;
+            }
+        });
+        self.root = saved.root;
+        self.focused = saved.focused;
+        self.drag = None;
+        Some(self.focused)
+    }
+
+    /// Pick the closest ordinary neighbour in the given half-plane. Across
+    /// a divided edge prefer the view whose centre is closest to ours.
+    pub(crate) fn neighbour(
+        &self,
+        horizontal: bool,
+        positive: bool,
+        fallback: Rect,
+    ) -> Option<WindowId> {
+        fn collect(node: &LayoutNode, area: Rect, out: &mut Vec<(WindowId, Rect)>) {
+            match node {
+                LayoutNode::Leaf(w) => {
+                    if w.show_mode_line && !w.is_prompt() && area.width > 0 && area.height > 0 {
+                        out.push((w.id, area));
+                    }
+                }
+                LayoutNode::Split {
+                    orientation,
+                    division,
+                    left,
+                    right,
+                } => {
+                    let (a, b, _) = crate::ui::split_rects(orientation, division, area);
+                    collect(left, a, out);
+                    collect(right, b, out);
+                }
+            }
+        }
+        let bounds = self.bounds();
+        let mut rects = Vec::new();
+        collect(
+            &self.root,
+            if bounds.width == 0 || bounds.height == 0 {
+                fallback
+            } else {
+                bounds
+            },
+            &mut rects,
+        );
+        let axes = |r: Rect| {
+            let x = (r.x, r.x + r.width as isize);
+            let y = (r.y, r.y + r.height as isize);
+            if horizontal { (x, y) } else { (y, x) }
+        };
+        let ((start, end), (a, b)) = axes(rects.iter().find(|(id, _)| *id == self.focused)?.1);
+        rects
+            .into_iter()
+            .filter_map(|(id, r)| {
+                let ((lo, hi), (c, d)) = axes(r);
+                let gap = if positive { lo - end } else { start - hi };
+                (gap >= 0 && a < d && c < b).then_some((id, (gap, (a + b).abs_diff(c + d))))
+            })
+            .min_by_key(|(_, rank)| *rank)
+            .map(|(id, _)| id)
+    }
+}
+
 /// The window tree in view and the hidden ones, the floats, focus, the next
 /// id, and the mouse's state.
 pub struct Windows {
@@ -126,6 +276,7 @@ pub struct Windows {
     /// Every other tab's tree. The ids of their windows are taken from
     /// `next_id` too: a window id names one window in the whole editor.
     hidden: HashMap<TabId, HiddenTree>,
+    layouts: HashMap<TabId, LayoutHistory>,
     floating: Vec<FloatingWindow>,
     focused: WindowId,
     /// The id the next window will get.
@@ -145,6 +296,7 @@ impl Default for Windows {
             root: LayoutNode::Leaf(Window::new(WindowId(0), "*scratch*")),
             tab: TabId(0),
             hidden: HashMap::new(),
+            layouts: HashMap::new(),
             floating: Vec::new(),
             focused: WindowId(0),
             next_id: 1,
@@ -358,6 +510,13 @@ impl Windows {
     /// what it shows and showed, and any of them may be the buffer renamed.
     pub fn rename_buffer(&mut self, old: &str, new: &str) {
         self.each_tiled_window_mut(&mut |window| window.rename_buffer(old, new));
+        for h in self.layouts.values_mut() {
+            for saved in h.undo.iter_mut().chain(&mut h.redo) {
+                saved
+                    .root
+                    .each_window_mut(&mut |w| w.rename_buffer(old, new));
+            }
+        }
         for float in self.floating.iter_mut() {
             float.window.rename_buffer(old, new);
         }
@@ -454,6 +613,7 @@ impl Windows {
             return None;
         }
         let mut points = Vec::new();
+        self.layouts.remove(&tab);
         if let Some(mut tree) = self.hidden.remove(&tab) {
             tree.root.each_window_mut(&mut |window| {
                 if let Some(marker) = window.point {
@@ -473,6 +633,18 @@ impl Windows {
         remaining: &HashSet<String>,
         fallback: &str,
     ) {
+        for h in self.layouts.values_mut() {
+            for stack in [&mut h.undo, &mut h.redo] {
+                stack.retain_mut(|saved| {
+                    let mut valid = true;
+                    saved.root.each_window_mut(&mut |w| {
+                        w.forget_buffer(closing);
+                        valid &= w.buffer_name != closing;
+                    });
+                    valid
+                });
+            }
+        }
         self.each_tiled_window_mut(&mut |window| {
             window.forget_buffer(closing);
             if window.buffer_name != closing {
@@ -718,9 +890,16 @@ impl Windows {
             show_mode_line: true,
             ..existing
         };
-        self.root
+        let before = self.checkpoint();
+        if self
+            .root
             .split_window(focused, orientation, new_window, division)
-            .then_some(new_id)
+        {
+            self.remember(before);
+            Some(new_id)
+        } else {
+            None
+        }
     }
 
     /// Opens a window of exactly HEIGHT rows across the bottom of the whole
@@ -758,9 +937,11 @@ impl Windows {
             .into_iter()
             .filter_map(|id| self.root.window(id).filter(|w| w.is_prompt()).cloned())
             .collect();
+        let before = (self.count() > 1).then(|| self.checkpoint()).flatten();
         if !self.root.keep_only(self.focused) {
             return false;
         }
+        self.remember(before);
         for prompt in prompts {
             let lines = prompt.prompt.as_ref().map_or(1, |p| p.lines);
             let existing = std::mem::replace(&mut self.root, LayoutNode::Leaf(prompt.clone()));
@@ -784,9 +965,11 @@ impl Windows {
         if self.is_prompt(id) || self.ordinary_ids() == [id] {
             return WindowRemoved::No;
         }
+        let before = self.checkpoint();
         if !self.root.remove_window(id) {
             return WindowRemoved::No;
         }
+        self.remember(before);
         match (self.focused == id)
             .then(|| self.root.window_ids().first().copied())
             .flatten()
@@ -1003,14 +1186,24 @@ impl Windows {
             Side::First => delta,
             Side::Second => -delta,
         };
-        self.resize_split(&path[..cut], delta)
+        let before = self.checkpoint();
+        let changed = self.resize_split(&path[..cut], delta);
+        if changed {
+            self.remember(before);
+        }
+        changed
     }
 
     /// Gives every window along a split by a share as much of it as each of
     /// the others, and returns whether anything changed. A split by a size --
     /// a strip, the minibuffer, a window split to ROWS or COLUMNS -- keeps it.
     pub fn balance(&mut self) -> bool {
-        balance(&mut self.root)
+        let before = self.checkpoint();
+        let changed = balance(&mut self.root);
+        if changed {
+            self.remember(before);
+        }
+        changed
     }
 
     /// Returns the window `scroll-other-window` scrolls: the next tiled one

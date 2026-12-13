@@ -59,6 +59,7 @@ pub use gutter::{GutterCell, GutterSpec, LineNumbers};
 pub use menu::{
     MENU_SEPARATOR, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest, is_menu_separator,
 };
+pub(crate) use windows::split_rects;
 pub use windows::{
     Division, FloatingWindow, Focus, LayoutNode, Orientation, Prompt, Rect, Side, SplitPath,
     Window, WindowId, WrappedWindow,

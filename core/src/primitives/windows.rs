@@ -153,6 +153,65 @@ primitive!(count_windows, _args, _env, ctx, {
     Ok(ELispExp::number(ctx.window_count() as f64))
 });
 
+/// Recompute the split rectangles even between two frames.
+fn windmove<B: BufferTrait>(
+    ctx: &EditorState<B>,
+    env: &Env<EditorState<B>>,
+    horizontal: bool,
+    positive: bool,
+) -> ELispExp<B> {
+    let size = |name, default| match env.get_variable(name) {
+        Some(ELispExp::Number(n)) if n > 0.0 => n.min(u16::MAX as f64) as usize,
+        _ => default,
+    };
+    let area = crate::ui::Rect {
+        width: size("frame-width", 80),
+        height: size("frame-height", 24),
+        ..Default::default()
+    };
+    let next = ctx.windows(|w| w.neighbour(horizontal, positive, area));
+    if next.is_some_and(|id| ctx.select_window(id)) {
+        ELispExp::t()
+    } else {
+        ctx.set_echo_message("No window in that direction");
+        ELispExp::nil()
+    }
+}
+
+primitive!(windmove_left, _args, env, ctx, {
+    Ok(windmove(ctx, &env, true, false))
+});
+
+primitive!(windmove_right, _args, env, ctx, {
+    Ok(windmove(ctx, &env, true, true))
+});
+
+primitive!(windmove_up, _args, env, ctx, {
+    Ok(windmove(ctx, &env, false, false))
+});
+
+primitive!(windmove_down, _args, env, ctx, {
+    Ok(windmove(ctx, &env, false, true))
+});
+
+primitive!(winner_undo, _args, _env, ctx, {
+    if ctx.restore_layout(false) {
+        Ok(ELispExp::t())
+    } else {
+        ctx.set_echo_message("No window layout to undo");
+        Ok(ELispExp::nil())
+    }
+});
+
+primitive!(winner_redo, _args, _env, ctx, {
+    if ctx.restore_layout(true) {
+        Ok(ELispExp::t())
+    } else {
+        ctx.set_echo_message("No window layout to redo");
+        Ok(ELispExp::nil())
+    }
+});
+
 /// Reads the optional window id at INDEX of ARGS: `None` for the focused
 /// window, when it is missing or nil.
 fn window_arg<B: BufferTrait>(
@@ -588,6 +647,12 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         &[],
         DELETE_OTHER_WINDOWS_DOC,
     );
+    into.command("windmove-left", windmove_left, &[], "(windmove-left): Select the adjacent tiled window in the left direction. Skip prompts and completion strips. Return nil at the edge.");
+    into.command("windmove-right", windmove_right, &[], "(windmove-right): Select the adjacent tiled window in the right direction. Skip prompts and completion strips. Return nil at the edge.");
+    into.command("windmove-up", windmove_up, &[], "(windmove-up): Select the adjacent tiled window in the up direction. Skip prompts and completion strips. Return nil at the edge.");
+    into.command("windmove-down", windmove_down, &[], "(windmove-down): Select the adjacent tiled window in the down direction. Skip prompts and completion strips. Return nil at the edge.");
+    into.command("winner-undo", winner_undo, &[], "(winner-undo): Undo a tiled window layout change in this tab. Return nil if no layout is available.");
+    into.command("winner-redo", winner_redo, &[], "(winner-redo): Redo a tiled window layout change in this tab. Return nil if no layout is available.");
     into.command("other-window", other_window, &["p"], OTHER_WINDOW_DOC);
     into.function("selected-window", selected_window, SELECTED_WINDOW_DOC);
     into.function("select-window", select_window, SELECT_WINDOW_DOC);

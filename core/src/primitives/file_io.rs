@@ -29,7 +29,7 @@ fn read(host: &Host, path: &str) -> std::io::Result<Read> {
         .map(|(text, coding, eol, stamp)| Read::File(text, coding, eol, stamp))
 }
 
-fn visiting<B: BufferTrait>(ctx: &EditorState<B>, path: &str) -> Option<String> {
+pub(super) fn visiting<B: BufferTrait>(ctx: &EditorState<B>, path: &str) -> Option<String> {
     ctx.buffer_names().into_iter().find(|name| {
         ctx.with_buffer(name, |buf| buf.file_path.clone())
             .flatten()
@@ -262,8 +262,7 @@ fn open<B: BufferTrait>(
                     after(state, env, &callback, &[ELispExp::nil()]);
                     return;
                 }
-                let candidate = visiting(state, &path)
-                    .map_or_else(|| super::files::buffer_name_for(state, &path), Err);
+                let candidate = super::files::buffer_name_for(state, &path);
                 let created = candidate.is_ok();
                 let name = match candidate {
                     Ok(name) => {
@@ -425,7 +424,7 @@ fn start_save<B: BufferTrait>(
             }
             match result {
                 Ok(stamp) => {
-                    let candidate = visiting(state, &save.path).map_or_else(|| super::files::buffer_name_for(state, &save.path), Err);
+                    let candidate = super::files::buffer_name_for(state, &save.path);
                     let new_name = match candidate {
                         Ok(name) => name,
                         Err(other) if other == name => name.clone(),
@@ -446,6 +445,7 @@ fn start_save<B: BufferTrait>(
                     if all && let Ok(Some(copy)) = recovery { state.queue_recovery_cleanup(handle.clone(), copy, save.version, file_io::timeout(env)); }
                     if new_name != name { state.rename_buffer_running_hook(&name, &new_name, env); }
                     if changed_path {
+                        state.name_file_buffers(&handle, &save.path, save.source.as_deref(), env);
                         if let Some(selection) = state.auto_mode_for(&save.path)
                             && let Some((name, mode)) =
                                 state.prepare_file_mode(&handle, &save.path, selection, env)

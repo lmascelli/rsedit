@@ -82,6 +82,7 @@ mod settings;
 mod state_changes;
 mod tabs;
 pub(crate) mod terminals;
+mod uniquify;
 mod visits;
 mod visual_lines;
 mod window_changes;

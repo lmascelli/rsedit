@@ -262,6 +262,45 @@ fn insert_block<B: BufferTrait>(ctx: &EditorState<B>, lines: &[String]) -> usize
     })
 }
 
+pub const EXTRACT_RECTANGLE_DOC: &str = "(extract-rectangle): Return the active rectangle as a list of strings without changing the saved rectangle or kill ring.";
+
+primitive!(extract_rectangle, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    if crate::feature::password::is_password_prompt(ctx) {
+        return Ok(ELispExp::nil());
+    }
+    ctx.with_current_buffer(|buf| {
+        let rect = require_rectangle(buf)?;
+        let lines = text_of(&buf.text, &rect);
+        Ok(ELispExp::proper_list(
+            lines.into_iter().map(ELispExp::string).collect(),
+        ))
+    })
+});
+
+pub const INSERT_RECTANGLE_DOC: &str = "(insert-rectangle LINES): Insert LINES, one string per row, at point's column. Leave point and the saved rectangle alone.";
+
+primitive!(insert_rectangle, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let (items, tail) = args[0].split_list();
+    if !tail.is_nil() {
+        return Err(EvalError::RuntimeMessage("Expected a list of rows".into()));
+    }
+    let lines = items
+        .iter()
+        .map(|item| args::text(Some(item)))
+        .collect::<Result<Vec<_>, _>>()?;
+    if lines.iter().any(|line| line.contains('\n')) {
+        return Err(EvalError::RuntimeMessage(
+            "A rectangle row cannot contain a newline".into(),
+        ));
+    }
+    if let Some(refused) = refused_if_read_only(ctx) {
+        return Ok(refused);
+    }
+    Ok(ELispExp::number(insert_block(ctx, &lines) as f64))
+});
+
 pub const YANK_RECTANGLE_DOC: &str = "(yank-rectangle): Insert the block kept by the last \
          rectangle kill or copy, its top-left corner at point, pushing the text there to the \
          right. Return the number of lines, or nil when none is kept. Point does not move.";
@@ -389,5 +428,11 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         STRING_RECTANGLE_DOC,
     );
     into.function("rectangle-bounds", rectangle_bounds, RECTANGLE_BOUNDS_DOC);
+    into.function(
+        "extract-rectangle",
+        extract_rectangle,
+        EXTRACT_RECTANGLE_DOC,
+    );
+    into.function("insert-rectangle", insert_rectangle, INSERT_RECTANGLE_DOC);
     into.function("killed-rectangle", killed_rectangle, KILLED_RECTANGLE_DOC);
 }

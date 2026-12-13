@@ -274,6 +274,8 @@ RECTANGLES
         clear-rectangle           blank the block out with spaces
         string-rectangle          put STRING on every line of the block
         rectangle-bounds          the lines and columns of the block
+        extract-rectangle         read the block without killing it
+        insert-rectangle          put a list of rows at point's column
         killed-rectangle          the block kept last, as strings
 
 REPLACING

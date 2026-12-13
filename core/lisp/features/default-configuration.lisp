@@ -4,6 +4,11 @@
 ;;; User manual: the `configuration' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-default-configuration>`.
 
+(defvar uniquify-buffer-name-style 'post-forward-angle-brackets
+  "How the default configuration tells like-named files apart.
+Use 'post-forward-angle-brackets for name<dir>, 'forward for dir/name,
+or nil for numbered names. Set this before opening files.")
+
 (defvar default-configuration-skip nil
   "The module declarations to omit. Set this before requiring
 `default-configuration'. Its bootstrap and dependencies still load as needed.")
@@ -170,6 +175,7 @@
            ("C-x t r" . tab-rename) ("C-x t m" . tab-move)
            ("C-x t b" . switch-to-buffer-other-tab)
            ("C-x t f" . find-file-other-tab) ("C-x t d" . dired-other-tab)))
+  (use-package registers)
   (use-package recent-files
     :bind ("M-g r" . find-recent-file))
   (use-package shell

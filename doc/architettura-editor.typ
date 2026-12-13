@@ -8139,7 +8139,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   header: ([Modulo], [N.], [Contenuto]),
   [`movement`], [20], [Movimenti per carattere, riga, parola e paragrafo, ai bordi della riga e del buffer, `goto-line`; il punto come numero (`point`, `goto-char`, `current-column`).],
   [`buffers`], [18], [Creare, cambiare, chiudere buffer; contenuto; sola lettura; dati appesi (`buffer-put`, `buffer-get`).],
-  [`windows`], [15], [Dividere, chiudere, scegliere, scorrere finestre; `recenter`, `display-buffer-at-bottom`, finestre flottanti.],
+  [`windows`], [21], [Dividere, chiudere, scegliere, scorrere finestre; `recenter`, `display-buffer-at-bottom`, finestre flottanti.],
   [`killing`], [14], [Le kill, `kill-ring-save`, `yank`, `yank-pop`, `kill-new` e il resto del kill ring.],
   [`loading`], [9], [`require`, `provide`, ciò che è caricato e da dove, `eval-after-load`, i plugin (@moduli-lisp).],
   [`verbs`], [14], [Maiuscole, spazi, righe vuote, unione e duplicazione di righe, trasposizioni, `zap-to-char`.],
@@ -8149,7 +8149,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`results`], [11], [Le liste di posti: leggerle, percorrerle con `next-error`, attaccarne una da Lisp, mostrarle.],
   [`commands`], [12], [`call-interactively`, `M-x`, `register-command` e il registro dei comandi.],
   [`isearch`], [10], [La ricerca incrementale: i quattro comandi che la cominciano e ciò su cui gira.],
-  [`rectangle`], [10], [Operazioni sui rettangoli.],
+  [`rectangle`], [12], [Operazioni sui rettangoli.],
   [`syntax_table`], [10], [La tabella sintattica, `syntax-class`, `matching-delimiter` e le domande allo scanner: `syntax-ppss`, `balance-point`, `bounds-of-enclosing-list`.],
   [`region`], [9], [Mark e regione, `keyboard-quit`.],
   [`workers`], [9], [`define-worker`, `background-call`, `stop-worker`, `running-workers`, `emit-event`, le opzioni dello scheduler, `work-list`.],
@@ -8184,7 +8184,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`scan`], [1], [`scan-buffer`: tutte le corrispondenze di un modello in un buffer, come voci di una lista di risultati.],
 )
 
-Il totale è 338, a cui si aggiungono le 86 primitive di base dell'interprete.
+Il totale è 346, a cui si aggiungono le 86 primitive di base dell'interprete.
 I nomi li elenca l'editor stesso: `C-h a` cerca fra tutti, e `C-h f` ne
 descrive uno.
 
@@ -9054,7 +9054,45 @@ leggono il nome del buffer allo stesso modo, quello corrente se manca.
 gli interi fino a 2#super[53]. Salvare e `set-buffer-modified-p` toccano
 `is_modified`, non la versione.
 
+==== Buffer con lo stesso nome di file <nomi-omonimi>
+
+La configurazione standard imposta `uniquify-buffer-name-style` a
+`post-forward-angle-brackets`. Quando due file hanno lo stesso nome,
+`editor/uniquify.rs` confronta le componenti delle directory dalla più vicina
+al file verso la radice. Per ogni buffer usa il suffisso più corto che lo
+distingue dagli altri. Così `a/src/lib.rs` e `b/src/lib.rs` diventano
+`lib.rs<a/src>` e `lib.rs<b/src>`. Lo stile `forward` mette la directory
+davanti al nome. Con `nil` restano i suffissi numerici.
+
+L'apertura cerca prima il percorso fra tutti i buffer, anche quelli rinominati.
+La lettura e la scrittura, sincrone e asincrone, aggiornano il gruppo solo
+dopo il successo dell'operazione. La chiusura e il cambio di percorso
+accorciano i nomi rimasti. La chiave interna `uniquify:auto-name` identifica
+i nomi assegnati dall'editor. Una rinomina esplicita toglie il buffer dal
+gruppo. La normale procedura di rinomina aggiorna finestre e cronologie e
+chiama gli hook dopo aver rilasciato i lock.
+
 === Le finestre <primitive-finestre>
+
+Con `C-x w` e una freccia i comandi `windmove` scelgono fra le finestre
+affiancate della scheda attiva. `Windows::neighbour` divide il rettangolo
+con `split_rects` come durante il disegno, anche fra due frame. Esclude
+prompt e strisce e richiede una sovrapposizione sul lato interessato.
+A parità di distanza dal bordo sceglie il centro più vicino.
+
+`winner-undo` e `winner-redo`, su `C-c <left>` e `C-c <right>`, usano una
+cronologia di 32 configurazioni per scheda. Prima di una divisione, chiusura,
+ridimensionamento da tastiera o bilanciamento, `saved_tree` copia la struttura,
+il focus, lo scorrimento, la posizione e la cronologia dei buffer. Le cache
+di disegno e gli identificatori dei marcatori restano nelle finestre attive.
+Una modifica riuscita azzera il ramo delle ripetizioni. Con prompt, strisce
+o finestre flottanti aperte la cronologia rimane sospesa.
+
+Il ripristino mantiene i marcatori delle finestre sopravvissute che mostrano
+lo stesso buffer. Le finestre ricreate ricevono identificatori nuovi e
+ricavano il punto dall'ultimo offset disponibile. Le rinomine raggiungono
+anche le configurazioni salvate. La chiusura di un buffer scarta le
+configurazioni che lo mostrano e lo toglie dalle cronologie delle altre.
 
 `windows.rs` divide e chiude le finestre (`split-window-below`,
 `split-window-right`, `delete-window`, `delete-other-windows`,
@@ -12858,6 +12896,7 @@ e aggiunge il nome del modulo in fondo all'elenco.
   [`features`], [`clipboard`], [Copia le uccisioni negli appunti di sistema.],
   [`features`], [`electric-pair`], [Chiusura automatica di parentesi e virgolette.],
   [`features`], [`buffer-list`], [`C-x b` e `C-x C-b`.],
+  [`features`], [`registers`], [Registri e segnalibri su `C-x r` (@mod-registers).],
   [`features`], [`tabs`], [`C-x t`, `C-<tab>`: i comandi delle tab (@mod-tabs).],
   [`features`], [`shell`], [`M-!`.],
   [`features`], [`manpage`], [Pagine di manuale.],
@@ -14971,6 +15010,30 @@ tornano normali e di nuovo dei progetti quando lo si riaccende.
   i buffer (@decisioni-tab); quando se ne va l'ultima tab di un progetto,
   il modulo chiede una volta, come `C-x p k`. Scartato: chiuderli sempre, che
   perderebbe una shell al primo `C-x t 0`.
+
+=== `registers` <mod-registers>
+
+Il prefisso `C-x r` riunisce i rettangoli, i registri e i segnalibri.
+`read-key-sequence` consegna al comando il carattere del registro.
+`registers--slots` associa a ciascun carattere un testo, un numero,
+un rettangolo o una posizione. `extract-rectangle` e `insert-rectangle`
+riusano la geometria dei rettangoli e lasciano intatto il blocco di
+`yank-rectangle`. Il testo si inserisce con `insert-pasted-text`.
+
+`registers--bookmarks` associa a un nome una posizione. Sia il registro
+di posizione sia il segnalibro seguono le modifiche con un marcatore.
+La rinomina del buffer e il cambio del file aggiornano la destinazione.
+Prima della chiusura il modulo salva l'offset in caratteri e stacca il
+marcatore. Alla riapertura lo ricrea. Il salto a un file chiuso passa
+per `find-file-async` e il callback verifica che il buffer sia ancora
+quello corrente prima di spostare il punto.
+
+La sessione conserva solo i segnalibri di file, sotto la chiave
+`registers-bookmarks`, come triple di nome, percorso e offset.
+L'hook `before-session-save-hook` aggiorna gli offset spostati dalle
+modifiche. La lista dei segnalibri e quella dei registri conservano le
+chiavi separatamente dal testo mostrato, così i nomi con spazi restano
+selezionabili.
 
 === `recent-files` <mod-recent-files>
 

@@ -9,6 +9,5 @@
 --------------------------------------------------
 * Macro todo
 - [ ] Macros are not listed in describe-function and not documented. (risp)
-- [ ] Comandi di testo
-      - Registri e segnalibri: C-x r è libero per questo.
+- [X] Registri e segnalibri sotto C-x r.
 - [ ] gestione dei file molto grandi.

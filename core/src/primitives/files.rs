@@ -514,24 +514,18 @@ pub(super) fn buffer_name_for<B: BufferTrait>(
     } else {
         file_name
     };
-    let visiting = |name: &str| -> bool {
-        ctx.with_buffer(name, |buf| buf.file_path.clone())
-            .flatten()
-            .is_some_and(|file| same_file(ctx, &file, path))
-    };
+    // A qualified or manually renamed buffer can be anywhere in the
+    // table. Search by file before allocating even a free base name.
+    if let Some(name) = super::file_io::visiting(ctx, path) {
+        return Err(name);
+    }
     if !ctx.has_buffer(&base) {
         return Ok(base);
-    }
-    if visiting(&base) {
-        return Err(base);
     }
     for n in 2.. {
         let candidate = format!("{base}<{n}>");
         if !ctx.has_buffer(&candidate) {
             return Ok(candidate);
-        }
-        if visiting(&candidate) {
-            return Err(candidate);
         }
     }
     unreachable!("the loop above returns")
@@ -1119,8 +1113,8 @@ primitive!(write_file, args, env, ctx, {
 
     // Only now, with the bytes safely down.
     let selection = ctx.auto_mode_for(&path);
-    let visited_file_changed =
-        ctx.with_current_buffer(|buf| buf.file_path.as_deref() != Some(path.as_str()));
+    let previous_path = ctx.with_current_buffer(|buf| buf.file_path.clone());
+    let visited_file_changed = previous_path.as_deref() != Some(path.as_str());
     // Whether the buffer is still what was written: an edit that came in
     // during the write keeps it modified, and its recovery copy with it.
     ctx.with_current_buffer_mut(|buf| {
@@ -1141,6 +1135,9 @@ primitive!(write_file, args, env, ctx, {
     }
     if new_name != current {
         ctx.rename_buffer_running_hook(&current, &new_name, &env);
+    }
+    if visited_file_changed {
+        ctx.name_file_buffers(&handle, &path, previous_path.as_deref(), &env);
     }
     if let Some(selection) = selection
         && let Some((name, mode)) = ctx.prepare_file_mode(&handle, &path, selection, &env)

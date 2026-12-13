@@ -16,6 +16,7 @@ SYNOPSIS
     (kill-buffer &optional BUFFER-OR-NAME)
     (kill-buffer-without-saving &optional BUFFER-OR-NAME)
     (close-buffer &optional BUFFER-OR-NAME)
+    uniquify-buffer-name-style
     (rename-buffer NEWNAME &optional UNIQUE)
     renamed-buffer-old-name
     (with-current-buffer NAME FUNCTION)
@@ -137,6 +138,16 @@ KILLING A BUFFER
     stopped.
 
 RENAMING A BUFFER
+    With the default configuration, two files called lib.rs under
+    a/src and b/src get the names lib.rs<a/src> and lib.rs<b/src>.
+    The shortest distinguishing directory suffix is used. Closing a file
+    shortens the other names. An explicit rename is respected.
+
+    Set `uniquify-buffer-name-style' before opening files. The default is
+    'post-forward-angle-brackets. Use 'forward for a/src/lib.rs, or nil
+    for lib.rs and lib.rs<2>. Without the default configuration, names
+    are numbered unless you set the variable.
+
     M-x rename-buffer asks for a new name for the buffer you are in. A
     name another buffer has is refused; with a prefix argument the first
     free of NAME<2>, NAME<3>, ... is taken instead. The windows that show

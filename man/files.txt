@@ -85,9 +85,9 @@ DESCRIPTION
 OPENING
     C-x C-f asks for a path, and Tab completes it; after a directory, Tab
     lists what is in it. The buffer is named after the file. Two files with
-    the same name in different directories get different buffers, the
-    second called name<2>, and opening a file that is open already goes back
-    to its buffer.
+    the same name in different directories get different buffers. See
+    `buffers' for the directory suffixes or numbers that tell them apart.
+    Opening a file already visited goes back to its buffer.
 
     A file opened before opens where point was when it was left, and M-g r
     opens one of the files opened before, chosen from a list: the `session'

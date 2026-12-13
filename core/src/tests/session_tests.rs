@@ -87,6 +87,177 @@ mod tests {
         run(&format!("(find-file {path:?})"), env, ctx);
     }
 
+    fn load_registers(env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        run(include_str!("../../lisp/base/commands.lisp"), env, ctx);
+        run(include_str!("../../lisp/base/debug.lisp"), env, ctx);
+        run(&crate::tests::shipped::module_source("registers"), env, ctx);
+    }
+
+    #[test]
+    fn registers_take_one_key_and_leave_the_kill_ring_alone() {
+        let (ctx, env) = editor();
+        load_registers(&env, &ctx);
+        run(
+            r#"(insert "α界β") (set-mark 1) (kill-new "kept")"#,
+            &env,
+            &ctx,
+        );
+        let keys = |text| {
+            for event in crate::input::parse_key_sequence(text).unwrap() {
+                ctx.handle_key_event(event, &env);
+            }
+        };
+        keys("C-x r s a C-x r i a");
+        assert!(
+            run(r#"(equal (buffer-string) "α界β界β")"#, &env, &ctx).is_truthy(),
+            "{}",
+            ctx.get_echo_message()
+        );
+        assert!(run(r#"(equal (current-kill) "kept")"#, &env, &ctx).is_truthy());
+        keys("C-x r i C-g");
+        run(
+            r#"(number-to-register 40 "A") (increment-register 2 "A") (insert-register "A")"#,
+            &env,
+            &ctx,
+        );
+        assert!(run(r#"(equal (buffer-string) "α界β界β42")"#, &env, &ctx).is_truthy());
+        run("(list-registers)", &env, &ctx);
+        assert!(run("(buffer-read-only-p)", &env, &ctx).is_truthy());
+    }
+
+    #[test]
+    fn registers_rectangles_do_not_replace_the_killed_block() {
+        let (ctx, env) = editor();
+        load_registers(&env, &ctx);
+        run(
+            r#"(insert "abcd\nefgh") (set-mark 0) (goto-char 6) (copy-rectangle-as-kill)
+            (set-mark 1) (goto-char 8) (copy-rectangle-to-register "r")
+            (goto-char 0) (insert-register "r")"#,
+            &env,
+            &ctx,
+        );
+        assert!(run(r#"(equal (buffer-string) "bcabcd\nfgefgh")"#, &env, &ctx).is_truthy());
+        assert!(run(r#"(equal (killed-rectangle) '("a" "e"))"#, &env, &ctx).is_truthy());
+    }
+
+    #[test]
+    fn registers_and_bookmarks_follow_edits_and_renames_and_free_old_markers() {
+        let (ctx, env) = editor();
+        load_registers(&env, &ctx);
+        run(
+            r#"(buffer-create "notes") (switch-to-buffer "notes") (insert "abcd")
+            (goto-char 2) (point-to-register "b") (bookmark-set "a b")
+            (setq previous (nth 3 (car registers--slots)))
+            (goto-char 0) (insert "α") (rename-buffer "later")
+            (switch-to-buffer "*scratch*") (jump-to-register "b")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(ctx.get_current_buffer_name(), "later");
+        assert_eq!(point(&ctx), 3);
+        run(
+            r#"(number-to-register 7 "b") (bookmark-rename "a b" "with space")
+            (list-bookmarks) (registers--visit)"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(ctx.get_current_buffer_name(), "later");
+        assert_eq!(point(&ctx), 3);
+        assert!(run("(marker-position previous)", &env, &ctx).is_nil());
+        run(r#"(bookmark-delete "with space")"#, &env, &ctx);
+        assert!(run("registers--bookmarks", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn bookmarks_can_be_set_and_visited_from_the_keyboard_with_completion() {
+        let (ctx, env) = editor();
+        load_registers(&env, &ctx);
+        run(
+            &crate::tests::shipped::module_source("completion"),
+            &env,
+            &ctx,
+        );
+        run(
+            r#"(insert "abc") (bookmark-set "other") (goto-char 1)"#,
+            &env,
+            &ctx,
+        );
+        let keys = |text| {
+            for event in crate::input::parse_key_sequence(text).unwrap() {
+                ctx.handle_key_event(event, &env);
+            }
+        };
+        keys("C-x r m");
+        run(r#"(insert "here") (minibuffer-confirm)"#, &env, &ctx);
+        run("(goto-char 0)", &env, &ctx);
+        keys("C-x r b <tab> <ret> <ret>");
+        assert_eq!(ctx.get_current_buffer_name(), "*scratch*");
+        assert_eq!(point(&ctx), 1, "{}", ctx.get_echo_message());
+    }
+
+    #[test]
+    fn registers_cannot_overwrite_an_unrelated_buffer_and_respect_read_only() {
+        let (ctx, env) = editor();
+        load_registers(&env, &ctx);
+        run(
+            r#"(buffer-create "*Registers*") (switch-to-buffer "*Registers*")
+                 (insert "personal") (number-to-register 17 "a")
+                 (set-buffer-read-only t) (insert-register "a")"#,
+            &env,
+            &ctx,
+        );
+        assert!(try_run("(list-registers)", &env, &ctx).is_err());
+        assert!(run(r#"(equal (buffer-string) "personal")"#, &env, &ctx).is_truthy());
+    }
+
+    #[test]
+    fn bookmarks_reopen_files_and_do_not_create_a_missing_target() {
+        let sandbox = Sandbox::new("bookmark-reopen");
+        let file = sandbox.file("old.txt", "12345");
+        let (ctx, env) = editor();
+        load_registers(&env, &ctx);
+        open(&file, &env, &ctx);
+        run(
+            r#"(goto-char 4) (bookmark-set "here") (goto-char 0)
+              (kill-buffer "old.txt") (bookmark-jump "here")"#,
+            &env,
+            &ctx,
+        );
+        crate::tests::file_io_tests::settle(&ctx, &env);
+        assert_eq!(ctx.get_current_buffer_name(), "old.txt");
+        assert_eq!(point(&ctx), 4);
+        run(r#"(kill-buffer "old.txt")"#, &env, &ctx);
+        std::fs::remove_file(&file).unwrap();
+        run(r#"(bookmark-jump "here")"#, &env, &ctx);
+        assert!(!ctx.has_buffer("old.txt"));
+        assert!(ctx.get_echo_message().contains("no longer exists"));
+    }
+
+    #[test]
+    fn bookmarks_round_trip_through_the_session_but_register_text_does_not() {
+        let sandbox = Sandbox::new("bookmarks");
+        let file = sandbox.file("note.txt", "一二三四");
+        let (ctx, env) = editor();
+        load_registers(&env, &ctx);
+        open(&file, &env, &ctx);
+        run(
+            r#"(goto-char 2) (bookmark-set "spot") (goto-char 0) (insert "A")
+            (set-mark 0) (copy-to-register "k") (goto-char 0)"#,
+            &env,
+            &ctx,
+        );
+        assert!(ctx.save_session(&env, sandbox.state()));
+        let (ctx, env) = editor();
+        load_registers(&env, &ctx);
+        assert!(ctx.load_session(&env, sandbox.state()));
+        open(&file, &env, &ctx);
+        run(r#"(goto-char 0) (bookmark-jump "spot")"#, &env, &ctx);
+        assert_eq!(point(&ctx), 3);
+        assert!(run("registers--slots", &env, &ctx).is_nil());
+        run(r#"(bookmark-delete "spot")"#, &env, &ctx);
+        assert!(run("(session-value 'registers-bookmarks)", &env, &ctx).is_nil());
+    }
+
     /// Open a prompt, type TEXT into it, and press Return.
     fn answer(prompt: &str, text: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
         run(

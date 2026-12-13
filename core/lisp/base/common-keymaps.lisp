@@ -207,6 +207,13 @@ with the error when it fails."
 (define-key nil "C-x 3" 'split-window-right)
 (define-key nil "C-x 0" 'delete-window)
 (define-key nil "C-x 1" 'delete-other-windows)
+;; Keep Shift-arrows for selection and C-x arrows for buffer history.
+(define-key nil "C-c <left>" 'winner-undo)
+(define-key nil "C-c <right>" 'winner-redo)
+(define-key nil "C-x w <left>" 'windmove-left)
+(define-key nil "C-x w <right>" 'windmove-right)
+(define-key nil "C-x w <up>" 'windmove-up)
+(define-key nil "C-x w <down>" 'windmove-down)
 (define-key nil "C-x o" 'other-window)
 (define-key nil "C-x ^" 'enlarge-window)
 (define-key nil "C-x }" 'enlarge-window-horizontally)
@@ -247,7 +254,7 @@ with the error when it fails."
 ;; ---------------------------------------------------------------------------
 
 ;; The `rectangles' manual page. `C-x r' is where Emacs keeps them, and its
-;; registers too; the letters registers use are free here.
+;; registers too. The registers module binds the other letters.
 (define-key nil "C-x r k" 'kill-rectangle)
 (define-key nil "C-x r d" 'delete-rectangle)
 (define-key nil "C-x r M-w" 'copy-rectangle-as-kill)

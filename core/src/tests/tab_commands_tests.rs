@@ -101,6 +101,25 @@ mod tests {
     // ----------------------------------------------------------------
 
     #[test]
+    fn winner_keeps_layout_changes_in_their_own_tab() {
+        let (ctx, env) = editor();
+        run("(split-window-right) (tab-new)", &env, &ctx);
+        assert!(run("(winner-undo)", &env, &ctx).is_nil());
+        run(
+            r#"(split-window-below) (tab-select "1") (winner-undo)"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(ctx.window_count(), 1);
+        run(r#"(tab-select "2")"#, &env, &ctx);
+        assert_eq!(ctx.window_count(), 2);
+        run("(winner-undo)", &env, &ctx);
+        assert_eq!(ctx.window_count(), 1);
+        run(r#"(tab-select "1") (winner-redo)"#, &env, &ctx);
+        assert_eq!(ctx.window_count(), 2);
+    }
+
+    #[test]
     fn tab_next_and_tab_previous_go_round_the_ends() {
         let (ctx, env) = editor();
         run("(tab-new) (tab-new)", &env, &ctx);

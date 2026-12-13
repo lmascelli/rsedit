@@ -7,6 +7,12 @@ SYNOPSIS
     (delete-window &optional ID)
     (delete-other-windows)
     (other-window &optional N)
+    (windmove-left)
+    (windmove-right)
+    (windmove-up)
+    (windmove-down)
+    (winner-undo)
+    (winner-redo)
     (enlarge-window &optional N)
     (enlarge-window-horizontally &optional N)
     (shrink-window-horizontally &optional N)
@@ -67,6 +73,19 @@ SPLITTING AND CLOSING
     From Lisp a split can be given a size, which is what the window being
     split *keeps*: (split-window-right 40) leaves this window 40 columns
     wide, and the new one takes the rest, however the terminal is resized.
+
+MOVING AND RESTORING WINDOWS
+    C-x w followed by an arrow moves to the nearest window on that side.
+    Where two windows share an edge, the nearer centre wins. Movement
+    stops at the frame edge and skips prompts and completion strips.
+
+    C-c <left> undoes a split, deletion, keyboard resize or balance in
+    the selected tab. C-c <right> redoes it. Each tab keeps its last 32
+    layouts. A new change discards the redo history. Closing a buffer
+    forgets layouts that show it. Renaming a buffer updates them.
+
+    Layout changes leave the text and its undo history alone. Dismiss
+    prompts, pop-ups and completion strips before restoring a layout.
 
 RESIZING
         C-x ^           make this window a row taller
@@ -213,6 +232,12 @@ KEYS
     C-x 3                   split-window-right
     C-x 0                   delete-window
     C-x 1                   delete-other-windows
+    C-x w <left>            windmove-left
+    C-x w <right>           windmove-right
+    C-x w <up>              windmove-up
+    C-x w <down>            windmove-down
+    C-c <left>              winner-undo
+    C-c <right>             winner-redo
     C-x o                   other-window
     C-x ^                   enlarge-window
     C-x }                   enlarge-window-horizontally

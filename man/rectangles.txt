@@ -11,6 +11,8 @@ SYNOPSIS
     (clear-rectangle)
     (string-rectangle STRING)
     (rectangle-bounds)
+    (extract-rectangle)
+    (insert-rectangle LINES)
     (killed-rectangle)
 
 DESCRIPTION
@@ -58,6 +60,11 @@ WHERE THE BLOCK IS KEPT
     A block killed or copied is kept on its own, not on the kill ring: C-y
     still yanks the last ordinary kill, and C-x r y the block, in the shape
     it was cut. One block is kept, and the next kill or copy replaces it.
+
+    C-x r r copies the rectangle to a named register. C-x r i inserts it.
+    From Lisp, (extract-rectangle) returns one string per row and
+    (insert-rectangle LINES) inserts such a list at the current column.
+    Neither changes the block kept for C-x r y. See `registers'.
 
     C-x r y puts each line of the block in at point's column, on the line
     point is on and the ones below, pushing what is there to the right. A

@@ -76,6 +76,72 @@ mod tests {
     // ----------------------------------------------------------------
 
     #[test]
+    fn uniquify_uses_the_shortest_distinct_suffix_and_shortens_after_close() {
+        let sandbox = Sandbox::new("uniquify");
+        let (ctx, env) = editor();
+        run(
+            "(setq uniquify-buffer-name-style 'post-forward-angle-brackets)",
+            &env,
+            &ctx,
+        );
+        let open = |relative| {
+            let path = sandbox.file(relative, "contents");
+            name_of(&run(&format!("(find-file {path:?})"), &env, &ctx))
+        };
+        assert_eq!(open("a/src/lib.rs"), "lib.rs");
+        assert_eq!(open("b/src/lib.rs"), "lib.rs<b/src>");
+        assert!(ctx.has_buffer("lib.rs<a/src>"));
+        assert_eq!(open("tests/lib.rs"), "lib.rs<tests>");
+        assert_eq!(open("a/src/lib.rs"), "lib.rs<a/src>");
+        assert!(ctx.close_buffer("lib.rs<b/src>", &env));
+        assert_eq!(ctx.get_current_buffer_name(), "lib.rs<src>");
+        assert!(ctx.close_buffer("lib.rs<tests>", &env));
+        assert_eq!(ctx.get_current_buffer_name(), "lib.rs");
+        assert_eq!(ctx.focused_window_buffer().as_deref(), Some("lib.rs"));
+    }
+
+    #[test]
+    fn uniquify_follows_an_async_open_and_a_write_to_a_new_path() {
+        let sandbox = Sandbox::new("renaming");
+        let (ctx, env) = editor();
+        let a = sandbox.file("left/a.txt", "left");
+        let b = sandbox.file("right/a.txt", "right");
+        run(
+            &format!(
+                r#"(setq uniquify-buffer-name-style 'forward)
+            (find-file {a:?}) (find-file-async {b:?})"#
+            ),
+            &env,
+            &ctx,
+        );
+        crate::tests::file_io_tests::settle(&ctx, &env);
+        assert!(ctx.has_buffer("left/a.txt"));
+        assert_eq!(ctx.get_current_buffer_name(), "right/a.txt");
+        let new_path = sandbox.join("right/other.txt");
+        run(&format!("(write-file {new_path:?})"), &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), "other.txt");
+        assert!(ctx.has_buffer("a.txt"));
+    }
+
+    #[test]
+    fn uniquify_preserves_manual_names_and_reuses_the_visiting_buffer() {
+        let sandbox = Sandbox::new("forward");
+        let (ctx, env) = editor();
+        run("(setq uniquify-buffer-name-style 'forward)", &env, &ctx);
+        let a = sandbox.file("a/name", "one");
+        let b = sandbox.file("b/name", "two");
+        run(&format!("(find-file {a:?}) (find-file {b:?})"), &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), "b/name");
+        run(r#"(rename-buffer "custom")"#, &env, &ctx);
+        assert!(ctx.has_buffer("name"));
+        assert!(ctx.close_buffer("name", &env));
+        assert_eq!(
+            name_of(&run(&format!("(find-file {b:?})"), &env, &ctx)),
+            "custom"
+        );
+    }
+
+    #[test]
     fn opening_a_file_that_does_not_exist_makes_an_empty_buffer() {
         let sandbox = Sandbox::new("new");
         let (ctx, env) = editor();

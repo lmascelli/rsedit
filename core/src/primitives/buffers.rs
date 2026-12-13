@@ -45,6 +45,7 @@ primitive!(rename_buffer, args, env, ctx, {
         new
     };
     if ctx.rename_buffer_running_hook(&old, &new, &env) {
+        ctx.named_by_user(&new, &env);
         Ok(ELispExp::string(new))
     } else {
         Err(EvalError::RuntimeMessage(format!(

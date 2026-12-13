@@ -128,9 +128,10 @@ impl<B: BufferTrait> EditorState<B> {
         {
             self.set_buffer_major_mode(&name, &mode);
         }
+        self.name_file_buffers(&handle, path, None, env);
         let name = self.file_handle_visiting(&handle, path)?;
         self.initialize_buffer(&name, true, env);
-        Some(name)
+        self.file_handle_visiting(&handle, path)
     }
 
     /// Runs the hooks of the buffer NAME, just made, in its mode and with it
@@ -605,7 +606,7 @@ impl<B: BufferTrait> EditorState<B> {
             (CLOSED_BUFFER_NAME, ELispExp::string(name.to_string())),
             (
                 CLOSED_BUFFER_FILE,
-                closing_file.map_or_else(ELispExp::nil, ELispExp::string),
+                closing_file.clone().map_or_else(ELispExp::nil, ELispExp::string),
             ),
         ];
         let before = told.map(|(variable, value)| {
@@ -616,6 +617,9 @@ impl<B: BufferTrait> EditorState<B> {
         self.run_hook_of(&closing_mode, &closing_minors, "after-close-hook", env);
         for (variable, value) in before {
             crate::feature::minibuffer::setq(env, variable, value);
+        }
+        if let Some(path) = closing_file {
+            self.shorten_file_names(&path, env);
         }
         true
     }
