@@ -5,6 +5,8 @@ SYNOPSIS
     (minibuffer-complete)
     (minibuffer-choose-completion VALUE)
     (minibuffer-candidates &optional TEXT)
+    (char-from-name &optional NAME IGNORE-CASE)
+    (char-to-name CHAR)
     (completion-invalidate)
     (command-execute-prompt)
     (execute-extended-command NAME &optional PREFIX)
@@ -122,6 +124,21 @@ WHAT MATCHES
     so is a buffer name a command asks for: Tab after src/ma offers the
     files of src whose names begin with ma. A file whose name begins with a
     dot is offered only once the dot is typed.
+
+UNICODE CHARACTER NAMES
+    In Lisp, (char-from-name "SNOWMAN") returns 9731. Both (char-to-name 9731)
+    and (char-to-name "☃") return "SNOWMAN". Unknown names return nil.
+
+    With no arguments, (char-from-name) returns a completion function for
+    minibuffer-read. Try this at M-: and type snowm followed by Tab.
+
+        (minibuffer-read "Character name"
+          (lambda (name) (message "%s" (char-from-name name t)))
+          (char-from-name) nil)
+
+    This source matches the start of the name regardless of case. It offers
+    the first 256 matches alphabetically. Type more letters to narrow the
+    list. The t in the callback lets you confirm a lowercase name as well.
 
 RUNNING A COMMAND BY NAME
     M-x, the name and Return run a command, asking for its arguments as its

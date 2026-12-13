@@ -30,6 +30,7 @@ macro_rules! primitive {
 pub(crate) mod args;
 pub(crate) mod ask;
 mod buffers;
+mod characters;
 mod commands;
 mod comments;
 mod completion;
@@ -149,6 +150,7 @@ pub fn install_primitives<B: BufferTrait>(
     let into = Registry { state, env };
     ask::install(&into);
     buffers::install(&into);
+    characters::install(&into);
     commands::install(&into);
     comments::install(&into);
     completion::install(&into);

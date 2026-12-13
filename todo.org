@@ -9,5 +9,6 @@
 --------------------------------------------------
 * Macro todo
 - [ ] Macros are not listed in describe-function and not documented. (risp)
-- [X] Registri e segnalibri sotto C-x r.
 - [ ] gestione dei file molto grandi.
+
+aggiorna il tuo modello di rsedit ed implementa in un modulo nuovo lisp le funzioni char-to-name e char-from-name come quelle di emacs. produci una patch. aggiungi primitive rust solo se necessario e solo generiche ed agnostiche dei moduli che le usano

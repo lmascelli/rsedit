@@ -12,6 +12,7 @@ mod buffer_role_tests;
 mod bug_fix_tests;
 mod capabilities_tests;
 mod cell_tests;
+mod char_name_tests;
 mod char_quote_tests;
 mod clipboard_tests;
 mod coding_tests;

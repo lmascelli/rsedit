@@ -258,6 +258,25 @@ mod tests {
     }
 
     #[test]
+    fn tab_completes_unicode_names_for_char_from_name() {
+        let (ctx, env) = setup();
+        let result = eval_str(
+            r#"(setq *chosen-code* nil)
+               (minibuffer-read "Character"
+                   (lambda (name) (setq *chosen-code* (char-from-name name)))
+                   (char-from-name) nil)
+               (insert "snowm")
+               (minibuffer-complete)
+               (minibuffer-confirm)
+               *chosen-code*"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(result, LispExp::number(9731.0));
+    }
+
+    #[test]
     fn typing_after_a_completion_starts_a_fresh_completion_request() {
         let (ctx, env) = setup();
 
