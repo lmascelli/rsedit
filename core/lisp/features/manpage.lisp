@@ -154,7 +154,9 @@ or the home when there is none."
     (buffer-create manpage-buffer-name :mode 'manpage-mode :role 'document-view)
     (switch-to-buffer manpage-buffer-name)
     ;; A line longer than the window wraps; turned off, it stays off.
-    (when fresh (visual-line-mode 1)))
+    ;; Turned on as the global mode does, without saying so in the echo area:
+    ;; nobody asked for it.
+    (when fresh (minor-mode-on 'visual-line-mode)))
   (let* ((parsed (parse-overstrike text))
          (plain (car parsed))
          (spans (nth 1 parsed)))

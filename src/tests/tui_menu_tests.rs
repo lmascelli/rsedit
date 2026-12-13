@@ -4,12 +4,13 @@
 //!
 //! Design: `doc/architettura-editor.typ, <menu>`.
 use crate::tui::colour::ColorDepth;
-use crate::tui::menu::{OpenMenus, Outcome, bar_label_at, bar_layout};
+use crate::tui::menu::{OpenMenus, Outcome, bar_label_at, bar_layout, draw_bar};
 use crate::tui::open_requested;
 use crate::tui::render::{Bars, render_screen};
 use rsedit_core::{
-    EditorState, Env, GapBuffer, KeyCode, KeyEvent, KeyModifiers, Menu, MenuItem, MenuKind,
-    MouseButton, MouseEvent, MouseKind, Parser, create_global_env, eval, isolate_config_for_tests,
+    Color, EditorState, Env, Face, GapBuffer, KeyCode, KeyEvent, KeyModifiers, Menu, MenuItem,
+    MenuKind, MouseButton, MouseEvent, MouseKind, Parser, Style, Theme, create_global_env, eval,
+    isolate_config_for_tests,
 };
 use std::sync::Arc;
 
@@ -110,6 +111,72 @@ fn a_separator_of_the_bar_takes_one_cell_and_opens_nothing() {
     assert_eq!(bar_label_at(&labels, 7), None, "the rule");
     assert_eq!(bar_label_at(&labels, 9), Some(2));
     assert_eq!(bar_label_at(&labels, 19), Some(4));
+}
+
+/// The escapes that draw the first rule of a bar of LABELS in THEME: from
+/// the reset before it to the rule itself.
+fn rule_escapes(labels: &[&str], theme: &Theme) -> String {
+    let labels: Vec<String> = labels.iter().map(|label| label.to_string()).collect();
+    let mut out = Vec::new();
+    draw_bar(&mut out, &labels, None, theme, ColorDepth::TrueColor, 40).expect("draw");
+    let drawn = String::from_utf8(out).expect("UTF-8");
+    let rule = drawn.find('│').expect("a rule");
+    let reset = drawn[..rule].rfind("\u{1b}[0m").expect("a reset before it");
+    drawn[reset..rule].to_string()
+}
+
+/// A rule of the bar is drawn as the menus' own rules are, in the bar's
+/// style, where `menu-disabled` is reverse video, as the editor ships it:
+/// its grey would fill the cell, and the rule show as a block.
+#[test]
+fn a_rule_of_the_bar_is_not_a_block_in_reverse_video() {
+    let mut theme = Theme::default();
+    theme.set(
+        Face::intern("menu"),
+        Style {
+            reverse: true,
+            ..Style::plain()
+        },
+    );
+    theme.set(
+        Face::intern("menu-disabled"),
+        Style {
+            reverse: true,
+            fg: Some(Color::rgb(85, 85, 85)),
+            ..Style::plain()
+        },
+    );
+    let escapes = rule_escapes(&["File", "--", "Help"], &theme);
+    assert!(
+        escapes.contains("\u{1b}[7m"),
+        "in the bar's reverse video: {escapes:?}"
+    );
+    assert!(
+        !escapes.contains("85;85;85"),
+        "and not in the grey: {escapes:?}"
+    );
+}
+
+/// A theme's `menu-disabled` in colours draws the rule in them.
+#[test]
+fn a_rule_of_the_bar_takes_a_themes_greyed_out_colours() {
+    let mut theme = Theme::default();
+    theme.set(
+        Face::intern("menu"),
+        Style {
+            bg: Some(Color::rgb(40, 42, 46)),
+            ..Style::fg(Color::rgb(197, 200, 198))
+        },
+    );
+    theme.set(
+        Face::intern("menu-disabled"),
+        Style {
+            bg: Some(Color::rgb(40, 42, 46)),
+            ..Style::fg(Color::rgb(150, 152, 150))
+        },
+    );
+    let escapes = rule_escapes(&["File", "--", "Help"], &theme);
+    assert!(escapes.contains("150;152;150"), "{escapes:?}");
 }
 
 /// The editor of [`editor`], with a mode of its own on in *scratch*, which

@@ -10,6 +10,5 @@
 * Macro todo
 - [ ] Macros are not listed in describe-function and not documented. (risp)
 - [ ] Comandi di testo
-      - sort-lines, spostare una riga su o giù, align-regexp.
       - Registri e segnalibri: C-x r è libero per questo.
 - [ ] gestione dei file molto grandi.

@@ -85,7 +85,9 @@ THE STRIP
     walk the prompt's history while the strip is up. It shows
     `completion-window-height' rows of `completion-columns' candidates, a
     page at a time, with a candidate's description after its name where
-    there is one.
+    there is one: the descriptions of a column line up, in the face
+    completion-annotation (see themes). A name or a description too long
+    for its column is cut short, and ends in an ellipsis.
 
 WHAT MATCHES
     At M-x, C-x b, C-h f, C-h v, C-h w and C-h m, and for C-M-i, what you

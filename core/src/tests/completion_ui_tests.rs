@@ -181,8 +181,41 @@ mod tests {
             cell(r#"(completion--cell (cons "abcdef" "a description") 8)"#),
             "abcdef  "
         );
-        assert_eq!(cell(r#"(completion--cell "abcdefgh" 8)"#), "abcdefg ");
+        assert_eq!(cell(r#"(completion--cell "abcdefgh" 8)"#), "abcdef… ");
         assert_eq!(cell(r#"(completion--cell "ab" 8)"#), "ab      ");
+    }
+
+    /// The descriptions of a cell begin where VALUE-WIDTH says, the gap after
+    /// it, so that a column's line up, and one that does not fit there is cut
+    /// short with an ellipsis. After a value wider than VALUE-WIDTH, a
+    /// description goes along with it, but is shown only whole.
+    #[test]
+    fn a_description_begins_after_the_value_width_it_is_given() {
+        let (ctx, env) = with_module();
+        let cell = |src: &str| text_of(&run(src, &env, &ctx));
+        assert_eq!(
+            cell(r#"(completion--cell (cons "ab" "function") 20 6)"#),
+            "ab      function    "
+        );
+        assert_eq!(
+            cell(r#"(completion--cell (cons "ab" "a long description") 16 6)"#),
+            "ab      a long… "
+        );
+        assert_eq!(
+            cell(r#"(completion--cell (cons "ab" "a long description") 12 6)"#),
+            "ab          ",
+            "with no room for three characters and the ellipsis, none"
+        );
+        assert_eq!(
+            cell(r#"(completion--cell (cons "abcdefghi" "fn") 16 6)"#),
+            "abcdefghi  fn   ",
+            "a value wider than VALUE-WIDTH pushes its own description along"
+        );
+        assert_eq!(
+            cell(r#"(completion--cell (cons "abcdefghi" "function") 16 6)"#),
+            "abcdefghi       ",
+            "and leaves it out rather than cut it short"
+        );
     }
 
     #[test]
@@ -704,7 +737,153 @@ mod tests {
             &ctx,
         );
 
-        assert!(strip(&env, &ctx).contains("point a position"));
+        assert!(strip(&env, &ctx).contains("point  a position"));
+    }
+
+    /// The candidates down a column have their descriptions begin in one
+    /// place, after the longest value of the column.
+    #[test]
+    fn the_descriptions_of_a_column_line_up() {
+        let (ctx, env) = with_module();
+        run("(setq completion-columns 2)", &env, &ctx);
+        run(
+            r#"(completion--present (list (cons "a" "function") (cons "bb" "macro")
+                                          (cons "buffer-get" "function") (cons "c" "variable"))
+                                    (lambda (v) (setq *test-answer* v)))"#,
+            &env,
+            &ctx,
+        );
+
+        let shown = strip(&env, &ctx);
+        let rows: Vec<&str> = shown.lines().collect();
+        let half = W / 2;
+        assert_eq!(&rows[0][..half], format!("{:<12}{:<18}", "a", "function"));
+        assert_eq!(
+            &rows[1][..half],
+            format!("{:<12}{:<18}", "buffer-get", "function")
+        );
+        assert_eq!(&rows[0][half..], format!("{:<4}{:<26}", "bb", "macro"));
+        assert_eq!(&rows[1][half..], format!("{:<4}{:<26}", "c", "variable"));
+    }
+
+    /// One long value in a column does not push every description of it to
+    /// the edge of the cell, where they would be cut short or left out: they
+    /// line up where the most of them are shown whole, and the long one goes
+    /// past them on its own.
+    #[test]
+    fn one_long_value_does_not_cut_every_description_of_its_column() {
+        let (ctx, env) = with_module();
+        run("(setq completion-columns 2)", &env, &ctx);
+        run(
+            r#"(completion--present (list (cons "short" "function") (cons "x" "y")
+                                          (cons "a-name-as-long-as-the-cell-is" "function")
+                                          (cons "z" "w")
+                                          (cons "longer-name" "function") (cons "q" "r"))
+                                    (lambda (v) (setq *test-answer* v)))"#,
+            &env,
+            &ctx,
+        );
+
+        let shown = strip(&env, &ctx);
+        let rows: Vec<&str> = shown.lines().collect();
+        // Cells of 30 keep 29 characters: after the longest value, of 29, no
+        // description fits; after the next, of 11, two do.
+        assert_eq!(&rows[0][..30], format!("{:<13}{:<17}", "short", "function"));
+        assert_eq!(
+            &rows[1][..30],
+            format!("{:<30}", "a-name-as-long-as-the-cell-is"),
+            "the long value whole, and no description after it"
+        );
+        assert_eq!(
+            &rows[2][..30],
+            format!("{:<13}{:<17}", "longer-name", "function")
+        );
+    }
+
+    /// In a narrow column, the descriptions line up where the most of them
+    /// fit whole, rather than after the longest value, where none would.
+    #[test]
+    fn a_narrow_column_lines_up_where_the_most_descriptions_fit() {
+        let (ctx, env) = with_module();
+        let width = |src: &str| match run(src, &env, &ctx) {
+            LispExp::Number(n) => n as usize,
+            other => panic!("a number, not {other:?}"),
+        };
+        assert_eq!(
+            width(
+                r#"(completion--value-width
+                     (list (cons "buffer-get" "function") (cons "buffer-role" "function")
+                           (cons "buffer-file-name" "function")
+                           (cons "buffer-modified-tick" "function"))
+                     25)"#
+            ),
+            11,
+            "after buffer-role, where two fit, not buffer-modified-tick, where none would"
+        );
+        assert_eq!(
+            width(r#"(completion--value-width (list "a" "abcd" "ab") 25)"#),
+            4,
+            "with no descriptions, after the longest value"
+        );
+    }
+
+    /// A description is drawn in `completion-annotation', and the value
+    /// beside it is not.
+    #[test]
+    fn a_description_is_drawn_in_the_annotation_face() {
+        let (ctx, env) = with_module();
+        run(
+            r#"(completion--present (list (cons "point" "a position") "mark")
+                                    (lambda (v) (setq *test-answer* v)))"#,
+            &env,
+            &ctx,
+        );
+        let face_at = |position: usize| {
+            run(
+                &format!(
+                    r#"(with-current-buffer "*Completions*"
+                         (lambda () (mapcar (lambda (o) (symbol-name (overlay-face o)))
+                                            (overlays-at {position}))))"#
+                ),
+                &env,
+                &ctx,
+            )
+            .iter()
+            .map(|face| text_of(&face))
+            .collect::<Vec<_>>()
+        };
+
+        assert!(face_at(0).is_empty(), "the value: {:?}", face_at(0));
+        assert_eq!(face_at(7), vec!["completion-annotation".to_string()]);
+        assert!(
+            face_at(17).is_empty(),
+            "past the description: {:?}",
+            face_at(17)
+        );
+    }
+
+    /// "No matches" is not a candidate, and is drawn as a description is.
+    #[test]
+    fn no_matches_is_drawn_in_the_annotation_face() {
+        let (ctx, env) = with_module();
+        prompt_filtering(&["alpha", "beta"], &env, &ctx);
+        press(&ctx, &env, KeyCode::Tab);
+        for c in "zzz".chars() {
+            press(&ctx, &env, KeyCode::Char(c));
+        }
+
+        assert!(strip(&env, &ctx).starts_with("No matches"));
+        let faces: Vec<String> = run(
+            r#"(with-current-buffer "*Completions*"
+                 (lambda () (mapcar (lambda (o) (symbol-name (overlay-face o)))
+                                    (overlays-at 0))))"#,
+            &env,
+            &ctx,
+        )
+        .iter()
+        .map(|face| text_of(&face))
+        .collect();
+        assert_eq!(faces, vec!["completion-annotation".to_string()]);
     }
 
     // ---------------- moving and choosing ----------------
@@ -1049,7 +1228,8 @@ mod tests {
 
         let shown = strip(&env, &ctx);
         let first = shown.lines().next().expect("a row");
-        assert_eq!(first.len(), W, "the row is still one frame wide");
+        assert_eq!(first.chars().count(), W, "the row is still one frame wide");
+        assert!(first.contains("x…"), "cut short, and saying so: {first:?}");
         assert!(
             first.contains("short"),
             "and the next cell is where it should be"

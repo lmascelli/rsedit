@@ -76,6 +76,9 @@ THE FACES
         error                the line saying a command failed, in its
                              output
         preview              what C-x r t is about to insert
+        completion-annotation
+                             what a candidate is, beside it in the strip
+                             of completions, and its No matches
         results-here         the entry M-g n is on, in its list
         results-target       the line that entry is about, in its file
         manpage-bold         bold, in a page of the system's manual

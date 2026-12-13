@@ -47,4 +47,5 @@
        (show-paren-match "#000000" "#cccccc" ("bold"))
        (show-paren-mismatch "#ffffff" "#4a2828" ("bold" "underline"))
        (trailing-whitespace nil "#4a2828" nil)
-       (preview          "#888888" nil       ("italic"))))
+       (preview          "#888888" nil       ("italic"))
+       (completion-annotation "#888888" nil       ("italic"))))

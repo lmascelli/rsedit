@@ -7232,7 +7232,9 @@ Non ci sono una variabile globale e un secondo flag da tenere d'accordo.
 
 `Row::wrap` divide la linea già composta in intervalli di celle: preferisce
 gli spazi e spezza una parola più larga della finestra al confine di un
-carattere. Le tabulazioni sono già espanse e i caratteri larghi già misurati;
+carattere. Una parola che arriva esattamente al bordo, seguita da uno spazio,
+scende intera, come la manda a capo `fold -s`: altrimenti la riga dopo
+comincerebbe con lo spazio, rientrata di una colonna. Le tabulazioni sono già espanse e i caratteri larghi già misurati;
 gli accenti che non prendono celle restano con il carattere precedente. Il
 testo del buffer resta identico, come la cronologia di undo e il flag delle
 modifiche. Le righe di continuazione condividono la mappa delle colonne
@@ -13325,6 +13327,15 @@ i candidati nel prompt.
   tagliate e non a capo, scritte anche oltre la fine: la posizione di un
   candidato si calcola, non si cerca. La selezione è la regione, che si vede
   anche in una finestra senza focus.
++ *Le descrizioni si allineano per colonna.* Ogni colonna della pagina le fa
+  cominciare dopo uno dei suoi valori: quello che ne lascia intere di più, e fra
+  questi il più lungo. Dopo il valore più lungo, in una colonna stretta,
+  sarebbero tutte tagliate per un nome solo. Un valore che va oltre si porta
+  dietro la sua descrizione, ma solo intera: tante parole tagliate fuori riga
+  sarebbero rumore. Ciò che non entra finisce con `…`, e una descrizione che non
+  entra con almeno tre caratteri non si scrive. Le disegna un overlay della
+  categoria `completion`, nella faccia `completion-annotation`, che ogni tema
+  distribuito nomina; la regione resta sul valore, che è ciò che Return dà.
 + *Si restringe da tutta la lista.* Un backspace allarga di nuovo. In un buffer
   si filtra la lista iniziale; a un prompt si richiede, con
   `minibuffer-candidates`, perché un `/` scritto in un percorso vuol dire le

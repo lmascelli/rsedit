@@ -61,6 +61,7 @@
        (finding-hint        "#7f9f7f" nil       ("underline"))
        (finding-hint-sign   "#7f9f7f" nil       ("bold"))
        (preview             "#8f8f8f" nil       ("italic"))
+       (completion-annotation "#8f8f8f" nil       ("italic"))
 
        ;; `man' pages, which have no grammar -- only emphasis
        (manpage-bold        "#ffffef" nil       ("bold"))

@@ -125,6 +125,9 @@ mod tests {
             ("", 5, vec![""]),
             ("\n\n", 5, vec!["", "", ""]),
             ("abcde", 5, vec!["abcde", ""]),
+            // A word that ends at the edge, a blank after it: it goes down,
+            // rather than the next row begin with the blank.
+            ("one two three", 7, vec!["one ", "two ", "three"]),
         ] {
             let (ctx, env) = wrapped(text, width);
             assert_eq!(view(&ctx, &env, width, 20).lines, expected, "{text:?}");

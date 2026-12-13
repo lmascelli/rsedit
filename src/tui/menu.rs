@@ -97,7 +97,8 @@ impl MenuStyles {
 
 /// Draws the menu bar on row 0 of a terminal WIDTH cells wide: LABELS, the
 /// one at OPEN, if any, as selected, and a separator as a rule in the face
-/// of what cannot be chosen.
+/// of what cannot be chosen, or in the bar's when that face is reverse
+/// video.
 pub fn draw_bar<W: Write>(
     out: &mut W,
     labels: &[String],
@@ -115,10 +116,18 @@ pub fn draw_bar<W: Write>(
     };
     apply_style(out, &styles.plain, depth)?;
     draw_clipped_row(out, 0, 0, &" ".repeat(width), clip)?;
+    // In reverse video the colour of `menu-disabled` fills the cell, as the
+    // editor's own style has it, and the rule would show as a block: drawn
+    // then as the menus' own rules are, in the bar's style.
+    let rule = if styles.disabled.reverse {
+        &styles.plain
+    } else {
+        &styles.disabled
+    };
     for (index, (label, (start, _))) in labels.iter().zip(bar_layout(labels)).enumerate() {
         if is_menu_separator(label) {
             reset(out, &base, depth)?;
-            apply_style(out, &styles.disabled, depth)?;
+            apply_style(out, rule, depth)?;
             draw_clipped_row(out, start as isize, 0, BAR_SEPARATOR, clip)?;
             reset(out, &base, depth)?;
             apply_style(out, &styles.plain, depth)?;

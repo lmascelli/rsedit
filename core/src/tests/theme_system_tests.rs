@@ -350,6 +350,33 @@ mod tests {
         }
     }
 
+    /// A candidate's description in the strip of completions is a face of
+    /// every shipped theme: left out, it would keep the grey the editor ships,
+    /// which belongs to no theme's page.
+    #[test]
+    fn every_shipped_theme_names_the_face_of_the_completions_descriptions() {
+        let (ctx, env) = editor_with_modules();
+        let themes: Vec<String> = run("(available-themes)", &env, &ctx)
+            .iter()
+            .map(|name| match name {
+                LispExp::String(name) => name.to_string(),
+                other => panic!("a theme's name, not {other:?}"),
+            })
+            .collect();
+        assert!(themes.len() > 1, "{themes:?}");
+        for theme in &themes {
+            let named = run(
+                &format!("(assq 'completion-annotation (theme--faces {theme:?}))"),
+                &env,
+                &ctx,
+            );
+            assert!(
+                !named.is_nil(),
+                "{theme} does not name completion-annotation"
+            );
+        }
+    }
+
     /// The current line is a face of every shipped theme: left out, it would
     /// keep the colour the editor ships, which belongs to no theme's page.
     /// And not the region's look, or a selection on point's line would not

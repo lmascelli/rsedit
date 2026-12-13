@@ -136,6 +136,52 @@ mod tests {
         assert_says(&page(&ctx), "(goto-char POSITION)");
     }
 
+    /// A primitive's documentation begins with its call, which the page has
+    /// already shown on a line of its own: said once, not twice.
+    #[test]
+    fn a_primitives_call_is_shown_once() {
+        let (ctx, env) = editor();
+        run(r#"(help-function "goto-char")"#, &env, &ctx);
+        let page = page(&ctx);
+        assert_eq!(page.matches("(goto-char POSITION)").count(), 1, "{page}");
+        assert!(
+            page.lines().any(|line| line.starts_with("Move point")),
+            "the documentation from its first word:\n{page}"
+        );
+    }
+
+    /// A keyword among a primitive's arguments has a colon of its own, which
+    /// does not end the call.
+    #[test]
+    fn a_primitives_call_with_keywords_is_shown_whole() {
+        let (ctx, env) = editor();
+        run(r#"(help-function "buffer-create")"#, &env, &ctx);
+        let page = page(&ctx);
+        assert_says(
+            &page,
+            "(buffer-create NAME &optional MODE &key :mode :role)",
+        );
+        assert!(!page.contains("): Make"), "{page}");
+    }
+
+    /// Opening the help buffer turns on the wrapping of long lines, which
+    /// nobody asked for: it does not say so in the echo area.
+    #[test]
+    fn a_help_page_does_not_announce_its_wrapping() {
+        let (ctx, env) = editor();
+        run(r#"(message "")"#, &env, &ctx);
+        run(r#"(help-function "goto-char")"#, &env, &ctx);
+        assert!(
+            !ctx.get_echo_message().contains("visual-line-mode"),
+            "{:?}",
+            ctx.get_echo_message()
+        );
+        assert!(
+            run(r#"(minor-mode-p 'visual-line-mode)"#, &env, &ctx).is_truthy(),
+            "and long lines wrap"
+        );
+    }
+
     /// A macro gets a page of its own. It got the page of a name that is no
     /// function at all, because `function-doc' knows only functions.
     #[test]

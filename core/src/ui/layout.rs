@@ -304,9 +304,13 @@ impl Row {
                     word_break = Some((at, cell));
                 }
             }
+            // Back to the last blank when a word would be cut, and when the
+            // row is full up to a blank, which would begin the next row: a
+            // word that fills a row to its edge goes down whole, as `fold -s`
+            // takes it, rather than leave the next row indented by a space.
             if at < chars.len()
-                && !chars[at].1.is_whitespace()
                 && let Some((next, end)) = word_break
+                && (next < at || !chars[at].1.is_whitespace())
             {
                 at = next;
                 cell = end;

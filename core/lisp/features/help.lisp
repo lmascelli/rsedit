@@ -90,10 +90,26 @@ it again: (KIND ARGUMENTS...).")
   (let ((arglist (function-arglist (help--symbol name))))
     (if arglist
         (concat "(" name " " (help--join-words arglist) ")")
-        (let ((first (help--first-line (function-doc (help--symbol name)))))
-          (if (string= (substring first 0 1) "(")
-              (car (split-string first ":"))
-              nil)))))
+        (help--call name (function-doc (help--symbol name))))))
+
+(defun help--call (name doc)
+  "The call DOC, what the function NAME says, begins with, as a primitive's
+does: `(NAME ARGS)', up to the colon after it. nil when it begins otherwise."
+  ;; Up to the first parenthesis followed by a colon, not the first colon: a
+  ;; keyword among the arguments, as in `&key :mode', has one of its own.
+  (if (and doc
+           (string-prefix-p (concat "(" name) doc)
+           (string-match "^\\([^\n]*?\\):" doc))
+      (substring doc 0 (- (match-end 0) 1))
+      nil))
+
+(defun help--doc-body (name doc)
+  "DOC, what the function NAME says, without the call it begins with, which
+its page shows on a line of its own: see `help--call'."
+  (let ((call (help--call name doc)))
+    (if call
+        (string-trim (substring doc (+ (length call) 1)))
+        doc)))
 
 (defun help--argument (argument)
   "ARGUMENT, a (KIND PROMPT) of `command-args', in words."
@@ -180,7 +196,7 @@ it again: (KIND ARGUMENTS...).")
                             "A command. It takes no arguments.")
                         ""))
                 nil)
-            (help--lines doc)
+            (help--lines (help--doc-body name doc))
             (help--manual-lines name))))))
 
 (defun help--hook-lines (name declared)
@@ -353,7 +369,9 @@ it again: (KIND ARGUMENTS...).")
                     (append functions
                             (list (concat "  " (help--pad name 28)
                                           (help--first-line
-                                           (function-doc (help--symbol name)))))))))
+                                           (help--doc-body
+                                            name
+                                            (function-doc (help--symbol name))))))))))
           (all-functions))
     (mapc (lambda (name)
             (when (string-match-p pattern name)
@@ -437,7 +455,9 @@ it again: (KIND ARGUMENTS...).")
     (buffer-create help-buffer-name :mode 'help-mode :role 'document-view)
     (switch-to-buffer help-buffer-name)
     ;; A docstring longer than the window wraps; turned off, it stays off.
-    (when fresh (visual-line-mode 1))
+    ;; Turned on as the global mode does, without saying so in the echo area:
+    ;; nobody asked for it.
+    (when fresh (minor-mode-on 'visual-line-mode))
     (set-buffer-read-only nil)
     (clear-buffer)
     (insert (help--join lines))

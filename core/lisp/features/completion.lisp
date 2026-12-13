@@ -72,18 +72,99 @@
 nil."
   (if (consp item) (cdr item) nil))
 
-(defun completion--cell (item width)
-  "ITEM in exactly WIDTH characters, cut short or padded, the last always a
-space."
+(defconst completion--gap 2
+  "How many spaces at the least part a candidate from its description.")
+
+(defconst completion--ellipsis "…"
+  "What ends a value or a description cut short to fit its cell.")
+
+(defun completion--fit (text width)
+  "TEXT in at most WIDTH characters: cut short, it ends in an ellipsis."
+  (cond ((<= (length text) width) text)
+        ((< width 1) "")
+        (t (concat (substring text 0 (- width 1)) completion--ellipsis))))
+
+(defun completion--parts (item width &optional value-width)
+  "(VALUE DESCRIPTION AT): ITEM's value and description as a cell WIDTH
+characters wide shows them, and where in the cell DESCRIPTION begins. The
+value is cut short with an ellipsis when it does not fit. The description
+begins VALUE-WIDTH and the gap along, where every description of the column
+does, and is cut short too; after a value wider than VALUE-WIDTH it is shown
+only whole. DESCRIPTION is nil when ITEM has none or there is no room for it."
+  ;; The last character of a cell stays a space, so that a cell never runs
+  ;; into the one beside it.
+  (let* ((room (max 0 (- width 1)))
+         (value (completion--fit (completion-value item) room))
+         (description (completion-description item))
+         (aligned (and value-width (<= (length value) value-width)))
+         (at (+ (if aligned value-width (length value)) completion--gap))
+         (left (- room at)))
+    (list value
+          (cond ((null description) nil)
+                ((<= (length description) left) description)
+                ;; Cut short, at least three characters and the ellipsis:
+                ;; less says nothing. Not out of line, where a word cut
+                ;; short beside each long value would only be noise.
+                ((and aligned (>= left 4)) (completion--fit description left))
+                (t nil))
+          at)))
+
+(defun completion--cell (item width &optional value-width)
+  "ITEM in exactly WIDTH characters, the last always a space: its value, then
+its description, if any, VALUE-WIDTH and the gap along. See
+`completion--parts'."
   ;; Exactly WIDTH: `completion--offset' computes where each candidate is.
-  (let* ((description (completion-description item))
+  ;; Cut, not wrapped, so that a cell holds one candidate.
+  (let* ((parts (completion--parts item width value-width))
+         (value (nth 0 parts))
+         (description (nth 1 parts))
          (text (if description
-                   (concat (completion-value item) " " description)
-                   (completion-value item)))
-         (room (max 0 (- width 1)))
-         (shown (if (< room (length text)) (substring text 0 room) text)))
-    ;; Cut, not wrapped, so that a cell holds one candidate.
-    (concat shown (make-string (- width (length shown)) " "))))
+                   (concat value
+                           (make-string (- (nth 2 parts) (length value)) " ")
+                           description)
+                   value)))
+    (concat text (make-string (- width (length text)) " "))))
+
+(defun completion--value-widths (page)
+  "Where the descriptions of each column of PAGE, the candidates of one
+screenful in order, begin: see `completion--value-width'."
+  (let ((room (max 0 (- (completion--cell-width) 1)))
+        (widths nil))
+    (dotimes (column completion-columns)
+      (let ((items nil)
+            (rest (nthcdr column page)))
+        ;; Down the column: every `completion-columns'th candidate.
+        (while rest
+          (setq items (cons (car rest) items))
+          (setq rest (nthcdr completion-columns rest)))
+        (setq widths (cons (completion--value-width items room) widths))))
+    (reverse widths)))
+
+(defun completion--value-width (items room)
+  "Where the descriptions of ITEMS, a column of candidates in cells of ROOM
+characters, begin: after the length of one of its values, the one that lets
+the most descriptions be shown whole, and of those the longest, so that as
+many values as can are in line. A value longer than that goes past, its
+description after it."
+  ;; Not simply after the longest value, which in a narrow column would leave
+  ;; every description cut short for the sake of one name.
+  (let ((best 0)
+        (best-count -1))
+    (dolist (candidate items)
+      (let ((width (min room (length (completion-value candidate))))
+            (count 0))
+        (dolist (item items)
+          (let ((value (min room (length (completion-value item))))
+                (description (completion-description item)))
+            (if (and description
+                     (<= (+ (max value width) completion--gap (length description))
+                         room))
+                (setq count (+ count 1)))))
+        (if (or (> count best-count)
+                (and (= count best-count) (> width best)))
+            (progn (setq best width)
+                   (setq best-count count)))))
+    best))
 
 ;; ---------------------------------------------------------------------------
 ;; The page
@@ -111,6 +192,16 @@ space."
          (column (% relative completion-columns)))
     (+ (* row (+ (* completion-columns width) 1)) (* column width))))
 
+(defun completion--page ()
+  "The candidates on the page the selection is on, in order."
+  (let ((rest (nthcdr (completion--page-start) *completion--items*))
+        (page nil))
+    (dotimes (_ (completion--per-page))
+      (when rest
+        (setq page (cons (car rest) page))
+        (setq rest (cdr rest))))
+    (reverse page)))
+
 (defun completion--draw ()
   "Fill the completions buffer with the page the selection is on."
   ;; A lambda: this `with-current-buffer' is a primitive, which takes a
@@ -118,26 +209,38 @@ space."
   (with-current-buffer completion-buffer-name
     (lambda ()
       (set-buffer-read-only nil)
+      (remove-overlays 'completion)
       (clear-buffer)
       ;; Nothing matches: the strip stays, so that a backspace brings the list
       ;; back.
-      (if (null *completion--items*) (insert "No matches"))
+      (if (null *completion--items*)
+          (progn (insert "No matches")
+                 (make-overlay 0 (point) 'completion-annotation 0 'completion)))
       (let* ((width (completion--cell-width))
-             (start (completion--page-start))
-             (total (length *completion--items*))
-             (index start))
+             (page (completion--page))
+             (widths (completion--value-widths page)))
         (dotimes (row completion-window-height)
           (dotimes (column completion-columns)
             ;; Past the end of the list, spaces: the offsets count every cell.
-            (insert (if (< index total)
-                        (completion--cell (nth index *completion--items*) width)
-                        (make-string width " ")))
-            (setq index (+ index 1)))
+            (if page
+                (progn (completion--insert-cell (car page) width (nth column widths))
+                       (setq page (cdr page)))
+                (insert (make-string width " "))))
           (insert "\n")))
       ;; Written by the strip, not by you: nothing to save.
       (set-buffer-modified-p nil)
       (set-buffer-read-only t)))
   (completion--highlight))
+
+(defun completion--insert-cell (item width value-width)
+  "Insert ITEM's cell, its description in the face `completion-annotation'."
+  (let ((start (point))
+        (parts (completion--parts item width value-width)))
+    (insert (completion--cell item width value-width))
+    (if (nth 1 parts)
+        (let ((at (+ start (nth 2 parts))))
+          (make-overlay at (+ at (length (nth 1 parts)))
+                        'completion-annotation 0 'completion)))))
 
 (defun completion--highlight ()
   "Mark the selected candidate as the region, so that it is drawn highlighted."
@@ -154,8 +257,8 @@ space."
       (let* ((item (nth *completion--index* *completion--items*))
              (start (completion--offset *completion--index*))
              (width (completion--cell-width))
-             (shown (min (max 0 (- width 1))
-                         (length (completion-value item)))))
+             ;; The value as its cell shows it, cut short or not.
+             (shown (length (car (completion--parts item width)))))
         (goto-char start)
         (set-mark)
         (goto-char (+ start shown))))))
@@ -462,6 +565,10 @@ so and leave it open."
   (fuzzy-filter pattern (all-commands)))
 
 (setq *command-completion-function* 'completion-commands-fuzzy)
+
+;; What a candidate's description is drawn in, and "No matches": quieter than
+;; the candidates, as in Emacs.
+(define-face 'completion-annotation "bright-black" nil '("italic"))
 
 (log "End of the completion.lisp")
 (provide 'completion)
