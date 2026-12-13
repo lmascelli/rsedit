@@ -171,9 +171,7 @@ description after it."
 (defun completion--kind ()
   "The source of the current prompt, if it supplies extra information."
   (when (equal (current-buffer) completion-minibuffer-name)
-    (cond ((equal *minibuffer-history-key* "M-x") 'command)
-          ((equal *minibuffer-history-key* "Switch to buffer:") 'buffer)
-          (t (pending-argument-kind)))))
+    (or (buffer-get 'completion-category) (pending-argument-kind))))
 
 (defun completion--annotate (item)
   "Describe ITEM without looking up any files, including remote ones."

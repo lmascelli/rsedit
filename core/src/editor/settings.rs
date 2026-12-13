@@ -35,6 +35,15 @@ pub struct Setting {
 /// a value, set in `create_global_env`, so `C-h v` also shows what it is.
 pub const SETTINGS: &[Setting] = &[
     Setting {
+        name: uniquify::BUFFER_NAME_STYLE,
+        doc: "How visiting buffers distinguish files with the same name. The initial symbol \
+              'default uses numbered names in the bare editor and lets the standard configuration \
+              choose 'post-forward-angle-brackets (name<dir>). Use 'forward for dir/name, or nil \
+              to keep numbered names in either profile. Set it before opening files.\n\n\
+              Example:\n\
+              (setq uniquify-buffer-name-style 'forward)",
+    },
+    Setting {
         name: ECHO_MESSAGE_TIMEOUT,
         doc: "How many seconds a message stays in the echo area. Each new message starts the \
               count again; nil, or anything but a number, keeps a message until another \

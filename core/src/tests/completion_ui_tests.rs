@@ -263,11 +263,27 @@ mod tests {
     }
 
     #[test]
+    fn category_is_scoped_to_one_prompt_and_never_guessed_from_its_name() {
+        let (ctx, env) = with_module();
+        assert!(eval_str(r#"(minibuffer-read "Q:" 'ignore :category 42)"#, &env, &ctx).is_err());
+        assert!(!ctx.minibuffer_is_open());
+        run(
+            r#"(minibuffer-read "Primo:" 'ignore :category 'project)"#,
+            &env,
+            &ctx,
+        );
+        assert!(run("(eq (completion--kind) 'project)", &env, &ctx).is_truthy());
+        run("(minibuffer-cancel)", &env, &ctx);
+        run(r#"(minibuffer-read "M-x" 'ignore)"#, &env, &ctx);
+        assert!(run("(completion--kind)", &env, &ctx).is_nil());
+    }
+
+    #[test]
     fn annotations_preserve_the_values_and_existing_descriptions() {
         let (ctx, env) = with_module();
         run(
-            r#"(minibuffer-read "Switch to buffer:" (lambda (s) nil)
-                 (lambda (s) (list "*scratch*" "other")) nil)"#,
+            r#"(minibuffer-read "Scegli un buffer:" (lambda (s) nil)
+                 (lambda (s) (list "*scratch*" "other")) :key "M-x" :category 'buffer)"#,
             &env,
             &ctx,
         );

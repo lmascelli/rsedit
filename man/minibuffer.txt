@@ -144,6 +144,10 @@ ASKING FROM LISP
     is completed to it. With no ON-CHANGE it takes anything, and an empty
     Return with a default is always taken. :initial is text the prompt
     opens with, the cursor after it, as an answer begun.
+    :category names the kind of candidates, for example 'buffer or 'command.
+    Read (buffer-get 'completion-category) in the prompt buffer, including
+    from the setup hook. Omit :category or pass nil to leave it unset.
+    The title and the history key are independent of this value.
 
         (minibuffer-read "Fruit:" (lambda (fruit) (message "%s" fruit))
                          (lambda (typed)
@@ -162,10 +166,10 @@ ASKING FROM LISP
 
         (put 'my-prompt 'minibuffer-reader-role t)
 
-    :default, :require-match and :initial are not handed to the reader:
-    `minibuffer-read' gives them to the prompt the reader opened, so every
-    reader has them, one of your own of four arguments as well. The reader
-    is given the question with the default already in it.
+    `minibuffer-read' applies :default, :require-match, :initial and :category
+    to the prompt after the reader opens it. A reader of four arguments
+    receives the same four arguments. The question it receives already
+    includes the default.
 
     A command that declares its arguments needs none of this: the editor
     asks for them, with these prompts, before it runs the command. See

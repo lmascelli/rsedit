@@ -9069,8 +9069,10 @@ gli interi fino a 2#super[53]. Salvare e `set-buffer-modified-p` toccano
 
 ==== Buffer con lo stesso nome di file <nomi-omonimi>
 
-La configurazione standard imposta `uniquify-buffer-name-style` a
-`post-forward-angle-brackets`. Quando due file hanno lo stesso nome,
+Il nucleo Rust dichiara e documenta `uniquify-buffer-name-style`.
+Il valore iniziale `default` usa nomi numerati. La configurazione standard
+sostituisce solo quel valore con `post-forward-angle-brackets`, rispettando
+anche una scelta esplicita di `nil`. Quando due file hanno lo stesso nome,
 `editor/uniquify.rs` confronta le componenti delle directory dalla più vicina
 al file verso la radice. Per ogni buffer usa il suffisso più corto che lo
 distingue dagli altri. Così `a/src/lib.rs` e `b/src/lib.rs` diventano
@@ -13434,8 +13436,11 @@ i candidati nel prompt.
   dettagli alla sola pagina visibile. Per `M-x`, `command-shortcuts` raccoglie
   i tasti nel buffer di partenza con lo stesso criterio dei menu. Il messaggio
   della keymap mostra posizione e totale insieme alla prima riga della
-  documentazione o alla descrizione. `pending-argument-kind` distingue gli
-  argomenti file e buffer senza leggere file remoti.
+  documentazione o alla descrizione. Il chiamante di `minibuffer-read` può
+  passare `:category`, un simbolo disponibile nel buffer del prompt tramite
+  `(buffer-get 'completion-category)`. Il modulo usa quella categoria,
+  oppure `pending-argument-kind` per gli argomenti interattivi. Titolo e
+  chiave della cronologia possono cambiare senza alterare le annotazioni.
 + *La pagina si adatta al frame.* `completion-columns` e
   `completion-window-height` sono massimi. La larghezza minima desiderata
   è `completion-min-column-width`, almeno 32 celle con dettagli contestuali.

@@ -551,6 +551,8 @@ primitive!(command_execute_prompt, _args, env, ctx, {
             run,
             completer,
             ELispExp::nil(),
+            ELispExp::symbol(":category".into()),
+            ELispExp::symbol("command".into()),
             ELispExp::symbol(":require-match".into()),
             ELispExp::t(),
         ],

@@ -940,6 +940,34 @@ mod tests {
     }
 
     #[test]
+    fn the_standard_profile_only_sets_an_unselected_uniquify_style() {
+        for (setting, expected) in [
+            (None, "'post-forward-angle-brackets"),
+            (Some("nil"), "nil"),
+            (Some("'forward"), "'forward"),
+        ] {
+            let (ctx, env) = default_init_editor();
+            assert!(run("(eq uniquify-buffer-name-style 'default)", &env, &ctx).is_truthy());
+            if let Some(setting) = setting {
+                run(
+                    &format!("(setq uniquify-buffer-name-style {setting})"),
+                    &env,
+                    &ctx,
+                );
+            }
+            run(DEFAULT_INIT_LISP, &env, &ctx);
+            assert!(
+                run(
+                    &format!("(eq uniquify-buffer-name-style {expected})"),
+                    &env,
+                    &ctx
+                )
+                .is_truthy()
+            );
+        }
+    }
+
+    #[test]
     fn the_default_init_declares_every_module_and_require_finds_its_file() {
         let (ctx, env) = default_init_editor();
         run(DEFAULT_INIT_LISP, &env, &ctx);

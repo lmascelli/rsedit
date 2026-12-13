@@ -559,15 +559,14 @@ pub(crate) fn prompt_role<B: BufferTrait>(
 
 const MINIBUFFER_READ_DOC: &str = "(minibuffer-read PROMPT ON-CONFIRM &optional ON-CHANGE \
          ON-CANCEL MODE KEY &key :on-change :on-cancel :mode :key :role :default :require-match \
-         :initial): Open a prompt titled PROMPT, and return at once. ON-CONFIRM is called with \
-         the text typed when Return is pressed, and ON-CANCEL, when not nil, with no arguments \
-         when Escape is. ON-CHANGE, when not nil, is called with the text when Tab is pressed \
-         and returns the candidates, as `minibuffer-candidates' says. MODE is the prompt's major \
-         mode, `minibuffer-mode' by default, and KEY names its history, PROMPT by default; nil \
-         for either is the default. Each goes in its place or after its keyword, not both. \
-         :role, :default, :require-match and :initial are its buffer's role, the answer an \
-         empty Return gives, whether only a candidate is taken, and the text it opens with, as \
-         the `minibuffer' manual page says. Refused in a background job.\n\n\
+         :initial :category): Open PROMPT and return at once. Return calls ON-CONFIRM with the \
+         text, Escape calls ON-CANCEL with no arguments, and Tab calls ON-CHANGE for candidates \
+         as in `minibuffer-candidates'. MODE defaults to `minibuffer-mode' and the history KEY \
+         to PROMPT. Give each optional argument in place or by keyword. :role is the prompt's \
+         buffer role, :default the answer to an empty Return, :require-match requires a candidate, \
+         and :initial supplies initial text. :category is an optional symbol naming the kind of \
+         candidate. Read it with (buffer-get 'completion-category) in the prompt buffer. \
+         See the `minibuffer' manual page. Refused in a background job.\n\n\
          Example:\n\
          (minibuffer-read \"Name:\" (lambda (name) (message \"Hello %s\" name)) :key 'names)";
 
@@ -585,6 +584,7 @@ const MINIBUFFER_READ_KEYWORDS: &[&str] = &[
     ":default",
     ":require-match",
     ":initial",
+    ":category",
 ];
 
 /// Returns PROMPT with DEFAULT shown before its colon, as Emacs'
@@ -647,6 +647,14 @@ primitive!(minibuffer_read, args, env, ctx, {
         .get(":require-match")
         .is_some_and(|given| given.is_truthy());
     let initial = optional_text(NAME, ":initial", keywords.get(":initial"))?;
+    let category = keywords.get(":category").filter(|value| !value.is_nil());
+    if let Some(value) = category
+        && !matches!(value, ELispExp::Symbol(_))
+    {
+        return Err(EvalError::RuntimeMessage(format!(
+            "{NAME}: :category must be a symbol or nil, got {value:?}"
+        )));
+    }
     // The title shows the default, and the history stays the prompt's own:
     // one key for every default, as the reader would file it without one.
     let mut history_key = None;
@@ -693,6 +701,13 @@ primitive!(minibuffer_read, args, env, ctx, {
     let was_open = ctx.minibuffer_is_open();
     let opened = call_callable(&read_fn, &places, env.clone(), ctx)?;
     if !was_open && ctx.minibuffer_is_open() {
+        let key = super::buffers::lisp_key("completion-category");
+        ctx.with_buffer_mut(minibuffer::PROMPT_BUFFER, |buf| match category {
+            Some(value) => buf.put_data(&key, value.clone()),
+            None => {
+                buf.forget_data(&key);
+            }
+        });
         if let Some(key) = history_key {
             minibuffer::setq(
                 &env,

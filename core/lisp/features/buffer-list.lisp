@@ -366,6 +366,7 @@ name no buffer has."
                                 (switch-to-buffer name))))
                      (lambda (input) (switch-to-buffer-candidates input names))
                      nil
+                     :category 'buffer
                      :default (if arg (other-buffer) (listed-other-buffer names)))))
 
 ;; ---------------------------------------------------------------------------

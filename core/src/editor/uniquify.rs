@@ -6,6 +6,9 @@ use crate::{ELispExp, buffer::BufferTrait};
 use std::path::Path;
 use std::sync::Arc;
 
+/// The Lisp setting that selects the naming style for visiting buffers.
+pub(super) const BUFFER_NAME_STYLE: &str = "uniquify-buffer-name-style";
+
 /// Only rename a buffer still bearing its last automatically assigned name.
 const AUTO_NAME: &str = "uniquify:auto-name";
 
@@ -16,7 +19,7 @@ enum Style {
 }
 
 fn style<B: BufferTrait>(env: &Env<EditorState<B>>) -> Option<Style> {
-    match env.get_variable("uniquify-buffer-name-style")? {
+    match env.get_variable(BUFFER_NAME_STYLE)? {
         ELispExp::Symbol(name) if name.as_str() == "forward" => Some(Style::Forward),
         ELispExp::Symbol(name) if name.as_str() == "post-forward-angle-brackets" => {
             Some(Style::Angle)

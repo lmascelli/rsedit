@@ -245,13 +245,14 @@ mod tests {
                        (setq *minibuffer-read-function* '{reader})
                        (setq got nil)
                        (minibuffer-read "Q:" (lambda (s) (setq got s)) nil nil
-                                        :default "d" :initial "abc")"#
+                                        :default "d" :initial "abc" :category 'fruit)"#
                 ),
                 &env,
                 &ctx,
             );
             assert_eq!(prompt_title(&ctx, &env), "Q (default d):", "{reader}");
             assert_eq!(prompt_text(&ctx), "abc", "{reader}");
+            assert!(run("(eq (buffer-get 'completion-category) 'fruit)", &env, &ctx).is_truthy());
             run("(minibuffer-choose-completion \"\")", &env, &ctx);
             ret(&ctx, &env);
             assert_eq!(text(&run("got", &env, &ctx)), "d", "{reader}");
@@ -309,6 +310,7 @@ mod tests {
             prompt_title(&ctx, &env),
             "Switch to buffer (default a.txt):"
         );
+        assert!(run("(eq (buffer-get 'completion-category) 'buffer)", &env, &ctx).is_truthy());
         ret(&ctx, &env);
         assert!(!prompt_open(&ctx));
         assert_eq!(current(&env, &ctx), "a.txt");
@@ -337,6 +339,14 @@ mod tests {
     fn m_x_completes_a_name_one_command_begins() {
         let (ctx, env) = booted();
         meta_x(&ctx, &env);
+        assert!(
+            run(
+                "(eq (buffer-get 'completion-category) 'command)",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
         type_text(&ctx, &env, "goto-li");
         ret(&ctx, &env);
         // goto-line runs, and asks for its line.

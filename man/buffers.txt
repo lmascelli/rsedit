@@ -146,7 +146,9 @@ RENAMING A BUFFER
     Set `uniquify-buffer-name-style' before opening files. The default is
     'post-forward-angle-brackets. Use 'forward for a/src/lib.rs, or nil
     for lib.rs and lib.rs<2>. Without the default configuration, names
-    are numbered unless you set the variable.
+    are numbered unless you set the variable. The initial symbol 'default
+    lets the standard configuration choose its style. An explicit nil or
+    'forward set before loading that configuration is kept.
 
     M-x rename-buffer asks for a new name for the buffer you are in. A
     name another buffer has is refused; with a prefix argument the first

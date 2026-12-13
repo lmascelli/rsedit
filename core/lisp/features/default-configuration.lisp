@@ -4,10 +4,8 @@
 ;;; User manual: the `configuration' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-default-configuration>`.
 
-(defvar uniquify-buffer-name-style 'post-forward-angle-brackets
-  "How the default configuration tells like-named files apart.
-Use 'post-forward-angle-brackets for name<dir>, 'forward for dir/name,
-or nil for numbered names. Set this before opening files.")
+(when (eq uniquify-buffer-name-style 'default)
+  (setq uniquify-buffer-name-style 'post-forward-angle-brackets))
 
 (defvar default-configuration-skip nil
   "The module declarations to omit. Set this before requiring

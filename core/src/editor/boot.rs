@@ -543,6 +543,11 @@ pub fn create_global_env<B: BufferTrait>()
         ELispExp::number(DEFAULT_MINIBUFFER_LINES),
     );
 
+    env.set_variable(
+        uniquify::BUFFER_NAME_STYLE.into(),
+        ELispExp::symbol("default".into()),
+    );
+
     // A sequence typed part-way is asked about by nobody until a module, as
     // which-key, names a function.
     env.set_variable(PREFIX_HINT_FUNCTION.into(), ELispExp::nil());
