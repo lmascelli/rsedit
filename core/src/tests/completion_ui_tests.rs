@@ -169,6 +169,130 @@ mod tests {
         );
     }
 
+    #[test]
+    fn resizing_reflows_the_page_without_losing_the_choice() {
+        let (ctx, env) = with_module();
+        prompt_offering(&["first", "second", "third", "fourth"], &env, &ctx);
+        press(&ctx, &env, KeyCode::Tab);
+        assert!(ctx.transient_message().starts_with("[1/4]"));
+        press_ctrl(&ctx, &env, KeyCode::Char('p'));
+        ctx.resize(env.clone(), 24, 9);
+        let shown = strip(&env, &ctx);
+        assert_eq!(shown.lines().count(), 3);
+        assert!(shown.starts_with("fourth"), "{shown}");
+        assert_eq!(selected(&env, &ctx), "fourth");
+        assert!(ctx.transient_message().starts_with("[4/4]"));
+        ctx.resize(env.clone(), W, H);
+        assert!(strip(&env, &ctx).lines().next().unwrap().contains("third"));
+        press(&ctx, &env, KeyCode::Enter);
+        assert_eq!(minibuffer_text(&env, &ctx), "fourth");
+    }
+
+    #[test]
+    fn fuzzy_matches_are_character_offsets_and_never_colour_the_ellipsis() {
+        let (ctx, env) = with_module();
+        prompt_filtering(&["a界beta", "a1234567890123456789b"], &env, &ctx);
+        run(r#"(insert "ab")"#, &env, &ctx);
+        press(&ctx, &env, KeyCode::Tab);
+        let line = strip(&env, &ctx);
+        assert!(line.contains('…'), "{line}");
+        let at = |n| {
+            !run(
+                &format!(
+                    r#"(with-current-buffer "*Completions*"
+            (lambda () (overlays-at {n})))"#
+                ),
+                &env,
+                &ctx,
+            )
+            .is_nil()
+        };
+        assert!(at(0) && !at(1) && at(2));
+        // The ideogram took two cells and just one buffer character.
+        assert!(at(19) && !at(37));
+        assert!(run(r#"(fuzzy-match-positions "az" "abc")"#, &env, &ctx).is_nil());
+        press(&ctx, &env, KeyCode::Char('z'));
+        assert!(ctx.transient_message().starts_with("[0/0]"));
+    }
+
+    #[test]
+    fn extended_commands_show_their_keys_and_the_first_doc_line() {
+        let (ctx, env) = with_module();
+        run(
+            r#"(defcommand zz-alpha () nil "Alpha doc.\nMore text." nil)
+                (defcommand zz-bravo () nil "Beta doc." nil)
+                (define-key nil "C-x z" 'zz-alpha)
+                (command-execute-prompt)
+                (insert "zz-")"#,
+            &env,
+            &ctx,
+        );
+        press(&ctx, &env, KeyCode::Tab);
+        let shown = strip(&env, &ctx);
+        assert!(shown.contains("C-x z"), "{shown}");
+        let hint = ctx.transient_message();
+        assert!(
+            hint.contains("Alpha doc.") && !hint.contains("More text"),
+            "{hint}"
+        );
+        press_ctrl(&ctx, &env, KeyCode::Char('n'));
+        assert!(ctx.transient_message().contains("Beta doc."));
+        press(&ctx, &env, KeyCode::Enter);
+        assert_eq!(minibuffer_text(&env, &ctx), "zz-bravo");
+    }
+
+    #[test]
+    fn a_file_argument_gets_path_hints_even_with_a_custom_prompt() {
+        let (ctx, env) = with_module();
+        run(
+            r#"(defcommand choose-path (path) ("fOpen: ") nil)
+               (setq *command-arg-completion-function*
+                     (lambda (kind pattern) (list "src/" "main.rs")))
+               (call-interactively 'choose-path)"#,
+            &env,
+            &ctx,
+        );
+        press(&ctx, &env, KeyCode::Tab);
+        let shown = strip(&env, &ctx);
+        assert!(
+            shown.contains("directory") && shown.contains("file"),
+            "{shown}"
+        );
+        press(&ctx, &env, KeyCode::Enter);
+        assert_eq!(minibuffer_text(&env, &ctx), "src/");
+    }
+
+    #[test]
+    fn annotations_preserve_the_values_and_existing_descriptions() {
+        let (ctx, env) = with_module();
+        run(
+            r#"(minibuffer-read "Switch to buffer:" (lambda (s) nil)
+                 (lambda (s) (list "*scratch*" "other")) nil)"#,
+            &env,
+            &ctx,
+        );
+        press(&ctx, &env, KeyCode::Tab);
+        let shown = strip(&env, &ctx);
+        assert!(shown.contains("fundamental-mode"), "{shown}");
+        press(&ctx, &env, KeyCode::Enter);
+        assert_eq!(minibuffer_text(&env, &ctx), "*scratch*");
+        run("(setq *completion--kind* 'file)", &env, &ctx);
+        for (src, want) in [
+            (r#""src/""#, "directory"),
+            (r#""main.rs""#, "file"),
+            (r#"(cons "main.rs" "Rust")"#, "Rust"),
+        ] {
+            assert_eq!(
+                text_of(&run(
+                    &format!("(cdr (completion--annotate {src}))"),
+                    &env,
+                    &ctx
+                )),
+                want
+            );
+        }
+    }
+
     // ---------------- the list changing underneath ----------------
 
     /// A candidate that fills its cell is cut a column short, so that it

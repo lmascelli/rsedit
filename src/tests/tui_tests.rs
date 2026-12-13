@@ -602,6 +602,38 @@ fn a_mode_line_is_drawn_below_the_text_as_a_bar() {
     );
 }
 
+#[test]
+fn the_status_line_styles_a_wide_field_without_styling_its_neighbours() {
+    let frame = FrameSnapshot {
+        views: vec![rsedit_core::RenderableWindowView {
+            rect: Rect {
+                x: 0,
+                y: 0,
+                width: 10,
+                height: 1,
+            },
+            is_focused: true,
+            mode_line: Some("a界b".into()),
+            mode_line_spans: vec![rsedit_core::ModeLineSpan {
+                start: 1,
+                end: 3,
+                face: Face::MODE_LINE_BUFFER,
+            }],
+            ..Default::default()
+        }],
+        theme: Arc::new(Theme::default()),
+        width: COLS as usize,
+        height: ROWS as usize,
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    render_to(&mut out, &frame, ColorDepth::TrueColor).unwrap();
+    let rendered = String::from_utf8(out).unwrap();
+    let bold = styled_run(&rendered, "\u{1b}[1m");
+    assert!(bold.ends_with("界"), "{bold:?}");
+    assert!(rendered.contains("b      "));
+}
+
 /// An unfocused window's status line is drawn with the other face.
 #[test]
 fn an_unfocused_window_uses_the_inactive_mode_line_face() {
@@ -1695,6 +1727,7 @@ fn frame_with_gutter(mode_line: Option<&str>) -> String {
             lines: vec!["alpha".into(), "beta".into()],
             highlights: Vec::new(),
             mode_line: mode_line.map(str::to_string),
+            mode_line_spans: Vec::new(),
             has_border: false,
             gutter: vec![
                 cell("  1 ", Face::LINE_NUMBER_CURRENT),

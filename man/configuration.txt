@@ -266,6 +266,21 @@ EXAMPLES
 
         (minor-mode-enable 'display-line-numbers-mode 'rust-mode)
 
+    The default status line is a list of (FORMAT PRIORITY FACE [SHORT])
+    fields. Use nil for the window's own face. Separate the right group
+    with mode-line-format-right-align. Short formats are tried first,
+    then fields are dropped, low priorities first in both cases. Long
+    buffer names may end in an ellipsis. %M drops the -mode suffix, %N
+    uses initials for minor modes. For example, to keep the position
+    on the right and give up the major mode first:
+
+        (setq mode-line-format
+              '((" %b" 100 mode-line-buffer)
+                ("   %m" 20 mode-line-mode " %M")
+                mode-line-format-right-align
+                (" L%l C%c" 90 mode-line-position)))
+
+    A string still expands without rearranging any fields.
     A shorter status line: the buffer, then the line and the column.
 
         (setq mode-line-format " %b  L%l C%c ")

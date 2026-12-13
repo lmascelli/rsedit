@@ -142,9 +142,20 @@ mod tests {
     }
 
     #[test]
+    fn the_reader_rejects_spans_outside_the_mode_line() {
+        let (mut frame, _, _) = editor_snapshot();
+        let view = &mut frame.views[0];
+        view.mode_line_spans[0].end = view.rect.width + view.gutter_width + 1;
+        view.mode_line_spans.truncate(1);
+        let bytes = whole(&frame);
+        assert!(read_snapshot(&mut Reader::new(&bytes), None).is_err());
+    }
+
+    #[test]
     fn a_test_editors_snapshot_comes_back_whole_as_it_went() {
         let (frame, _state, _env) = editor_snapshot();
         assert_eq!(frame.views.len(), 2, "two windows side by side");
+        assert!(frame.views.iter().all(|v| !v.mode_line_spans.is_empty()));
         assert!(!frame.separators.is_empty(), "a rule between them");
         assert!(
             frame.views.iter().any(|view| !view.highlights.is_empty()),
@@ -213,6 +224,9 @@ mod tests {
         let typed = dressed(state.snapshot(&env, W, H));
         assert_ne!(typed, old, "typing changes the snapshot");
 
+        let mut styled = old.clone();
+        styled.views[0].mode_line_spans[0].face = Face::COMMENT;
+
         let mut shorter = old.clone();
         shorter.views[0].lines.truncate(2);
         shorter.views[0].gutter.push(GutterCell::default());
@@ -236,6 +250,8 @@ mod tests {
             width: 20,
             height: 4,
         };
+        floating.mode_line = None;
+        floating.mode_line_spans.clear();
         one_more_view.views.push(floating);
 
         let mut one_view_less = old.clone();
@@ -248,6 +264,7 @@ mod tests {
 
         for new in [
             typed.clone(),
+            styled,
             shorter,
             reordered,
             one_more_view,

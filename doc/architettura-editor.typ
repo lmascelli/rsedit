@@ -4855,15 +4855,17 @@ con `electric-pair`, e `scan_cache_tests` prova le fotografie.
 
 == Facce e temi <facce>
 
-Una faccia è un `Face(u32)`: un indice in un registro globale. Le prime 33 sono
+Una faccia è un `Face(u32)`: un indice in un registro globale. Le prime 38 sono
 predefinite, nell'ordine di `Face::BUILT_IN` (`default`, `region`, `mode-line`,
 `mode-line-inactive`, `window-separator`, `keyword`, `type`, `string`,
 `comment`, `function`, `builtin`, `line-number`, `line-number-current`,
 `replace-match`, `lazy-highlight`, `show-paren-match`, `show-paren-mismatch`,
 `trailing-whitespace`, `minibuffer-prompt`, `hl-line`,
 `fill-column-indicator`, le otto delle segnalazioni, da `finding-error` a
-`finding-hint-sign`, `truncation-indicator`, e le tre della barra delle tab,
-`tab-bar`, `tab-bar-tab` e `tab-bar-tab-inactive`); un modulo
+`finding-hint-sign`, `truncation-indicator`, le tre della barra delle tab,
+`tab-bar`, `tab-bar-tab` e `tab-bar-tab-inactive`, le quattro della riga di
+stato (`mode-line-buffer`, `mode-line-mode`, `mode-line-position` e
+`mode-line-findings`) e `completion-match` per il completamento). Un modulo
 crea una faccia nuova semplicemente nominandola (`'doc-comment` in
 `rust-mode.lisp`) e le dà un aspetto con `set-face`. Il `Theme` in `Runtime`
 associa a ogni faccia uno `Style` (colori di primo piano e sfondo, grassetto,
@@ -7330,9 +7332,19 @@ alta almeno due righe: una finestra di una riga la tiene per il testo, e le
 strisce e le flottanti non ne hanno. Sta fuori dal rettangolo del testo come il
 margine, ed è larga quanto la finestra, margine compreso.
 
-`expand_mode_line` (`ui/mode_line.rs`) la scrive seguendo `mode-line-format`
-(predefinito
-`" %*%i %b   %m%n %s%!  L%l C%c   %p "`): `%b` nome del buffer, `%i` lo stato
+`mode-line-format` ammette una stringa oppure una lista di segmenti
+`(FORMATO PRIORITÀ FACCIA [BREVE])`. Il simbolo `mode-line-format-right-align`
+separa il gruppo a sinistra da quello a destra. Il formato predefinito
+è una lista. L'editor la legge una volta per frame prima di prendere i lock
+dei buffer. Per ogni finestra `expand_mode_line` (`ui/mode_line.rs`) misura
+il testo in celle, prova le forme brevi e poi nasconde i segmenti, partendo
+in entrambi i casi dalla priorità più bassa. Se il nome del buffer è il
+campo più importante, può accorciarlo con `…` per far posto alla posizione
+e allo stato. `ModeLineSpan` indica le celle di ciascuna faccia, sovrapposta
+a quella della finestra attiva o inattiva. Una stringa conserva invece
+l'ordine e gli spazi impostati dall'utente.
+
+I formati usano le stesse sequenze. `%b` dà il nome del buffer, `%i` lo stato
 dell'I/O del file, `%f` file (o
 nome), `%m` modo, `%n` le etichette dei modi minori accesi, ognuna dopo uno
 spazio (@modi-minori), `%d` la directory del buffer (@directory-di-lavoro), `%s` lo stato che il modo tiene nel buffer (`mode-line-state`, come
@@ -7342,8 +7354,8 @@ che la composizione le passa già scritto (@segnalazioni-schermo), `%*` `**` se
 modificato e `--` altrimenti, `%%`. `%p` dice `All` quando tutto il buffer sta nella finestra,
 le cui righe di testo `expand_mode_line` riceve, come in Emacs; altrimenti
 dice dove è il punto. Una sequenza `%` che non conosce
-resta com'è scritta, e un formato che non è una stringa ricade su quello
-predefinito.
+resta com'è scritta. `%M` omette il suffisso `-mode`, `%N` riduce alle iniziali
+le etichette dei modi minori. Un formato mal composto ricade sul predefinito.
 
 `%d` non sta nel formato predefinito: chi la vuole la mette in
 `mode-line-format`. Poiché `ui/` non nomina `editor/`, la composizione riceve
@@ -8135,7 +8147,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`minibuffer`], [12], [`minibuffer-read`, conferma, annullamento, completamento, storia.],
   [`replace`], [12], [`query-replace`, `replace-string`, le loro versioni con le espressioni e i verbi di una vista.],
   [`results`], [11], [Le liste di posti: leggerle, percorrerle con `next-error`, attaccarne una da Lisp, mostrarle.],
-  [`commands`], [10], [`call-interactively`, `M-x`, `register-command` e il registro dei comandi.],
+  [`commands`], [12], [`call-interactively`, `M-x`, `register-command` e il registro dei comandi.],
   [`isearch`], [10], [La ricerca incrementale: i quattro comandi che la cominciano e ciò su cui gira.],
   [`rectangle`], [10], [Operazioni sui rettangoli.],
   [`syntax_table`], [10], [La tabella sintattica, `syntax-class`, `matching-delimiter` e le domande allo scanner: `syntax-ppss`, `balance-point`, `bounds-of-enclosing-list`.],
@@ -8168,11 +8180,11 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`evaluation`], [2], [`eval-file`, `eval-string-top-level`.],
   [`grammar`], [2], [`add-syntax-rule`, `add-syntax-region`.],
   [`occur`], [2], [`occur--scan`, `grep--scan`: le ricerche che fanno una lista.],
-  [`fuzzy`], [1], [`fuzzy-filter`.],
+  [`fuzzy`], [2], [`fuzzy-filter` e `fuzzy-match-positions`.],
   [`scan`], [1], [`scan-buffer`: tutte le corrispondenze di un modello in un buffer, come voci di una lista di risultati.],
 )
 
-Il totale è 335, a cui si aggiungono le 86 primitive di base dell'interprete.
+Il totale è 338, a cui si aggiungono le 86 primitive di base dell'interprete.
 I nomi li elenca l'editor stesso: `C-h a` cerca fra tutti, e `C-h f` ne
 descrive uno.
 
@@ -9107,7 +9119,7 @@ rimanda; le sezioni che seguono dicono ciò che non è scritto altrove.
   [`help.rs`], [Ciò che si può chiedere all'editor di sé, per le pagine dell'aiuto (@aiuto).],
   [`minibuffer.rs`], [Il prompt, le sue risposte, il completamento con Tab e la storia (@minibuffer).],
   [`completion.rs`], [Il completamento nel buffer: le fonti e chi le interroga (@completamento).],
-  [`fuzzy.rs`], [`fuzzy-filter`, la corrispondenza approssimata (@completamento).],
+  [`fuzzy.rs`], [`fuzzy-filter` e `fuzzy-match-positions`, la corrispondenza approssimata (@completamento).],
   [`isearch.rs`], [La ricerca incrementale (@ricerca-incrementale).],
   [`replace.rs`], [La sostituzione, i suoi verbi e la vista predefinita (@sostituzione); `replace-regions`, una lista di sostituzioni in un passo (@modifiche-multiple).],
   [`occur.rs`], [Le ricerche di occur e di grep, che producono una lista (@ricerche).],
@@ -9989,7 +10001,10 @@ conteggio di voci, ognuna il codice `u16` di una capacità e il suo valore in
 byte, e chi legge salta le voci che non conosce (@capacita). Dalla versione 7
 la testata di una vista porta, dopo la larghezza del margine, la sua scala:
 i bit dell'`f32`, che danno lo stesso numero, e chi legge rifiuta una scala
-che non sia un numero positivo (@zoom). Un client di una versione prima è
+che non sia un numero positivo (@zoom). Dalla versione 8, subito dopo il testo
+della riga di stato, la testata porta il numero di intervalli seguiti da inizio,
+fine esclusa e faccia di ciascuno, anche negli aggiornamenti parziali.
+Il lettore verifica ordine e limiti. Un client di una versione prima è
 rifiutato al saluto. Il
 saluto dello schermo, `ScreenHello`, dice `SCREEN_PROTOCOL` e la versione di
 rsedit. Le richieste del client, i menu, lo stato del front-end e quello della
@@ -13328,8 +13343,21 @@ in fondo al frame, che si restringe scrivendo. L'editor chiama solo
 `*completion-read-function*`, che il modulo imposta; senza il modulo Tab scorre
 i candidati nel prompt.
 
-+ *Il modulo non sa da dove vengono i candidati.* Riceve una lista e una
-  funzione da chiamare con la scelta.
++ *La scelta resta quella proposta dalla sorgente.* Il modulo aggiunge
+  dettagli alla sola pagina visibile. Per `M-x`, `command-shortcuts` raccoglie
+  i tasti nel buffer di partenza con lo stesso criterio dei menu. Il messaggio
+  della keymap mostra posizione e totale insieme alla prima riga della
+  documentazione o alla descrizione. `pending-argument-kind` distingue gli
+  argomenti file e buffer senza leggere file remoti.
++ *La pagina si adatta al frame.* `completion-columns` e
+  `completion-window-height` sono massimi. La larghezza minima desiderata
+  è `completion-min-column-width`, almeno 32 celle con dettagli contestuali.
+  La striscia occupa al massimo un terzo del frame, con almeno una riga.
+  `window-size-change-functions` ne ridisegna la pagina tenendo la selezione.
++ *Gli overlay mostrano le lettere che hanno dato il punteggio.*
+  `fuzzy-match-positions` usa lo stesso algoritmo di `fuzzy-filter` e restituisce
+  indici di carattere. La faccia `completion-match` si ferma prima dei puntini
+  di sospensione e della descrizione.
 + *La striscia non prende il focus.* Si continua a scrivere nel prompt o nel
   buffer, attraverso una keymap transitoria che lascia passare i tasti che non
   lega: `C-n` e `C-p`, non `n` e `p`, che si scrivono; Esc e `C-g` la chiudono,

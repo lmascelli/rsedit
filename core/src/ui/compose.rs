@@ -62,7 +62,7 @@ pub struct Separator {
 /// lock is taken, and carried down the tree as one argument.
 #[derive(Clone, Copy, Debug)]
 pub struct ComposeSettings<'a> {
-    pub mode_line_format: &'a str,
+    pub mode_line_format: &'a super::ModeLineFormat,
     /// What `%d` in the status line needs besides the buffer.
     pub mode_line_directory: &'a crate::ui::mode_line::ModeLineDirectory,
     /// The line numbers of a window whose buffer has them on.
@@ -144,6 +144,8 @@ pub struct RenderableWindowView {
     /// The status line, drawn on the row below the rectangle; `None` for a
     /// window with no room for one, and for a floating window.
     pub mode_line: Option<String>,
+    /// Faces on the status line, in screen cells from the start of the gutter.
+    pub mode_line_spans: Vec<super::ModeLineSpan>,
     /// Runs of `lines` drawn in a face other than the default, later ones
     /// over earlier ones.
     pub highlights: Vec<Highlight>,
@@ -172,6 +174,7 @@ impl Default for RenderableWindowView {
             cursor_shape: None,
             lines: Vec::new(),
             mode_line: None,
+            mode_line_spans: Vec::new(),
             highlights: Vec::new(),
             has_border: false,
             gutter: Vec::new(),
@@ -460,6 +463,7 @@ impl LayoutNode {
                 // What the window gives back when it is focused again, and
                 // what its status line says, once the view has settled.
                 let window_point = keep_window_point(win, &layout, buffers, follows_points);
+                let mut mode_line_spans = Vec::new();
                 let mode_line = buffers
                     .handle(&win.buffer_name)
                     .filter(|_| has_mode_line)
@@ -478,6 +482,8 @@ impl LayoutNode {
                             view,
                             findings.map_or("", |found| found.count.as_str()),
                             settings.mode_line_directory,
+                            rect.width + gutter_frame_width,
+                            &mut mode_line_spans,
                         )
                     });
 
@@ -563,6 +569,7 @@ impl LayoutNode {
                     lines,
                     highlights,
                     mode_line,
+                    mode_line_spans,
                     has_border: false,
                     gutter: gutter_cells,
                     gutter_width: gutter_frame_width,

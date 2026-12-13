@@ -80,7 +80,7 @@ mod tests {
         assert_eq!(view(&ctx, &env, 8, 20).lines[0], "alpha b$");
         run("(visual-line-mode)", &env, &ctx);
         assert!(run("(minor-mode-p 'visual-line-mode)", &env, &ctx).is_truthy());
-        assert!(view(&ctx, &env, 8, 20).mode_line.unwrap().contains("Wrap"));
+        assert!(view(&ctx, &env, 80, 20).mode_line.unwrap().contains("Wrap"));
         run(
             r#"(buffer-create "other") (switch-to-buffer "other")"#,
             &env,

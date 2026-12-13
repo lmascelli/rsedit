@@ -25,7 +25,7 @@ fn is_word_start(chars: &[char], index: usize) -> bool {
 /// together, each taken where it first comes. A character at a word start or
 /// next to the one before scores more, PATTERN written whole in CANDIDATE
 /// more again, and a long candidate a little less.
-fn fuzzy_score(pattern: &str, candidate: &str) -> Option<i64> {
+fn fuzzy_score(pattern: &str, candidate: &str, mut hit: impl FnMut(usize)) -> Option<i64> {
     let needle: Vec<char> = pattern.chars().flat_map(char::to_lowercase).collect();
     if needle.is_empty() {
         return Some(0);
@@ -50,6 +50,7 @@ fn fuzzy_score(pattern: &str, candidate: &str) -> Option<i64> {
     let mut previous_match: Option<usize> = None;
     for wanted in needle {
         let found = hay_lower[at..].iter().position(|c| *c == wanted)? + at;
+        hit(found);
         score += 1;
         if is_word_start(&hay, found) {
             score += 9;
@@ -110,7 +111,7 @@ primitive!(fuzzy_filter, args, _env, ctx, {
         let Some(value) = candidate_value(&item) else {
             continue;
         };
-        if let Some(score) = fuzzy_score(&pattern, &value) {
+        if let Some(score) = fuzzy_score(&pattern, &value, |_| {}) {
             scored.push((score, position, item));
         }
     }
@@ -123,9 +124,33 @@ primitive!(fuzzy_filter, args, _env, ctx, {
     ))
 });
 
+pub const FUZZY_MATCH_POSITIONS_DOC: &str = "(fuzzy-match-positions PATTERN VALUE): Return the \
+    zero-based character offsets matched by fuzzy-filter in VALUE, in order. Return nil for \
+    no match or an empty pattern.";
+
+primitive!(fuzzy_match_positions, args, _env, _ctx, {
+    exact_arity(args, 2)?;
+    let pattern = args::text(args.first())?;
+    let value = args::text(args.get(1))?;
+    let mut positions = Vec::new();
+    if fuzzy_score(&pattern, &value, |at| {
+        positions.push(ELispExp::number(at as f64))
+    })
+    .is_none()
+    {
+        return Ok(ELispExp::nil());
+    }
+    Ok(ELispExp::proper_list(positions))
+});
+
 /// Registers the primitives of fuzzy matching.
 ///
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
+    into.function(
+        "fuzzy-match-positions",
+        fuzzy_match_positions,
+        FUZZY_MATCH_POSITIONS_DOC,
+    );
     into.function("fuzzy-filter", fuzzy_filter, FUZZY_FILTER_DOC);
 }

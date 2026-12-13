@@ -393,6 +393,12 @@ pub(super) fn paint_view(
             Face::MODE_LINE_INACTIVE
         });
         let width = rect.width + view.gutter_width;
+        let mut styles = vec![style; width];
+        for span in &view.mode_line_spans {
+            for cell in &mut styles[span.start..span.end] {
+                merge(cell, frame.theme.style(span.face));
+            }
+        }
         row(
             painter,
             grid,
@@ -400,7 +406,7 @@ pub(super) fn paint_view(
             rect.y + rect.height as isize,
             width,
             text,
-            &vec![style; width],
+            &styles,
             font,
             default,
             theme,

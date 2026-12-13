@@ -472,7 +472,7 @@ fn layout(report: &mut Report) {
                     },
                     &buffers,
                     ComposeSettings {
-                        mode_line_format: " %b ",
+                        mode_line_format: &crate::ui::ModeLineFormat::Plain(" %b ".into()),
                         mode_line_directory: &crate::ui::ModeLineDirectory {
                             fallback: "/".into(),
                             home: None,

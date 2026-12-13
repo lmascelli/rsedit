@@ -21,6 +21,8 @@ SYNOPSIS
     (bounds-of-thing-at-point &optional KIND)
     (buffer-words &optional BUFFER MINIMUM)
     (fuzzy-filter PATTERN CANDIDATES)
+    (fuzzy-match-positions PATTERN VALUE)
+    (command-shortcuts NAMES)
     (capf-file-name)
     (capf-file-candidates TEXT &optional HERE)
     (capf-mode-keywords)
@@ -39,6 +41,7 @@ SYNOPSIS
     (completion-commands-fuzzy PATTERN)
     completion-window-height
     completion-columns
+    completion-min-column-width
     completion-buffer-name
     completion-minibuffer-name
     completion-at-point-wait
@@ -82,9 +85,20 @@ THE STRIP
     it away, and so does the focus going to another window or buffer than
     the strip's. At a prompt it stays up while the prompt does, its keys
     taking effect only there and in the strip. M-p and M-n still
-    walk the prompt's history while the strip is up. It shows
-    `completion-window-height' rows of `completion-columns' candidates, a
-    page at a time, with a candidate's description after its name where
+    walk the prompt's history while the strip is up.
+
+    The echo area shows the selection and total, as [2/15], and a short
+    description when available. M-x shows a command's shortest binding
+    and the first line of its documentation. A buffer shows its major
+    mode and file, a path whether it names a file or a directory.
+
+    The strip keeps the selection on resizing. It shows at most
+    `completion-window-height' rows (six by default), up to a third of
+    the frame, and at most `completion-columns' columns (three). It aims
+    for at least `completion-min-column-width' cells per column (20, or
+    at least 32 with contextual details), always showing one column.
+
+    Each page shows a candidate's description after its name where
     there is one: the descriptions of a column line up, in the face
     completion-annotation (see themes). A name or a description too long
     for its column ends in an ellipsis. An ideogram takes two screen
@@ -92,6 +106,12 @@ THE STRIP
     name even when only part of it fits.
 
 WHAT MATCHES
+    The face completion-match marks the matched letters. To find their
+    character positions, counting from zero, use `fuzzy-match-positions'.
+    It returns nil on failure or for an empty pattern. To add key hints
+    to a list of command names, use `command-shortcuts'. It pairs each
+    bound name with its shortest binding and leaves other names alone.
+
     At M-x, C-x b, C-h f, C-h v, C-h w and C-h m, and for C-M-i, what you
     type matches anywhere in a name, and the candidates come best first:
     the letters must appear in order, and count for more at the start of a

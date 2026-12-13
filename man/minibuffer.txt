@@ -14,6 +14,7 @@ SYNOPSIS
     (minibuffer-history KEY)
     (clear-minibuffer-history KEY)
     (pending-command)
+    (pending-argument-kind)
     (eval-expression-prompt)
     (eval-expression-confirm INPUT)
     (eval-string-top-level STRING)
@@ -169,8 +170,9 @@ ASKING FROM LISP
     A command that declares its arguments needs none of this: the editor
     asks for them, with these prompts, before it runs the command. See
     `keymaps'. `pending-command' says which command an open prompt is
-    asking for, which is how a preview knows what to show. A background job
-    cannot open a prompt: `minibuffer-read' refuses there.
+    asking for. `pending-argument-kind' returns the current argument kind
+    as in `command-args', or nil. A background job cannot open a prompt.
+    `minibuffer-read' refuses there.
 
     Two hooks follow a prompt, for what changes while it is answered -- a
     key of your own, a mode of input. minibuffer-setup-hook runs once the

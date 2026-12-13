@@ -89,6 +89,7 @@ pub(crate) fn terminal_view<B: BufferTrait>(
     let terminals = settings.terminals?;
     // The buffer before the terminal, and let go: the terminal's lock is a
     // leaf.
+    let mut mode_line_spans = Vec::new();
     let (entry, mode_line) = {
         let buf = buffers.handle(&win.buffer_name)?;
         let buf = buf.read().unwrap_or_else(PoisonError::into_inner);
@@ -105,6 +106,8 @@ pub(crate) fn terminal_view<B: BufferTrait>(
                 view,
                 "",
                 settings.mode_line_directory,
+                rect.width,
+                &mut mode_line_spans,
             )
         });
         (entry, mode_line)
@@ -139,6 +142,7 @@ pub(crate) fn terminal_view<B: BufferTrait>(
         cursor_shape,
         lines,
         mode_line,
+        mode_line_spans,
         highlights,
         has_border: false,
         gutter: Vec::new(),

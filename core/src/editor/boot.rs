@@ -591,10 +591,7 @@ pub fn create_global_env<B: BufferTrait>()
     );
 
     // What each window's status line shows.
-    env.set_variable(
-        MODE_LINE_FORMAT.into(),
-        ELispExp::string(DEFAULT_MODE_LINE_FORMAT.to_string()),
-    );
+    env.set_variable(MODE_LINE_FORMAT.into(), default_mode_line_format::<B>());
     env.set_variable(
         MODE_LINE_DIRECTORY_STYLE.into(),
         ELispExp::symbol("abbreviated".into()),

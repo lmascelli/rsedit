@@ -398,15 +398,31 @@ pub(crate) fn draw_frame<W: Write>(
             let text = fit(mode_line, width);
 
             let style = frame.theme.style(face);
-            apply_style(out, &style, depth)?;
-            draw_clipped_row(
-                out,
-                view.rect.x - view.gutter_width as isize,
-                view.rect.y + view.rect.height as isize,
-                &text,
-                clip,
-            )?;
-            reset(out, &base, depth)?;
+            let mut draw =
+                |start: usize, end: usize, overlay: Option<Face>| -> std::io::Result<()> {
+                    if start == end {
+                        return Ok(());
+                    }
+                    apply_style(out, &style, depth)?;
+                    if let Some(face) = overlay {
+                        apply_style(out, &frame.theme.style(face), depth)?;
+                    }
+                    draw_clipped_row(
+                        out,
+                        view.rect.x - view.gutter_width as isize + start as isize,
+                        view.rect.y + view.rect.height as isize,
+                        &cut(&text, start, end - start),
+                        clip,
+                    )?;
+                    reset(out, &base, depth)
+                };
+            let mut col = 0;
+            for span in &view.mode_line_spans {
+                draw(col, span.start, None)?;
+                draw(span.start, span.end, Some(span.face))?;
+                col = span.end;
+            }
+            draw(col, width, None)?;
         }
 
         if view.is_focused {
@@ -546,6 +562,31 @@ fn draw_highlight<W: Write>(
         clip,
     )?;
     reset(out, base, depth)?;
+    // The terminal repaints the region over the overlays. Keep the letters
+    // of a fuzzy match legible inside the selected completion as in the GUI.
+    if highlight.face == Face::REGION {
+        for hit in view.highlights.iter().filter(|hit| {
+            hit.face == Face::COMPLETION_MATCH
+                && hit.row == highlight.row
+                && hit.start_col >= highlight.start_col
+                && hit.end_col <= highlight.end_col
+        }) {
+            apply_style(out, &theme.style(hit.face), depth)?;
+            apply_style(out, &style, depth)?;
+            draw_clipped_row(
+                out,
+                view.rect.x + hit.start_col as isize,
+                view.rect.y + hit.row as isize,
+                &cut(
+                    line,
+                    hit.start_col,
+                    hit.end_col.saturating_sub(hit.start_col),
+                ),
+                clip,
+            )?;
+            reset(out, base, depth)?;
+        }
+    }
     Ok(())
 }
 

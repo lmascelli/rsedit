@@ -5,6 +5,135 @@
 use crate::ELispExp;
 use crate::buffer::{Buffer, BufferTrait};
 
+use super::{
+    Face,
+    width::{cells, cut},
+};
+
+/// A literal format, or the two groups of an adaptive status line.
+#[derive(Debug)]
+pub enum ModeLineFormat {
+    Plain(String),
+    Segments(Vec<ModeLineSegment>),
+}
+
+/// A field of a Lisp status line, in display order.
+#[derive(Debug)]
+pub struct ModeLineSegment {
+    pub text: String,
+    pub short: Option<String>,
+    pub priority: f64,
+    pub face: Option<Face>,
+    pub right: bool,
+}
+
+/// A half-open interval of frame cells on a window's status line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModeLineSpan {
+    pub start: usize,
+    pub end: usize,
+    pub face: Face,
+}
+
+/// Fit a window independently, leaving the old string form exactly as written.
+pub(super) fn expand_mode_line<B: BufferTrait>(
+    format: &ModeLineFormat,
+    buffer: &Buffer<B>,
+    view: ModeLineView,
+    findings: &str,
+    directory: &ModeLineDirectory,
+    width: usize,
+    spans: &mut Vec<ModeLineSpan>,
+) -> String {
+    let expand = |text| expand_field(text, buffer, view, findings, directory);
+    let segments = match format {
+        ModeLineFormat::Plain(text) => return expand(text),
+        ModeLineFormat::Segments(segments) => segments,
+    };
+    let mut fields: Vec<_> = segments
+        .iter()
+        .filter_map(|segment| {
+            let text = expand(&segment.text);
+            let size = cells(&text);
+            (!text.trim().is_empty()).then_some((segment, text, size))
+        })
+        .collect();
+    let mut used: usize = fields.iter().map(|(_, _, size)| *size).sum();
+    if used > width {
+        // Stable ties leave the later field on the line. Try compact forms
+        // before losing a field altogether.
+        let mut order: Vec<_> = (0..fields.len()).collect();
+        order.sort_by(|&a, &b| fields[a].0.priority.total_cmp(&fields[b].0.priority));
+        for &i in &order {
+            if used <= width {
+                break;
+            }
+            let (spec, text, size) = &mut fields[i];
+            if let Some(short) = &spec.short {
+                let smaller = expand(short);
+                let n = cells(&smaller);
+                if n < *size {
+                    used -= *size - n;
+                    *text = smaller;
+                    *size = n;
+                }
+            }
+        }
+        // A very long name should leave room for the point and flags.
+        // Reserve a few cells of the highest priority field even at 30 columns.
+        if let Some((&last, others)) = order.split_last() {
+            for &i in others {
+                if used <= width {
+                    break;
+                }
+                let (top, _, length) = &fields[last];
+                if top.text.trim() == "%b" && used - length + (*length).min(12) <= width {
+                    break;
+                }
+                let (_, text, size) = &mut fields[i];
+                used -= *size;
+                *size = 0;
+                text.clear();
+            }
+            let (_, text, size) = &mut fields[last];
+            if used > width {
+                let room = width.saturating_sub(used - *size);
+                used -= *size - room;
+                *size = room;
+                *text = if room == 0 {
+                    String::new()
+                } else {
+                    cut(text, 0, room - 1) + "…"
+                };
+            }
+        }
+    }
+    let mut line = String::new();
+    let mut col = 0;
+    let mut right = false;
+    for (spec, text, size) in fields {
+        if spec.right && !right {
+            let gap = width.saturating_sub(used);
+            line.extend(std::iter::repeat_n(' ', gap));
+            col += gap;
+            right = true;
+        }
+        if size == 0 {
+            continue;
+        }
+        if let Some(face) = spec.face {
+            spans.push(ModeLineSpan {
+                start: col,
+                end: col + size,
+                face,
+            });
+        }
+        line.push_str(&text);
+        col += size;
+    }
+    line
+}
+
 /// What a window shows of its buffer, which its status line describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModeLineView {
@@ -29,6 +158,8 @@ pub struct ModeLineView {
 /// | `%d`   | the buffer's directory, as DIRECTORY's style says |
 /// | `%s`   | buffer-local mode-line-state string          |
 /// | `%m`   | major mode                                   |
+/// | `%M`   | major mode without a trailing `-mode`         |
+/// | `%N`   | as `%n`, using initials for minor modes      |
 /// | `%n`   | the minor modes' lighters, each after a space, then the text scale, ` +2` or ` -1`, when it is not 0, then ` Narrow` when the buffer is narrowed |
 /// | `%l`   | the window's point's line, counting from one |
 /// | `%c`   | its column, counting from zero as Emacs does |
@@ -38,7 +169,7 @@ pub struct ModeLineView {
 /// | `%%`   | a literal per cent                           |
 ///
 /// An unknown escape is shown as it is written.
-pub fn expand_mode_line<B: BufferTrait>(
+fn expand_field<B: BufferTrait>(
     format: &str,
     buffer: &Buffer<B>,
     view: ModeLineView,
@@ -46,10 +177,6 @@ pub fn expand_mode_line<B: BufferTrait>(
     directory: &ModeLineDirectory,
 ) -> String {
     let (line, column) = view.point;
-    // Counted in the part the buffer is narrowed to, as Emacs counts `%p'.
-    let first = buffer.text.cursor_1d_to_2d(buffer.begv()).0;
-    let last = buffer.text.cursor_1d_to_2d(buffer.zv()).0;
-    let lines = (last + 1).saturating_sub(first).max(1);
     let mut out = String::with_capacity(format.len() + 16);
     let mut chars = format.chars().peekable();
 
@@ -64,11 +191,21 @@ pub fn expand_mode_line<B: BufferTrait>(
             Some('f') => out.push_str(buffer.file_path.as_deref().unwrap_or(&buffer.name)),
             Some('d') => out.push_str(&directory.of(buffer)),
             Some('m') => out.push_str(&buffer.current_mode),
-            Some('n') => {
+            Some('M') => out.push_str(
+                buffer
+                    .current_mode
+                    .strip_suffix("-mode")
+                    .unwrap_or(&buffer.current_mode),
+            ),
+            Some(code @ ('n' | 'N')) => {
                 for minor in &buffer.minor_modes {
                     if !minor.lighter.is_empty() {
                         out.push(' ');
-                        out.push_str(&minor.lighter);
+                        if code == 'N' {
+                            out.extend(minor.lighter.chars().take(1));
+                        } else {
+                            out.push_str(&minor.lighter);
+                        }
                     }
                 }
                 // Where Emacs' `text-scale-mode' puts it, as a lighter of its
@@ -90,11 +227,17 @@ pub fn expand_mode_line<B: BufferTrait>(
             }
             Some('l') => out.push_str(&(line + 1).to_string()),
             Some('c') => out.push_str(&column.to_string()),
-            Some('p') => out.push_str(&position_in_buffer(
-                view.top.saturating_sub(first),
-                view.bottom.saturating_sub(first),
-                lines,
-            )),
+            Some('p') => {
+                // Counted in the part the buffer is narrowed to, as Emacs counts `%p'.
+                let first = buffer.text.cursor_1d_to_2d(buffer.begv()).0;
+                let last = buffer.text.cursor_1d_to_2d(buffer.zv()).0;
+                let lines = (last + 1).saturating_sub(first).max(1);
+                out.push_str(&position_in_buffer(
+                    view.top.saturating_sub(first),
+                    view.bottom.saturating_sub(first),
+                    lines,
+                ));
+            }
             Some('!') => out.push_str(findings),
             Some('*') => {
                 out.push_str(if buffer.is_modified { "**" } else { "--" });

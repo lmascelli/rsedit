@@ -13,15 +13,22 @@
   "The buffer the strip shows.")
 
 (defvar completion-window-height 6
-  "How many rows of candidates the strip shows.")
+  "Maximum rows of candidates, limited to a third of the frame.")
 
 (defvar completion-columns 3
-  "How many candidates the strip shows side by side.")
+  "Maximum number of candidates side by side.")
+
+(defvar completion-min-column-width 20
+  "Target minimum width in screen cells. One column always fits.")
 
 ;; The candidates, the one selected, what to call with the answer and the
 ;; strip's window. Cleared when the strip closes.
 (setq *completion--items* nil)
 (setq *completion--spans* nil)
+(setq *completion--page* nil)
+(setq *completion--kind* nil)
+(setq *completion--columns* 1)
+(setq *completion--rows* 1)
 (setq *completion--index* 0)
 (setq *completion--on-choose* nil)
 (setq *completion--window* nil)
@@ -121,13 +128,13 @@ TEXT fills WIDTH screen columns. Positions in it count characters."
 screenful in order, begin: see `completion--value-width'."
   (let ((room (max 0 (- (completion--cell-width) 1)))
         (widths nil))
-    (dotimes (column completion-columns)
+    (dotimes (column *completion--columns*)
       (let ((items nil)
             (rest (nthcdr column page)))
-        ;; Down the column: every `completion-columns'th candidate.
+        ;; Down the column: every `*completion--columns*'th candidate.
         (while rest
           (setq items (cons (car rest) items))
-          (setq rest (nthcdr completion-columns rest)))
+          (setq rest (nthcdr *completion--columns* rest)))
         (setq widths (cons (completion--value-width items room) widths))))
     (reverse widths)))
 
@@ -161,9 +168,75 @@ description after it."
 ;; The page
 ;; ---------------------------------------------------------------------------
 
+(defun completion--kind ()
+  "The source of the current prompt, if it supplies extra information."
+  (when (equal (current-buffer) completion-minibuffer-name)
+    (cond ((equal *minibuffer-history-key* "M-x") 'command)
+          ((equal *minibuffer-history-key* "Switch to buffer:") 'buffer)
+          (t (pending-argument-kind)))))
+
+(defun completion--annotate (item)
+  "Describe ITEM without looking up any files, including remote ones."
+  (cond ((consp item) item)
+        ((eq *completion--kind* 'file)
+         (cons item (if (string-suffix-p "/" item) "directory" "file")))
+        ((and (eq *completion--kind* 'buffer) (member item (all-buffer-names)))
+         (let ((mode (symbol-name (major-mode item)))
+               (file (buffer-file-name item)))
+           (cons item (if file (concat mode "  " file) mode))))
+        (t item)))
+
+(defun completion--annotated-page ()
+  "Decorate just the visible page, leaving the original candidates alone."
+  (let ((items (completion--page)))
+    (if (and (eq *completion--kind* 'command)
+             (member *minibuffer-previous-buffer* (all-buffer-names)))
+        (with-current-buffer *minibuffer-previous-buffer*
+          (lambda ()
+            (command-shortcuts (mapcar 'completion-value items))))
+        (mapcar 'completion--annotate items))))
+
+(defun completion--summary ()
+  "The selection count and a single line about the selected candidate."
+  (let* ((total (length *completion--items*))
+         (item (nth (- *completion--index* (completion--page-start))
+                    *completion--page*))
+         (value (and item (completion-value item)))
+         (description (and item (completion-description item)))
+         (doc (and value (eq *completion--kind* 'command)
+                   (condition-case nil (function-doc (intern value)) (error nil))))
+         (detail (if (and doc description) (concat description "  " doc)
+                     (or doc description "C-n/C-p move  C-v/M-v page  RET choose  ESC cancel"))))
+    (completion--fit
+     (format "[%d/%d] %s" (if item (+ *completion--index* 1) 0) total
+             (or (car (split-string detail "\n")) ""))
+     frame-width)))
+
+(defun completion--rows ()
+  "Leave at least two thirds of a small frame for the prompt and the text."
+  (max 1 (min (floor completion-window-height) (floor (/ frame-height 3)))))
+
+(defun completion--columns ()
+  "Fit the configured columns, allowing more room for contextual details."
+  (let ((width (max (max 1 completion-min-column-width)
+                    (if *completion--kind* 32 1))))
+    (max 1 (min (floor completion-columns) (floor (/ frame-width width))))))
+
+(defun completion--resize (width height)
+  "Reflow the page around the selection when the frame changes size."
+  (when *completion--window*
+    (unless (= *completion--rows* (completion--rows))
+      (let ((focused (equal (selected-window) *completion--window*)))
+        (delete-window *completion--window*)
+        (setq *completion--rows* (completion--rows))
+        (setq *completion--window*
+              (display-buffer-at-bottom completion-buffer-name *completion--rows*))
+        (when focused (select-window *completion--window*))))
+    (completion--draw)))
+
 (defun completion--per-page ()
   "How many candidates one screenful of the strip holds."
-  (* completion-window-height completion-columns))
+  (* *completion--rows* *completion--columns*))
 
 (defun completion--page-start ()
   "The index of the first candidate on the page the selection is on."
@@ -172,7 +245,7 @@ description after it."
 
 (defun completion--cell-width ()
   "How many screen columns one cell occupies."
-  (max 1 (floor (/ frame-width completion-columns))))
+  (max 1 (floor (/ frame-width *completion--columns*))))
 
 (defun completion--page ()
   "The candidates on the page the selection is on, in order."
@@ -186,6 +259,8 @@ description after it."
 
 (defun completion--draw ()
   "Fill the completions buffer with the page the selection is on."
+  (setq *completion--columns* (completion--columns))
+  (setq *completion--page* (completion--annotated-page))
   ;; A lambda: this `with-current-buffer' is a primitive, which takes a
   ;; function, since a body would be evaluated before it is called.
   (with-current-buffer completion-buffer-name
@@ -200,13 +275,16 @@ description after it."
           (progn (insert "No matches")
                  (make-overlay 0 (point) 'completion-annotation 0 'completion)))
       (let* ((width (completion--cell-width))
-             (page (completion--page))
+             (page *completion--page*)
+             (from (if (completion--prompt-open-p) *minibuffer-completion-start* 0))
+             (pattern (substring *completion--pattern* from))
              (widths (completion--value-widths page)))
-        (dotimes (row completion-window-height)
-          (dotimes (column completion-columns)
+        (dotimes (row *completion--rows*)
+          (dotimes (column *completion--columns*)
             ;; Fill even the unused cells to keep the rows equally wide.
             (if page
-                (progn (completion--insert-cell (car page) width (nth column widths))
+                (progn (completion--insert-cell (car page) width
+                                                (nth column widths) pattern)
                        (setq page (cdr page)))
                 (insert (make-string width " "))))
           (insert "\n")))
@@ -216,14 +294,23 @@ description after it."
       (set-buffer-read-only t)))
   (completion--highlight))
 
-(defun completion--insert-cell (item width value-width)
-  "Insert ITEM and remember the bounds of its displayed value."
+(defun completion--insert-cell (item width value-width pattern)
+  "Insert ITEM, mark PATTERN and remember the displayed value's bounds."
   ;; Equal screen widths need not mean equal numbers of buffer characters.
   (let ((start (point))
         (cell (completion--cell item width value-width)))
     (insert (car cell))
     (setq *completion--spans*
           (cons (cons start (+ start (nth 1 cell))) *completion--spans*))
+    ;; Never colour the ellipsis or carry a match into the annotation.
+    (unless (equal pattern "")
+      (let* ((value (completion-value item))
+             (end (nth 1 cell))
+             (limit (if (> (string-width value) (- width 1)) (- end 1) end)))
+        (dolist (pos (fuzzy-match-positions pattern value))
+          (when (< pos limit)
+            (make-overlay (+ start pos) (+ start pos 1)
+                          'completion-match 1 'completion)))))
     (when (nth 2 cell)
       (make-overlay (+ start (nth 2 cell)) (+ start (nth 3 cell))
                     'completion-annotation 0 'completion))))
@@ -237,7 +324,8 @@ description after it."
         (lambda ()
           (goto-char (car span))
           (set-mark)
-          (goto-char (cdr span)))))))
+          (goto-char (cdr span))))))
+  (when *completion--keys* (completion--install-keys)))
 
 ;; ---------------------------------------------------------------------------
 ;; Opening, choosing, closing
@@ -260,11 +348,13 @@ What `*completion-read-function*' names."
         (setq *completion--anchor* *completion-at-point-start*)
         (setq *completion--pattern* (completion--current-text))
         (buffer-create completion-buffer-name :mode 'completion-mode :role 'completion)
+        (setq *completion--kind* (completion--kind))
+        (setq *completion--rows* (completion--rows))
         (setq *completion--origin* (selected-window))
         (setq *completion--origin-buffer* (current-buffer))
         (setq *completion--window*
               (display-buffer-at-bottom completion-buffer-name
-                                        completion-window-height))
+                                        *completion--rows*))
         (setq *completion--window-count* (count-windows))
         (completion--draw)
         (completion--install-keys)))))
@@ -290,7 +380,7 @@ What `*completion-read-function*' names."
          (cons "<tab>" 'completion-choose)
          (cons "<esc>" 'completion-abandon)
          (cons "C-g" 'completion-abandon))
-   "[type to narrow, C-n/C-p to move, C-v/M-v to page, RET to choose, ESC to cancel]"
+   (completion--summary)
    ;; Pass unbound keys through, and stay up.
    t))
 
@@ -506,6 +596,8 @@ so and leave it open."
   (setq *completion--window-count* 0)
   (setq *completion--items* nil)
   (setq *completion--spans* nil)
+  (setq *completion--page* nil)
+  (setq *completion--kind* nil)
   (setq *completion--all-items* nil)
   (setq *completion--anchor* nil)
   (setq *completion--pattern* nil)
@@ -534,6 +626,7 @@ so and leave it open."
 (setq *completion-filter-function* 'fuzzy-filter)
 
 ;; For every mode: a strip can be open in front of any buffer.
+(add-hook nil "window-size-change-functions" 'completion--resize)
 (add-hook nil "post-command-hook" 'completion--refresh)
 
 ;; M-x, matched as everything else is, so that M-x cap finds capitalize-word.
@@ -545,6 +638,7 @@ so and leave it open."
 
 ;; What a candidate's description is drawn in, and "No matches": quieter than
 ;; the candidates, as in Emacs.
+(define-face 'completion-match nil nil '("bold" "underline"))
 (define-face 'completion-annotation "bright-black" nil '("italic"))
 
 (log "End of the completion.lisp")

@@ -170,7 +170,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// Returns the shortest keys that run each command in the current buffer,
     /// fewest keys first, then the shortest to write: what a menu shows
     /// beside an entry, as Emacs' menus do.
-    fn menu_keys(&self) -> HashMap<String, String> {
+    pub(crate) fn menu_keys(&self) -> HashMap<String, String> {
         let mut keys: HashMap<String, (usize, String)> = HashMap::new();
         for binding in self.key_bindings() {
             let Some(command) = bound_command(&binding.target) else {

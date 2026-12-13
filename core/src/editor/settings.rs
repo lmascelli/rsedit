@@ -74,23 +74,17 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         name: MODE_LINE_FORMAT,
-        doc: "What the status line at the bottom of each window shows: this text, with each \
-              escape replaced.\n\n\
-              \x20 %b  the buffer's name     %f  the file's path, or the buffer's name\n\
-              \x20 %d  the buffer's directory, as `mode-line-directory-style' writes it\n\
-              \x20 %m  the major mode        %s  the mode's own state, as vim-mode's NORMAL\n\
-              \x20 %n  the minor modes on, each after a space, as \" Fill\", and the\n\
-              \x20     text scale when it is not 0, as \" +2\"\n\
-              \x20 %l  the line, from 1      %c  the column, from 0\n\
-              \x20 %p  All when the whole buffer is in the window, or where point is:\n\
-              \x20     Top, Bot or a percentage\n\
-              \x20 %i  pending I/O, error cause and last auto-save outcome/time (UTC)\n\
-              \x20 %!  the findings about the file, by severity, each after a space, as \" E2 W1\"\n\
-              \x20 %*  ** when modified, -- when not    %%  a per cent sign\n\n\
-              An unknown escape is shown as written; anything but a string shows the \
-              default.\n\n\
+        doc: "Format of each window's status line. A string expands literally. A list \
+              holds (FORMAT PRIORITY FACE [SHORT]) segments, with the symbol \
+              mode-line-format-right-align before the right group. FACE can be nil. \
+              Lower priorities shorten first, then disappear first. Invalid formats \
+              use the adaptive default.\n\n\
+              %b buffer, %f file or buffer, %d directory, %* modified and line endings, \
+              %i I/O and auto-save, %m major mode (%M without -mode), %n minor modes \
+              (%N initials), scale and narrowing, %s local state, %! findings, \
+              %l line from 1, %c column from 0, %p All, Top, Bot or percentage, %% per cent.\n\n\
               Example:\n\
-              \x20 (setq mode-line-format \" %b  L%l C%c \")",
+              (setq mode-line-format \" %b  L%l C%c \")",
     },
     Setting {
         name: TAB_BAR_SHOW,
@@ -805,7 +799,36 @@ pub const TAB_BAR_LABEL_FORMAT: &str = "tab-bar-label-format";
 pub const MODE_LINE_DIRECTORY_STYLE: &str = "mode-line-directory-style";
 
 /// What a window's status line says when nothing sets [`MODE_LINE_FORMAT`].
-pub const DEFAULT_MODE_LINE_FORMAT: &str = " %*%i %b   %m%n %s%!  L%l C%c   %p ";
+pub(super) fn default_mode_line_format<B: BufferTrait>() -> ELispExp<B> {
+    let segment = |text: &str, priority: u32, face: Option<&str>, short: Option<&str>| {
+        let mut fields = vec![
+            ELispExp::string(text.into()),
+            ELispExp::Number(priority as f64),
+            face.map_or_else(ELispExp::nil, |name| ELispExp::symbol(name.into())),
+        ];
+        if let Some(short) = short {
+            fields.push(ELispExp::string(short.into()));
+        }
+        ELispExp::proper_list(fields)
+    };
+    ELispExp::proper_list(vec![
+        segment(" %*", 90, None, None),
+        segment("%i", 75, None, None),
+        segment(" %b", 100, Some("mode-line-buffer"), None),
+        segment("   %m", 40, Some("mode-line-mode"), Some(" %M")),
+        segment("%n", 30, None, Some("%N")),
+        segment(" %s", 50, None, None),
+        ELispExp::symbol("mode-line-format-right-align".into()),
+        segment("%!", 65, Some("mode-line-findings"), None),
+        segment(
+            "  L%l C%c",
+            95,
+            Some("mode-line-position"),
+            Some(" L%l C%c"),
+        ),
+        segment("   %p ", 10, None, None),
+    ])
+}
 
 /// The name of the Lisp variable that turns the mouse on.
 pub const MOUSE_MODE: &str = "mouse-mode";
@@ -976,16 +999,70 @@ pub(super) fn mode_line_directory_style<B: BufferTrait>(
     }
 }
 
-/// Returns the format of the status line, as Lisp defines it now.
-///
-/// Anything that is not a string falls back to the default rather than
-/// blanking every status line in the editor: a mistyped format should look
-/// wrong, not make the editor look broken.
-pub(super) fn mode_line_format<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> String {
+/// Parse the segments once per frame, before taking any buffer locks.
+pub(super) fn mode_line_format<B: BufferTrait>(
+    env: &Arc<Env<EditorState<B>>>,
+) -> crate::ui::ModeLineFormat {
+    use crate::ui::ModeLineFormat;
     match env.get_variable(MODE_LINE_FORMAT) {
-        Some(ELispExp::String(format)) => format.to_string(),
-        _ => DEFAULT_MODE_LINE_FORMAT.to_string(),
+        Some(ELispExp::String(format)) => ModeLineFormat::Plain(format.to_string()),
+        value => {
+            ModeLineFormat::Segments(value.as_ref().and_then(parse_segments).unwrap_or_else(|| {
+                parse_segments(&default_mode_line_format::<B>()).expect("built-in mode line")
+            }))
+        }
     }
+}
+
+/// Reject a malformed list as a whole, including dotted tails and duplicate dividers.
+fn parse_segments<B: BufferTrait>(format: &ELispExp<B>) -> Option<Vec<crate::ui::ModeLineSegment>> {
+    use crate::ui::{Face, ModeLineSegment};
+    let (items, tail) = format.split_list();
+    if !tail.is_nil() {
+        return None;
+    }
+    let mut right = false;
+    let mut segments = Vec::new();
+    for item in items {
+        if matches!(&item, ELispExp::Symbol(name) if &**name == "mode-line-format-right-align") {
+            if right {
+                return None;
+            }
+            right = true;
+            continue;
+        }
+        let (fields, tail) = item.split_list();
+        let [
+            ELispExp::String(text),
+            ELispExp::Number(priority),
+            face,
+            rest @ ..,
+        ] = fields.as_slice()
+        else {
+            return None;
+        };
+        if !tail.is_nil() || !priority.is_finite() {
+            return None;
+        }
+        let short = match rest {
+            [] => None,
+            [ELispExp::String(s)] => Some(s.to_string()),
+            _ => return None,
+        };
+        let face = match face {
+            f if f.is_nil() => None,
+            ELispExp::Symbol(name) => Some(Face::named(name)?),
+            _ => return None,
+        };
+        segments.push(ModeLineSegment {
+            text: text.to_string(),
+            priority: *priority,
+            face,
+            short,
+            right,
+        });
+    }
+    (!segments.is_empty()).then_some(segments)
 }
 
 /// Returns whether the tab bar is shown with COUNT tabs, as

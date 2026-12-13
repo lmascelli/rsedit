@@ -114,6 +114,34 @@ primitive!(command_args, args, _env, ctx, {
     ))
 });
 
+pub const PENDING_ARGUMENT_KIND_DOC: &str = "(pending-argument-kind): Return the kind of the \
+    argument being read for the pending command, as in command-args, or nil.";
+
+primitive!(pending_argument_kind, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    Ok(ctx
+        .pending_current_spec()
+        .map_or_else(ELispExp::nil, |spec| ELispExp::symbol(spec.kind().into())))
+});
+
+pub const COMMAND_SHORTCUTS_DOC: &str = "(command-shortcuts NAMES): Return the command names \
+    in NAMES with their shortest active keys in this buffer, as (NAME . KEYS) pairs of strings. \
+    Leave commands without a binding as plain names.";
+
+primitive!(command_shortcuts, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let keys = ctx.menu_keys();
+    let mut result = Vec::new();
+    for item in args::list(&args[0]) {
+        let name = args::text(Some(&item))?;
+        result.push(match keys.get(&name) {
+            Some(key) => ELispExp::cons(item, ELispExp::string(key.clone())),
+            None => item,
+        });
+    }
+    Ok(ELispExp::proper_list(result))
+});
+
 pub const ALL_COMMANDS_DOC: &str = "(all-commands): Return the names of every command, sorted, as \
          strings: what M-x completes over.";
 
@@ -585,5 +613,15 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     );
     // Which command's prompt is up, for what has to know: a preview, a mode
     // line.
+    into.function(
+        "pending-argument-kind",
+        pending_argument_kind,
+        PENDING_ARGUMENT_KIND_DOC,
+    );
+    into.function(
+        "command-shortcuts",
+        command_shortcuts,
+        COMMAND_SHORTCUTS_DOC,
+    );
     into.function("pending-command", pending_command, PENDING_COMMAND_DOC);
 }

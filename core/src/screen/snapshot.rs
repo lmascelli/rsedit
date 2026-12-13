@@ -245,6 +245,7 @@ fn write_view_head(w: &mut Writer, view: &RenderableWindowView) {
         cursor_shape,
         lines: _,
         mode_line,
+        mode_line_spans,
         highlights: _,
         has_border,
         gutter: _,
@@ -266,13 +267,18 @@ fn write_view_head(w: &mut Writer, view: &RenderableWindowView) {
     write_option(w, mode_line.as_ref(), |w, line| {
         w.text(line);
     });
+    w.count(mode_line_spans.len());
+    for span in mode_line_spans {
+        w.count(span.start).count(span.end);
+        write_face(w, span.face);
+    }
     w.bool(*has_border).count(*gutter_width);
     // Its bits, which give back the very number composed.
     w.u32(scale.to_bits());
 }
 
 fn read_view_head(r: &mut Reader) -> Result<RenderableWindowView, WireError> {
-    Ok(RenderableWindowView {
+    let mut view = RenderableWindowView {
         rect: read_rect(r)?,
         buffer_name: r.text()?,
         title: read_option(r, Reader::text)?,
@@ -281,12 +287,34 @@ fn read_view_head(r: &mut Reader) -> Result<RenderableWindowView, WireError> {
         cursor_shape: read_option(r, |r| read_kind(r, &CURSORS, "a cursor of no known shape"))?,
         lines: Vec::new(),
         mode_line: read_option(r, Reader::text)?,
+        mode_line_spans: Vec::new(),
         highlights: Vec::new(),
-        has_border: r.bool()?,
         gutter: Vec::new(),
-        gutter_width: read_size(r)?,
-        scale: read_scale(r)?,
-    })
+        ..Default::default()
+    };
+    let mut end = 0;
+    for _ in 0..r.count()? {
+        let start = read_size(r)?;
+        let stop = read_size(r)?;
+        if start < end || start >= stop {
+            return Err(WireError::Invalid("overlapping or empty mode line spans"));
+        }
+        view.mode_line_spans.push(crate::ui::ModeLineSpan {
+            start,
+            end: stop,
+            face: read_face(r)?,
+        });
+        end = stop;
+    }
+    view.has_border = r.bool()?;
+    view.gutter_width = read_size(r)?;
+    view.scale = read_scale(r)?;
+    if end > view.rect.width.saturating_add(view.gutter_width)
+        || (end > 0 && view.mode_line.as_deref().map_or(0, crate::ui::width::cells) < end)
+    {
+        return Err(WireError::Invalid("face outside the mode line"));
+    }
+    Ok(view)
 }
 
 /// Reads the scale of a view: a number above zero, which a front end divides

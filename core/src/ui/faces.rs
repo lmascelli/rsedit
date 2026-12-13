@@ -132,11 +132,20 @@ impl Face {
     /// The labels of the other tabs.
     pub const TAB_BAR_TAB_INACTIVE: Face = Face(32);
 
+    /// The name, mode and position in a segmented status line.
+    pub const MODE_LINE_BUFFER: Face = Face(33);
+    pub const MODE_LINE_MODE: Face = Face(34);
+    pub const MODE_LINE_POSITION: Face = Face(35);
+    pub const MODE_LINE_FINDINGS: Face = Face(36);
+
+    /// Matched letters in the completion strip, also inside its region.
+    pub const COMPLETION_MATCH: Face = Face(37);
+
     /// The faces the editor names itself, with their ids: the first entries
     /// of the registry, so that Rust names them as constants. The order and
     /// the constants above agree, as
     /// `built_in_faces_are_interned_at_their_own_ids` checks.
-    pub const BUILT_IN: [(Face, &'static str); 33] = [
+    pub const BUILT_IN: [(Face, &'static str); 38] = [
         (Face::DEFAULT, "default"),
         (Face::REGION, "region"),
         (Face::MODE_LINE, "mode-line"),
@@ -170,6 +179,11 @@ impl Face {
         (Face::TAB_BAR, "tab-bar"),
         (Face::TAB_BAR_TAB, "tab-bar-tab"),
         (Face::TAB_BAR_TAB_INACTIVE, "tab-bar-tab-inactive"),
+        (Face::MODE_LINE_BUFFER, "mode-line-buffer"),
+        (Face::MODE_LINE_MODE, "mode-line-mode"),
+        (Face::MODE_LINE_POSITION, "mode-line-position"),
+        (Face::MODE_LINE_FINDINGS, "mode-line-findings"),
+        (Face::COMPLETION_MATCH, "completion-match"),
     ];
 
     /// Returns the face called NAME, defining it if nothing has named it yet.
@@ -557,6 +571,22 @@ impl Default for Theme {
             Face::REGION,
             Style {
                 reverse: true,
+                ..Style::plain()
+            },
+        );
+        for face in [Face::MODE_LINE_BUFFER, Face::MODE_LINE_FINDINGS] {
+            theme.set(
+                face,
+                Style {
+                    bold: true,
+                    ..Style::plain()
+                },
+            );
+        }
+        theme.set(
+            Face::MODE_LINE_MODE,
+            Style {
+                italic: true,
                 ..Style::plain()
             },
         );

@@ -380,6 +380,7 @@ impl<B: BufferTrait> EditorState<B> {
                         // A float says what it is on its border, and a status
                         // line would say it again.
                         mode_line: None,
+                        mode_line_spans: Vec::new(),
                         has_border: float.has_border,
                         // No gutter on a float: a prompt or a strip of choices
                         // is a few rows read and dismissed, whose numbers say

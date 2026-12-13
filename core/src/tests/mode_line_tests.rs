@@ -56,6 +56,59 @@ mod tests {
         }
     }
 
+    #[test]
+    fn segments_shorten_then_disappear_and_keep_faces_in_cells() {
+        let (ctx, env) = editor_with("");
+        eval_str(
+            r#"(setq mode-line-format
+             '(("界" 8 mode-line-buffer) ("  %m" 1 mode-line-mode " %M")
+               mode-line-format-right-align ("L%l" 10 mode-line-position)))"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        let at = |width| ctx.snapshot(&env, width, H).views.remove(0);
+        let full = at(32);
+        assert!(full.mode_line.unwrap().contains("fundamental-mode"));
+        assert_eq!(full.mode_line_spans[0].end, 2);
+        assert_eq!(at(16).mode_line.unwrap(), "界 fundamentalL1");
+        let small = at(10);
+        assert_eq!(small.mode_line.unwrap(), "界      L1");
+        assert_eq!(small.mode_line_spans.len(), 2);
+        let last = small.mode_line_spans[1];
+        assert_eq!(
+            (last.start, last.end, last.face),
+            (8, 10, Face::MODE_LINE_POSITION)
+        );
+        assert_eq!(at(2).mode_line.unwrap(), "L1");
+        eval_str(r#"(setq mode-line-format "old %b")"#, &env, &ctx).unwrap();
+        assert_eq!(at(10).mode_line.unwrap(), "old *scratch*");
+        assert!(at(10).mode_line_spans.is_empty());
+    }
+
+    #[test]
+    fn adaptive_status_keeps_the_point_and_flags_with_a_long_name() {
+        let (ctx, env) = editor_with("x");
+        ctx.with_buffer_mut("*scratch*", |b| {
+            b.name = "界".repeat(100);
+            b.is_modified = true;
+        });
+        for width in [1, 8, 30, 60, 120] {
+            let frame = ctx.snapshot(&env, width, H);
+            let line = frame.views[0].mode_line.as_ref().unwrap();
+            assert!(crate::ui::width::cells(line) <= width);
+            if width >= 30 {
+                assert!(
+                    line.contains("**")
+                        && line.contains("界")
+                        && line.contains('…')
+                        && line.contains("L1 C0"),
+                    "{line}"
+                );
+            }
+        }
+    }
+
     // ---------------- what it says ----------------
 
     #[test]
