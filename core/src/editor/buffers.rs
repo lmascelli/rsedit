@@ -431,6 +431,7 @@ impl<B: BufferTrait> EditorState<B> {
             let Some(_closing) = ClosingGuard::enter(self, name) else {
                 return false;
             };
+            let prompt_was_open = self.minibuffer_is_open();
             let Some(previous) = self.set_current_buffer(name) else {
                 return false;
             };
@@ -446,7 +447,21 @@ impl<B: BufferTrait> EditorState<B> {
             if agreed {
                 self.run_hook_with("before-close-hook", &[], HookRun::All, env);
             }
-            if self.has_buffer(&previous) {
+            if !prompt_was_open && self.minibuffer_is_open() {
+                // A function asked a question, as eshell's does while its
+                // shell runs. Its prompt stays current, for the keys typed to
+                // answer it to reach it, and gives back, when it closes, the
+                // buffer current before this close: the prompt opened with
+                // this buffer current, and would show it again in the window
+                // when it closes, over the one the person was in.
+                if self.has_buffer(&previous) {
+                    crate::feature::minibuffer::setq(
+                        env,
+                        crate::feature::minibuffer::PREVIOUS_BUFFER,
+                        ELispExp::string(previous.to_string()),
+                    );
+                }
+            } else if self.has_buffer(&previous) {
                 self.set_current_buffer(&previous);
             }
             if !agreed {

@@ -223,9 +223,11 @@ THE HOOKS OF A BUFFER
     close-buffer-query-functions and before-close-hook run for C-x k and
     for every other way a buffer closes, after the question about unsaved
     changes. Closed again from these hooks, the buffer is not asked about
-    again: the closing that asked goes on, or stops. M-x
-    kill-buffer-without-saving does not ask them, nor does a prompt
-    closing; before-close-hook still runs.
+    again: the closing that asked goes on, or stops. A question one of
+    them asks is where the keys you type next go, and once answered you
+    are back in the buffer you were in. M-x kill-buffer-without-saving
+    does not ask them, nor does a prompt closing; before-close-hook still
+    runs.
 
     The first *scratch* is made before init.lisp is read, so the hooks of
     a new buffer that init.lisp adds do not run for it.

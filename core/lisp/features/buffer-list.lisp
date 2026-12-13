@@ -275,26 +275,47 @@ no keeps those, and kills the others."
              (format "%s has unsaved changes. Kill anyway?" (car modified))
              (format "%s buffers have unsaved changes. Kill them anyway?"
                      (length modified)))
-         (lambda () (buffer-list--killed wanted nil))
+         (lambda () (buffer-list--killed wanted nil modified))
          (lambda () (buffer-list--killed wanted modified)))))))
 
-(defun buffer-list--killed (names kept)
-  "Kill NAMES but those in KEPT, redraw, and say what happened."
-  (let ((count 0))
+(defun buffer-list--close (name given-up)
+  "Close the buffer NAME, and return t when it has gone. When GIVEN-UP, its
+unsaved changes were asked about already, and are given up without a second
+question. nil when it is still there: a module kept it open, perhaps asking a
+question of its own, or could not ask one, another being up."
+  (condition-case nil
+      (if given-up (kill-buffer-without-saving name) (close-buffer name))
+    (error nil)))
+
+(defun buffer-list--killed (names kept &optional given-up)
+  "Kill NAMES but those in KEPT, redraw, and say what happened. Those in
+GIVEN-UP had unsaved changes, and the answer to the question about them was
+yes: they are not asked about again. A buffer a module keeps open stays, with
+its marks, and its question, when it asks one, is left up to be answered."
+  (let ((killed nil) (open 0))
     (mapc (lambda (name)
             (unless (member name kept)
-              (if (member name (all-buffer-names)) (close-buffer name))
-              (buffer-list--forget name)
-              (setq count (+ count 1))))
+              (cond
+               ((not (member name (all-buffer-names))) (buffer-list--forget name))
+               ((buffer-list--close name (member name given-up))
+                (buffer-list--forget name)
+                (setq killed (cons name killed)))
+               (t (setq open (+ open 1))))))
           names)
     ;; Back to the listing first: `close-buffer' may have shown another buffer
-    ;; in the window, which the redraw would write over.
-    (switch-to-buffer buffer-list-buffer-name)
-    (buffer-list-refresh)
-    (cond
-     (kept (message "Killed %s, kept %s with unsaved changes" count (length kept)))
-     ((= count 1) (message "Killed %s" (car names)))
-     (t (message "Killed %s buffers" count)))))
+    ;; in the window. But not over a question a module asked on closing one:
+    ;; its prompt is current then, and keeps the focus to be answered. The
+    ;; redraw goes to the listing's own buffer either way, never to the
+    ;; current one, which would be the prompt's.
+    (unless (buffer-role-derived-p (buffer-role) 'prompt)
+      (switch-to-buffer buffer-list-buffer-name))
+    (with-current-buffer buffer-list-buffer-name (lambda () (buffer-list-refresh)))
+    (let ((count (length killed)))
+      (cond
+       (kept (message "Killed %s, kept %s with unsaved changes" count (length kept)))
+       ((> open 0) (message "Killed %s, %s still open" count open))
+       ((= count 1) (message "Killed %s" (car killed)))
+       (t (message "Killed %s buffers" count))))))
 
 (defcommand buffer-list-kill () nil
   "Kill the buffers marked with >, or the one on the cursor's line, asking

@@ -566,6 +566,62 @@ mod tests {
     }
 
     #[test]
+    fn a_query_function_that_asks_leaves_its_question_current_to_be_answered() {
+        // As eshell's does while its shell runs: the keys typed next are the
+        // answer, and must reach the prompt, not the buffer that was current
+        // before the close; and the prompt, closing, goes back to that one,
+        // not to the buffer it asked about.
+        let (ctx, env) = editor();
+        run(
+            r#"(make-mode 'guarded-mode)
+               (defun guarded-ask ()
+                 (yes-or-no "Close guarded?"
+                            (lambda () (kill-buffer-without-saving "guarded")))
+                 nil)
+               (add-hook 'guarded-mode "close-buffer-query-functions" 'guarded-ask)
+               (buffer-create "guarded" 'guarded-mode)
+               (buffer-create "here")
+               (switch-to-buffer "here")
+               (close-buffer "guarded")"#,
+            &env,
+            &ctx,
+        );
+        assert!(ctx.minibuffer_is_open());
+        assert_eq!(
+            ctx.get_current_buffer_name(),
+            crate::feature::minibuffer::PROMPT_BUFFER
+        );
+        for c in "no".chars() {
+            press(&ctx, &env, c);
+        }
+        ctx.handle_key_event(
+            KeyEvent {
+                code: KeyCode::Enter,
+                modifiers: KeyModifiers::default(),
+            },
+            &env,
+        );
+        assert!(!ctx.minibuffer_is_open(), "answered");
+        assert!(ctx.has_buffer("guarded"), "no keeps it");
+        assert_eq!(ctx.get_current_buffer_name(), "here");
+        assert_eq!(ctx.focused_window_buffer().as_deref(), Some("here"));
+        // And yes closes it.
+        run(r#"(close-buffer "guarded")"#, &env, &ctx);
+        for c in "yes".chars() {
+            press(&ctx, &env, c);
+        }
+        ctx.handle_key_event(
+            KeyEvent {
+                code: KeyCode::Enter,
+                modifiers: KeyModifiers::default(),
+            },
+            &env,
+        );
+        assert!(!ctx.has_buffer("guarded"));
+        assert_eq!(ctx.focused_window_buffer().as_deref(), Some("here"));
+    }
+
+    #[test]
     fn a_hook_that_closes_its_own_buffer_does_not_ask_for_ever() {
         let (ctx, env) = editor();
         run(

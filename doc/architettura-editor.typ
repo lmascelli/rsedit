@@ -4472,7 +4472,11 @@ globale, che la funzione non la chiamerebbe mai.
   (`eshell--close-query`). `ClosingGuard` segna il buffer mentre i due hook
   girano: richiuso da lì, `close_buffer` risponde `false` invece di chiedere
   di nuovo. Le domande del nucleo sulle modifiche non salvate vengono prima,
-  nella primitiva.
+  nella primitiva. Il prompt che una di queste funzioni apre resta il buffer
+  corrente, perché i tasti che seguono sono la risposta; `close_buffer` non
+  rimette corrente il buffer di prima, ma lo dà al prompt come
+  `*minibuffer-previous-buffer*`, a cui tornare quando si chiude: aperto con
+  il buffer da chiudere corrente, il prompt lo rimostrerebbe nella finestra.
 + *I prompt hanno i loro due.* `minibuffer-read` esegue
   `minibuffer-setup-hook` dopo che il lettore ha aperto il prompt e gli ha
   dato testo iniziale, default e storia, con `run_buffer_hook`: le funzioni
@@ -13197,6 +13201,14 @@ la storia della finestra con il focus, `window-history` (@primitive-finestre).
 + *L'elenco non si uccide dall'interno.* Lascerebbe il cursore in un buffer
   che non c'è; `q` lo chiude. Dopo `close-buffer` si torna all'elenco prima di
   ridisegnarlo, perché la finestra può mostrare ormai un altro buffer.
++ *Una domanda sola sulle modifiche.* Chiesto una volta per tutti, un sì
+  uccide i buffer modificati con `kill-buffer-without-saving`: `close-buffer`
+  chiederebbe di nuovo per ogni file, in un prompt su cui l'elenco, corrente
+  durante il ridisegno, si scriverebbe sopra. Gli altri passano da
+  `close-buffer`, e la domanda di un modulo, come quella di `eshell`, resta
+  aperta: l'elenco si ridisegna nel suo buffer, con `with-current-buffer`,
+  mai in quello corrente, e non prende la finestra al prompt. Un buffer che
+  un modulo tiene aperto non si conta tra gli uccisi e tiene i suoi segni.
 
 === `clipboard` <mod-clipboard>
 

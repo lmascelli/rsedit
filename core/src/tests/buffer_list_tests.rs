@@ -530,6 +530,128 @@ mod tests {
         );
     }
 
+    /// Types TEXT and Return, key by key, as the person answering a prompt
+    /// does: into whatever buffer the keys reach, not straight into the
+    /// prompt's.
+    fn type_answer(text: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        for c in text.chars() {
+            press(c, env, ctx);
+        }
+        ctx.handle_key_event(
+            KeyEvent {
+                code: KeyCode::Enter,
+                modifiers: KeyModifiers::default(),
+            },
+            env,
+        );
+        crate::tests::file_io_tests::settle(ctx, env);
+    }
+
+    /// Whether a prompt is open in the minibuffer.
+    fn prompt_open(ctx: &Ctx) -> bool {
+        ctx.has_buffer(crate::feature::minibuffer::PROMPT_BUFFER)
+    }
+
+    #[test]
+    fn yes_kills_a_modified_file_without_asking_about_it_again() {
+        // A buffer visiting a file is one `close-buffer' asks about itself:
+        // asked once by the listing, it must not be asked a second time, in
+        // a prompt the listing would then write itself into.
+        let (ctx, env) = editor();
+        let path = dirty_file("yes-one", &env, &ctx);
+        let file_buffer = path.file_name().unwrap().to_string_lossy().to_string();
+        spares(&env, &ctx);
+        press_on(&file_buffer, 'd', &env, &ctx);
+        press_on("one", 'd', &env, &ctx);
+        press('x', &env, &ctx);
+        assert!(prompt_open(&ctx), "the listing asks");
+        type_answer("yes", &env, &ctx);
+        assert!(!ctx.has_buffer(&file_buffer), "{}", listing(&env, &ctx));
+        assert!(!ctx.has_buffer("one"));
+        assert!(!prompt_open(&ctx), "and nothing more is asked");
+        assert_eq!(ctx.get_current_buffer_name(), "*Buffer List*");
+        assert_eq!(
+            ctx.focused_window_buffer().as_deref(),
+            Some("*Buffer List*")
+        );
+        assert!(!listing(&env, &ctx).contains(&file_buffer));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "before",
+            "the changes given up"
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn yes_kills_every_modified_file_flagged() {
+        let (ctx, env) = editor();
+        let first = dirty_file("yes-first", &env, &ctx);
+        let second = dirty_file("yes-second", &env, &ctx);
+        let names: Vec<String> = [&first, &second]
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        run("(buffer-list)", &env, &ctx);
+        for name in &names {
+            press_on(name, 'd', &env, &ctx);
+        }
+        press('x', &env, &ctx);
+        type_answer("yes", &env, &ctx);
+        for name in &names {
+            assert!(!ctx.has_buffer(name), "{name} is still there");
+        }
+        assert!(!prompt_open(&ctx));
+        assert!(
+            ctx.get_echo_message().contains("Killed 2"),
+            "{}",
+            ctx.get_echo_message()
+        );
+        let _ = std::fs::remove_file(first);
+        let _ = std::fs::remove_file(second);
+    }
+
+    #[test]
+    fn a_question_a_module_asks_on_closing_is_left_to_be_answered() {
+        // A buffer a function on close-buffer-query-functions keeps open,
+        // asking its own question: the listing is redrawn in its own buffer,
+        // not in the prompt, which is left to be answered.
+        let (ctx, env) = editor();
+        run(
+            r#"(make-mode 'guarded-mode)
+               (buffer-create "guarded" 'guarded-mode)
+               (defun guarded--query ()
+                 (yes-or-no "Really close guarded?"
+                            (lambda () (kill-buffer-without-saving "guarded")))
+                 nil)
+               (add-hook 'guarded-mode "close-buffer-query-functions" 'guarded--query)"#,
+            &env,
+            &ctx,
+        );
+        spares(&env, &ctx);
+        press_on("guarded", 'd', &env, &ctx);
+        press_on("one", 'd', &env, &ctx);
+        press('x', &env, &ctx);
+        assert!(!ctx.has_buffer("one"));
+        assert!(ctx.has_buffer("guarded"), "kept open until its answer");
+        assert!(prompt_open(&ctx), "its question is up");
+        let prompt = ctx
+            .with_buffer(crate::feature::minibuffer::PROMPT_BUFFER, |buf| {
+                buf.text.to_string()
+            })
+            .unwrap_or_default();
+        assert_eq!(prompt, "", "and the listing is not drawn in it");
+        assert!(listing(&env, &ctx).contains("guarded"));
+        type_answer("yes", &env, &ctx);
+        assert!(!ctx.has_buffer("guarded"));
+        assert!(!prompt_open(&ctx));
+        assert_eq!(
+            ctx.focused_window_buffer().as_deref(),
+            Some("*Buffer List*"),
+            "back to the listing"
+        );
+    }
+
     #[test]
     fn shift_s_saves_the_buffer_under_the_cursor_when_none_is_marked() {
         let (ctx, env) = editor();

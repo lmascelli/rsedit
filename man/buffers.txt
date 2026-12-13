@@ -113,8 +113,11 @@ MARKING BUFFERS
     flagged to be saved. s refuses a buffer that visits no file.
 
     Killing asks once, when some of the buffers have unsaved changes, with
-    `yes-or-no': yes kills them all, and no keeps those and kills the
-    others. The listing never kills itself.
+    `yes-or-no': yes kills them all, files too, with no second question
+    for each, and no keeps those and kills the others. A module may still
+    ask about a buffer of its own, as M-x eshell does while its shell
+    runs: that buffer stays, flagged, until you answer. The listing never
+    kills itself.
 
 KILLING A BUFFER
     C-x k asks which buffer to kill; Return with nothing typed kills the
