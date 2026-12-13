@@ -8,7 +8,7 @@
 use crate::ELispExp;
 use crate::buffer::BufferTrait;
 use crate::ui::TabId;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// One tab: its number, its name, and the values the modules keep with it.
 struct Tab<B: BufferTrait> {
@@ -29,6 +29,8 @@ pub struct Tabs<B: BufferTrait> {
     recent: Vec<TabId>,
     /// The id the next tab will get.
     next_id: usize,
+    /// Keys local to a running instance, excluded from portable tab states.
+    pub(crate) transient: HashSet<String>,
 }
 
 /// What [`Tabs::remove`] did.
@@ -56,6 +58,7 @@ impl<B: BufferTrait> Default for Tabs<B> {
             selected: TabId(0),
             recent: vec![TabId(0)],
             next_id: 1,
+            transient: HashSet::new(),
         }
     }
 }
@@ -65,7 +68,7 @@ impl<B: BufferTrait> Tabs<B> {
     // Asking
     // ------------------------------------------------------------------
 
-    /// Start a replacement desktop. Old tab ids must never refer to a new tab.
+    /// Start a replacement set of tabs. Old tab ids must never refer to a new tab.
     pub(crate) fn restart(&mut self, name: String) {
         let id = TabId(self.next_id);
         self.next_id += 1;
@@ -127,13 +130,14 @@ impl<B: BufferTrait> Tabs<B> {
         self.tab(id)?.data.get(key).cloned()
     }
 
-    /// Returns every value tab ID keeps, by key, in the order of the keys.
+    /// Returns the non-transient values tab ID keeps, by key, in the order of the keys.
     pub fn data(&self, id: TabId) -> Vec<(String, ELispExp<B>)> {
         let mut data: Vec<(String, ELispExp<B>)> = self
             .tab(id)
             .map(|tab| {
                 tab.data
                     .iter()
+                    .filter(|(key, _)| !self.transient.contains(*key))
                     .map(|(key, value)| (key.clone(), value.clone()))
                     .collect()
             })

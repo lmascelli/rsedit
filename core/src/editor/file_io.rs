@@ -15,6 +15,42 @@ pub(crate) const TIMEOUT: &str = "file-io-timeout";
 pub(crate) type Handle<B> = Arc<RwLock<Buffer<B>>>;
 pub(crate) type Completion<B> = Box<dyn FnOnce(&EditorState<B>, &Arc<Env<EditorState<B>>>) + Send>;
 
+/// Whether the names ONE and OTHER are of the same file: the same name, or
+/// two remote ones with the same path whose prefixes reach the same machine,
+/// as `ssh -G` named it to their connections. Two aliases of a host visit one
+/// buffer. On a host whose hello says its names are Windows ones, case does
+/// not count: `C:/Users/x.txt` and `c:/users/X.TXT` are one file.
+fn same_file<B: BufferTrait>(ctx: &EditorState<B>, one: &str, other: &str) -> bool {
+    if one == other {
+        return true;
+    }
+    let (Some((a, path)), Some((b, other_path))) = (
+        crate::paths::split_remote(one),
+        crate::paths::split_remote(other),
+    ) else {
+        return false;
+    };
+    let machine = |prefix: &str| {
+        ctx.connections(|connections| connections.get(prefix))
+            .and_then(|connection| connection.machine())
+    };
+    let windows = ctx
+        .connections(|connections| connections.get(a))
+        .and_then(|connection| connection.hello())
+        .is_some_and(|hello| hello.names == crate::wire::Names::Windows);
+    let same = path == other_path || (windows && path.to_lowercase() == other_path.to_lowercase());
+    same && machine(a).is_some_and(|machine_a| machine(b) == Some(machine_a))
+}
+
+/// Find the buffer already visiting PATH, including a known host alias.
+pub(crate) fn visiting<B: BufferTrait>(ctx: &EditorState<B>, path: &str) -> Option<String> {
+    ctx.buffer_names().into_iter().find(|name| {
+        ctx.with_buffer(name, |buf| buf.file_path.clone())
+            .flatten()
+            .is_some_and(|file| same_file(ctx, &file, path))
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lane {
     Read,

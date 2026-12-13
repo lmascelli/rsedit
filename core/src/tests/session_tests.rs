@@ -1456,4 +1456,105 @@ mod tests {
         run("(minibuffer-confirm)", &env, &ctx);
         assert_eq!(ctx.get_current_buffer_name(), "a.txt");
     }
+    #[test]
+    fn state_files_are_private_data_independent_of_any_feature() {
+        let sandbox = Sandbox::new("generic-state");
+        let (ctx, env) = editor();
+        ctx.start_session_saver(&env, sandbox.state());
+        run(
+            r#"(setq mark-test 0)
+              (state-file-write "example" "one" "example 2" '(setq mark-test 1))"#,
+            &env,
+            &ctx,
+        );
+        assert!(
+            run(
+                r#"(equal (state-file-read "example" "one")
+                             '("example 2" (setq mark-test 1)))"#,
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        assert!(run("(= mark-test 0)", &env, &ctx).is_truthy());
+        assert!(
+            run(
+                r#"(equal (state-file-list "example") '("one"))"#,
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        assert!(try_run(r#"(state-file-write ".." "one" "v" nil)"#, &env, &ctx).is_err());
+        assert!(
+            try_run(
+                r#"(state-file-write "example" "one" "v" (lambda () 1))"#,
+                &env,
+                &ctx
+            )
+            .is_err()
+        );
+        assert_eq!(
+            std::fs::read_to_string(sandbox.0.join("state/example/one")).unwrap(),
+            "example 2\n(setq mark-test 1)\n"
+        );
+    }
+
+    #[test]
+    fn desktop_reads_version_one_without_winner_or_registers() {
+        let sandbox = Sandbox::new("desk-version-one");
+        let (ctx, env) = editor();
+        ctx.start_session_saver(&env, sandbox.state());
+        for module in ["commands", "debug", "desktop"] {
+            run(&crate::tests::shipped::module_source(module), &env, &ctx);
+        }
+        run("(desktop-save)", &env, &ctx);
+        let path = sandbox.0.join("state/desktops/default");
+        std::fs::write(
+            &path,
+            r#"rsedit-desktop 1
+((("old" t (("project" . "demo")) ("cols" "ratio" 0.5
+ ("buffer" "*scratch*" 0 0 0 t nil) ("file" "/ssh:dev:/x" 9 2 3 nil nil))))
+ ("/ssh:dev:/x"))
+"#,
+        )
+        .unwrap();
+        run(
+            "(setq desktop-include-remote nil) (desktop-read)",
+            &env,
+            &ctx,
+        );
+        assert_eq!(tab_bar(&env, &ctx), "[old]");
+        assert_eq!(ctx.window_count(), 2);
+        assert!(run(r#"(equal (tab-get 'project) "demo")"#, &env, &ctx).is_truthy());
+        assert!(
+            run(
+                "(and (null desktop--queue) (null desktop--later))",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        run("(desktop-save)", &env, &ctx);
+        assert!(!std::fs::read_to_string(path).unwrap().contains("/ssh:"));
+    }
+
+    #[test]
+    fn transient_values_are_filtered_even_after_merging_another_session() {
+        let sandbox = Sandbox::new("temporary-values");
+        let (ctx, env) = editor();
+        let (other, second) = editor();
+        run("(session-set-transient 'example t)", &env, &ctx);
+        run(
+            "(set-session-value 'example 17) (set-session-value 'keep 1)",
+            &second,
+            &other,
+        );
+        assert!(other.save_session(&second, sandbox.state()));
+        ctx.save_session(&env, sandbox.state());
+        let saved = std::fs::read_to_string(sandbox.session_file()).unwrap();
+        assert!(!saved.contains("example"));
+        assert!(saved.contains("keep"));
+        assert!(run("(= (session-value 'example) 17)", &env, &ctx).is_truthy());
+    }
 }

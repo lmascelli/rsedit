@@ -7,6 +7,10 @@ SYNOPSIS
     (find-recent-file)
     (session-value NAME &optional DEFAULT)
     (set-session-value NAME VALUE)
+    (session-set-transient NAME FLAG)
+    (state-file-list GROUP)
+    (state-file-read GROUP NAME)
+    (state-file-write GROUP NAME HEADER VALUE)
     (desktop-save &optional NAME)
     (desktop-read &optional NAME)
     (desktop-import-tabs)
@@ -89,6 +93,23 @@ DESKTOPS
         (defun my-save () (unless startup-files (desktop-save)))
         (add-hook nil "editor-startup-hook" 'my-read)
         (add-hook nil "kill-editor-hook" 'my-save)
+
+PRIVATE STATE FILES
+    Modules may use their own group in the state directory. GROUP
+    and NAME follow the same naming rules as desktops. List names
+    with state-file-list. The other two functions work independently
+    of the ordinary session and its periodic saver.
+
+        (state-file-write "notes" "work" "notes 1" '(a b))
+        (state-file-read "notes" "work")
+
+    The read returns ("notes 1" (a b)) without evaluating the data,
+    or nil for a missing file. Each write replaces one file atomically.
+    The module chooses its header and checks the version on read.
+
+    For a value in the ordinary session, (session-set-transient name t)
+    omits it from writes, including after a merge with another editor.
+    Its value stays in memory. Pass nil to allow persistence again.
 
 WHEN THE SESSION IS WRITTEN
     The ordinary session is written on exit and when something changed

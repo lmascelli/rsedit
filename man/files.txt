@@ -3,6 +3,8 @@ NAME
 
 SYNOPSIS
     (find-file-async PATH &optional AFTER)
+    (find-file-noselect-async PATH AFTER)
+    (file-name-absolute-p PATH)
     (save-buffer-async &optional AFTER)
     (write-file-async PATH &optional AFTER)
     (revert-buffer-async)
@@ -277,6 +279,13 @@ SLOW OR DISCONNECTED MOUNTS
     (find-file PATH) still returns only after reading, so existing scripts
     can immediately operate on that buffer. A command's interactive-function
     property selects its asynchronous counterpart for call-interactively.
+
+    Use find-file-noselect-async to visit an existing file without
+    selecting its buffer or changing the recent list. If the request
+    is accepted, AFTER receives the buffer name or nil on failure.
+    For an open file AFTER can run before the call returns. A rejected
+    request returns nil. The predicate file-name-absolute-p accepts
+    absolute local paths and remote names without connecting.
 
     find-file-async accepts AFTER, called with the buffer name, or nil on
     failure or for a directory. save-buffer-async and write-file-async call

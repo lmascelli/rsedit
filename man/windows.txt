@@ -98,6 +98,11 @@ MOVING AND RESTORING WINDOWS
     prompts, pop-ups and completion strips before restoring a layout.
 
 WINDOW CONFIGURATIONS
+    Each successful operation that changes the permanent layout calls
+    window-layout-change-functions with the previous configuration.
+    A command that splits twice can thus record two changes before
+    window-configuration-change-hook runs at the end of the command.
+
     Save the selected tab's tiled windows in memory and restore them:
 
         (setq saved (current-window-configuration))

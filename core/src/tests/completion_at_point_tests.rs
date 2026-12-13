@@ -1251,6 +1251,9 @@ mod tests {
         typed(&ctx, "zzz-a-real-f");
 
         run("(completion-at-point)", &env, &ctx);
+        // Scanning all registered names can exhaust the synchronous time
+        // slice. Wait for the remaining sources before checking insertion.
+        settle(&ctx, &env);
         assert_eq!(contents(&ctx), "zzz-a-real-function");
     }
 
@@ -1293,6 +1296,7 @@ mod tests {
         );
         typed(&ctx, "zzz-shared-name");
         run("(completion-at-point)", &env, &ctx);
+        settle(&ctx, &env);
         let kinds = strings(&run("(mapcar 'cdr *seen*)", &env, &ctx));
         assert!(kinds.contains(&"variable".to_string()), "got {kinds:?}");
         assert!(kinds.contains(&"function".to_string()), "got {kinds:?}");

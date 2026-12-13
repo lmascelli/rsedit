@@ -12,6 +12,11 @@ SYNOPSIS
     (tab-move N)
     (tab-put KEY VALUE &optional TAB)
     (tab-get KEY &optional TAB)
+    (tab-set-transient KEY FLAG)
+    (tab-state-get)
+    (tab-state-valid-p STATE)
+    (tab-state-put STATE &optional LABEL)
+    (resolve-file-views PATH BUFFER)
     (tab-next &optional COUNT)
     (tab-previous &optional COUNT)
     (tab-close-other)
@@ -142,6 +147,21 @@ DATA OF A TAB
     gives it back, as `buffer-put' and `buffer-get' do for a buffer: the
     value is kept, never evaluated, and goes when the tab closes. nil as
     VALUE takes it away.
+
+PORTABLE STATE
+    (tab-state-get) returns one row per tab, in order. Each row gives
+    its name, whether it is selected, readable key and value pairs,
+    and the window state. Use (tab-set-transient 'cache t) to exclude
+    a key from both export and import for all tabs. Use nil to undo it.
+
+    (tab-state-valid-p state) checks the rows without changing the
+    editor. (tab-state-put state) validates and replaces all tabs.
+    An unavailable non-file buffer falls back to *scratch*. A file
+    without an open buffer gets a waiting view named using LABEL.
+    The return value lists those views as (PATH SELECTED VISIBLE).
+    Several may need the same file. The caller chooses when to open
+    it. Use (resolve-file-views path buffer) after opening to fill
+    views still waiting for that path without selecting them.
 
 FROM ONE RUN TO THE NEXT
     M-x desktop-save keeps the names, order, selected tab, each tab's

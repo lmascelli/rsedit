@@ -184,7 +184,7 @@ lì e nella mappa di `lib.rs`.
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
   [`managers/`], [I compartimenti dello stato: `Buffers`, `Windows`, `Tabs`, `Modes`, `Commands`, `KillYank`, `Macros`, `History`, `Visits`, `KeptValues`, `Findings`, `Log`, `Runtime`, `Loader`.],
   [`editor/`], [`EditorState` e le porte dei compartimenti (`mod.rs`); la metà della facciata di ogni compartimento, nel file con il suo nome (`buffers.rs`, `windows.rs`, `tabs.rs`, `modes.rs`, `commands.rs`, `kill_yank.rs`, `macros.rs`, `log.rs`, `runtime.rs`, `loader.rs`, `visits.rs`, `findings.rs`); ciò che coordina più cose, nei file che portano il nome di ciò che coordinano (`keys.rs`, `mouse.rs`, `frame.rs`, `boot.rs`, `settings.rs`, `replace.rs`, `results.rs`, `background.rs`, `session.rs`, `work.rs`). Vedi @coppie.],
-  [`primitives/`], [Le 331 primitive dell'editor, in 44 moduli, e `install_primitives`.],
+  [`primitives/`], [Le primitive dell'editor, divise per argomento, e `install_primitives`.],
   [`modes/`], [`MajorMode` (`mod.rs`), la grammatica di colorazione (`grammar.rs`), la tabella sintattica (`syntax_table.rs`) e lo scanner delle espressioni, che la legge (`sexp.rs`) (@modi).],
   [`jobs/`], [I lavori di sfondo dell'editor: `Highlighter`, `Prescanner`, `FileWatcher` e `AutoSaver` (@lavori-editor).],
   [`feature/`], [Le due funzionalità che non possono dipendere da un file Lisp: il minibuffer e la ricerca incrementale (@minibuffer).],
@@ -556,7 +556,8 @@ directory dello stato (@directory). `load_session` lo legge in `main.rs` dopo
 scrive all'uscita, da `ShutDownOnExit`, e mentre l'editor gira lo scrive
 `SessionSaver` (`jobs/session_saver.rs`), ogni `session-save-interval`
 secondi. Lettura e scrittura stanno in `editor/session.rs`; ciò che registra una visita e una posizione, in
-`editor/visits.rs`; le due primitive dei valori, in `primitives/session.rs`.
+`editor/visits.rs`. Le primitive dei valori e dei file di stato stanno
+in `primitives/session.rs`.
 
 #ref-table(
   columns: (2.6cm, 1.9cm, 1fr, 3.3cm),
@@ -590,7 +591,7 @@ I campi sono separati da un tab; la barra rovesciata, il tab, l'a capo e il
 ritorno carrello dentro un campo si scrivono `\\`, `\t`, `\n` e `\r`, e una
 barra davanti a qualunque altra cosa vale per sé. Le voci di ogni lista
 vanno dalla più recente, e le chiavi della storia e i nomi dei valori in
-ordine alfabetico (`History::rings`, `KeptValues::all`), così che due
+ordine alfabetico (`History::rings`, `KeptValues::persistent`), così che due
 scritture dello stesso stato diano lo stesso file. Il testo di un valore non
 si controlla alla lettura del file: un testo che non si rilegge fa rispondere
 a `session-value` il suo DEFAULT, e lo dice nel log. `Session::parse` non legge un file la cui prima riga non sia
@@ -598,10 +599,12 @@ l'intestazione, e lo dice nel log; salta, contandole, le righe che non
 capisce, un tipo che non conosce compreso. Un file che manca, o una
 directory che manca, è il primo avvio, e non dice nulla.
 
-Dopo `init.lisp`, `load_session` applica le quattro preferenze indipendenti
-della tabella, tutte attive in origine. Il filtro dei recenti e dei segnalibri
-agisce in lettura e scrittura. Le due liste restano disponibili durante
-l'esecuzione anche quando la persistenza è disattivata.
+Le quattro preferenze della tabella sono indipendenti e attive in origine.
+Dopo `init.lisp`, `load_session` applica quelle di cronologia, recenti e
+posizioni. Il modulo `registers` decide se leggere i segnalibri alla
+prima richiesta e se conservarli alla prossima scrittura (@mod-registers).
+I dati restano utilizzabili durante l'esecuzione anche quando la
+persistenza è disattivata.
 `History::restore` e
 `Visits::restore` mettono ciò che arriva dal file #emph[dietro] a ciò che
 l'avvio conosce già, e un percorso già noto tiene la voce più nuova; i limiti
@@ -6534,6 +6537,19 @@ dà i nomi dei buffer nell'ordine della lista `recency` di `Buffers`, quelli mai
 stati correnti in fondo, e `set-results-buffer` sceglie la lista che `M-g n`
 percorre, o nessuna, sicché un modulo può tenerne una per tab (@risultati).
 
+`editor/tab_state.rs` espone l'insieme delle schede come dati Lisp.
+Ogni riga di `tab-state-get` contiene nome, selezione, coppie chiave-valore
+leggibili e albero delle finestre (@primitive-finestre). Con
+`tab-set-transient` un modulo esclude una chiave sia dall'esportazione sia
+dall'importazione. Il valore resta accessibile con `tab-get`.
+
+`tab-state-valid-p` controlla tutte le righe. `tab-state-put` ripete il
+controllo prima di sostituire le schede e assegna nuovi identificatori.
+Per ogni file ancora da aprire crea una vista provvisoria con punto e
+scorrimento, e restituisce percorso, selezione e visibilità. Il chiamante
+decide quando aprire il file. `resolve-file-views` aggiorna le viste
+rimaste in attesa, comprese quelle nelle schede nascoste.
+
 === La barra <barra-tab>
 
 La barra delle tab è dei front-end, come la barra dei menu (@menu): il nucleo
@@ -8129,12 +8145,15 @@ confronta ciò che l'aiuto racconta con l'editor reale; `primitive_shape_tests`
 verifica le forme condivise dalle primitive, come il controllo dell'arità.
 
 #ref-table(
-  columns: (2.8cm, 0.8cm, 1fr),
+  columns: (3.4cm, 0.8cm, 1fr),
   header: ([Modulo], [N.], [Contenuto]),
   [`movement`], [20], [Movimenti per carattere, riga, parola e paragrafo, ai bordi della riga e del buffer, `goto-line`; il punto come numero (`point`, `goto-char`, `current-column`).],
   [`buffers`], [18], [Creare, cambiare, chiudere buffer; contenuto; sola lettura; dati appesi (`buffer-put`, `buffer-get`).],
-  [`desktop`], [12], [Configurazioni delle finestre e persistenza esplicita dei desktop (@mod-desktop).],
-  [`windows`], [19], [Dividere, chiudere, scegliere, scorrere finestre; `recenter`, `display-buffer-at-bottom`, finestre flottanti.],
+  [`window_`#linebreak()`configuration`], [5], [Configurazioni e stato delle finestre (@primitive-finestre).],
+  [`tabs`], [15], [Schede, dati temporanei e viste in attesa (@le-tab).],
+  [`session`], [7], [Valori per nome, salvataggio e file di stato privati (@memoria).],
+  [`file_io`], [10], [Operazioni asincrone sui file, anche senza selezionare il buffer.],
+  [`windows`], [27], [Dividere, chiudere, scegliere, scorrere finestre; `recenter`, `display-buffer-at-bottom`, finestre flottanti.],
   [`killing`], [14], [Le kill, `kill-ring-save`, `yank`, `yank-pop`, `kill-new` e il resto del kill ring.],
   [`loading`], [9], [`require`, `provide`, ciò che è caricato e da dove, `eval-after-load`, i plugin (@moduli-lisp).],
   [`verbs`], [14], [Maiuscole, spazi, righe vuote, unione e duplicazione di righe, trasposizioni, `zap-to-char`.],
@@ -8152,7 +8171,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`match_data`], [8], [`string-match`, i dati della corrispondenza, `regexp-opt`.],
   [`completion`], [7], [`completion-at-point`, le sue fonti, `buffer-words`, `bounds-of-thing-at-point`.],
   [`edits`], [7], [Le due porte; `self-insert`, `insert`, l'incolla, `insert-newline`, `delete-region`, `delete-char`, `delete-backward-char`.],
-  [`file_names`], [7], [Percorsi resi assoluti e smontati, `list-dir`, `match-list`, il completamento dei nomi dei file.],
+  [`file_names`], [15], [Percorsi resi assoluti e smontati, `list-dir`, `match-list`, il completamento dei nomi dei file.],
   [`filesystem`], [7], [Esistenza, cancellazione e rinomina di file, `directory-files-recursive`, `read-file-to-string`.],
   [`help`], [7], [Ciò che serve all'aiuto: `key-binding`, `where-is`, `keymap-bindings`, `read-key-sequence`. I comandi `describe-*` sono in `help.lisp`.],
   [`indentation`], [7], [Lettura e scrittura del rientro, `indent-width`, `indent-line`, Tab con cycling e `newline-and-indent`.],
@@ -8179,9 +8198,8 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`scan`], [1], [`scan-buffer`: tutte le corrispondenze di un modello in un buffer, come voci di una lista di risultati.],
 )
 
-Il totale è 356, a cui si aggiungono le 86 primitive di base dell'interprete.
-I nomi li elenca l'editor stesso: `C-h a` cerca fra tutti, e `C-h f` ne
-descrive uno.
+La tabella raccoglie i gruppi principali. Per consultare l'elenco completo
+nell'editor si usa `C-h a`. Con `C-h f` si legge la descrizione di una funzione.
 
 == Le primitive di modifica <primitive-modifica>
 
@@ -9093,9 +9111,16 @@ selezionata prima di sostituire le finestre. `Layout::install` assegna
 nuovi identificatori e crea i marcatori nelle posizioni richieste.
 Il codice rilascia quelli delle vecchie finestre e segue il focus.
 
-Il modulo `winner.lisp` tiene le pile di annullamento e ripetizione nelle
-singole schede. `winner-history-size` vale 32 in origine. Una modifica
-riuscita consegna a `winner--record` la configurazione precedente.
+Se ci sono funzioni in `window-layout-change-functions`, l'editor
+cattura la configurazione prima di ogni operazione permanente. Quando
+l'operazione riesce e cambia la disposizione, passa la configurazione
+precedente alle funzioni registrate. Un errore o un'operazione senza
+effetto lascia intatta la cronologia.
+
+Il modulo `winner.lisp` registra `winner--record` su questo hook e
+tiene le pile di annullamento e ripetizione nelle singole schede.
+Dichiara le proprie chiavi temporanee con `tab-set-transient` e
+associa i tasti ai comandi. `winner-history-size` vale 32 in origine.
 `window-configuration-change-hook` registra il cambiamento in sospeso.
 Se un comando Lisp esegue più operazioni, la successiva conclude la
 precedente anche prima dell'hook. `winner--restoring` impedisce che
@@ -10956,7 +10981,7 @@ un altro host. `with_short_path` scrive nei messaggi la home remota come `~`
 dopo il prefisso, `/ssh:dev:~/x`, mai con la home locale, e confronta i nomi
 remoti con le regole POSIX (`remote_short_path`).
 
-*Già visitato.* `files::same_file` dice se due nomi sono lo stesso file:
+*Già visitato.* `editor::file_io::same_file` dice se due nomi sono lo stesso file:
 uguali, o remoti con lo stesso percorso e prefissi le cui connessioni hanno
 la stessa terna di `ssh -G` (`Connection::machine`). La usano
 `buffer_name_for`, per `find-file`, e `visiting`, per `find-file-async`: lo
@@ -12872,6 +12897,19 @@ Ciò che non è ancora deciso.
 // ===========================================================================
 = I moduli Lisp <moduli-lisp>
 // ===========================================================================
+
+*Dove implementare una funzionalità.* Ogni funzionalità ha un solo
+responsabile. Se è un modulo Lisp, il modulo definisce i comandi,
+le opzioni e le decisioni sul loro uso. Rust espone soltanto operazioni
+generali che possano servire anche ad altri moduli. Gli eventi del
+nucleo passano per hook pubblici. Se la funzionalità è nativa, la sua
+implementazione resta in Rust. La configurazione può scegliere quali
+moduli caricare.
+
+`module_boundary_tests` verifica che il nucleo ignori i nomi privati di
+Winner, Desktop e Registers e che gli eventi e lo stato delle finestre
+funzionino anche in assenza dei moduli. In revisione si valuta inoltre
+se una primitiva proposta abbia un uso indipendente dal suo chiamante.
 
 Quasi tutto il comportamento visibile è in `core/lisp/`: le associazioni dei
 tasti, i comandi di alto livello, i modi dei linguaggi, l'interfaccia dei
@@ -15042,8 +15080,10 @@ quello corrente prima di spostare il punto.
 
 Con `save-bookmarks` attivo la sessione conserva i segnalibri di file sotto la chiave
 `registers-bookmarks`, come triple di nome, percorso e offset.
-L'hook `before-session-save-hook` aggiorna gli offset spostati dalle
-modifiche. La lista dei segnalibri e quella dei registri conservano le
+Il modulo definisce `save-bookmarks` e, su `before-session-save-hook`,
+aggiorna gli offset spostati dalle modifiche. Con il salvataggio
+disattivato dichiara la chiave temporanea con `session-set-transient`.
+Il filtro si applica anche dopo aver unito i dati di più istanze. La lista dei segnalibri e quella dei registri conservano le
 chiavi separatamente dal testo mostrato, così i nomi con spazi restano
 selezionabili.
 
@@ -15055,10 +15095,14 @@ accettano una stringa. Il modulo lascia all'utente la scelta di
 aggiungerli a `kill-editor-hook` e `editor-startup-hook`. Quest'ultimo
 gira dopo l'apertura dei file elencati in `startup-files`.
 
-`editor/desktop.rs` scrive ogni desktop nella sottodirectory privata
-`desktops` della directory di stato. Usa una scrittura atomica
-indipendente da `session`, che all'uscita è già stato scritto quando
-gira `kill-editor-hook`. Dopo l'intestazione `rsedit-desktop 1` viene
+Il modulo sceglie il gruppo `desktops`, la versione, i file da tenere e
+le regole per i buffer temporanei. Usa `state-file-list` per il
+completamento, `state-file-read` per leggere e `state-file-write` per la
+scrittura atomica nella directory privata del gruppo. Durante
+`kill-editor-hook`, `editor-exiting` permette di evitare la sovrascrittura
+di un desktop dopo una lettura rifiutata o fallita.
+
+Dopo l'intestazione `rsedit-desktop 1` viene
 un valore Lisp che `Parser::for_data` legge senza valutare. Contiene
 le schede nell'ordine della barra, con nome, selezione, dati leggibili
 e albero delle finestre, e l'elenco dei percorsi aperti. Le posizioni
@@ -15066,15 +15110,16 @@ delle finestre fanno parte del desktop anche con `save-place` a `nil`.
 `desktop-import-tabs` recupera esplicitamente le schede dal vecchio
 valore `tabs`, senza scrivere un nuovo desktop.
 
-Il modulo controlla i dati prima della conferma. Se l'utente accetta,
-ricostruisce tutte le schede, conserva i buffer modificati e riutilizza
-quelli che visitano file già aperti. Per gli altri crea viste provvisorie
-in sola lettura. `desktop--open` usa il percorso asincrono di
+Il modulo controlla la versione, i percorsi e lo stato delle schede
+prima della conferma. Se l'utente accetta, `tab-state-put` ricostruisce
+le schede e conserva i buffer modificati. `desktop.lisp` ordina le
+richieste delle viste in attesa e aggiunge i file privi di finestra.
+`find-file-noselect-async` usa il percorso asincrono di
 `find-file-async`, compresa la richiesta delle credenziali SSH.
 Un file assente lascia la vista disponibile per `desktop-retry`.
 I percorsi della finestra selezionata e di quelle visibili precedono
 le altre richieste, rimandate a un timer di inattività.
-`desktop--resolve` sostituisce solo le viste ancora in attesa di quel
+`resolve-file-views` sostituisce solo le viste ancora in attesa di quel
 file. Il numero di generazione rende innocui i callback di un
 ripristino precedente.
 
@@ -15554,6 +15599,7 @@ Le variabili che l'editor legge da Lisp:
   [`auto-save`, `auto-save-interval`, `auto-save-directory`], [`t`, 30, cache/autosave], [L'autosalvataggio.],
   [`history-length`], [100], [Voci per storia di prompt.],
   [`save-history`, `save-recent-files`, `save-place`, `save-bookmarks`], [`t`], [Che cosa la sessione tiene da un avvio all'altro (@memoria).],
+  [`editor-exiting`], [`nil`], [Vale `t` durante la chiusura ordinaria, incluso `kill-editor-hook`.],
   [`session-save-interval`], [60], [Ogni quanti secondi la sessione si scrive mentre l'editor gira; `nil` solo all'uscita (@memoria).],
   [`highlight-all-matches`], [`t`], [Le corrispondenze di una ricerca, disegnate tutte (@evidenziazioni).],
   [`isearch-lazy-count`], [`t`], [Il conteggio `3/17` nel prompt di una ricerca (@conteggio).],

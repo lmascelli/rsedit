@@ -569,7 +569,7 @@ pub fn create_global_env<B: BufferTrait>()
     );
     env.set_variable(super::visits::SAVE_PLACE.into(), ELispExp::t());
     env.set_variable(super::session::SAVE_RECENT.into(), ELispExp::t());
-    env.set_variable(super::session::SAVE_BOOKMARKS.into(), ELispExp::t());
+    env.set_variable("editor-exiting".into(), ELispExp::nil());
     env.set_variable("startup-files".into(), ELispExp::nil());
 
     // How candidates are shown and matched, and where the next keys go: the

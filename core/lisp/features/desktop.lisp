@@ -16,12 +16,114 @@ Never save their text or launch a process.")
 (defvar desktop--failed nil "Files which could not be restored.")
 (defvar desktop--generation 0 "Serial number used to ignore obsolete callbacks.")
 (defvar desktop--protected nil "Desktop names protected from exit hooks after an unsuccessful read.")
-(defvar desktop--exiting nil "Whether exit hooks are running.")
+(defvar desktop--header "rsedit-desktop 1" "Format of the desktop files this module reads.")
+
+(defun desktop--allowed (path)
+  "Whether to include PATH in a saved or restored desktop."
+  (or desktop-include-remote (not (file-remote-p path))))
+
+(defun desktop--tree (tree)
+  "Replace excluded leaves of the checked TREE without changing its splits."
+  (let ((kind (car tree)))
+    (cond ((or (equal kind "rows") (equal kind "cols"))
+           (list kind (nth 1 tree) (nth 2 tree)
+                 (desktop--tree (nth 3 tree)) (desktop--tree (nth 4 tree))))
+          ((if (equal kind "file")
+               (desktop--allowed (nth 1 tree))
+               desktop-include-temporary)
+           tree)
+          (t (list "buffer" "*scratch*" (nth 2 tree) (nth 3 tree)
+                   (nth 4 tree) (nth 5 tree) nil)))))
+
+(defun desktop--tabs (tabs)
+  "Apply the current exclusions to TABS, preserving their metadata."
+  (mapcar (lambda (row)
+            (list (car row) (nth 1 row) (nth 2 row) (desktop--tree (nth 3 row))))
+          tabs))
+
+(defun desktop--files ()
+  "Return a map of all files currently visited, including hidden buffers."
+  (let ((files (make-map)))
+    (dolist (name (all-buffer-names))
+      (let ((path (buffer-file-name name)))
+        (when path (setq files (map-insert files path t)))))
+    files))
+
+(defun desktop--check (data)
+  "Check the entire desktop DATA before asking for confirmation or saving."
+  (unless (and (consp data) (consp (cdr data)) (null (cdr (cdr data)))
+               (tab-state-valid-p (car data)))
+    (signal 'error (list "Invalid desktop data")))
+  (let ((files (nth 1 data)))
+    (while (consp files)
+      (unless (and (stringp (car files)) (file-name-absolute-p (car files)))
+        (signal 'error (list "Invalid desktop file name")))
+      (setq files (cdr files)))
+    (when files (signal 'error (list "Invalid desktop file list"))))
+  data)
+
+(defun desktop--store (name)
+  "Write NAME including requests still pending when the user saves."
+  (let ((files (desktop--files)) (paths nil))
+    (dolist (queue (list desktop--queue desktop--later desktop--failed))
+      (dolist (path queue) (setq files (map-insert files path t))))
+    (dolist (path (map-keys files))
+      (when (desktop--allowed path) (setq paths (cons path paths))))
+    (state-file-write "desktops" name desktop--header
+      (desktop--check (list (desktop--tabs (tab-state-get)) (reverse paths))))))
+
+(defun desktop--legacy ()
+  "Convert old session rows to tabs with a single scratch window."
+  (let ((tabs (session-value 'tabs)))
+    (unless tabs (signal 'error (list "No saved M3 tabs")))
+    (list (mapcar (lambda (row)
+                    (unless (= (length row) 3)
+                      (signal 'error (list "Invalid M3 tab")))
+                    (append row (list (list "buffer" "*scratch*" 0 0 0 t nil))))
+                  tabs)
+          nil)))
+
+(defun desktop--load (name)
+  "Read NAME, or legacy session data for nil, without evaluating it."
+  (if name
+      (let ((file (state-file-read "desktops" name)))
+        (when file
+          (unless (equal (car file) desktop--header)
+            (signal 'error (list "Unsupported desktop version")))
+          (desktop--check (nth 1 file))))
+      (desktop--check (desktop--legacy))))
+
+(defun desktop--busy-p ()
+  "Whether replacing the current layout needs confirmation."
+  (or (not (equal (current-buffer) "*scratch*"))
+      (buffer-modified-p) (buffer-file-name) (> (point-max) 0)
+      (not (= (length (window-list)) 1))
+      (not (= (length (tab-list)) 1))
+      (not (equal (tab-name) "1"))
+      (nth 2 (car (tab-state-get)))))
+
+(defun desktop--apply (data)
+  "Install DATA and order pending requests by focus, visibility and idle time."
+  (let ((seen (desktop--files)) (first nil) (visible nil) (hidden nil)
+        (now nil) (later nil))
+    (dolist (view (tab-state-put (desktop--tabs (car data)) "Desktop"))
+      (cond ((nth 1 view) (setq first (list (car view))))
+            ((nth 2 view) (setq visible (cons (car view) visible)))
+            (t (setq hidden (cons (car view) hidden)))))
+    (dolist (path (append first (reverse visible)))
+      (unless (map-elt seen path)
+        (setq seen (map-insert seen path t))
+        (setq now (cons path now))))
+    (dolist (path (append (reverse hidden) (nth 1 data)))
+      (when (and (not (map-elt seen path)) (desktop--allowed path))
+        (setq seen (map-insert seen path t))
+        (setq later (cons path later))))
+    (list (reverse now) (reverse later))))
 
 (defun desktop--prompt (action)
   "Complete desktop names for ACTION, allowing a new one when saving."
   (minibuffer-read (if (eq action 'desktop-read) "Read desktop: " "Save desktop: ")
-    action (lambda (input) (fuzzy-filter input (desktop--names))) nil
+    action (lambda (input) (fuzzy-filter input (state-file-list "desktops"))) nil
     :require-match (eq action 'desktop-read)))
 
 (defun desktop--protect (name)
@@ -41,7 +143,7 @@ Never save their text or launch a process.")
 With a prefix ask for a name. May be used on kill-editor-hook."
   (cond ((null name) (desktop-save "default"))
         ((not (stringp name)) (desktop--prompt 'desktop-save))
-        ((and desktop--exiting (member name desktop--protected)) nil)
+        ((and editor-exiting (member name desktop--protected)) nil)
         (t (desktop--store name)
            (desktop--unprotect name)
            (message "Saved desktop %s" name)
@@ -59,7 +161,7 @@ With a prefix ask for a name. May be used on kill-editor-hook."
   "Fill remaining views for PATH and continue if GENERATION is still current."
   (when (= generation desktop--generation)
     (if buffer
-        (desktop--resolve path buffer)
+        (resolve-file-views path buffer)
         (setq desktop--failed (cons path desktop--failed)))
     (setq desktop--queue (cdr desktop--queue))
     (desktop--next generation)))
@@ -69,7 +171,7 @@ With a prefix ask for a name. May be used on kill-editor-hook."
   (when (= generation desktop--generation)
     (cond (desktop--queue
            (let ((path (car desktop--queue)))
-             (unless (desktop--open path (lambda (buffer)
+             (unless (find-file-noselect-async path (lambda (buffer)
                                            (desktop--finish generation path buffer)))
                (run-with-idle-timer 0 nil 'desktop--finish generation path nil))))
           (desktop--later

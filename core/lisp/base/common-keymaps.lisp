@@ -208,8 +208,6 @@ with the error when it fails."
 (define-key nil "C-x 0" 'delete-window)
 (define-key nil "C-x 1" 'delete-other-windows)
 ;; Keep Shift-arrows for selection and C-x arrows for buffer history.
-(define-key nil "C-c <left>" 'winner-undo)
-(define-key nil "C-c <right>" 'winner-redo)
 (define-key nil "C-x w <left>" 'windmove-left)
 (define-key nil "C-x w <right>" 'windmove-right)
 (define-key nil "C-x w <up>" 'windmove-up)

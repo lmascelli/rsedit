@@ -825,3 +825,8 @@ pub(crate) fn split_for_completion(prefix: &str) -> (String, &str) {
         None => (String::new(), prefix),
     }
 }
+
+/// Whether a stored path identifies a file without a working directory.
+pub(crate) fn absolute_file_name(path: &str) -> bool {
+    !path.contains('\0') && (std::path::Path::new(path).is_absolute() || split_remote(path).is_some())
+}

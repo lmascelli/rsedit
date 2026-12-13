@@ -218,10 +218,68 @@ primitive!(tab_get, args, _env, ctx, {
         .unwrap_or_else(ELispExp::nil))
 });
 
+primitive!(tab_set_transient, args, _env, ctx, {
+    exact_arity(args, 2)?;
+    let key = data_key(args)?;
+    ctx.tabs_mut(|tabs| {
+        if args[1].is_truthy() {
+            tabs.transient.insert(key);
+        } else {
+            tabs.transient.remove(&key);
+        }
+    });
+    Ok(args[1].clone())
+});
+
+primitive!(tab_state_get, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    ctx.tab_state().map_err(EvalError::RuntimeMessage)
+});
+
+primitive!(tab_state_valid_p, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    Ok(ELispExp::boolean(ctx.valid_tab_state(&args[0])))
+});
+
+primitive!(tab_state_put, args, env, ctx, {
+    if !(1..=2).contains(&args.len()) {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    let label = if args.len() == 2 {
+        args::text(args.get(1))?
+    } else {
+        "Pending".into()
+    };
+    ctx.put_tab_state(&args[0], &label, &env)
+        .map_err(EvalError::RuntimeMessage)
+});
+
+primitive!(resolve_file_views, args, env, ctx, {
+    exact_arity(args, 2)?;
+    ctx.resolve_file_views(&args::text(args.first())?, &args::text(args.get(1))?, &env);
+    Ok(ELispExp::t())
+});
+
 /// Registers the primitives of the tabs.
 ///
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
+    into.function(
+        "tab-set-transient",
+        tab_set_transient,
+        "(tab-set-transient KEY FLAG): Exclude KEY from tab state export and import for every tab while FLAG is true.",
+    );
+    into.function("tab-state-get", tab_state_get,
+        "(tab-state-get): Return all tabs as (NAME SELECTED DATA WINDOW-STATE) rows, omitting transient and unreadable values.");
+    into.function("tab-state-valid-p", tab_state_valid_p,
+        "(tab-state-valid-p STATE): Check tab names, data, selection and window trees without changing any tabs.");
+    into.function("tab-state-put", tab_state_put,
+        "(tab-state-put STATE &optional LABEL): Replace tabs. Return (PATH SELECTED VISIBLE) rows for deferred views named using LABEL.");
+    into.function("resolve-file-views", resolve_file_views,
+        "(resolve-file-views PATH BUFFER): Fill deferred views still waiting for PATH with its visiting BUFFER without taking focus.");
     into.function("tab-list", tab_list, TAB_LIST_DOC);
     into.function("selected-tab", selected_tab, SELECTED_TAB_DOC);
     into.function("tab-name", tab_name, TAB_NAME_DOC);

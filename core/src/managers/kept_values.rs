@@ -4,12 +4,13 @@
 //!
 //! Design: `doc/architettura-editor.typ, <memoria>`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Each name with the text of its value, in the order of the names.
 #[derive(Default)]
 pub struct KeptValues {
     values: BTreeMap<String, String>,
+    pub(crate) transient: BTreeSet<String>,
 }
 
 impl KeptValues {
@@ -33,6 +34,13 @@ impl KeptValues {
     /// names.
     pub fn all(&self) -> BTreeMap<String, String> {
         self.values.clone()
+    }
+
+    /// Filter after merging concurrent session updates as well.
+    pub(crate) fn persistent(&self) -> BTreeMap<String, String> {
+        let mut values = self.all();
+        values.retain(|name, _| !self.transient.contains(name));
+        values
     }
 
     /// Keeps each of VALUES, in place of what its name held.

@@ -214,6 +214,12 @@ pub const HOOKS: &[HookSpec] = &[
               the `windows' page.",
     },
     HookSpec {
+        name: "window-layout-change-functions",
+        arguments: &["previous"],
+        scope: HookScope::Global,
+        doc: "Run just after a permanent layout operation changes the selected tab, with the previous live configuration. See the `windows' page.",
+    },
+    HookSpec {
         name: "window-configuration-change-hook",
         arguments: &[],
         scope: HookScope::Global,

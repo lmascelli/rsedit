@@ -29,8 +29,6 @@ pub(crate) const SESSION_SAVE_INTERVAL: &str = "session-save-interval";
 pub const DEFAULT_SESSION_SAVE_INTERVAL: f64 = 60.0;
 
 pub(crate) const SAVE_RECENT: &str = "save-recent-files";
-pub(crate) const SAVE_BOOKMARKS: &str = "save-bookmarks";
-const BOOKMARKS: &str = "registers-bookmarks";
 
 /// The session file's first line: what it is, and the version of what follows.
 const HEADER: &str = "rsedit-session 1";
@@ -302,9 +300,6 @@ impl<B: BufferTrait> EditorState<B> {
         if !env.flag(SAVE_RECENT, true) {
             session.recent.clear();
         }
-        if !env.flag(SAVE_BOOKMARKS, true) {
-            session.values.remove(BOOKMARKS);
-        }
         self.visits_mut(|visits| visits.restore(session.recent, places, limit));
         self.kept_values_mut(|kept| kept.restore(session.values));
     }
@@ -451,15 +446,105 @@ impl<B: BufferTrait> EditorState<B> {
         } else {
             0
         });
-        let mut values = self.kept_values(|kept| kept.all());
-        if !env.flag(SAVE_BOOKMARKS, true) {
-            values.remove(BOOKMARKS);
-        }
+        let values = self.kept_values(|kept| kept.persistent());
         Session {
             history,
             recent,
             places,
             values,
         }
+    }
+}
+
+/// Only single, portable path components are allowed below the state directory.
+fn state_component(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+impl<B: BufferTrait> EditorState<B> {
+    fn state_group(&self, group: &str, create: bool) -> Result<Option<PathBuf>, String> {
+        if !state_component(group) {
+            return Err("Invalid state group".into());
+        }
+        let state = self
+            .session_directory
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .ok_or("No session directory")?;
+        let path = state.join(group);
+        #[cfg(unix)]
+        let result = crate::paths::ensure_private_dir(path, create);
+        #[cfg(not(unix))]
+        let result = crate::paths::ensure_dir(path, create);
+        match result {
+            Ok(dir) => Ok(Some(dir)),
+            Err(DirError::NotFound(_)) if !create => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn state_path(&self, group: &str, name: &str, create: bool) -> Result<Option<PathBuf>, String> {
+        if !state_component(name) {
+            return Err("Invalid state file name".into());
+        }
+        let Some(dir) = self.state_group(group, create)? else {
+            return Ok(None);
+        };
+        let path = dir.join(name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if !meta.is_file() => Err("Expected a regular state file".into()),
+            Ok(_) => Ok(Some(path)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(create.then_some(path)),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    pub(crate) fn read_state_file(
+        &self,
+        group: &str,
+        name: &str,
+    ) -> Result<Option<String>, String> {
+        let Some(path) = self.state_path(group, name, false)? else {
+            return Ok(None);
+        };
+        std::fs::read_to_string(path)
+            .map(Some)
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn store_state_file(
+        &self,
+        group: &str,
+        name: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let path = self
+            .state_path(group, name, true)?
+            .ok_or("Missing state directory")?;
+        write_session_file(&path, text).map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn state_file_names(&self, group: &str) -> Result<Vec<String>, String> {
+        let Some(dir) = self.state_group(group, false)? else {
+            return Ok(Vec::new());
+        };
+        let files = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
+        let mut names = Vec::new();
+        for entry in files {
+            let item = entry.map_err(|e| e.to_string())?;
+            if let Ok(name) = item.file_name().into_string()
+                && state_component(&name)
+                && item.file_type().is_ok_and(|t| t.is_file())
+            {
+                names.push(name);
+            }
+        }
+        names.sort();
+        Ok(names)
     }
 }

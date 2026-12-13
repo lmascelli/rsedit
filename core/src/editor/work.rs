@@ -246,7 +246,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// the host calls [`Self::shutdown`] alone: the hook would run Lisp on a
     /// state the panic may have left half changed.
     pub fn exit(&self, env: &Arc<Env<Self>>, within: Duration) {
-        env.set_variable("desktop--exiting".into(), ELispExp::t());
+        env.set_variable("editor-exiting".into(), ELispExp::t());
         self.run_exit_hook(env, EXIT_HOOK_LIMIT);
         self.shutdown(within);
     }

@@ -12,6 +12,7 @@ SYNOPSIS
     (hook-info HOOK)
     (all-hooks)
     (hook-functions HOOK)
+    editor-exiting
     closed-buffer-name
     closed-buffer-file
 
@@ -243,6 +244,10 @@ THE GLOBAL HOOKS
         window-selection-change-functions WINDOW PREVIOUS
                                 another window is selected; PREVIOUS is
                                 nil at first; a prompt does not count
+        window-layout-change-functions PREVIOUS
+                                a permanent layout operation succeeded
+                                and changed the layout, with its old
+                                live configuration as PREVIOUS
         window-configuration-change-hook
                                 windows made, closed or resized
         window-size-change-functions WIDTH HEIGHT
@@ -329,6 +334,7 @@ THE GLOBAL HOOKS
     between asterisks, as *minibuffer-read-function*, are not hooks: each
     replaces a whole piece of the interface, and holds one function.
 
+    During normal exit editor-exiting is t, including inside the hook.
     kill-editor-hook gives its functions one second, together with the
     processes they tell to finish by closing their input: the editor
     waits for those to end, and for no others. Past the second the

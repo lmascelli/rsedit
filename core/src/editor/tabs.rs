@@ -13,10 +13,6 @@ pub(crate) const AFTER_SELECT_TAB_HOOK: &str = "after-select-tab-hook";
 /// Run before a tab is closed.
 pub(crate) const BEFORE_CLOSE_TAB_HOOK: &str = "before-close-tab-hook";
 
-/// The name the tabs are kept under among the session's values.
-pub(super) const TABS_VALUE: &str = "tabs";
-
-
 impl<B: BufferTrait> EditorState<B> {
     /// Does what a front end asks from the tab bar it drew: ACTION runs as
     /// the command of its name with the tab's number, `(tab-select N)`,

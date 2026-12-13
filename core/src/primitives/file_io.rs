@@ -29,14 +29,6 @@ fn read(host: &Host, path: &str) -> std::io::Result<Read> {
         .map(|(text, coding, eol, stamp)| Read::File(text, coding, eol, stamp))
 }
 
-pub(crate) fn visiting<B: BufferTrait>(ctx: &EditorState<B>, path: &str) -> Option<String> {
-    ctx.buffer_names().into_iter().find(|name| {
-        ctx.with_buffer(name, |buf| buf.file_path.clone())
-            .flatten()
-            .is_some_and(|file| super::files::same_file(ctx, &file, path))
-    })
-}
-
 /// Where an opening was asked: the window focused then, the buffer it showed
 /// and that buffer's version. What is opened is shown only while all three
 /// are still so.
@@ -143,9 +135,9 @@ primitive!(find_file_async, args, env, ctx, {
     begin_open(args, env, ctx, false)
 });
 
-// A desktop load uses the same SSH handshake, decoding, recovery notices
+// A background visit uses the same SSH handshake, decoding, recovery notices
 // and file hooks but never selects the caller's window or creates a file.
-primitive!(desktop_open, args, env, ctx, {
+primitive!(find_file_noselect_async, args, env, ctx, {
     exact_arity(args, 2)?;
     begin_open(args, env, ctx, true)
 });
@@ -163,7 +155,7 @@ fn begin_open<B: BufferTrait>(
     };
     let path = ctx.expand_path(path);
     let callback = args.get(1).cloned().unwrap_or_else(ELispExp::nil);
-    if let Some(name) = visiting(ctx, &path) {
+    if let Some(name) = file_io::visiting(ctx, &path) {
         if !background {
             ctx.switch_to_buffer(&name);
         }
@@ -222,7 +214,7 @@ fn open<B: BufferTrait>(
             return false;
         }
     };
-    if let Some(name) = visiting(ctx, &path) {
+    if let Some(name) = file_io::visiting(ctx, &path) {
         if !background && asked.still(ctx) {
             ctx.select_window(asked.window);
             ctx.switch_to_buffer(&name);
@@ -265,7 +257,7 @@ fn open<B: BufferTrait>(
                     }
                 };
                 if background && !matches!(result, Read::File(..)) {
-                    state.log_diagnostic(&format!("Desktop file unavailable: {path}"));
+                    state.log_diagnostic(&format!("File unavailable: {path}"));
                     after(state, env, &callback, &[ELispExp::nil()]);
                     return;
                 }
@@ -614,7 +606,7 @@ pub(super) fn save_named<B: BufferTrait>(
             return Ok(ELispExp::nil());
         }
     };
-    if visiting(ctx, &path).is_some_and(|other| other != name) {
+    if file_io::visiting(ctx, &path).is_some_and(|other| other != name) {
         ctx.set_echo_message("Another buffer is already visiting this destination");
         return Ok(ELispExp::nil());
     }
@@ -896,6 +888,11 @@ primitive!(auto_save_status, _args, _env, ctx, {
 });
 
 pub fn install<B: BufferTrait>(into: &Registry<B>) {
+    into.function(
+        "find-file-noselect-async",
+        find_file_noselect_async,
+        "(find-file-noselect-async PATH AFTER): Visit an existing file without selecting it. Call AFTER with the buffer or nil. Return nil if the request could not be started.",
+    );
     into.command("file-io-status", file_io_status, &[], FILE_STATUS_DOC);
     into.command("auto-save-status", auto_save_status, &[], AUTO_STATUS_DOC);
     into.command(

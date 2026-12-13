@@ -15,8 +15,9 @@ pub(super) fn changed<B: BufferTrait>(
     env: &std::sync::Arc<Env<EditorState<B>>>,
     action: impl FnOnce() -> Result<ELispExp<B>, EvalError<EditorState<B>>>,
 ) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
-    let recorder = env.get_function("winner--record");
-    let before = if recorder.is_some() && env.flag("winner-mode", false) && ctx.permanent_layout() {
+    const HOOK: &str = "window-layout-change-functions";
+    let listening = ctx.modes(|m| !m.hooks_for("", &[], HOOK).is_empty());
+    let before = if listening && ctx.permanent_layout() {
         ctx.capture(
             ctx.selected_tab(),
             crate::editor::configuration::Capture::Live,
@@ -26,7 +27,7 @@ pub(super) fn changed<B: BufferTrait>(
     };
     let result = action()?;
     if result.is_truthy()
-        && let (Some(before), Some(record)) = (before, recorder)
+        && let Some(before) = before
         && ctx
             .capture(
                 ctx.selected_tab(),
@@ -34,9 +35,8 @@ pub(super) fn changed<B: BufferTrait>(
             )
             .as_ref()
             != Some(&before)
-        && let Err(why) = risp::call_callable(&record, &[before], env.clone(), ctx)
     {
-        ctx.log_diagnostic(&format!("Winner: {why:?}"));
+        ctx.run_hook_with(HOOK, &[before], crate::editor::HookRun::All, env);
     }
     Ok(result)
 }

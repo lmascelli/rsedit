@@ -127,7 +127,7 @@ impl Windows {
         }
     }
 
-    /// Take all the markers before replacing this tab or the whole desktop.
+    /// Take all the markers before replacing this tab or all tabs.
     pub(crate) fn take_points(&mut self, all: bool) -> Vec<(String, u64)> {
         let mut points = Vec::new();
         let mut take = |w: &mut Window| {

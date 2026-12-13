@@ -95,6 +95,70 @@ primitive!(set_session_value, args, _env, ctx, {
     Ok(value.clone())
 });
 
+primitive!(state_file_list, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let names = ctx
+        .state_file_names(&args::text(args.first())?)
+        .map_err(EvalError::RuntimeMessage)?;
+    Ok(ELispExp::proper_list(
+        names.into_iter().map(ELispExp::string).collect(),
+    ))
+});
+
+primitive!(state_file_write, args, _env, ctx, {
+    exact_arity(args, 4)?;
+    let group = args::text(args.first())?;
+    let name = args::text(args.get(1))?;
+    let header = args::text(args.get(2))?;
+    if header.contains(['\n', '\r']) {
+        return Err(EvalError::RuntimeMessage(
+            "Expected a single header line".into(),
+        ));
+    }
+    let body = write_readable(&args[3])
+        .map_err(|_| EvalError::RuntimeMessage("Unreadable state value".into()))?;
+    charge(ctx, &body)?;
+    read_one::<B>(&body).map_err(|_| EvalError::RuntimeMessage("Invalid state value".into()))?;
+    ctx.store_state_file(&group, &name, &format!("{header}\n{body}\n"))
+        .map_err(EvalError::RuntimeMessage)?;
+    Ok(ELispExp::t())
+});
+
+primitive!(state_file_read, args, _env, ctx, {
+    exact_arity(args, 2)?;
+    let group = args::text(args.first())?;
+    let name = args::text(args.get(1))?;
+    let Some(text) = ctx
+        .read_state_file(&group, &name)
+        .map_err(EvalError::RuntimeMessage)?
+    else {
+        return Ok(ELispExp::nil());
+    };
+    charge(ctx, &text)?;
+    let (header, body) = text
+        .split_once('\n')
+        .ok_or_else(|| EvalError::RuntimeMessage("Missing state header".into()))?;
+    let value =
+        read_one::<B>(body).map_err(|_| EvalError::RuntimeMessage("Invalid state value".into()))?;
+    Ok(ELispExp::proper_list(vec![
+        ELispExp::string(header.into()),
+        value,
+    ]))
+});
+
+primitive!(session_set_transient, args, _env, ctx, {
+    exact_arity(args, 2)?;
+    let name = args::name(args.first())?;
+    ctx.kept_values_mut(|kept| {
+        if args[1].is_truthy() {
+            kept.transient.insert(name);
+        } else {
+            kept.transient.remove(&name);
+        }
+    });
+    Ok(args[1].clone())
+});
+
 pub const SESSION_SAVE_DOC: &str = "(session--save): Run before-session-save-hook, then write \
          the session in the background. Not called directly -- the session saver asks it of \
          the editor's thread every `session-save-interval' seconds.";
@@ -108,6 +172,20 @@ primitive!(session_save, _args, env, ctx, {
 ///
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
+    into.function(
+        "session-set-transient",
+        session_set_transient,
+        "(session-set-transient NAME FLAG): Omit NAME from session writes while FLAG is true. Its value remains available in memory.",
+    );
+    into.function(
+        "state-file-list",
+        state_file_list,
+        "(state-file-list GROUP): List the regular state files in GROUP by name.",
+    );
+    into.function("state-file-read", state_file_read,
+        "(state-file-read GROUP NAME): Return (HEADER VALUE) without evaluation, or nil when NAME is missing.");
+    into.function("state-file-write", state_file_write,
+        "(state-file-write GROUP NAME HEADER VALUE): Write one header line and one readable value atomically to a private state file.");
     into.function("session-value", session_value, SESSION_VALUE_DOC);
     into.function(
         "set-session-value",

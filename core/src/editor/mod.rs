@@ -58,7 +58,7 @@ mod change_signals;
 mod commands;
 mod connections;
 mod directory;
-pub(crate) mod desktop;
+mod tab_state;
 pub(crate) mod configuration;
 pub(crate) mod file_index;
 pub(crate) mod file_io;

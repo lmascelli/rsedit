@@ -404,10 +404,18 @@ primitive!(pwd, _args, _env, ctx, {
     Ok(ELispExp::string(directory))
 });
 
+primitive!(file_name_absolute_p, args, _env, _ctx, {
+    exact_arity(args, 1)?;
+    let path = args::text(args.first())?;
+    Ok(ELispExp::boolean(crate::paths::absolute_file_name(&path)))
+});
+
 /// Registers the primitives that shape a file name and list a directory.
 ///
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
+    into.function("file-name-absolute-p", file_name_absolute_p,
+        "(file-name-absolute-p PATH): Whether PATH is absolute or identifies a file on a remote host.");
     into.function(
         "working-directory",
         working_directory,

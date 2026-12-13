@@ -6,6 +6,9 @@
 (require 'commands)
 (require 'debug)
 
+(defvar save-bookmarks t
+  "Keep file bookmarks across runs. With nil, keep them only in memory.")
+
 ;; Entries are (NAME KIND VALUE) or (NAME position BUFFER MARKER FILE OFFSET).
 ;; Only bookmark names, file names and character offsets go to disk.
 (defvar registers--slots nil "Single-character registers for this run.")
@@ -181,6 +184,7 @@
 ;; Only the serializable part of a file position belongs in the session.
 (defun registers--save ()
   "Refresh the saved file locations before the session is written."
+  (session-set-transient 'registers-bookmarks (not save-bookmarks))
   (when (and save-bookmarks registers--loaded)
     (let ((saved nil))
       (dolist (entry registers--bookmarks)

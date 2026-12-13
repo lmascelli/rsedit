@@ -64,5 +64,11 @@
         (tab-put key nil tab))))
   winner-mode)
 
+(dolist (key '(winner--undo winner--redo winner--pending winner--restoring))
+  (tab-set-transient key t))
+
+(define-key nil "C-c <left>" 'winner-undo)
+(define-key nil "C-c <right>" 'winner-redo)
+(add-hook nil "window-layout-change-functions" 'winner--record)
 (add-hook nil "window-configuration-change-hook" 'winner--flush)
 (provide 'winner)

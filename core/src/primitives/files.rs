@@ -430,33 +430,6 @@ pub(crate) fn connected_host<B: BufferTrait>(
     Ok((name, host, there))
 }
 
-/// Whether the names ONE and OTHER are of the same file: the same name, or
-/// two remote ones with the same path whose prefixes reach the same machine,
-/// as `ssh -G` named it to their connections. Two aliases of a host visit one
-/// buffer. On a host whose hello says its names are Windows ones, case does
-/// not count: `C:/Users/x.txt` and `c:/users/X.TXT` are one file.
-pub(crate) fn same_file<B: BufferTrait>(ctx: &EditorState<B>, one: &str, other: &str) -> bool {
-    if one == other {
-        return true;
-    }
-    let (Some((a, path)), Some((b, other_path))) = (
-        crate::paths::split_remote(one),
-        crate::paths::split_remote(other),
-    ) else {
-        return false;
-    };
-    let machine = |prefix: &str| {
-        ctx.connections(|connections| connections.get(prefix))
-            .and_then(|connection| connection.machine())
-    };
-    let windows = ctx
-        .connections(|connections| connections.get(a))
-        .and_then(|connection| connection.hello())
-        .is_some_and(|hello| hello.names == crate::wire::Names::Windows);
-    let same = path == other_path || (windows && path.to_lowercase() == other_path.to_lowercase());
-    same && machine(a).is_some_and(|machine_a| machine(b) == Some(machine_a))
-}
-
 /// Returns CONTENT as CODING writes it to PATH, its lines ending in EOL, or
 /// `None`, saying why, when CODING has no bytes for one of its characters: the
 /// file is left as it was, since a character written as something else would
@@ -516,7 +489,7 @@ pub(super) fn buffer_name_for<B: BufferTrait>(
     };
     // A qualified or manually renamed buffer can be anywhere in the
     // table. Search by file before allocating even a free base name.
-    if let Some(name) = super::file_io::visiting(ctx, path) {
+    if let Some(name) = crate::editor::file_io::visiting(ctx, path) {
         return Err(name);
     }
     if !ctx.has_buffer(&base) {

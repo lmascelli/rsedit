@@ -450,6 +450,7 @@ mod registration_tests {
             ("undo", "undo"),
             ("verbs", "upcase-word"),
             ("virtual_text", "make-virtual-text"),
+            ("window_configuration", "window-state-get"),
             ("windows", "split-window-below"),
             ("workers", "define-worker"),
         ] {

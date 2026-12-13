@@ -1,7 +1,6 @@
 //! Shared representation for live configurations and writable window states.
 //! Design: `doc/architettura-editor.typ, <primitive-finestre>`.
 use super::*;
-use crate::buffer::BufferRole;
 use crate::ui::{LayoutNode, TabId};
 
 const ID: &str = "window-configuration:identity";
@@ -11,7 +10,6 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 pub(crate) enum Capture {
     Live,
     Writable,
-    Desktop { remote: bool, temporary: bool },
 }
 
 /// Pending views have not got their file's text yet.
@@ -22,7 +20,7 @@ pub(super) struct Pending {
     pub x: usize,
     pub y: usize,
 }
-pub(super) const PENDING: &str = "desktop:pending";
+pub(super) const PENDING: &str = "window:pending-file";
 
 pub(super) struct Layout {
     pub root: LayoutNode,
@@ -44,7 +42,7 @@ fn number<B: BufferTrait>(value: &ELispExp<B>) -> Option<usize> {
 }
 
 /// Decode into a detached tree. No markers, live ids or buffers are allocated
-/// until the entire tree (and for a desktop, every tab) has been checked.
+/// until the entire tree (and for a tab state, every tab) has been checked.
 pub(super) fn decode<B: BufferTrait>(
     value: &ELispExp<B>,
     resolve: &mut impl FnMut(&str, &str) -> Option<String>,
@@ -183,7 +181,7 @@ impl<B: BufferTrait> EditorState<B> {
                     })
                     .cloned()
             }
-            (false, "file") => crate::primitives::file_io::visiting(self, key),
+            (false, "file") => super::file_io::visiting(self, key),
             (false, "buffer") if self.has_buffer(key) => Some(key.to_owned()),
             _ => None,
         }) {
@@ -264,28 +262,14 @@ fn encode<B: BufferTrait>(
             let (mut x, mut y) = (w.scroll_x, w.scroll_y);
             let (kind, key) = match mode {
                 Capture::Live => ("live", identity(&mut buf)),
-                Capture::Writable => match &buf.file_path {
-                    Some(file) => ("file", file.clone()),
-                    None => ("buffer", w.buffer_name.clone()),
-                },
-                Capture::Desktop { remote, temporary } => {
-                    let file = if let Some(view) = buf.data::<Pending>(PENDING) {
+                Capture::Writable => {
+                    if let Some(view) = buf.data::<Pending>(PENDING) {
                         (point, x, y) = (view.point, view.x, view.y);
-                        Some(&view.path)
+                        ("file", view.path.clone())
+                    } else if let Some(file) = &buf.file_path {
+                        ("file", file.clone())
                     } else {
-                        buf.file_path.as_ref()
-                    };
-                    match file {
-                        Some(path) if remote || crate::paths::split_remote(path).is_none() => {
-                            ("file", path.clone())
-                        }
-                        None if temporary
-                            && !buf.role().derives_from(BufferRole::Prompt)
-                            && !buf.role().derives_from(BufferRole::Completion) =>
-                        {
-                            ("buffer", w.buffer_name.clone())
-                        }
-                        _ => ("buffer", "*scratch*".to_string()),
+                        ("buffer", w.buffer_name.clone())
                     }
                 }
             };

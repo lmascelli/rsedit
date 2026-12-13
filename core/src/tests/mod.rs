@@ -70,6 +70,7 @@ mod isearch_tests;
 mod kill_ring_tests;
 mod language_mode_tests;
 mod layering_tests;
+mod module_boundary_tests;
 mod line_number_tests;
 mod lines_tests;
 mod lisp_job_tests;
