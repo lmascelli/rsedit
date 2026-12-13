@@ -1075,6 +1075,90 @@ x = 1
         );
     }
 
+    const ATTRIBUTES: &str = "mod m {
+    #[test]
+    #[cfg(
+        unix
+    )]
+    fn a() {
+        b();
+    }
+}
+";
+
+    #[test]
+    fn a_definition_takes_the_attributes_above_it() {
+        let a = &ATTRIBUTES[ATTRIBUTES.find("    #[test]").expect("the attribute")
+            ..ATTRIBUTES.rfind('}').expect("the mod's end")];
+        let in_body = ATTRIBUTES.find("b()").expect("the body");
+        assert_eq!(defun_at("rust-mode", ATTRIBUTES, in_body), a);
+        // On an attribute: the function it belongs to, not the mod.
+        let on_attribute = ATTRIBUTES.find("unix").expect("the attribute's list");
+        assert_eq!(defun_at("rust-mode", ATTRIBUTES, on_attribute), a);
+    }
+
+    #[test]
+    fn a_python_definition_takes_its_decorators() {
+        let text = "class A:\n    @property\n    def f(self):\n        return 1\n";
+        let in_f = text.find("return").expect("return");
+        assert_eq!(
+            defun_at("python-mode", text, in_f),
+            "    @property\n    def f(self):\n        return 1\n"
+        );
+    }
+
+    const COMMENTED: &str = "// The file.
+
+/// Doc.
+/* More,
+ * and more. */
+fn a() {}
+";
+
+    #[test]
+    fn the_comments_above_a_definition_when_asked_for() {
+        let at = COMMENTED.find("fn a").expect("fn a");
+        assert_eq!(defun_at("rust-mode", COMMENTED, at), "fn a() {}\n");
+        let commented = "/// Doc.\n/* More,\n * and more. */\nfn a() {}\n";
+        let (ctx, env) = editor_in("rust-mode", COMMENTED, at);
+        run("(narrow-to-defun t)", &env, &ctx);
+        assert_eq!(string("(buffer-string)", &env, &ctx), commented);
+        // Or with the variable set, up to the blank line.
+        let (ctx, env) = editor_in("rust-mode", COMMENTED, at);
+        run(
+            "(setq narrow-to-defun-include-comments t) (narrow-to-defun)",
+            &env,
+            &ctx,
+        );
+        assert_eq!(string("(buffer-string)", &env, &ctx), commented);
+    }
+
+    const MATLAB: &str = "function y = f(x)
+    if x > 0
+        y = 1;
+    end
+end
+
+function z = g()
+    z = 2;
+end
+";
+
+    #[test]
+    fn a_matlab_function_takes_its_end() {
+        let f = &MATLAB[..MATLAB.find("\n\n").expect("a blank line") + 1];
+        let in_if = MATLAB.find("y = 1").expect("y = 1");
+        assert_eq!(defun_at("matlab-mode", MATLAB, in_if), f);
+        // On f's own end: f, not the function after it.
+        let on_end = MATLAB.find("end\n\n").expect("f's end");
+        assert_eq!(defun_at("matlab-mode", MATLAB, on_end), f);
+        let in_g = MATLAB.find("z = 2").expect("z = 2");
+        assert_eq!(
+            defun_at("matlab-mode", MATLAB, in_g),
+            "function z = g()\n    z = 2;\nend\n"
+        );
+    }
+
     /// Three pages, the second's delimiter alone on its line.
     const PAGES: &str = "page 0\n\x0cpage 1\nmore\n\x0c\npage 2\n";
 
@@ -1124,6 +1208,68 @@ x = 1
         assert_eq!(string("(buffer-string)", &env, &ctx), " 1\n");
     }
 
+    /// Returns where (forward-page COUNT) takes point from AT in PAGES.
+    fn page_from(at: usize, form: &str) -> usize {
+        let (ctx, env) = editor_in("fundamental-mode", PAGES, at);
+        run(form, &env, &ctx);
+        point(&ctx)
+    }
+
+    #[test]
+    fn forward_page_goes_past_the_next_delimiter() {
+        // The delimiters are at 7 and 20; the text ends at 29.
+        assert_eq!(page_from(0, "(forward-page)"), 8);
+        assert_eq!(page_from(8, "(forward-page)"), 21);
+        assert_eq!(page_from(21, "(forward-page)"), PAGES.len());
+        assert_eq!(page_from(0, "(forward-page 2)"), 21);
+        assert_eq!(page_from(0, "(backward-page -1)"), 8);
+    }
+
+    #[test]
+    fn backward_page_goes_to_the_start_of_the_page_then_of_the_one_before() {
+        assert_eq!(page_from(25, "(backward-page)"), 21);
+        assert_eq!(page_from(21, "(backward-page)"), 8);
+        assert_eq!(page_from(8, "(backward-page)"), 0);
+        assert_eq!(page_from(25, "(backward-page 2)"), 8);
+        assert_eq!(page_from(25, "(forward-page -1)"), 21);
+    }
+
+    #[test]
+    fn the_pages_stop_at_the_ends_of_a_narrowed_part() {
+        let (ctx, env) = editor_in("fundamental-mode", PAGES, 10);
+        run("(narrow-to-region 8 20) (forward-page)", &env, &ctx);
+        assert_eq!(point(&ctx), 20);
+        run("(backward-page)", &env, &ctx);
+        assert_eq!(point(&ctx), 8);
+    }
+
+    #[test]
+    fn mark_page_makes_the_page_the_region() {
+        let (ctx, env) = editor_in("fundamental-mode", PAGES, 10);
+        run("(mark-page)", &env, &ctx);
+        assert_eq!(point(&ctx), 8);
+        assert_eq!(number("(region-end)", &env, &ctx), 21);
+        assert_eq!(run("(use-region-p)", &env, &ctx), LispExp::t());
+        let (ctx, env) = editor_in("fundamental-mode", PAGES, 10);
+        run("(mark-page 1)", &env, &ctx);
+        assert_eq!(
+            (
+                number("(region-beginning)", &env, &ctx),
+                number("(region-end)", &env, &ctx)
+            ),
+            (21, PAGES.len())
+        );
+    }
+
+    #[test]
+    fn count_lines_page_says_how_many_lines_and_where_point_is() {
+        let (ctx, env) = editor_in("fundamental-mode", PAGES, PAGES.find("more").expect("more"));
+        assert_eq!(
+            string("(count-lines-page)", &env, &ctx),
+            "Page has 2 lines (1 + 1)"
+        );
+    }
+
     #[test]
     fn the_keys_of_a_definition_and_a_page() {
         let (ctx, env) = editor_in("fundamental-mode", FORMS, 3);
@@ -1137,5 +1283,14 @@ x = 1
         assert_eq!(string("(buffer-string)", &env, &ctx), "page 0\n");
         press("C-u 2 C-x n p", &env, &ctx);
         assert_eq!(string("(buffer-string)", &env, &ctx), "page 2\n");
+        let (ctx, env) = editor_in("fundamental-mode", PAGES, 0);
+        press("C-x ]", &env, &ctx);
+        assert_eq!(point(&ctx), 8);
+        press("]", &env, &ctx);
+        assert_eq!(point(&ctx), 21, "] goes on");
+        press("C-x [", &env, &ctx);
+        assert_eq!(point(&ctx), 8);
+        press("C-x C-p", &env, &ctx);
+        assert_eq!(number("(region-end)", &env, &ctx), 21);
     }
 }

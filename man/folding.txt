@@ -89,7 +89,14 @@ MOVING AND SEARCHING
 
     An incremental search opens the folds around the match it is at, and
     closes them again when it goes on to another match: Return leaves open
-    the ones around the match it stops at, C-g closes them all.
+    the ones around the match it stops at, C-g closes them all. M-%
+    does the same for the match it asks about, and q leaves open the
+    folds around the one it stops at.
+
+    A visit from a list of places opens the folds around the place, the
+    line of occur and the error of next-error alike, a preview from M-s o
+    too, which leaves the cursor in the list. The count of a search and
+    the lines occur lists take in the text a fold hides, as Emacs's do.
 
 KEPT FROM ONE RUN TO THE NEXT
     With `save-folds' on, the default, the folds the commands made in a
@@ -157,11 +164,6 @@ LIMITS
     a line. A folding range from a server that starts or ends inside a
     line is folded from the end of its first line to the end of its last.
 
-    Only an incremental search opens folds and closes them again. Its
-    count, occur and a replacement find the text a fold hides as well.
-
-    With point at the end of a folded line, the cursor is drawn after
-    the ... rather than before it.
 
 EXAMPLES
     Fold every block of a Rust file as it opens:

@@ -145,7 +145,10 @@ REPLACING
 
     The match being asked about is drawn in replace-match, and the matches
     still ahead of it, in the part of the buffer being replaced, in
-    lazy-highlight, as a search draws them.
+    lazy-highlight, as a search draws them. A match in a closed fold opens
+    it while it is asked about, and the fold closes again when the replace
+    goes on or ends; q leaves open the one around the match it stops at
+    (see folding).
 
     Any other key stops too, and then does what it always does: Return
     stops and breaks the line, C-g stops and does nothing more. Each

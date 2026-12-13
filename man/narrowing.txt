@@ -3,12 +3,17 @@ NAME
 
 SYNOPSIS
     (narrow-to-region START END)
-    (narrow-to-defun)
+    (narrow-to-defun &optional INCLUDE-COMMENTS)
     (narrow-to-page &optional ARG)
+    (forward-page &optional COUNT)
+    (backward-page &optional COUNT)
+    (mark-page &optional ARG)
+    (count-lines-page)
     (widen)
     (buffer-narrowed-p)
     (save-restriction BODY...)
     page-delimiter
+    narrow-to-defun-include-comments
 
 DESCRIPTION
     Narrowing makes a part of a buffer the only part there is, for as long
@@ -117,8 +122,21 @@ DEFINITIONS AND PAGES
     with it, so an if with its } else {, and a signature over several
     lines with the body under it, are taken whole.
 
+    The lines right above a definition that the mode's `defun-prefix'
+    property matches at their start go with it: Rust's attributes, the
+    #[cfg(...)] over several lines too, Python's decorators, the template
+    line of C++. So do the comments right above it, doc comments and
+    block comments, when `narrow-to-defun-include-comments' is t, which
+    is what C-x n d reads, or when the function is given an argument,
+    (narrow-to-defun t); a blank line ends what is taken. The line after
+    an indented block that `defun-end' matches, as deep as the block's
+    first line, closes the block and goes with it: MATLAB's end.
+
         (put 'my-mode 'fold-method 'indentation)
         (put 'my-mode 'defun-start "\\s*(proc|func)\\b")
+        (put 'my-mode 'defun-prefix "\\s*@")
+        (put 'my-mode 'defun-end "\\s*end\\b")
+        (setq narrow-to-defun-include-comments t)
 
     C-x n p narrows to the page point is on: the text between two lines
     that start with a Control-L, the delimiters left out, as in Emacs.
@@ -131,6 +149,16 @@ DEFINITIONS AND PAGES
         (setq page-delimiter "^(\\x0c|;;; )")
         (narrow-to-page 1)                      ; the next page
 
+    C-x ] goes past the next delimiter, to the start of the next page,
+    and C-x [ to the start of the page point is on, or of the one before
+    when it is there; after either, ] and [ go on, and a prefix argument
+    moves that many pages. They stop at the ends of the part a buffer is
+    narrowed to. C-x C-p makes the page point is on the region, from its
+    start to past the delimiter that ends it, and C-x l says how many
+    lines it has, and how many are before point and after it:
+
+        Page has 12 lines (5 + 8)
+
 SEARCHING
     A search goes through the part alone. C-s and C-r find the matches
     inside it, go round to the top or the bottom of the part after a
@@ -142,11 +170,11 @@ SEARCHING
     it.
 
 LIMITS
-    narrow-to-defun leaves out the comments above a definition, and the
-    attributes and decorators, #[test] or @property, on their own lines.
-    In MATLAB, the end that closes a function is not part of it, as
-    folding leaves it in sight. There is no C-x [ or C-x ] to move by
-    pages.
+    A decorator whose arguments run over several lines, as @route( on
+    one line and its ) on another, stops what narrow-to-defun takes
+    above a Python definition. In C and C++, with no keyword a function
+    starts with, the definition is the outermost block around point: a
+    whole namespace, around a function in it.
 
 EXAMPLES
     Narrow to the region, or widen when the buffer is narrowed already,
@@ -171,6 +199,10 @@ KEYS
     C-x n n                 narrow-to-region
     C-x n d                 narrow-to-defun
     C-x n p                 narrow-to-page
+    C-x ]                   forward-page
+    C-x [                   backward-page
+    C-x C-p                 mark-page
+    C-x l                   count-lines-page
     C-x n w                 widen
 
 SEE ALSO

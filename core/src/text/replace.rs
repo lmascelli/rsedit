@@ -159,6 +159,9 @@ pub struct Replace {
     /// map the replace ends with when another key takes it down. A view
     /// written in Lisp asks its own way, and ends the replace itself.
     pub asked_by_question: bool,
+    /// The handles of the folds of the buffer opened to show the match being
+    /// offered, closed again when the replace moves past them or ends.
+    pub opened_folds: Vec<usize>,
 }
 
 impl Replace {
@@ -185,6 +188,7 @@ impl Replace {
             preserve_case,
             done: false,
             asked_by_question: false,
+            opened_folds: Vec::new(),
         }
     }
 

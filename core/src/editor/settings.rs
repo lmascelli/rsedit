@@ -18,7 +18,7 @@ use crate::jobs::watcher::WATCH_FILE_INTERVAL;
 use crate::primitives::fill::{
     FILL_COLUMN, FILL_COMMENTS, FILL_SEPARATE_COMMENTS, FILL_SEPARATE_LIST_ITEMS,
 };
-use crate::primitives::narrowing::PAGE_DELIMITER;
+use crate::primitives::narrowing::{NARROW_TO_DEFUN_INCLUDE_COMMENTS, PAGE_DELIMITER};
 use crate::primitives::terminals::{TERM_NAME, TERM_PALETTE, TERM_SCROLLBACK_LINES};
 use crate::primitives::verbs::DELETE_TRAILING_LINES;
 use risp::VARIABLE_DOCUMENTATION;
@@ -566,6 +566,14 @@ pub const SETTINGS: &[Setting] = &[
               Example:\n\
               \x20 (setq tab-width 8)\n\
               \x20 (put 'makefile-mode 'tab-width 8)",
+    },
+    Setting {
+        name: NARROW_TO_DEFUN_INCLUDE_COMMENTS,
+        doc: "Whether `narrow-to-defun', given no argument, takes the comments right above a \
+              definition with it, as it always takes the attributes and decorators there. nil \
+              unless you set it, as in Emacs; a blank line ends what is taken.\n\n\
+              Example:\n\
+              \x20 (setq narrow-to-defun-include-comments t)",
     },
     Setting {
         name: PAGE_DELIMITER,

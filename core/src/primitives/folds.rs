@@ -307,6 +307,11 @@ impl Lines {
         self.lines[line - self.first].0.max(self.from)
     }
 
+    /// Returns the number of the line after the last.
+    pub(super) fn after_last(&self) -> usize {
+        self.first + self.lines.len()
+    }
+
     /// Returns where LINE ends, before its newline, within the span.
     pub(super) fn end(&self, line: usize) -> usize {
         let (start, text) = &self.lines[line - self.first];
@@ -341,7 +346,7 @@ fn blank(line: &str) -> bool {
 
 /// Returns how many columns the blanks LINE starts with reach, a Tab to the
 /// next multiple of TAB_WIDTH.
-fn indentation(line: &str, tab_width: usize) -> usize {
+pub(super) fn indentation(line: &str, tab_width: usize) -> usize {
     let mut column = 0;
     for c in line.chars() {
         match c {

@@ -229,6 +229,13 @@ with the error when it fails."
 ;; The rectangle the region makes: the `rectangles' manual page.
 (define-key nil "C-x <space>" 'rectangle-mark-mode)
 
+;; Pages, the text between two lines that start with a Control-L: the
+;; `narrowing' manual page, where C-x n p is.
+(define-key nil "C-x ]" 'forward-page)
+(define-key nil "C-x [" 'backward-page)
+(define-key nil "C-x C-p" 'mark-page)
+(define-key nil "C-x l" 'count-lines-page)
+
 ;; ---------------------------------------------------------------------------
 ;; C-x r: rectangles
 ;; ---------------------------------------------------------------------------
@@ -283,12 +290,14 @@ with the error when it fails."
 ;; alone: the `keymaps' manual page. After C-x o, a bare o goes on to the
 ;; next window; after C-x z, z repeats again; undo and redo, often wanted
 ;; several times running, go on with u and r; after C-x e, e plays the macro
-;; again.
+;; again; after C-x ] and C-x [, ] and [ go on through the pages.
 (define-repeat-key 'other-window "o")
 (define-repeat-key 'repeat "z")
 (define-repeat-key 'undo "u")
 (define-repeat-key 'redo "r")
 (define-repeat-key 'kmacro-end-and-call-macro "e")
+(define-repeat-key 'forward-page "]")
+(define-repeat-key 'backward-page "[")
 
 ;; ---------------------------------------------------------------------------
 ;; Without a key here

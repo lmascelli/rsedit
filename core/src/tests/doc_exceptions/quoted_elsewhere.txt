@@ -21,6 +21,8 @@ table-cell-mode
 bold
 brackets
 close
+defun-end
+defun-prefix
 defun-start
 double-click-command
 escape

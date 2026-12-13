@@ -258,6 +258,52 @@ impl<B: BufferTrait> Buffer<B> {
             .collect()
     }
 
+    /// Opens the closed folds that keep a line from FIRST to LAST out of
+    /// sight, and closes again those of OPENED that do not: what a search
+    /// and a replace do for the match they show, as Emacs opens invisible
+    /// text for as long as a search is in it. With no lines, it closes all of
+    /// OPENED. Returns the folds now open for those lines, those of OPENED
+    /// around them included: what to pass as OPENED for the next match.
+    ///
+    /// Opened first and closed after, so that what is closed is never around
+    /// the lines, and point, on one of them, stays in sight. Closing does not
+    /// move point.
+    pub fn reveal_lines(
+        &mut self,
+        lines: Option<(usize, usize)>,
+        opened: Vec<usize>,
+    ) -> Vec<usize> {
+        let mut kept = Vec::new();
+        if let Some((first, last)) = lines {
+            for line in first..=last {
+                for id in self.folds_hiding(line) {
+                    self.folds.set_closed(id, false);
+                    kept.push(id);
+                }
+            }
+        }
+        for id in opened {
+            let around = lines.is_some_and(|(first, last)| {
+                (first..=last).any(|line| self.fold_spans_line(id, line))
+            });
+            if around {
+                kept.push(id);
+            } else {
+                self.folds.set_closed(id, true);
+            }
+        }
+        kept
+    }
+
+    /// Returns the lines from START to END are on, both kept within the text.
+    pub fn lines_of(&self, start: usize, end: usize) -> (usize, usize) {
+        let len = self.text.len();
+        (
+            self.text.cursor_1d_to_2d(start.min(len)).0,
+            self.text.cursor_1d_to_2d(end.min(len)).0,
+        )
+    }
+
     /// Returns whether point is on a line a closed fold keeps out of sight.
     pub fn point_hidden(&self) -> bool {
         self.folds.any_closed() && !self.folds_hiding(self.text.cursor_pos().0).is_empty()

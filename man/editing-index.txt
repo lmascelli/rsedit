@@ -329,6 +329,10 @@ NARROWING
         narrow-to-region          make a part the only part there is
         narrow-to-defun           narrow to the definition point is in
         narrow-to-page            narrow to the page point is on
+        forward-page              go to the start of the next page
+        backward-page             go to the start of the page
+        mark-page                 make the page the region
+        count-lines-page          how many lines the page has
         widen                     make all of the buffer accessible again
         buffer-narrowed-p         whether the buffer is narrowed
         save-restriction          run code, then put the narrowing back

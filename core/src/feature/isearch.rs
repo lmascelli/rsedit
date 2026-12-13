@@ -143,35 +143,8 @@ pub(crate) fn reveal<B: BufferTrait>(ctx: &EditorState<B>, session: &mut Isearch
     }
     session.opened_folds = ctx
         .with_buffer_mut(&session.buffer, |buf| {
-            let lines = found.map(|(start, end)| {
-                let len = buf.text.len();
-                (
-                    buf.text.cursor_1d_to_2d(start.min(len)).0,
-                    buf.text.cursor_1d_to_2d(end.min(len)).0,
-                )
-            });
-            let mut kept = Vec::new();
-            // Opened first and closed after, so that what is closed is never
-            // around the match, and point, at one end of it, stays in sight.
-            if let Some((first, last)) = lines {
-                for line in first..=last {
-                    for id in buf.folds_hiding(line) {
-                        buf.folds.set_closed(id, false);
-                        kept.push(id);
-                    }
-                }
-            }
-            for id in opened {
-                let around = lines.is_some_and(|(first, last)| {
-                    (first..=last).any(|line| buf.fold_spans_line(id, line))
-                });
-                if around {
-                    kept.push(id);
-                } else {
-                    buf.folds.set_closed(id, true);
-                }
-            }
-            kept
+            let lines = found.map(|(start, end)| buf.lines_of(start, end));
+            buf.reveal_lines(lines, opened)
         })
         .unwrap_or_default();
 }

@@ -2849,6 +2849,23 @@ seguente, poi il precedente, come fa Emacs con `end-of-defun` e
 cercate come le altre in un `Part`; quella prima del punto conta solo se vi
 finisce prima o al punto.
 
+Sopra la definizione scelta salgono le righe che le appartengono
+(`with_lines_above`): quelle che la proprietà `defun-prefix` riconosce,
+attributi e decoratori, anche quando un attributo è una lista su più righe, e
+con `INCLUDE-COMMENTS`, o `narrow-to-defun-include-comments`, i commenti. Una
+riga è un commento se comincia con un apri-commento della tabella sintattica o
+se un commento aperto sopra la attraversa (`context_at`), così le righe interne
+di un `/* ... */` contano; una riga vuota ferma la salita. Le righe salite
+contano già nella scelta, per i blocchi che cominciano poco sotto il punto:
+sull'attributo di una funzione dentro un `mod` vince la funzione. Un blocco
+indentato prende la riga seguente se `defun-end` la riconosce alla stessa
+profondità della prima: l'`end` di MATLAB, che il folding lascia in vista.
+`forward-page` e `backward-page` fanno i passi di Emacs, dentro la parte:
+oltre la fine del delimitatore seguente, partendo da un carattere più avanti
+all'inizio di una riga, e indietro fino alla fine di quello prima della
+pagina, scavalcando quello che finisce proprio al punto; `mark-page` e
+`count-lines-page` sono fatti di questi due passi.
+
 == I fold <fold>
 
 Un #emph[fold] nasconde le righe di un blocco sotto la prima, che resta in
@@ -2882,7 +2899,10 @@ non si tocca: la ricerca, le modifiche e il salvataggio lo vedono tutto.
   (`Row::append`), nella faccia `PLACEHOLDER_FACE`, il commento. Non è testo
   virtuale (@mark-overlay): sarebbe una seconda tabella da tenere al passo con
   la prima, e un segnaposto rimasto indietro dopo una modifica. Un clic sul
-  segnaposto cade alla fine della riga, come un clic dopo il suo testo.
+  segnaposto cade alla fine della riga, come un clic dopo il suo testo, e il
+  punto alla fine della riga si disegna davanti al segnaposto, dove la riga
+  finisce: la riga ricorda in `Row::tail` la cella da cui il segnaposto
+  comincia, e `line_cell` la dà per la colonna della fine.
 + *Le evidenziazioni seguono le righe disegnate.* Con dei fold chiusi le righe di
   una finestra non sono più consecutive: `DrawnLines` dice quali sono, dalla
   prima della finestra fino a quante ne entrano, e le evidenziazioni ---
@@ -2899,13 +2919,22 @@ non si tocca: la ricerca, le modifiche e il salvataggio lo vedono tutto.
   nascondono la riga del punto, come la `foldopen` di Vim. Un fold si apre
   quando il punto ci entra, invece di rifiutare il movimento: un movimento
   rifiutato sarebbe un comando che non fa ciò che dice.
-+ *La ricerca incrementale li apre per il tempo che serve.* Durante la ricerca
-  il buffer corrente è il minibuffer, e il passo dopo il comando non tocca il
-  buffer cercato: `feature/isearch.rs::reveal` apre i fold chiusi intorno alla
-  corrispondenza, se li ricorda in `Isearch::opened_folds`, e richiude quelli
-  aperti prima che non la circondano più. `Invio` lascia aperti quelli intorno
-  alla corrispondenza su cui si ferma; `C-g` richiude tutti quelli che ha
-  aperto, come rimette il punto dove era.
++ *La ricerca e la sostituzione li aprono per il tempo che serve.* Durante la
+  ricerca il buffer corrente è il minibuffer, e il passo dopo il comando non
+  tocca il buffer cercato: `Buffer::reveal_lines` apre i fold chiusi intorno
+  alle righe della corrispondenza, e richiude quelli aperti prima che non la
+  circondano più; `Isearch::opened_folds` li ricorda da un passo all'altro.
+  `Invio` lascia aperti quelli intorno alla corrispondenza su cui si ferma;
+  `C-g` richiude tutti quelli che ha aperto, come rimette il punto dove era.
+  `query-replace` fa lo stesso per la corrispondenza che offre
+  (`show_replace_match`, con `Replace::opened_folds`), e alla fine richiude
+  tutto: quello in cui resta il punto lo riapre il passo dopo il comando.
++ *Una visita apre il posto anche quando il fuoco torna indietro.*
+  `next-error` e la visita da `occur` lasciano il buffer visitato corrente, e
+  il passo dopo il comando basterebbe; un'anteprima rimette il fuoco
+  sull'elenco prima che il comando finisca, e `visit_index` apre perciò i fold
+  intorno al punto del buffer visitato subito dopo la visita. Il conteggio e
+  le righe di `occur` contano anche il testo piegato, come in Emacs.
 
 Le primitive sono in `primitives/folds.rs`, sul modello di quelle degli overlay:
 `make-fold` dà un numero che nomina il fold e non si riusa, `folds-at` dà i più

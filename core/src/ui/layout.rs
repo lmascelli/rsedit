@@ -79,6 +79,10 @@ pub struct Row {
     /// it: the end of the part a buffer is narrowed to. `None` for a line
     /// drawn to its end.
     limit: Option<usize>,
+    /// The cell a fold's placeholder starts at, when one is drawn after the
+    /// line: where point at the end of the line is drawn, in front of it, as
+    /// the line ends there. `None` for a row without one.
+    tail: Option<usize>,
 }
 
 impl Row {
@@ -98,6 +102,7 @@ impl Row {
             last: true,
             wrapped: false,
             limit: None,
+            tail: None,
         }
     }
 
@@ -118,6 +123,12 @@ impl Row {
         };
         match columns.get(column) {
             Some((start, _)) => *start,
+            // The end of a folded line: in front of the placeholder.
+            None if column == self.length
+                && let Some(tail) = self.tail =>
+            {
+                tail
+            }
             // Past the end of the line, one cell per column, and not clamped:
             // a selection runs one column past a line's end to show the
             // newline as selected.
@@ -254,6 +265,7 @@ impl Row {
             ));
         }
         let start = self.cells;
+        self.tail = Some(start);
         for c in text.chars() {
             // One line of text: what would break it, or reach a Tab stop,
             // is a space.
@@ -334,6 +346,7 @@ impl Row {
                 length: self.length,
                 cells: self.cells,
                 limit: self.limit,
+                tail: self.tail,
             })
             .collect()
     }
@@ -619,6 +632,7 @@ fn compose_row(
         last: true,
         wrapped: false,
         limit: None,
+        tail: None,
     }
 }
 

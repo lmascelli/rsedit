@@ -758,4 +758,82 @@ mod tests {
         );
         assert_eq!(number("(length (folds-in 0 100))", &env, &ctx), 2);
     }
+
+    // ---------------- a replace, a preview, the cursor ----------------
+
+    /// A "cat" on each of two lines that two closed folds hide: the first
+    /// fold hides line 1, the second line 3.
+    const TWO_CATS: &str = "x\n  cat\ny\n  cat\nz\n";
+
+    #[test]
+    fn a_replace_opens_the_fold_of_the_match_it_offers_and_closes_it_after() {
+        let (ctx, env) = editor(TWO_CATS);
+        run("(make-fold 1 7) (make-fold 9 15)", &env, &ctx);
+        assert_eq!(closed(&ctx), vec![true, true]);
+        run(r#"(query-replace "cat" "dog")"#, &env, &ctx);
+        assert_eq!(closed(&ctx), vec![false, true], "the first match shows");
+        run("(replace-skip)", &env, &ctx);
+        assert_eq!(closed(&ctx), vec![true, false], "and then the second");
+        run("(replace-this)", &env, &ctx);
+        assert_eq!(text(&ctx), "x\n  cat\ny\n  dog\nz\n");
+        assert_eq!(closed(&ctx), vec![true, true], "nothing left to show");
+    }
+
+    #[test]
+    fn a_replace_left_halfway_closes_what_it_opened() {
+        let (ctx, env) = editor(TWO_CATS);
+        run("(make-fold 1 7) (make-fold 9 15)", &env, &ctx);
+        run(r#"(query-replace "cat" "dog")"#, &env, &ctx);
+        assert_eq!(closed(&ctx), vec![false, true]);
+        run("(replace-abandon)", &env, &ctx);
+        assert_eq!(closed(&ctx), vec![true, true]);
+        assert_eq!(point(&ctx), 0, "back where it began");
+    }
+
+    #[test]
+    fn a_replace_from_the_keys_leaves_open_the_fold_point_ends_in() {
+        let (ctx, env) = editor(TWO_CATS);
+        run("(make-fold 1 7) (make-fold 9 15)", &env, &ctx);
+        press("M-%", &env, &ctx);
+        type_text("cat", &env, &ctx);
+        press("<ret>", &env, &ctx);
+        type_text("dog", &env, &ctx);
+        press("<ret>", &env, &ctx);
+        assert_eq!(closed(&ctx), vec![false, true]);
+        // No to the first, and done at the second: point stays on it.
+        type_text("n", &env, &ctx);
+        type_text("q", &env, &ctx);
+        assert_eq!(text(&ctx), TWO_CATS);
+        assert_eq!(closed(&ctx), vec![true, false]);
+    }
+
+    #[test]
+    fn a_preview_from_occur_opens_the_fold_the_line_is_in() {
+        let (ctx, env) = editor(TWO_CATS);
+        eval_str(&module_source("occur"), &env, &ctx).expect("loading occur");
+        run("(make-fold 1 7) (make-fold 9 15)", &env, &ctx);
+        run(r#"(occur "cat")"#, &env, &ctx);
+        let listing = ctx.get_current_buffer_name();
+        assert_ne!(listing, "*scratch*", "the listing is shown");
+        run(&format!("(results-visit 1 \"{listing}\" t)"), &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), listing, "a preview stays");
+        assert_eq!(closed(&ctx), vec![true, false]);
+    }
+
+    #[test]
+    fn point_at_the_end_of_a_folded_line_is_drawn_in_front_of_the_placeholder() {
+        let (ctx, env) = editor("fn a {\n  b\n}\nc\n");
+        run("(make-fold 6 10) (goto-char 6)", &env, &ctx);
+        let shown = view(&ctx, &env);
+        assert!(
+            shown.lines[0].trim_end().len() > "fn a {".len()
+                && shown.lines[0].starts_with("fn a {"),
+            "the placeholder follows the line: {:?}",
+            shown.lines[0]
+        );
+        assert_eq!(shown.cursor_rel_pos, Some((6, 0)));
+        // Point at the end of a line with no fold is past its end, as ever.
+        run("(goto-char 12)", &env, &ctx);
+        assert_eq!(view(&ctx, &env).cursor_rel_pos, Some((1, 1)));
+    }
 }

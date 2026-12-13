@@ -434,6 +434,12 @@ pub fn create_global_env<B: BufferTrait>()
         ELispExp::t(),
     );
 
+    // The comments above a definition left out of narrow-to-defun's part.
+    env.set_variable(
+        crate::primitives::narrowing::NARROW_TO_DEFUN_INCLUDE_COMMENTS.into(),
+        ELispExp::nil(),
+    );
+
     // The line a page ends at: one that starts with a Control-L.
     env.set_variable(
         crate::primitives::narrowing::PAGE_DELIMITER.into(),

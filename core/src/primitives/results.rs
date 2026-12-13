@@ -318,6 +318,9 @@ fn visit_index<B: BufferTrait>(
     if matches!(visited, Ok(true)) {
         let target = ctx.get_current_buffer_name();
         with_results_mut(ctx, buffer, |results| results.marked = Some(target));
+        // A place a fold hides opens, now: a preview leaves the buffer before
+        // the command ends, which opens the folds of the current one only.
+        ctx.with_current_buffer_mut(|buf| buf.reveal_point());
     }
 
     if preview {

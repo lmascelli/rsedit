@@ -13,6 +13,9 @@
 (make-mode 'cpp-mode)
 
 (put 'cpp-mode 'raw-string-styles nil)
+;; The template line and the attributes above a definition go with it, for
+;; `narrow-to-defun'.
+(put 'cpp-mode 'defun-prefix "\\s*(template\\b|\\[\\[)")
 
 (defconst c-keywords
   '("auto" "break" "case" "const" "continue" "default" "do" "else" "enum"

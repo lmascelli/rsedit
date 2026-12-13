@@ -86,21 +86,31 @@ impl<B: BufferTrait> EditorState<B> {
 
     /// Puts point on the match being offered and marks it, or clears the mark
     /// when nothing is left to offer. Every view wants both; one that draws
-    /// its own removes the overlay.
+    /// its own removes the overlay. The folds that hide the match open for
+    /// as long as it is offered, as for a search, and close again after.
     fn show_replace_match(&self) {
-        let bounds = self.runtime(|runtime| {
-            runtime
-                .replace()
-                .and_then(|session| session.found.as_ref())
-                .map(|found| (found.start, found.end))
+        let (bounds, opened) = self.runtime_mut(|runtime| match runtime.replace_mut() {
+            Some(session) => (
+                session.found.as_ref().map(|found| (found.start, found.end)),
+                std::mem::take(&mut session.opened_folds),
+            ),
+            None => (None, Vec::new()),
         });
-        self.with_current_buffer_mut(|buf| {
+        let kept = self.with_current_buffer_mut(|buf| {
             buf.overlays.remove_category(Some(REPLACE_OVERLAY));
+            let kept =
+                buf.reveal_lines(bounds.map(|(start, end)| buf.lines_of(start, end)), opened);
             if let Some((start, end)) = bounds {
                 buf.overlays
                     .add(start, end, Face::REPLACE_MATCH, 100, REPLACE_OVERLAY.into());
                 let (line, column) = buf.text.cursor_1d_to_2d(start);
                 buf.text.cursor_move(line, column);
+            }
+            kept
+        });
+        self.runtime_mut(|runtime| {
+            if let Some(session) = runtime.replace_mut() {
+                session.opened_folds = kept;
             }
         });
     }
@@ -252,6 +262,11 @@ impl<B: BufferTrait> EditorState<B> {
         let Some(session) = self.runtime_mut(|runtime| runtime.take_replace()) else {
             return 0;
         };
+        // The folds opened for the last match close again; one left around
+        // point opens after the command, as every fold point is left in.
+        self.with_buffer_mut(&session.buffer, |buf| {
+            buf.reveal_lines(None, session.opened_folds.clone());
+        });
         self.with_current_buffer_mut(|buf| {
             buf.overlays.remove_category(Some(REPLACE_OVERLAY));
             if restore_point {
