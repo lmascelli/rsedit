@@ -1959,6 +1959,10 @@ dimentichi il testo.
   consulta prima della globale, e una sequenza cominciata sotto l'una non deve
   restare a metà nell'altra. `pending_keys` è un vettore che si riempie e si
   svuota, così il tasto che è da solo un legame non alloca nulla.
++ *Prefissi locali stampabili.* Quando una mappa riserva un tasto come
+  prefisso, `binding_below_transient` cerca nelle mappe successive solo
+  associazioni esplicite per quel tasto. Il ripiego che inserisce un
+  carattere lascerebbe altrimenti irraggiungibile la sequenza locale.
 + *La cattura segue la risoluzione vera.* `read-key-sequence` non intercetta i
   tasti prima della risoluzione: li accumula nella stessa sequenza, così un
   `C-x` a metà si vede come sempre, e devia solo al posto dell'esecuzione. Ciò
@@ -13294,10 +13298,23 @@ tutti i buffer.
 `C-x <left>` e `C-x <right>`, `previous-buffer` e `next-buffer`, percorrono
 la storia della finestra con il focus, `window-history` (@primitive-finestre).
 
-+ *Il buffer è lo stato, come in dired.* Ogni comando rilegge il nome dalla
-  riga, per colonna e non dividendo sugli spazi, che un nome può contenere. Un
-  nome che non è più vivo dice che l'elenco è vecchio: lo si dice, non si
-  agisce.
++ *Una sola vista.* `ibuffer` apre lo stesso elenco di `buffer-list`.
+  Il modulo applica i filtri cumulativi ai nomi offerti dalla scheda.
+  Per l’ordine recente interseca quei nomi con `recent-buffer-names`.
+  Il confronto stabile usa gruppo e chiave calcolati una volta per voce.
+  Le primitive `buffer-size` e `buffer-read-only-p` leggono un buffer per
+  nome senza selezionarlo. La dimensione comprende anche il testo nascosto
+  da una restrizione.
++ *Righe e identità.* La vista associa a ogni riga un’intestazione o una
+  coppia di nome e numero, e conserva la versione del testo. Una modifica
+  manuale invalida la corrispondenza. Il numero e i segni vivono nel buffer
+  di destinazione con `buffer-put`. Restano dopo una rinomina e scompaiono
+  alla chiusura. Un buffer aperto con lo stesso nome riceve un nuovo numero.
++ *Azioni sulle righe visibili.* I filtri e i gruppi chiusi restano nella
+  vista. Le operazioni collettive prendono le righe visibili all’avvio
+  e ricontrollano le identità dopo i salvataggi e le conferme. Se tutte
+  le selezioni sono nascoste, il punto non diventa un bersaglio implicito.
+  Il salvataggio toglie il segno alla singola conferma di successo.
 + *Una passeggiata, non la storia com'è.* Mostrare un buffer mette in testa
   alla storia quello lasciato: andare indietro sulla storia così com'è
   rimbalzerebbe tra gli ultimi due. `buffer-list--walk` tiene l'ordine da cui

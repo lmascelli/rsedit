@@ -1,5 +1,5 @@
-//! `buffer-list.lisp`: the listing and `C-x b`, and the names read back off
-//! the screen, by column, refused when the buffer is gone.
+//! `buffer-list.lisp`: the listing and `C-x b`, including filtered and grouped rows
+//! and marks that stay with their original buffer.
 //!
 //! Design: `doc/architettura-editor.typ, <mod-buffer-list>`.
 #[cfg(test)]
@@ -176,8 +176,7 @@ mod tests {
 
     #[test]
     fn a_name_with_spaces_in_it_is_still_read_whole() {
-        // Why the name is read by column rather than split on whitespace --
-        // `*Buffer List*` itself has a space in it.
+        // The row identifies its buffer independently of whitespace.
         let (ctx, env) = editor();
         run(
             r#"(buffer-create "two words" 'fundamental-mode) (buffer-list)"#,
@@ -415,6 +414,253 @@ mod tests {
             ctx,
         );
         path
+    }
+
+    #[test]
+    fn ibuffer_uses_the_same_mode_and_stack_of_filters_as_the_buffer_list() {
+        let (ctx, env) = editor();
+        let eval = |s: &str| run(s, &env, &ctx);
+        eval(
+            r#"(make-mode 'toy-mode)
+                (buffer-create "toy one" 'toy-mode)
+                (buffer-create "toy two")
+                (buffer-create "spare") (ibuffer)"#,
+        );
+        assert!(eval("(eq (major-mode) 'buffer-list-mode)").is_truthy());
+        press('/', &env, &ctx);
+        press('n', &env, &ctx);
+        assert!(ctx.minibuffer_is_open());
+        answer("^toy", &env, &ctx);
+        assert!(!listing(&env, &ctx).contains("spare"));
+        eval(r#"(buffer-list-filter-by-mode "^toy-mode$")"#);
+        assert!(listing(&env, &ctx).contains("toy one"));
+        assert!(!listing(&env, &ctx).contains("toy two"));
+        let before = listing(&env, &ctx);
+        eval(r#"(buffer-list-filter-by-name "[") (buffer-list-refresh)"#);
+        assert_eq!(listing(&env, &ctx), before);
+        press('/', &env, &ctx);
+        press('p', &env, &ctx);
+        assert!(listing(&env, &ctx).contains("toy two"));
+        assert!(eval(r#"(member "spare" (switch-to-buffer-candidates ""))"#).is_truthy());
+        eval("(buffer-list-filter-modified)");
+        assert!(listing(&env, &ctx).contains("No matching buffers"));
+        eval("(buffer-list-kill)");
+        assert!(ctx.has_buffer("toy two"));
+        press('/', &env, &ctx);
+        press('/', &env, &ctx);
+        assert!(listing(&env, &ctx).contains("spare"));
+    }
+
+    #[test]
+    fn size_and_access_use_named_buffers_without_moving_point_or_widening() {
+        let (ctx, env) = editor();
+        let eval = |s: &str| run(s, &env, &ctx);
+        eval(
+            r#"(buffer-create "short") (switch-to-buffer "short")
+                (insert "😀λ") (narrow-to-region 0 1) (set-buffer-read-only t)
+                (buffer-create "long") (switch-to-buffer "long") (insert "abc")
+                (buffer-list)"#,
+        );
+        assert_eq!(eval(r#"(buffer-size "short")"#), LispExp::number(2.0));
+        assert!(eval(r#"(buffer-read-only-p "short")"#).is_truthy());
+        assert!(eval(r#"(buffer-size "missing")"#).is_nil());
+        assert!(
+            eval(r#"(with-current-buffer "short" (lambda () (buffer-narrowed-p)))"#).is_truthy()
+        );
+        press_on("short", 'g', &env, &ctx);
+        press(',', &env, &ctx);
+        press(',', &env, &ctx);
+        assert!(line_of("long", &env, &ctx) < line_of("short", &env, &ctx));
+        assert_eq!(
+            eval("(buffer-list--name-here)"),
+            LispExp::string("short".into())
+        );
+        press('i', &env, &ctx);
+        assert!(line_of("long", &env, &ctx) > line_of("short", &env, &ctx));
+        eval("(buffer-list-filter-read-only) (buffer-list-filter-larger 1)");
+        let listing = listing(&env, &ctx);
+        assert!(
+            listing
+                .lines()
+                .any(|l| l.contains("short") && l.contains("RO"))
+        );
+        assert!(!listing.contains("long"));
+    }
+
+    #[test]
+    fn folded_groups_do_not_receive_bulk_or_flagged_actions() {
+        let (ctx, env) = editor();
+        run(
+            r#"(make-mode 'toy-mode) (buffer-create "fold me" 'toy-mode)
+               (buffer-create "other") (buffer-list)"#,
+            &env,
+            &ctx,
+        );
+        press_on("fold me", 'd', &env, &ctx);
+        press_on("fold me", 'G', &env, &ctx);
+        assert!(listing(&env, &ctx).contains("[-] toy-mode (1)"));
+        ctx.handle_key_event(KeyEvent::new(KeyCode::Tab), &env);
+        let text = listing(&env, &ctx);
+        assert!(
+            text.contains("[+] toy-mode (1)") && !text.contains("fold me"),
+            "{text}"
+        );
+        press('x', &env, &ctx);
+        assert!(ctx.has_buffer("fold me"));
+        assert!(run("(buffer-list--name-here)", &env, &ctx).is_nil());
+        ctx.handle_key_event(KeyEvent::new(KeyCode::Enter), &env);
+        assert_eq!(marks_of("fold me", &env, &ctx), "D ");
+        press('x', &env, &ctx);
+        assert!(!ctx.has_buffer("fold me") && ctx.has_buffer("other"));
+    }
+
+    #[test]
+    fn invert_and_regexp_marks_protect_hidden_selections_and_flags() {
+        let (ctx, env) = editor();
+        spares(&env, &ctx);
+        press_on("one", 'm', &env, &ctx);
+        press_on("two", 'd', &env, &ctx);
+        run(r#"(buffer-list-filter-by-name "^t")"#, &env, &ctx);
+        press_on("three", 'D', &env, &ctx);
+        assert!(ctx.has_buffer("three") && ctx.has_buffer("one"));
+        press('*', &env, &ctx);
+        press('*', &env, &ctx);
+        assert_eq!(marks_of("two", &env, &ctx), "D ");
+        assert_eq!(marks_of("three", &env, &ctx), "> ");
+        press('t', &env, &ctx);
+        assert_eq!(marks_of("three", &env, &ctx), "  ");
+        run(
+            r#"(buffer-list-mark-by-name "three") (buffer-list-kill)"#,
+            &env,
+            &ctx,
+        );
+        assert!(!ctx.has_buffer("three") && ctx.has_buffer("one"));
+        run("(buffer-list-clear-filters)", &env, &ctx);
+        assert_eq!(marks_of("one", &env, &ctx), "> ");
+        assert_eq!(marks_of("two", &env, &ctx), "D ");
+    }
+
+    #[test]
+    fn pending_actions_never_follow_a_reused_name() {
+        let (ctx, env) = editor();
+        spares(&env, &ctx);
+        press_on("one", 'd', &env, &ctx);
+        run(
+            r#"(close-buffer "one") (buffer-create "one")
+               (switch-to-buffer "*Buffer List*") (buffer-list-execute)
+               (buffer-list-refresh)"#,
+            &env,
+            &ctx,
+        );
+        assert!(ctx.has_buffer("one"));
+        assert_eq!(marks_of("one", &env, &ctx), "  ");
+        press_on("two", 'm', &env, &ctx);
+        run(
+            r#"(switch-to-buffer "two") (rename-buffer "renamed") (buffer-list)"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(marks_of("renamed", &env, &ctx), "> ");
+    }
+
+    #[test]
+    fn file_filters_and_saving_only_affect_the_visible_selection() {
+        let (ctx, env) = editor();
+        let hidden = dirty_file("hidden", &env, &ctx);
+        let shown = dirty_file("visible", &env, &ctx);
+        let name = hidden.file_name().unwrap().to_string_lossy();
+        run("(buffer-list)", &env, &ctx);
+        press_on(&name, 's', &env, &ctx);
+        run(
+            r#"(buffer-list-filter-by-file "list-visible") (buffer-list-mark-unsaved)"#,
+            &env,
+            &ctx,
+        );
+        press('S', &env, &ctx);
+        press('x', &env, &ctx);
+        assert_eq!(std::fs::read_to_string(&shown).unwrap(), "before after");
+        assert_eq!(std::fs::read_to_string(&hidden).unwrap(), "before");
+        run("(buffer-list-clear-filters)", &env, &ctx);
+        assert_eq!(marks_of(&name, &env, &ctx), " S");
+        let _ = std::fs::remove_file(hidden);
+        let _ = std::fs::remove_file(shown);
+    }
+
+    #[test]
+    fn jump_and_other_window_keep_the_view_and_scope() {
+        let (ctx, env) = editor();
+        spares(&env, &ctx);
+        run(r#"(buffer-list-filter-by-name "^t")"#, &env, &ctx);
+        press('j', &env, &ctx);
+        assert!(ctx.minibuffer_is_open());
+        assert_eq!(
+            strings(r#"(minibuffer-candidates "thr")"#, &env, &ctx),
+            ["three"]
+        );
+        answer("three", &env, &ctx);
+        assert_eq!(
+            run("(buffer-list--name-here)", &env, &ctx),
+            LispExp::string("three".into())
+        );
+        press('o', &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), "three");
+        assert_eq!(
+            run("(length (window-list))", &env, &ctx),
+            LispExp::number(2.0)
+        );
+        run("(other-window)", &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), "*Buffer List*");
+        assert!(!listing(&env, &ctx).contains("one"));
+    }
+
+    #[test]
+    fn recent_order_and_project_groups_stay_within_the_listed_names() {
+        let (ctx, env) = editor();
+        run(
+            r#"(buffer-create "a") (buffer-create "b") (buffer-create "hidden")
+               (switch-to-buffer "a") (switch-to-buffer "b")
+               (defun visible-names () '("a" "b"))
+               (add-hook nil "listed-buffers-functions" 'visible-names)
+               (defun project-of-buffer (name) (if (equal name "a") "/src/" nil))
+               (setq buffer-list-sort-key 'recent) (buffer-list)"#,
+            &env,
+            &ctx,
+        );
+        assert!(line_of("b", &env, &ctx) < line_of("a", &env, &ctx));
+        assert!(!listing(&env, &ctx).contains("hidden"));
+        for group in ["mode", "directory", "project"] {
+            press('G', &env, &ctx);
+            assert!(listing(&env, &ctx).contains(&format!("Group: {group}")));
+        }
+        let groups = listing(&env, &ctx);
+        assert!(
+            groups.contains("[-] /src/ (1)") && groups.contains("[-] No project (1)"),
+            "{groups}"
+        );
+        press('G', &env, &ctx);
+        assert!(!listing(&env, &ctx).contains("Group:"));
+    }
+
+    #[test]
+    fn large_nonfile_selection_can_be_sorted_and_skipped_in_one_save() {
+        let (ctx, env) = editor();
+        run(
+            r#"(dotimes (i 200) (buffer-create (format "item-%d" i)))
+               (setq buffer-list-sort-key 'name)
+               (buffer-list) (buffer-list-filter-by-name "^item-")
+               (buffer-list-mark-all) (buffer-list-save)"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            listing(&env, &ctx)
+                .lines()
+                .filter(|line| line.starts_with('>'))
+                .count(),
+            200
+        );
+        assert!(ctx.get_echo_message().contains("Skipped 200"));
+        assert_eq!(ctx.get_current_buffer_name(), "*Buffer List*");
     }
 
     #[test]

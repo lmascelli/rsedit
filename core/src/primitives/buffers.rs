@@ -244,15 +244,29 @@ primitive!(buffer_get, args, _env, ctx, {
         .unwrap_or_else(ELispExp::nil))
 });
 
-pub const BUFFER_READ_ONLY_P_DOC: &str = "(buffer-read-only-p): Return t when the current buffer \
-         refuses changes to its text, nil otherwise.";
+pub const BUFFER_READ_ONLY_P_DOC: &str = "(buffer-read-only-p &optional BUFFER): Return t when \
+         BUFFER, the current one by default, refuses changes to its text. Return nil for a \
+         writable or missing buffer.";
 
-primitive!(buffer_read_only_p, _args, _env, ctx, {
-    let read_only = ctx.with_current_buffer(|buf| buf.read_only());
+primitive!(buffer_read_only_p, args, _env, ctx, {
+    let name = buffer_argument(args, ctx)?;
+    let read_only = ctx.with_buffer(&name, |buf| buf.read_only()) == Some(true);
     Ok(if read_only {
         ELispExp::t()
     } else {
         ELispExp::nil()
+    })
+});
+
+pub const BUFFER_SIZE_DOC: &str = "(buffer-size &optional BUFFER): Return the character count of \
+         BUFFER, the current one by default, including text outside any narrowing. Return nil \
+         if the buffer does not exist.";
+
+primitive!(buffer_size, args, _env, ctx, {
+    let name = buffer_argument(args, ctx)?;
+    Ok(match ctx.with_buffer(&name, |buf| buf.text.len()) {
+        Some(size) => ELispExp::number(size as f64),
+        None => ELispExp::nil(),
     })
 });
 
@@ -630,6 +644,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         close_buffer_confirmed,
         CLOSE_BUFFER_CONFIRMED_DOC,
     );
+    into.function("buffer-size", buffer_size, BUFFER_SIZE_DOC);
     into.function("buffer-string", buffer_string, BUFFER_STRING_DOC);
     into.function("clear-buffer", clear_buffer, CLEAR_BUFFER_DOC);
     into.function(

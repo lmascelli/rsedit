@@ -25,7 +25,8 @@ SYNOPSIS
     (clear-buffer)
     (read-only-mode &optional ARG)
     (set-buffer-read-only FLAG)
-    (buffer-read-only-p)
+    (buffer-read-only-p &optional BUFFER)
+    (buffer-size &optional BUFFER)
     (buffer-modified-p &optional BUFFER)
     (buffer-modified-tick &optional BUFFER)
     (set-buffer-modified-p FLAG)
@@ -36,6 +37,36 @@ SYNOPSIS
     (buffer-get KEY &optional BUFFER)
 
     (buffer-list)
+    (ibuffer)
+    (buffer-list-jump)
+    (buffer-list-other-window)
+    (buffer-list-filter-by-name REGEXP)
+    (buffer-list-filter-by-mode REGEXP)
+    (buffer-list-filter-by-file REGEXP)
+    (buffer-list-filter-modified)
+    (buffer-list-filter-files)
+    (buffer-list-filter-read-only)
+    (buffer-list-filter-special)
+    (buffer-list-filter-larger SIZE)
+    (buffer-list-filter-smaller SIZE)
+    (buffer-list-pop-filter)
+    (buffer-list-clear-filters)
+    (buffer-list-cycle-sort)
+    (buffer-list-invert-sort)
+    (buffer-list-cycle-group)
+    (buffer-list-toggle-group)
+    (buffer-list-mark-all)
+    (buffer-list-toggle-marks)
+    (buffer-list-mark-modified)
+    (buffer-list-mark-unsaved)
+    (buffer-list-mark-read-only)
+    (buffer-list-mark-special)
+    (buffer-list-mark-by-name REGEXP)
+    (buffer-list-mark-by-mode REGEXP)
+    (buffer-list-mark-by-file REGEXP)
+    buffer-list-sort-key
+    buffer-list-reverse-sort
+    buffer-list-group-by
     (buffer-list-select)
     (buffer-list-mark)
     (buffer-list-flag-kill)
@@ -82,15 +113,47 @@ SWITCHING
     window showed. The walk goes on while the window stays as it left it;
     showing another buffer there, or closing one it showed, starts it
     anew from there. `window-history' (see windows) gives the list.
-    C-x C-b lists every buffer, one per line:
 
-          * notes.txt        fundamental-mode  /home/me/notes.txt
-            *scratch*        fundamental-mode
+THE BUFFER LIST
+    C-x C-b, M-x buffer-list and M-x ibuffer open the same read-only
+    listing. The first line shows how many buffers match, the order,
+    grouping and active filters. Three flags precede the name. The third,
+    *, means there are unsaved changes. Size counts characters in the
+    whole buffer, even if narrowed. The listing omits its own size. RO
+    means read-only. Mode and File show the major mode and visited path.
 
-    Three columns of marks, then the name, the mode and the file: the
-    third is * for unsaved changes, and the first two are the marks below.
-    In the listing, Return switches to the buffer on the line, g lists
-    again, and q puts the listing away.
+    Use n and p to move, j to jump by name with completion, Return to
+    visit a buffer, o to visit it in another window and q to close the
+    listing. Use g to refresh, keeping the same buffer when possible.
+
+FILTERS AND GROUPS
+    Each filter narrows the current list. For example, type / m and
+    enter rust-mode, then / i to see modified Rust buffers. Use / p to
+    remove the last condition and / / to clear filters and expand groups.
+    These choices leave C-x b and the tab's own list of buffers alone.
+
+        / n   name regexp         / m   mode regexp
+        / f   file path regexp    / v   buffers visiting files
+        / i   modified            / r   read-only
+        / *   names starting *    / >   larger than a character count
+        / <   smaller than a character count
+
+    Press , to cycle through name, size (largest first), mode, file,
+    most recent and the supplied order. Press i to reverse. G groups by
+    mode, directory, project and then returns to a flat list. Tab folds
+    or unfolds the current group. Return on a heading does the same.
+    Group counts include folded rows. Refresh if project discovery is
+    still pending. Filters and folds last until you close the listing.
+
+    To choose defaults in Lisp, for example:
+
+        (setq buffer-list-sort-key 'size
+              buffer-list-reverse-sort nil
+              buffer-list-group-by 'mode)
+
+    Sort keys are name, size, mode, file, recent and nil. Group by mode,
+    directory, project or nil, or supply a function taking a buffer name
+    and returning a group label. Refresh with g after changing a setting.
 
 MARKING BUFFERS
         m               mark the buffer with >, for D and S
@@ -103,15 +166,21 @@ MARKING BUFFERS
         D               kill the > buffers, or this one
         S               save the > buffers, or this one
 
-    As in Emacs' Buffer Menu: m, d, s and u go on to the next line, the
-    marks stay when the listing is drawn again, and
+    Mark visible rows together with * * or invert the selection with t.
+    Use * m for modified buffers, * u for modified file buffers, * r for
+    read-only buffers and * s for names starting with an asterisk. Use
+    % n, % m and % f to mark by a name, mode or path regexp. These
+    commands skip the listing and preserve deletion and save flags.
 
-        D * notes.txt        fundamental-mode  /home/me/notes.txt
-        >   *scratch*        fundamental-mode
-         S  todo.org         fundamental-mode  /home/me/todo.org
+    The first column holds > or D. The second holds S. The keys m, d,
+    s and u move on to the next buffer. A buffer visiting no file cannot
+    be flagged for saving. Marks follow a buffer through renames and
+    redraws, including filtering and folding.
 
-    has notes.txt flagged to be killed, *scratch* marked, and todo.org
-    flagged to be saved. s refuses a buffer that visits no file.
+    D, S and x act only on visible rows. If every > mark is hidden,
+    D and S do nothing. When no > marks exist, D and S use the row at
+    point. U clears all marks, even those hidden by a filter or fold.
+    Try / i, * u and S to save all visible modified file buffers.
 
     Killing asks once, when some of the buffers have unsaved changes, with
     `yes-or-no': yes kills them all, files too, with no second question
@@ -210,6 +279,10 @@ BUFFERS FROM LISP
     keeps it from looking modified, with no ** in its status line and no *
     in the buffer list.
 
+    `buffer-size' counts characters without changing the current buffer.
+    It and `buffer-read-only-p' accept an optional buffer name. They
+    return nil for a missing buffer.
+
     `buffer-modified-tick' is a number that changes at every change to
     the text, undo and redo included, and at nothing else: saving and
     `set-buffer-modified-p' leave it alone. `buffer-modified-p' says
@@ -294,6 +367,32 @@ KEYS IN BUFFER LIST MODE
     D                       buffer-list-kill
     S                       buffer-list-save
     g                       buffer-list-refresh
+    j                       buffer-list-jump
+    o                       buffer-list-other-window
+    ,                       buffer-list-cycle-sort
+    i                       buffer-list-invert-sort
+    G                       buffer-list-cycle-group
+    <tab>                   buffer-list-toggle-group
+    / n                     buffer-list-filter-by-name
+    / m                     buffer-list-filter-by-mode
+    / f                     buffer-list-filter-by-file
+    / i                     buffer-list-filter-modified
+    / v                     buffer-list-filter-files
+    / r                     buffer-list-filter-read-only
+    / *                     buffer-list-filter-special
+    / >                     buffer-list-filter-larger
+    / <                     buffer-list-filter-smaller
+    / p                     buffer-list-pop-filter
+    / /                     buffer-list-clear-filters
+    t                       buffer-list-toggle-marks
+    * *                     buffer-list-mark-all
+    * m                     buffer-list-mark-modified
+    * u                     buffer-list-mark-unsaved
+    * r                     buffer-list-mark-read-only
+    * s                     buffer-list-mark-special
+    % n                     buffer-list-mark-by-name
+    % m                     buffer-list-mark-by-mode
+    % f                     buffer-list-mark-by-file
     n                       next-line
     p                       previous-line
 

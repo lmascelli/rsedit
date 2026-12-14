@@ -98,6 +98,42 @@ mod tests {
     }
 
     #[test]
+    fn printable_mode_prefix_blocks_fallback_but_not_explicit_bindings() {
+        let (ctx, env) = editor_with("");
+        eval_str(
+            r#"(make-mode 'sample-mode)
+                    (set-major-mode 'sample-mode)
+                    (define-key 'sample-mode "/ n" '(insert "local"))
+                    (define-key nil "/ x" '(insert "global"))"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        assert!(
+            eval_str(r#"(key-binding "/")"#, &env, &ctx)
+                .unwrap()
+                .is_nil()
+        );
+        for c in "/n/x".chars() {
+            press(&ctx, &env, KeyCode::Char(c), plain());
+        }
+        assert_eq!(text_of(&ctx), "localglobal");
+        eval_str(r#"(define-key nil "/" '(insert "exact"))"#, &env, &ctx).unwrap();
+        press(&ctx, &env, KeyCode::Char('/'), plain());
+        assert_eq!(text_of(&ctx), "localglobalexact");
+        eval_str(
+            r#"(define-key nil "/" nil)
+                    (define-key nil "/ x" nil)
+                    (define-key 'sample-mode "/ n" nil)"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        press(&ctx, &env, KeyCode::Char('/'), plain());
+        assert_eq!(text_of(&ctx), "localglobalexact/");
+    }
+
+    #[test]
     fn an_unknown_continuation_is_reported_and_the_sequence_dropped() {
         let (ctx, env) = editor_with("");
         eval_str(

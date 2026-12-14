@@ -1,10 +1,8 @@
 ;;; buffer-list --- the buffers you have, in a buffer.
 ;;;
-;;; C-x b switches to a buffer chosen by completion, and C-x C-b lists them,
-;;; one per line, with keys to switch to them, and to mark them, as Emacs'
-;;; Buffer Menu does, to be saved and killed together. Both offer the buffers
-;;; `listed-buffer-names' gives. User manual: the
-;;; `buffers' page.
+;;; C-x b completes a name. C-x C-b and M-x ibuffer open the same listing.
+;;; Filtering, grouping and marking leave the names offered by C-x b alone.
+;;; User manual: the `buffers' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-buffer-list>`.
 
 (require 'commands)
@@ -26,249 +24,518 @@ along rather than being cut.")
 (defconst buffer-list-mode-width 20
   "How many columns the mode names take, by the same rule.")
 
-;; ---------------------------------------------------------------------------
-;; Drawing
-;; ---------------------------------------------------------------------------
+(defvar buffer-list-sort-key nil
+  "Order by name, size, mode, file or recent. With nil keep the supplied order.")
+(defvar buffer-list-reverse-sort nil "Reverse the order of the listing.")
+(defvar buffer-list-group-by nil
+  "Group by mode, directory or project, or nil for a flat list.
+A function of a buffer name may also return its group label.")
 
-(defun buffer-list--pad (text width)
-  "TEXT followed by enough spaces to reach WIDTH, or TEXT if it is longer."
-  (if (>= (length text) width)
-      (concat text " ")
-      (concat text (make-string (- width (length text)) " "))))
+;; Marks live with their target, so neither a rename nor reuse of an old
+;; name can transfer a pending operation to a different buffer.
+(defvar buffer-list--serial 0 "Last identity assigned to a listed buffer.")
 
-;; ---------------------------------------------------------------------------
-;; Marks
-;; ---------------------------------------------------------------------------
-;;
-;; As in Emacs' Buffer Menu: the first column is > for a buffer marked for D
-;; and S, or D for one flagged to be killed by x; the second is S for one
-;; flagged to be saved by x; the third is * for one with unsaved changes. Kept
-;; by name, so that the listing drawn again shows them where they were.
+(defun buffer-list--token (name)
+  "Identify the live buffer NAME across redraws."
+  (or (buffer-get 'buffer-list--token name)
+      (buffer-put 'buffer-list--token (setq buffer-list--serial (+ 1 buffer-list--serial)) name)))
 
-;; The marks, as (NAME . MARK), MARK > or D.
-(setq buffer-list--marks nil)
-
-;; The buffers flagged to be saved by x.
-(setq buffer-list--saves nil)
+(defun buffer-list--live (row)
+  "Return the name for a live (NAME . TOKEN) row, skipping headings and stale rows."
+  (and (consp row) (equal (cdr row) (buffer-get 'buffer-list--token (car row))) (car row)))
 
 (defun buffer-list--mark-of (name)
-  "The mark in NAME's first column, > or D, or nil."
-  (let ((found (assoc name buffer-list--marks)))
-    (if found (cdr found) nil)))
-
-(defun buffer-list--without (name pairs)
-  "PAIRS, an association list, without NAME's entry."
-  (let ((kept nil))
-    (mapc (lambda (pair) (unless (equal (car pair) name) (setq kept (cons pair kept))))
-          pairs)
-    (reverse kept)))
+  "Return the selection or deletion mark on NAME."
+  (buffer-get 'buffer-list--mark name))
 
 (defun buffer-list--forget (name)
-  "Take NAME's marks away, both columns."
-  (setq buffer-list--marks (buffer-list--without name buffer-list--marks))
-  (let ((kept nil))
-    (mapc (lambda (other) (unless (equal other name) (setq kept (cons other kept))))
-          buffer-list--saves)
-    (setq buffer-list--saves (reverse kept))))
+  "Remove both marks from NAME."
+  (buffer-put 'buffer-list--mark nil name)
+  (buffer-put 'buffer-list--save nil name))
+
+(defun buffer-list--one-line (text)
+  "Keep TEXT on one display line even when a file name contains a newline."
+  (if (string-match-p "\n" text) (string-join (split-string text "\n") " ") text))
+
+(defun buffer-list--pad (text width)
+  "Pad TEXT to WIDTH display columns, always leaving a separating space."
+  (concat text (make-string (max 1 (- width (string-width text))) " ")))
+
+(defun buffer-list--size (name)
+  "Count characters, excluding the listing's own changing text."
+  (if (equal name buffer-list-buffer-name) 0 (buffer-size name)))
 
 (defun buffer-list--line (name)
-  "The listing line for the buffer called NAME."
-  (concat (let ((mark (buffer-list--mark-of name))) (if mark mark " "))
-          (if (member name buffer-list--saves) "S" " ")
+  "Format the marks, name, size, access, mode and file of NAME."
+  (concat (or (buffer-list--mark-of name) " ")
+          (if (buffer-get 'buffer-list--save name) "S" " ")
           (if (buffer-modified-p name) "* " "  ")
-          (buffer-list--pad name buffer-list-name-width)
-          (buffer-list--pad (symbol-name (major-mode name))
-                            buffer-list-mode-width)
-          (let ((file (buffer-file-name name))) (if file file ""))))
+          (buffer-list--pad (buffer-list--one-line name) buffer-list-name-width)
+          (buffer-list--pad (if (equal name buffer-list-buffer-name) "-"
+                                 (format "%d" (buffer-list--size name))) 9)
+          (if (buffer-read-only-p name) "RO  " "    ")
+          (buffer-list--pad (symbol-name (major-mode name)) buffer-list-mode-width)
+          (buffer-list--one-line (or (buffer-file-name name) ""))))
 
-(defun buffer-list--redraw-line (name)
-  "Write point's line again, for the buffer NAME, keeping point on it."
-  (set-buffer-read-only nil)
-  (beginning-of-line)
-  (let ((start (point)))
-    ;; The line worked out before the edit, which would make the listing
-    ;; look modified to itself.
-    (let ((line (buffer-list--line name)))
-      (delete-region start (+ start (length (current-line))))
-      (insert line))
-    (goto-char start))
-  (set-buffer-modified-p nil)
-  (set-buffer-read-only t))
+(defun buffer-list--matches (name kind pattern)
+  "Test NAME against one filter or mark criterion."
+  (cond ((eq kind 'name) (string-match-p pattern name))
+        ((eq kind 'mode) (string-match-p pattern (symbol-name (major-mode name))))
+        ((eq kind 'file) (let ((file (buffer-file-name name)))
+                           (and file (string-match-p pattern file))))
+        ((eq kind 'modified) (buffer-modified-p name))
+        ((eq kind 'files) (buffer-file-name name))
+        ((eq kind 'unsaved) (and (buffer-file-name name) (buffer-modified-p name)))
+        ((eq kind 'special) (string-prefix-p "*" name))
+        ((eq kind 'read-only) (buffer-read-only-p name))
+        ((eq kind 'larger) (> (buffer-list--size name) pattern))
+        ((eq kind 'smaller) (< (buffer-list--size name) pattern))
+        ((eq kind 'all) t)))
 
-(defun buffer-list--draw ()
-  "Fill the listing buffer with one line per buffer `listed-buffer-names'
-gives."
-  ;; Marks on buffers that have gone are forgotten with them.
-  (let ((live (all-buffer-names)))
-    (mapc (lambda (pair) (unless (member (car pair) live) (buffer-list--forget (car pair))))
-          buffer-list--marks)
-    (mapc (lambda (name) (unless (member name live) (buffer-list--forget name)))
-          buffer-list--saves))
-  ;; The lines worked out before the listing is written: written, it would
-  ;; look modified to itself.
-  (let ((lines (mapcar 'buffer-list--line (listed-buffer-names))))
-    (set-buffer-read-only nil)
-    (clear-buffer)
-    (mapc (lambda (line) (insert line "\n")) lines))
-  ;; Written by the listing, not by you: nothing to save.
-  (set-buffer-modified-p nil)
-  (set-buffer-read-only t))
+(defun buffer-list--accept (name filters)
+  "Apply FILTERS together, most recent first."
+  (while (and filters (buffer-list--matches name (car (car filters)) (cdr (car filters))))
+    (setq filters (cdr filters)))
+  (null filters))
+
+(defun buffer-list--group (name)
+  "Return the label of NAME's group, or nil in a flat listing."
+  (cond ((null buffer-list-group-by) nil)
+        ((eq buffer-list-group-by 'mode) (symbol-name (major-mode name)))
+        ((eq buffer-list-group-by 'directory)
+         (let ((file (buffer-file-name name)))
+           (or (and file (file-name-directory file)) "No file")))
+        ((eq buffer-list-group-by 'project)
+         (let ((root (and (functionp 'project-of-buffer) (project-of-buffer name))))
+           (cond ((stringp root) root) ((eq root 'timeout) "Pending") (t "No project"))))
+        (t (or (funcall buffer-list-group-by name) "Other"))))
+
+(defun buffer-list--key (name)
+  "Compute the sort key once for NAME."
+  (cond ((eq buffer-list-sort-key 'size) (- 0 (buffer-list--size name)))
+        ((eq buffer-list-sort-key 'mode) (symbol-name (major-mode name)))
+        ((eq buffer-list-sort-key 'file) (or (buffer-file-name name) ""))
+        ((eq buffer-list-sort-key 'name) (downcase name))
+        (t 0)))
+
+(defun buffer-list--before (left right)
+  "Compare decorated rows by group first, then by the requested key."
+  (if (equal (car left) (car right))
+      (let ((a (nth 1 left)) (b (nth 1 right)))
+        (if (numberp a) (< a b) (string< a b)))
+      (string< (car left) (car right))))
+
+(defun buffer-list--sort (items)
+  "Stable merge sort of (GROUP KEY NAME) entries, preserving ties."
+  (if (null (cdr items)) items
+      (let ((left nil) (right items) (out nil) (half (floor (/ (length items) 2))))
+        (while (> half 0)
+          (setq left (cons (car right) left) right (cdr right) half (- half 1)))
+        (setq left (buffer-list--sort (reverse left)) right (buffer-list--sort right))
+        (while (and left right)
+          (if (buffer-list--before (car right) (car left))
+              (setq out (cons (car right) out) right (cdr right))
+              (setq out (cons (car left) out) left (cdr left))))
+        (append (reverse out) (or left right)))))
+
+(defun buffer-list--entries (names filters)
+  "Filter and order NAMES without widening the scope supplied by the tab."
+  (let ((items nil))
+    (when (eq buffer-list-sort-key 'recent)
+      (let ((allowed (listed--map names)))
+        (setq names nil)
+        (dolist (name (recent-buffer-names))
+          (when (map-elt allowed name) (setq names (cons name names))))
+        (setq names (reverse names))))
+    (dolist (name names)
+      (when (and (major-mode name) (buffer-list--accept name filters))
+        (setq items (cons (list (buffer-list--group name) (buffer-list--key name) name) items))))
+    (setq items (reverse items))
+    (when (or buffer-list-group-by (memq buffer-list-sort-key '(size mode file name)))
+      (setq items (buffer-list--sort items)))
+    (if buffer-list-reverse-sort (reverse items) items)))
+
+(defun buffer-list--summary (count filters)
+  "Summarize the active view and its filters."
+  (let ((text (format "Buffers: %d   Sort: %s%s" count (or buffer-list-sort-key 'default)
+                      (if buffer-list-reverse-sort " (reversed)" ""))))
+    (when buffer-list-group-by
+      (setq text (concat text "   Group: "
+                         (if (symbolp buffer-list-group-by)
+                             (symbol-name buffer-list-group-by) "custom"))))
+    (dolist (rule (reverse filters))
+      (setq text (concat text "   " (symbol-name (car rule))
+                         (if (cdr rule) (format "=%s" (cdr rule)) ""))))
+    (buffer-list--one-line text)))
+
+(defun buffer-list--draw (anchor)
+  "Draw the visible rows. Follow ANCHOR across changes in order."
+  (let* ((filters (buffer-get 'buffer-list--filters))
+         (closed (buffer-get 'buffer-list--closed))
+         (items (buffer-list--entries (listed-buffer-names) filters))
+         (total (length items)) (lines nil) (rows nil) (at 2) (first nil) (found nil))
+    (while items
+      (let* ((group (car (car items))) (hidden (and group (member group closed)))
+             (members nil))
+        (while (and items (equal group (car (car items))))
+          (setq members (cons (nth 2 (car items)) members) items (cdr items)))
+        (when group
+          (setq at (+ at 1) rows (cons group rows))
+          (when (equal anchor group) (setq found at))
+          (setq lines (cons (format "[%s] %s (%d)" (if hidden "+" "-")
+                                    (buffer-list--one-line group) (length members)) lines)))
+        (unless hidden
+          (dolist (name (reverse members))
+            (let ((row (cons name (buffer-list--token name))))
+              (setq at (+ at 1) rows (cons row rows) lines (cons (buffer-list--line name) lines))
+              (unless first (setq first at))
+              (when (equal anchor row) (setq found at)))))))
+    (let ((text (concat (buffer-list--summary total filters) "\n"
+                        (buffer-list--pad "    Buffer" (+ buffer-list-name-column buffer-list-name-width))
+                        "Size     RO  " (buffer-list--pad "Mode" buffer-list-mode-width) "File\n"
+                        (if lines (string-join (reverse lines) "\n")
+                            "No matching buffers. Use / / to clear filters."))))
+      (set-buffer-read-only nil)
+      (unwind-protect
+          (progn (clear-buffer) (insert text)
+                 (buffer-put 'buffer-list--rows (cons nil (cons nil (reverse rows))))
+                 (buffer-put 'buffer-list--tick (buffer-modified-tick))
+                 (set-buffer-modified-p nil))
+        (set-buffer-read-only t)))
+    (goto-line (or found first 3))))
+
+(defun buffer-list--here ()
+  "Whether the listing is current."
+  (and (equal (current-buffer) buffer-list-buffer-name) (eq (major-mode) 'buffer-list-mode)))
+
+(defun buffer-list--rows ()
+  "Rows of the last drawing. Refuse an edited or unrelated listing."
+  (and (buffer-list--here) (equal (buffer-get 'buffer-list--tick) (buffer-modified-tick))
+       (buffer-get 'buffer-list--rows)))
+
+(defun buffer-list--row ()
+  "The row at point, including a group heading when on one."
+  (nth (- (line-number-at-point) 1) (buffer-list--rows)))
 
 (defun buffer-list--name-here ()
-  "The live buffer named on the cursor's line, or nil."
-  ;; Matched against the live names, not split on spaces, since a name may
-  ;; contain them, nor cut at the column's width, which a long name runs
-  ;; past: the longest live name the text starts with, ending there or at a
-  ;; blank. A name no longer live means a stale listing: said, not acted on.
-  (let ((line (current-line)))
-    (if (<= (length line) buffer-list-name-column)
-        nil
-        (let ((rest (substring line buffer-list-name-column))
-              (found nil))
-          (mapc (lambda (name)
-                  (if (and (string-prefix-p name rest)
-                           (or (= (length name) (length rest))
-                               (string= (substring rest (length name) (+ (length name) 1)) " "))
-                           (or (null found) (> (length name) (length found))))
-                      (setq found name)))
-                (all-buffer-names))
-          found))))
-
-;; ---------------------------------------------------------------------------
-;; The commands
-;; ---------------------------------------------------------------------------
+  "The live buffer on this line or nil."
+  (buffer-list--live (buffer-list--row)))
 
 (defcommand buffer-list () nil
-  "Show the buffers `listed-buffer-names' gives, every one unless a module
-says otherwise, in a listing where keys switch to them and kill them."
+  "Show the buffers offered in this tab, with marks, filters and grouping."
   (buffer-create buffer-list-buffer-name :mode 'buffer-list-mode :role 'view)
   (switch-to-buffer buffer-list-buffer-name)
-  (buffer-list--draw)
-  (goto-line 1))
+  (set-buffer-read-only t)
+  (buffer-list--draw nil))
+
+(defcommand ibuffer () nil
+  "Open the standard buffer list with its current filters and marks."
+  (buffer-list))
 
 (defcommand buffer-list-refresh () nil
-  "List the buffers again, keeping the cursor on the same line."
-  (let ((here (line-number-at-point)))
-    (buffer-list--draw)
-    (goto-line here)))
+  "Refresh the listing and keep the same buffer under point if visible."
+  (when (buffer-list--here) (buffer-list--draw (buffer-list--row))))
 
 (defcommand buffer-list-select () nil
-  "Switch to the buffer on the cursor's line."
+  "Visit the buffer here, or fold or unfold a group heading."
+  (let ((row (buffer-list--row)))
+    (cond ((stringp row) (buffer-list-toggle-group))
+          ((buffer-list--live row) (switch-to-buffer (car row)))
+          (t (message "No buffer on this line")))))
+
+(defcommand buffer-list-jump () nil
+  "Move to a visible buffer by name, with completion."
+  (when (buffer-list--here)
+    (let ((names nil))
+      (dolist (row (buffer-list--rows))
+        (when (buffer-list--live row) (setq names (cons (car row) names))))
+      (if (null names) (message "No visible buffers")
+          (minibuffer-read "Jump to buffer:"
+            (lambda (target)
+              (let ((line 0) (found nil))
+                (dolist (row (buffer-list--rows))
+                  (setq line (+ line 1))
+                  (when (equal target (buffer-list--live row)) (setq found line)))
+                (if found (goto-line found) (message "No such visible buffer"))))
+            (lambda (input) (fuzzy-filter input names)) nil)))))
+
+(defcommand buffer-list-other-window () nil
+  "Visit this buffer in another tiled window."
   (let ((name (buffer-list--name-here)))
-    (if name
-        (switch-to-buffer name)
-        (message "No buffer on this line"))))
+    (when name
+      (when (= 1 (length (window-list))) (split-window-right))
+      (when (> (length (window-list)) 1) (other-window) (switch-to-buffer name)))))
+
+(defun buffer-list--update-line (name)
+  "Redraw only NAME's row when the selection changes."
+  (let ((text (buffer-list--line name)))
+    (beginning-of-line)
+    (let ((start (point)))
+      (set-buffer-read-only nil)
+      (unwind-protect
+          (progn (delete-region start (+ start (length (current-line))))
+                 (insert text)
+                 (goto-char start)
+                 (buffer-put 'buffer-list--tick (buffer-modified-tick))
+                 (set-buffer-modified-p nil))
+        (set-buffer-read-only t)))))
 
 (defun buffer-list--change-mark (change)
-  "Call CHANGE with the name on point's line to change its marks, draw the
-line again, and go to the next one; say so when the line names no buffer."
+  "Apply CHANGE to the buffer here and move to the next visible buffer."
   (let ((name (buffer-list--name-here)))
-    (if name
-        (progn (funcall change name) (buffer-list--redraw-line name))
-        (message "No buffer on this line"))
-    (next-line)))
+    (if (not name) (message "No buffer on this line")
+        (let ((at (line-number-at-point)))
+          (funcall change name)
+          (buffer-list--update-line name)
+          (let ((rest (nthcdr at (buffer-list--rows))))
+            (while (and rest (not (buffer-list--live (car rest))))
+              (setq rest (cdr rest) at (+ at 1)))
+            (when rest (goto-line (+ at 1))))))))
 
 (defcommand buffer-list-mark () nil
-  "Mark the buffer on the cursor's line with >, for D and S, and go to the
-next line."
-  (buffer-list--change-mark
-   (lambda (name)
-     (setq buffer-list--marks
-           (append (buffer-list--without name buffer-list--marks)
-                   (list (cons name ">")))))))
+  "Select the current row for D or S."
+  (buffer-list--change-mark (lambda (name) (buffer-put 'buffer-list--mark ">" name))))
 
 (defcommand buffer-list-flag-kill () nil
-  "Flag the buffer on the cursor's line with D, to be killed by x, and go to
-the next line."
-  (buffer-list--change-mark
-   (lambda (name)
-     (setq buffer-list--marks
-           (append (buffer-list--without name buffer-list--marks)
-                   (list (cons name "D")))))))
+  "Flag the current row for deletion by x."
+  (buffer-list--change-mark (lambda (name) (buffer-put 'buffer-list--mark "D" name))))
 
 (defcommand buffer-list-flag-save () nil
-  "Flag the buffer on the cursor's line with S, to be saved by x, and go to
-the next line. A buffer that visits no file cannot be saved, and is not
-flagged."
+  "Flag the current file buffer to be saved by x."
   (buffer-list--change-mark
-   (lambda (name)
-     (if (buffer-file-name name)
-         (unless (member name buffer-list--saves)
-           (setq buffer-list--saves (append buffer-list--saves (list name))))
-         (message "%s visits no file" name)))))
+    (lambda (name)
+      (if (buffer-file-name name) (buffer-put 'buffer-list--save t name)
+          (message "%s visits no file" name)))))
 
 (defcommand buffer-list-unmark () nil
-  "Take the marks off the buffer on the cursor's line, and go to the next one."
+  "Remove both marks here and go to the next visible buffer."
   (buffer-list--change-mark 'buffer-list--forget))
 
 (defcommand buffer-list-unmark-backward () nil
-  "Go to the line above and take the marks off its buffer."
-  (previous-line)
-  (let ((name (buffer-list--name-here)))
-    (if name
-        (progn (buffer-list--forget name) (buffer-list--redraw-line name)))))
+  "Move to the preceding buffer and remove its marks."
+  (when (buffer-list--here)
+    (let ((at (- (line-number-at-point) 1)) (rows (buffer-list--rows)))
+      (while (and (> at 0) (not (buffer-list--live (nth (- at 1) rows))))
+        (setq at (- at 1)))
+      (when (> at 0)
+        (goto-line at)
+        (buffer-list--forget (buffer-list--name-here))
+        (buffer-list--update-line (buffer-list--name-here))))))
 
 (defcommand buffer-list-unmark-all () nil
-  "Take every mark off the listing."
-  (setq buffer-list--marks nil)
-  (setq buffer-list--saves nil)
-  (buffer-list-refresh)
-  (message "All marks removed"))
+  "Clear all marks, even on hidden buffers."
+  (when (buffer-list--here)
+    (dolist (name (all-buffer-names)) (buffer-list--forget name))
+    (buffer-list-refresh)
+    (message "All marks removed")))
 
 (defun buffer-list--marked (mark)
-  "The buffers marked with MARK, in the order they are listed."
+  "Visible live buffers carrying MARK, in display order."
   (let ((out nil))
-    (mapc (lambda (name) (if (equal (buffer-list--mark-of name) mark) (setq out (cons name out))))
-          (all-buffer-names))
+    (dolist (row (buffer-list--rows))
+      (let ((name (buffer-list--live row)))
+        (when (and name (if (equal mark "S") (buffer-get 'buffer-list--save name)
+                            (equal (buffer-list--mark-of name) mark)))
+          (setq out (cons row out)))))
     (reverse out)))
 
 (defun buffer-list--targets ()
-  "What D and S act on: the buffers marked with >, or else the one on the
-cursor's line, as a list of names; nil when there is neither."
-  (let ((marked (buffer-list--marked ">")))
-    (cond
-     (marked marked)
-     ((buffer-list--name-here) (list (buffer-list--name-here)))
-     (t nil))))
+  "Use visible selections, falling back to point only when no selection exists."
+  (or (buffer-list--marked ">")
+      (unless (catch 'hidden
+                (dolist (name (all-buffer-names))
+                  (when (equal (buffer-list--mark-of name) ">") (throw 'hidden t)))
+                nil)
+        (when (buffer-list--name-here) (list (buffer-list--row))))))
+
+;; Filters and groups are properties of the listing. The same names remain
+;; available to C-x b, independent of the current view.
+
+(defun buffer-list--valid-p (pattern)
+  "Validate a regular expression before changing any marks or filters."
+  (condition-case nil (progn (string-match-p pattern "") t)
+    (invalid-regexp (message "Invalid regular expression: %s" pattern) nil)))
+
+(defun buffer-list--filter (kind &optional value)
+  "Add a criterion and redraw the listing."
+  (when (and (buffer-list--here)
+             (or (not (stringp value)) (buffer-list--valid-p value)))
+    (buffer-put 'buffer-list--filters (cons (cons kind value) (buffer-get 'buffer-list--filters)))
+    (buffer-list-refresh)))
+
+(defcommand buffer-list-filter-by-name (regexp) ("sBuffer name regexp: ")
+  "Keep buffers whose names match REGEXP."
+  (buffer-list--filter 'name regexp))
+
+(defcommand buffer-list-filter-by-mode (regexp) ("sMajor mode regexp: ")
+  "Keep buffers whose major modes match REGEXP."
+  (buffer-list--filter 'mode regexp))
+
+(defcommand buffer-list-filter-by-file (regexp) ("sFile path regexp: ")
+  "Keep buffers visiting a path matching REGEXP."
+  (buffer-list--filter 'file regexp))
+
+(defcommand buffer-list-filter-modified () nil
+  "Keep buffers with unsaved changes."
+  (buffer-list--filter 'modified))
+
+(defcommand buffer-list-filter-files () nil
+  "Keep buffers visiting a file."
+  (buffer-list--filter 'files))
+
+(defcommand buffer-list-filter-read-only () nil
+  "Keep read-only buffers."
+  (buffer-list--filter 'read-only))
+
+(defcommand buffer-list-filter-special () nil
+  "Keep buffers whose name begins with an asterisk."
+  (buffer-list--filter 'special))
+
+(defcommand buffer-list-filter-larger (size) ("nMore characters than: ")
+  "Keep buffers larger than SIZE characters."
+  (buffer-list--filter 'larger size))
+
+(defcommand buffer-list-filter-smaller (size) ("nFewer characters than: ")
+  "Keep buffers smaller than SIZE characters."
+  (buffer-list--filter 'smaller size))
+
+(defcommand buffer-list-pop-filter () nil
+  "Remove the most recent filter."
+  (when (buffer-list--here)
+    (buffer-put 'buffer-list--filters (cdr (buffer-get 'buffer-list--filters)))
+    (buffer-list-refresh)))
+
+(defcommand buffer-list-clear-filters () nil
+  "Remove all filters and expand folded groups."
+  (when (buffer-list--here)
+    (buffer-put 'buffer-list--filters nil)
+    (buffer-put 'buffer-list--closed nil)
+    (buffer-list-refresh)))
+
+(defcommand buffer-list-cycle-sort () nil
+  "Cycle through name, size, mode, file, recent and the supplied order."
+  (when (buffer-list--here)
+    (setq buffer-list-sort-key
+          (nth 1 (memq buffer-list-sort-key '(nil name size mode file recent))))
+    (buffer-list-refresh)))
+
+(defcommand buffer-list-invert-sort () nil
+  "Reverse the order of the listing."
+  (when (buffer-list--here)
+    (setq buffer-list-reverse-sort (not buffer-list-reverse-sort))
+    (buffer-list-refresh)))
+
+(defcommand buffer-list-cycle-group () nil
+  "Group by major mode, directory, project or return to a flat list."
+  (when (buffer-list--here)
+    (setq buffer-list-group-by (nth 1 (memq buffer-list-group-by '(nil mode directory project))))
+    (buffer-put 'buffer-list--closed nil)
+    (buffer-list-refresh)))
+
+(defcommand buffer-list-toggle-group () nil
+  "Fold or unfold the group at point."
+  (when (buffer-list--here)
+    (let ((group nil) (at (line-number-at-point)) (closed (buffer-get 'buffer-list--closed)))
+      (dolist (row (buffer-list--rows))
+        (when (and (> at 0) (stringp row)) (setq group row))
+        (setq at (- at 1)))
+      (if (not group) (message "Use G to group buffers")
+          (if (member group closed)
+              (let ((kept nil))
+                (dolist (item closed)
+                  (unless (equal item group) (setq kept (cons item kept))))
+                (buffer-put 'buffer-list--closed kept))
+              (buffer-put 'buffer-list--closed (cons group closed)))
+          (buffer-list--draw group)))))
+
+(defun buffer-list--bulk (kind &optional pattern)
+  "Select matching visible rows. Preserve save flags and leave deletion flags alone."
+  (when (and (buffer-list--here) (or (not pattern) (buffer-list--valid-p pattern)))
+    (dolist (row (buffer-list--rows))
+      (let ((name (buffer-list--live row)))
+        (when (and name (not (equal name buffer-list-buffer-name))
+                   (not (equal (buffer-list--mark-of name) "D")))
+          (cond ((eq kind 'invert)
+                 (buffer-put 'buffer-list--mark (if (buffer-list--mark-of name) nil ">") name))
+                ((buffer-list--matches name kind pattern)
+                 (buffer-put 'buffer-list--mark ">" name))))))
+    (buffer-list-refresh)))
+
+(defcommand buffer-list-mark-all () nil
+  "Select all visible buffers except the listing and deletion flags."
+  (buffer-list--bulk 'all))
+
+(defcommand buffer-list-toggle-marks () nil
+  "Invert visible selections, leaving deletion and save flags alone."
+  (buffer-list--bulk 'invert))
+
+(defcommand buffer-list-mark-modified () nil
+  "Select visible buffers with unsaved changes."
+  (buffer-list--bulk 'modified))
+
+(defcommand buffer-list-mark-unsaved () nil
+  "Select visible modified file buffers."
+  (buffer-list--bulk 'unsaved))
+
+(defcommand buffer-list-mark-read-only () nil
+  "Select visible read-only buffers."
+  (buffer-list--bulk 'read-only))
+
+(defcommand buffer-list-mark-special () nil
+  "Select visible buffers whose names begin with an asterisk."
+  (buffer-list--bulk 'special))
+
+(defcommand buffer-list-mark-by-name (regexp) ("sMark buffer names matching: ")
+  "Select visible buffers with names matching REGEXP."
+  (buffer-list--bulk 'name regexp))
+
+(defcommand buffer-list-mark-by-mode (regexp) ("sMark major modes matching: ")
+  "Select visible buffers with major modes matching REGEXP."
+  (buffer-list--bulk 'mode regexp))
+
+(defcommand buffer-list-mark-by-file (regexp) ("sMark paths matching: ")
+  "Select visible file buffers with paths matching REGEXP."
+  (buffer-list--bulk 'file regexp))
 
 ;; ---------------------------------------------------------------------------
 ;; Saving and killing
 ;; ---------------------------------------------------------------------------
 
-(defun buffer-list--save (names &optional after)
-  "Save NAMES asynchronously in order, calling AFTER on completion; stop on failure."
-  (if (null names)
-      (when after (funcall after))
-      (let ((name (car names)) (rest (cdr names)))
-        (if (buffer-file-name name)
-            (with-current-buffer name (lambda ()
-              (save-buffer-async (lambda (ok)
-                (when (member buffer-list-buffer-name (all-buffer-names))
-                  (with-current-buffer buffer-list-buffer-name
-                    (lambda () (buffer-list-refresh))))
-                (when ok (buffer-list--save rest after))))))
-            (progn (message "%s visits no file" name)
-                   (buffer-list--save rest after))))))
+(defun buffer-list--save (rows &optional after)
+  "Save live file buffers in order. Call AFTER only after all saves succeed."
+  ;; A selection can contain hundreds of non-file buffers. Skip them
+  ;; iteratively, only continuing from a callback when a write was started.
+  (let ((name nil) (skipped 0))
+    (while (and rows (not (and (setq name (buffer-list--live (car rows)))
+                               (buffer-file-name name))))
+      (when name (setq skipped (+ skipped 1)))
+      (setq rows (cdr rows)))
+    (when (> skipped 0) (message "Skipped %d buffers without files" skipped))
+    (if (null rows)
+        (when after (funcall after))
+        (let ((row (car rows)) (rest (cdr rows)))
+          (with-current-buffer name
+            (lambda ()
+              (save-buffer-async
+                (lambda (ok)
+                  (when (and ok (buffer-list--live row))
+                    (buffer-put 'buffer-list--save nil name))
+                  (when (member buffer-list-buffer-name (all-buffer-names))
+                    (with-current-buffer buffer-list-buffer-name
+                      (lambda () (buffer-list-refresh))))
+                  (when ok (buffer-list--save rest after))))))))))
 
-(defun buffer-list--kill (names)
-  "Kill NAMES, asking once first when some of them have unsaved changes: a
-no keeps those, and kills the others."
+(defun buffer-list--kill (rows)
+  "Ask once about modified buffers and keep the original targets across prompts."
   (let ((wanted nil) (modified nil))
-    (mapc (lambda (name)
-            (cond
-             ;; Killed from inside, the listing would leave the cursor nowhere.
-             ((string= name buffer-list-buffer-name) nil)
-             ((buffer-modified-p name)
-              (setq modified (cons name modified))
-              (setq wanted (cons name wanted)))
-             (t (setq wanted (cons name wanted)))))
-          names)
+    (dolist (row rows)
+      (let ((name (buffer-list--live row)))
+        (when (and name (not (equal name buffer-list-buffer-name)))
+          (setq wanted (cons row wanted))
+          (when (buffer-modified-p name) (setq modified (cons name modified))))))
     (setq wanted (reverse wanted))
-    (setq modified (reverse modified))
     (cond
-     ((and (member buffer-list-buffer-name names) (null wanted))
-      (message "Use q to put the listing away"))
-     ((null wanted) (message "No buffer on this line"))
+     ((null wanted) (message (if rows "Use q to put the listing away" "No visible target")))
      ((null modified) (buffer-list--killed wanted nil))
      (t (yes-or-no
          (if (= (length modified) 1)
@@ -287,21 +554,15 @@ question of its own, or could not ask one, another being up."
       (if given-up (kill-buffer-without-saving name) (close-buffer name))
     (error nil)))
 
-(defun buffer-list--killed (names kept &optional given-up)
-  "Kill NAMES but those in KEPT, redraw, and say what happened. Those in
-GIVEN-UP had unsaved changes, and the answer to the question about them was
-yes: they are not asked about again. A buffer a module keeps open stays, with
-its marks, and its question, when it asks one, is left up to be answered."
+(defun buffer-list--killed (rows kept &optional given-up)
+  "Close live ROWS except KEPT. GIVEN-UP names were confirmed by the user."
   (let ((killed nil) (open 0))
-    (mapc (lambda (name)
-            (unless (member name kept)
-              (cond
-               ((not (member name (all-buffer-names))) (buffer-list--forget name))
-               ((buffer-list--close name (member name given-up))
-                (buffer-list--forget name)
-                (setq killed (cons name killed)))
-               (t (setq open (+ open 1))))))
-          names)
+    (dolist (row rows)
+      (let ((name (buffer-list--live row)))
+        (when (and name (not (member name kept)))
+          (if (buffer-list--close name (member name given-up))
+              (setq killed (cons name killed))
+              (setq open (+ open 1))))))
     ;; Back to the listing first: `close-buffer' may have shown another buffer
     ;; in the window. But not over a question a module asked on closing one:
     ;; its prompt is current then, and keeps the focus to be answered. The
@@ -318,28 +579,22 @@ its marks, and its question, when it asks one, is left up to be answered."
        (t (message "Killed %s buffers" count))))))
 
 (defcommand buffer-list-kill () nil
-  "Kill the buffers marked with >, or the one on the cursor's line, asking
-once first when some have unsaved changes."
+  "Kill visible selections, asking once about unsaved changes.
+With no selections anywhere, use the buffer at point."
   (buffer-list--kill (buffer-list--targets)))
 
 (defcommand buffer-list-save () nil
-  "Save the buffers marked with >, or the one on the cursor's line."
-  (let ((names (buffer-list--targets)))
-    (if names
-        (buffer-list--save names)
-        (message "No buffer on this line"))))
+  "Save visible selections, or the buffer at point if no buffers are selected."
+  (let ((rows (buffer-list--targets)))
+    (if rows (buffer-list--save rows) (message "No visible target"))))
 
 (defcommand buffer-list-execute () nil
-  "Save the buffers flagged with S, then kill those flagged with D, asking
-once first when some of those have unsaved changes."
-  (let ((saves buffer-list--saves)
+  "Save visible S flags, then kill visible D flags, asking about unsaved changes."
+  (let ((saves (buffer-list--marked "S"))
         (kills (buffer-list--marked "D")))
-    (cond
-     ((and (null saves) (null kills)) (message "No buffers flagged with S or D"))
-     (t (let ((done (lambda ()
-                      (setq buffer-list--saves nil)
-                      (if kills (buffer-list--kill kills) (buffer-list-refresh)))))
-          (if saves (buffer-list--save saves done) (funcall done)))))))
+    (cond ((and (null saves) (null kills)) (message "No visible S or D flags"))
+          (saves (buffer-list--save saves (lambda () (when kills (buffer-list--kill kills)))))
+          (t (buffer-list--kill kills)))))
 
 ;; ---------------------------------------------------------------------------
 ;; C-x b
@@ -466,10 +721,89 @@ Example:
 (define-key 'buffer-list-mode "p" 'previous-line)
 (define-key 'buffer-list-mode "q" '(close-buffer buffer-list-buffer-name))
 
+(define-key 'buffer-list-mode "j" 'buffer-list-jump)
+(define-key 'buffer-list-mode "o" 'buffer-list-other-window)
+(define-key 'buffer-list-mode "," 'buffer-list-cycle-sort)
+(define-key 'buffer-list-mode "i" 'buffer-list-invert-sort)
+(define-key 'buffer-list-mode "G" 'buffer-list-cycle-group)
+(define-key 'buffer-list-mode "<tab>" 'buffer-list-toggle-group)
+(define-key 'buffer-list-mode "/ n" 'buffer-list-filter-by-name)
+(define-key 'buffer-list-mode "/ m" 'buffer-list-filter-by-mode)
+(define-key 'buffer-list-mode "/ f" 'buffer-list-filter-by-file)
+(define-key 'buffer-list-mode "/ i" 'buffer-list-filter-modified)
+(define-key 'buffer-list-mode "/ v" 'buffer-list-filter-files)
+(define-key 'buffer-list-mode "/ r" 'buffer-list-filter-read-only)
+(define-key 'buffer-list-mode "/ *" 'buffer-list-filter-special)
+(define-key 'buffer-list-mode "/ >" 'buffer-list-filter-larger)
+(define-key 'buffer-list-mode "/ <" 'buffer-list-filter-smaller)
+(define-key 'buffer-list-mode "/ p" 'buffer-list-pop-filter)
+(define-key 'buffer-list-mode "/ /" 'buffer-list-clear-filters)
+(define-key 'buffer-list-mode "t" 'buffer-list-toggle-marks)
+(define-key 'buffer-list-mode "* *" 'buffer-list-mark-all)
+(define-key 'buffer-list-mode "* m" 'buffer-list-mark-modified)
+(define-key 'buffer-list-mode "* u" 'buffer-list-mark-unsaved)
+(define-key 'buffer-list-mode "* r" 'buffer-list-mark-read-only)
+(define-key 'buffer-list-mode "* s" 'buffer-list-mark-special)
+(define-key 'buffer-list-mode "% n" 'buffer-list-mark-by-name)
+(define-key 'buffer-list-mode "% m" 'buffer-list-mark-by-mode)
+(define-key 'buffer-list-mode "% f" 'buffer-list-mark-by-file)
+
 ;; The Buffer List menu, on the bar of the list: the `menus' page.
 (menu-bar-add '("Buffer List" "Switch to Buffer") 'buffer-list-select nil
               :mode 'buffer-list-mode)
 (menu-bar-add '("Buffer List" "Refresh") 'buffer-list-refresh nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Jump to Row...") 'buffer-list-jump nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Other Window") 'buffer-list-other-window nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Cycle Sort") 'buffer-list-cycle-sort nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Reverse Sort") 'buffer-list-invert-sort nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Cycle Grouping") 'buffer-list-cycle-group nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Fold or Unfold") 'buffer-list-toggle-group nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Filter" "Name...") 'buffer-list-filter-by-name nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Filter" "Mode...") 'buffer-list-filter-by-mode nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Filter" "Path...") 'buffer-list-filter-by-file nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Filter" "Modified") 'buffer-list-filter-modified nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Filter" "Visiting a File") 'buffer-list-filter-files nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Filter" "Read Only") 'buffer-list-filter-read-only nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Filter" "Special") 'buffer-list-filter-special nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Filter" "Larger Than...") 'buffer-list-filter-larger nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Filter" "Smaller Than...") 'buffer-list-filter-smaller nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Filter" "Remove Last") 'buffer-list-pop-filter nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Filter" "Clear") 'buffer-list-clear-filters nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Select" "All Visible") 'buffer-list-mark-all nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Select" "Invert") 'buffer-list-toggle-marks nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Select" "Modified") 'buffer-list-mark-modified nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Select" "Unsaved Files") 'buffer-list-mark-unsaved nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Select" "Read Only") 'buffer-list-mark-read-only nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Select" "Special") 'buffer-list-mark-special nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Select" "Name...") 'buffer-list-mark-by-name nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Select" "Mode...") 'buffer-list-mark-by-mode nil
+              :mode 'buffer-list-mode)
+(menu-bar-add '("Buffer List" "Select" "Path...") 'buffer-list-mark-by-file nil
               :mode 'buffer-list-mode)
 (menu-bar-add '("Buffer List" "--mark") nil nil :mode 'buffer-list-mode)
 (menu-bar-add '("Buffer List" "Mark") 'buffer-list-mark nil :mode 'buffer-list-mode)
@@ -490,6 +824,10 @@ Example:
               :mode 'buffer-list-mode)
 (menu-bar-add '("Buffer List" "Close") '(close-buffer buffer-list-buffer-name) nil
               :mode 'buffer-list-mode)
+
+(add-syntax-rule 'buffer-list-mode "^Buffers: .*" 'keyword)
+(add-syntax-rule 'buffer-list-mode "^    Buffer +Size +RO +Mode +File$" 'keyword)
+(add-syntax-rule 'buffer-list-mode "^\\[[+-]\\] .*" 'function)
 
 ;; The marks, coloured as dired's are.
 (define-face 'dired-marked "yellow" nil '("bold"))

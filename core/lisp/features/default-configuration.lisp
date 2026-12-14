@@ -162,6 +162,7 @@
             (make-minor-mode 'table-mode "Tbl")
             (add-hook 'table-mode "post-command-hook" 'tables--update-keys)))
   (use-package buffer-list
+    :commands ibuffer
     :bind (("C-x b" . switch-to-buffer-prompt) ("C-x C-b" . buffer-list)
            ("C-x <left>" . previous-buffer) ("C-x <right>" . next-buffer)
            ("C-x C-<left>" . previous-buffer) ("C-x C-<right>" . next-buffer)))

@@ -381,20 +381,34 @@ impl<B: BufferTrait> Modes<B> {
     /// keymaps, then the global one. Key resolution asks this after handling
     /// the transient map itself, where a miss may mean refusing the key.
     pub fn binding_below_transient(&self, modes: &[&str], keys: &[KeyEvent]) -> Option<Binding<B>> {
+        // A higher map may reserve a printable prefix. Lower maps may
+        // still supply an explicit binding (including terminal exceptions),
+        // but a catch-all character or key handler must not swallow it.
+        let mut prefix = false;
         for (index, mode) in modes.iter().enumerate() {
-            if let Some(keymap) = self.mode_keymap(mode)
-                && let Some(target) = keymap.binding(keys)
-            {
+            let Some(keymap) = self.mode_keymap(mode) else {
+                continue;
+            };
+            let target = if prefix {
+                keymap.get(keys).cloned()
+            } else {
+                keymap.binding(keys)
+            };
+            if let Some(target) = target {
                 return Some(Binding::new(
                     keys,
                     target,
                     self.source_of(mode, index, modes),
                 ));
             }
+            prefix |= keys.len() == 1 && keymap.is_prefix(keys);
         }
-        self.global_keymap
-            .binding(keys)
-            .map(|target| Binding::new(keys, target, BindingSource::Global))
+        if prefix {
+            self.global_keymap.get(keys).cloned()
+        } else {
+            self.global_keymap.binding(keys)
+        }
+        .map(|target| Binding::new(keys, target, BindingSource::Global))
     }
 
     /// Returns what a character typed alone runs when no map in effect binds

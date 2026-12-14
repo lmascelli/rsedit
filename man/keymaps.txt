@@ -83,6 +83,10 @@ PREFIXES
     none of them, leaves you where you were. The help key after a prefix
     lists where it goes, as C-x C-h lists everything under C-x.
 
+    A printable prefix in a mode waits for the next key even if a lower
+    map has a catch-all character handler. An explicit binding of that
+    key still runs. For example, / n filters names in the buffer list.
+
     C-c is the prefix left for you. The editor puts three keys in it --
     C-c c compiles, C-c ! runs the region through a shell command, C-c t
     lists the themes -- and C-c with any other letter is yours.
