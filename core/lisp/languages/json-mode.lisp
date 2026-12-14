@@ -6,6 +6,8 @@
 (require 'indent)
 
 (make-mode 'json-mode)
+(put 'json-mode 'imenu-generic-expression
+     '((nil "^[ \\t]*\"([^\"]+)\"[ \\t]*:" 1)))
 
 ;; JSON strings end on the same line. Match keys first so the colon can
 ;; distinguish them from string values, while escaping quotes in both.

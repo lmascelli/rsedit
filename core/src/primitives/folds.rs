@@ -455,22 +455,28 @@ pub(super) fn block_lines<B: BufferTrait>(
     found
 }
 
-/// Returns the folds of every block of BUF's accessible part that spans more
-/// than one line, each from the end of its first line to the end of its
-/// last, the outermost first of those that start together.
+/// The exact blocks, or just their foldable portions, in source order.
+/// Equal starts put outer blocks first.
 fn blocks<B: BufferTrait>(
     buf: &crate::buffer::Buffer<B>,
     method: &Method,
     table: &SyntaxTable,
     tab_width: usize,
+    full: bool,
 ) -> Vec<(usize, usize)> {
     let lines = Lines::of(&buf.text, buf.begv(), buf.zv());
     let mut found: Vec<(usize, usize)> = block_lines(buf, &lines, method, table, tab_width)
         .into_iter()
-        .filter(|block| block.tail > block.head)
-        .map(|block| (lines.end(block.head), lines.end(block.tail)))
+        .filter(|block| full || block.tail > block.head)
+        .map(|block| {
+            if full {
+                (block.start, block.end)
+            } else {
+                (lines.end(block.head), lines.end(block.tail))
+            }
+        })
         .collect();
-    if matches!(method, Method::Brackets) {
+    if !full && matches!(method, Method::Brackets) {
         // Of the lists that open on one line and fold the same way, one;
         // and of those that start together the innermost, which leaves
         // the closers of the others in sight: `})` under `f({...`.
@@ -481,7 +487,7 @@ fn blocks<B: BufferTrait>(
     found
 }
 
-pub const FOLD_BLOCKS_DOC: &str = "(fold-blocks &optional METHOD): Return the blocks of the \
+pub const FOLD_BLOCKS_DOC: &str = "(fold-blocks &optional METHOD FULL): Return the blocks of the \
          accessible part of the current buffer that span more than one line, as conses (START . \
          END) from the end of a block's first line to the end of its last, ready for \
          `make-fold', in the order they start, the outermost first. METHOD says what a block \
@@ -489,14 +495,15 @@ pub const FOLD_BLOCKS_DOC: &str = "(fold-blocks &optional METHOD): Return the bl
          whose closer stays in sight when it starts its line; `indentation', a line and the \
          lines after it indented further; or a regexp, a heading it matches at the start of a \
          line and what follows up to the next heading whose match is as short or shorter. Blank \
-         lines at the end of a block are not in it.\n\n\
+         lines at the end of a fold are not in it. With FULL non-nil return exact block bounds, \
+         including delimiters and single-line blocks, instead of the region to hide.\n\n\
          Example:\n\
          (fold-blocks \"#+\")";
 
 primitive!(fold_blocks, args, env, ctx, {
-    if args.len() > 1 {
+    if args.len() > 2 {
         return Err(EvalError::WrongNumberOfArguments {
-            expected: 1,
+            expected: 2,
             got: args.len(),
         });
     }
@@ -505,7 +512,8 @@ primitive!(fold_blocks, args, env, ctx, {
     let table = ctx.current_syntax_table();
     let mode = ctx.with_current_buffer(|buf| buf.current_mode.clone());
     let tab_width = tab_width(&env, &mode);
-    let found = ctx.with_current_buffer(|buf| blocks(buf, &method, &table, tab_width));
+    let full = args.get(1).is_some_and(|arg| arg.is_truthy());
+    let found = ctx.with_current_buffer(|buf| blocks(buf, &method, &table, tab_width, full));
     Ok(ELispExp::proper_list(
         found
             .into_iter()

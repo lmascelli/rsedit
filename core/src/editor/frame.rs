@@ -125,7 +125,7 @@ impl<B: BufferTrait> EditorState<B> {
         // Before the first of the editor's locks: the environment has locks of
         // its own, and taking one under an editor's lock would add an edge to
         // the order that nothing else keeps.
-        let echo_timeout = echo_timeout(env);
+        let stored_message = self.visible_message(env).unwrap_or_default();
         // The tabs' names in the order of the bar, from their compartment, a
         // leaf, before the windows; whether the bar is shown, and what its
         // labels say. The bar takes no row of the frame: where it goes is the
@@ -188,19 +188,6 @@ impl<B: BufferTrait> EditorState<B> {
             .map(|layout| self.menu_bar_labels(&layout))
             .unwrap_or_default();
         let menu = self.take_menu_request();
-
-        // A message that has expired is not reported. The state keeps it, and
-        // the view forgets it: nothing runs on a timer to tidy up.
-        let stored_message = {
-            let echo = self
-                .echo_message
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            match echo.visible_for(echo_timeout) {
-                Some(_) => echo.text.clone(),
-                None => String::new(),
-            }
-        };
 
         // The tiled tree, the floats and the focus in one acquisition, with
         // the buffers they show.
@@ -459,6 +446,16 @@ impl<B: BufferTrait> EditorState<B> {
             .capabilities
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The unexpired message, shared by Lisp readers and the frame.
+    pub(crate) fn visible_message(&self, env: &Arc<Env<Self>>) -> Option<String> {
+        let timeout = echo_timeout(env);
+        let echo = self
+            .echo_message
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        echo.visible_for(timeout).map(|_| echo.text.clone())
     }
 
     /// Returns the echo area's text as stored, whether or not it is still

@@ -9,6 +9,9 @@
 (require 'indent)
 
 (make-mode 'rust-mode)
+(put 'rust-mode 'imenu-generic-expression
+     '((nil "^[ \\t]*(?:pub(?:\\([^)]*\\))?[ \\t]+)?(?:(?:default|async|const|unsafe|extern(?:[ \\t]+\"[^\"]*\")?)[ \\t]+)*(?:fn|struct|enum|trait|union|type|mod|impl(?:<[^>]*>)?|macro_rules!|const|static(?:[ \\t]+mut)?)[ \\t]+((?:r#)?\\w+)" 1)))
+(put 'rust-mode 'imenu-body-start "^[ \\t]*\\{")
 
 ;; Regions first; within a region nothing else applies.
 

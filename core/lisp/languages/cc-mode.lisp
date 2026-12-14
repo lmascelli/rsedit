@@ -10,7 +10,13 @@
 (require 'indent)
 
 (make-mode 'c-mode)
+(put 'c-mode 'imenu-generic-expression
+     '((nil "^[ \\t]*(?:(?:[a-zA-Z_]\\w*(?:::\\w+)*(?:<[^;{}()]+>)?[ \\t*&]+)+)([~\\w:]+)[ \\t]*\\([^;{}]*\\)[ \\t]*(?:const[ \\t]*)?(?:noexcept[ \\t]*)?(?:\\{|$)" 1)
+       (nil "^[ \\t]*(?:class|struct|union|enum|namespace)[ \\t]+(\\w+)[ \\t]*(?:[:{]|$)" 1)))
+(put 'c-mode 'imenu-body-start "^[ \\t]*\\{")
 (make-mode 'cpp-mode)
+(put 'cpp-mode 'imenu-generic-expression (get 'c-mode 'imenu-generic-expression))
+(put 'cpp-mode 'imenu-body-start (get 'c-mode 'imenu-body-start))
 
 (put 'cpp-mode 'raw-string-styles nil)
 ;; The template line and the attributes above a definition go with it, for

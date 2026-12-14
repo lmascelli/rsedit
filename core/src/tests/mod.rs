@@ -15,6 +15,7 @@ mod cell_tests;
 mod char_name_tests;
 mod char_quote_tests;
 mod clipboard_tests;
+mod code_inspection_tests;
 mod coding_tests;
 mod command_loop_tests;
 mod command_test;

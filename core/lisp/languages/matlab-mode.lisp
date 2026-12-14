@@ -6,6 +6,8 @@
 (require 'indent)
 
 (make-mode 'matlab-mode)
+(put 'matlab-mode 'imenu-generic-expression
+     '((nil "^[ \\t]*(?:function[ \\t]+(?:(?:\\[[^\\]]+\\]|\\w+)[ \\t]*=[ \\t]*)?|classdef[ \\t]+)(\\w+)" 1)))
 
 (defconst matlab--character-vector "'(?:''|[^'])*'"
   "A MATLAB character vector, including a doubled apostrophe.")

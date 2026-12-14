@@ -10,6 +10,10 @@
 (require 'indent)
 
 (make-mode 'risp-mode)
+(put 'risp-mode 'imenu-generic-expression
+     '((nil "^[ \\t]*\\((?:defun|defmacro|defcommand|defvar|defconst|define-minor-mode|define-globalized-minor-mode)[ \\t]+([^ \\t()]+)" 1)))
+(put 'risp-mode 'eldoc-operator-regexp "^[ \\t]*([^() \\t\\n]+)")
+(put 'risp-mode 'eldoc-documentation-function 'function-doc)
 
 ;; Kept in step with the evaluator by hand: these have no binding to report.
 (defconst risp-special-forms

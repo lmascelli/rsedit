@@ -6,6 +6,9 @@
 (require 'indent)
 
 (make-mode 'zig-mode)
+(put 'zig-mode 'imenu-generic-expression
+     '((nil "^[ \\t]*(?:(?:pub|export|inline|extern|noinline)[ \\t]+)*(?:fn|const|var)[ \\t]+(\\w+)" 1)))
+(put 'zig-mode 'imenu-body-start "^[ \\t]*\\{")
 
 (add-syntax-region 'zig-mode "@?\"" "\"" 'string "\\\\.")
 (add-syntax-rule 'zig-mode "\\\\\\\\.*" 'string)

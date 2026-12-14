@@ -61,6 +61,23 @@ primitive!(backtrace, _args, _env, ctx, {
     ))
 });
 
+pub const CURRENT_MESSAGE_DOC: &str = "(current-message): Return the echo area's most recent \
+         message, or nil if it is empty or has expired.\n\n\
+         Example:\n\
+         (unless (current-message) (set-echo-message \"Ready\"))";
+
+primitive!(current_message, args, env, ctx, {
+    if !args.is_empty() {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 0,
+            got: args.len(),
+        });
+    }
+    Ok(ctx
+        .visible_message(&env)
+        .map_or_else(ELispExp::nil, ELispExp::string))
+});
+
 pub const SET_ECHO_MESSAGE_DOC: &str = "(set-echo-message MESSAGE): Show MESSAGE in the editor's \
          echo area (the status line at the bottom of the frame). Prefer \
          `message', which also keeps MESSAGE in the log, unless you \
@@ -97,5 +114,6 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("log", log, LOG_DOC);
     into.function("all-logs", all_logs, ALL_LOGS_DOC);
     into.function("backtrace", backtrace, BACKTRACE_DOC);
+    into.function("current-message", current_message, CURRENT_MESSAGE_DOC);
     into.function("set-echo-message", set_echo_message, SET_ECHO_MESSAGE_DOC);
 }

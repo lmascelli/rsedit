@@ -6,6 +6,8 @@
 (require 'indent)
 
 (make-mode 'yaml-mode)
+(put 'yaml-mode 'imenu-generic-expression
+     '((nil "^[ \\t]*([\\w.-]+):(?:[ \\t]|$)" 1)))
 
 (add-syntax-region 'yaml-mode "\"" "\"" 'string "\\\\.")
 (add-syntax-region 'yaml-mode "(?:^|[ \t,:\\[{])'" "'" 'string "''")

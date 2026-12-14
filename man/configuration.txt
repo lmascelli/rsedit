@@ -268,6 +268,12 @@ EXAMPLES
 
         (minor-mode-enable 'display-line-numbers-mode 'rust-mode)
 
+    %C shows the context at each window's point. A module can store
+    (cons TICK RANGES) under mode-line-context with buffer-put. TICK
+    is the buffer-modified-tick. RANGES is a vector of vectors holding
+    START, END and TEXT. The shortest interval containing point wins.
+    END is exclusive. A change to the text hides stale intervals.
+
     The default status line is a list of (FORMAT PRIORITY FACE [SHORT])
     fields. Use nil for the window's own face. Separate the right group
     with mode-line-format-right-align. Short formats are tried first,

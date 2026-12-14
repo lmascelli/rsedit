@@ -9,6 +9,10 @@
 (require 'indent)
 
 (make-mode 'bash-mode)
+(put 'bash-mode 'imenu-generic-expression
+     '((nil "^[ \\t]*(?:function[ \\t]+|)([\\w.-]+)[ \\t]*\\([ \\t]*\\)[ \\t]*(?:\\{|$)" 1)
+       (nil "^[ \\t]*function[ \\t]+([\\w.-]+)[ \\t]*(?:\\{|$)" 1)))
+(put 'bash-mode 'imenu-body-start "^[ \\t]*\\{")
 (put 'bash-mode 'heredoc-delimiters nil)
 (add-syntax-region 'bash-mode "\\$'" "'" 'string "\\\\.")
 (add-syntax-region 'bash-mode "'" "'" 'string)

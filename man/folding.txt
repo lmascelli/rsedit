@@ -18,7 +18,7 @@ SYNOPSIS
     (fold-closed-p HANDLE)
     (open-fold HANDLE)
     (close-fold HANDLE)
-    (fold-blocks &optional METHOD)
+    (fold-blocks &optional METHOD FULL)
     save-folds
 
 DESCRIPTION
@@ -143,7 +143,9 @@ FROM LISP
 
     `fold-blocks' gives the blocks of the buffer as conses (START . END),
     ready for `make-fold', found in the way METHOD names: one of those of
-    BLOCKS, or brackets when it is nil.
+    BLOCKS, or brackets when it is nil. With FULL non-nil the bounds
+    include delimiters and single-line blocks, so a caller can inspect
+    complete blocks. END is the first position after the block.
 
     The commands ask folding-blocks-functions for the blocks first, a
     hook of the current buffer whose functions are called with the

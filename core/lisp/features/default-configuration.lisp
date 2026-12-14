@@ -237,6 +237,10 @@
     ;; hears of every file.
     :init (add-hook nil "find-file-hook" 'project--announce))
   (use-package findings)
+  (use-package code-inspection
+    :bind ("M-g i" . imenu)
+    :commands (which-function-mode eldoc-mode eldoc-doc-buffer)
+    :autoload which-function)
   (use-package lsp
     :commands (lsp-mode lsp-shutdown lsp-restart lsp-find-definition
                lsp-find-declaration lsp-find-type-definition lsp-find-implementation

@@ -4,6 +4,7 @@ NAME
 SYNOPSIS
     (message FMT-STRING &rest ARGS)
     (set-echo-message MESSAGE)
+    (current-message)
     (log MESSAGE)
     (all-logs)
     (switch-to-messages)
@@ -28,7 +29,8 @@ THE ECHO AREA
     `message' formats a string as `format' does, shows it in the echo area
     and adds it to the log. `set-echo-message' only shows it. A message
     stays `echo-message-timeout' seconds, until the next one replaces it,
-    or until the next command starts, as in Emacs.
+    or until the next command starts, as in Emacs. Use `current-message'
+    to read it. An empty or expired message gives nil.
 
     What the files say as a matter of routine -- Opened, Saving, Wrote,
     and the questions about a file changed on disk -- names the file

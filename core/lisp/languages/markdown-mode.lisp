@@ -6,6 +6,8 @@
 (require 'indent)
 
 (make-mode 'markdown-mode)
+(put 'markdown-mode 'imenu-generic-expression
+     '((nil "^#{1,6}[ \\t]+(.+?)\\s*$" 1)))
 
 ;; Group lengths six and above under the longest rule. The longest rule
 ;; comes first when several can open at the same column.

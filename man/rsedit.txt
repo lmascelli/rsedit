@@ -73,6 +73,7 @@ MODULES
     compile              C-c c, and jumping to what it complained about
     project              C-x p, finding, searching and building in a project
     findings             what tools said about a file, drawn, and M-g f
+    code-inspection      M-g i, current definition and help at point
     lsp                  language servers, off until lsp-mode is on
     theme                C-c t, and how faces are drawn
     menus                F10, the menu bar, and a right click's menu

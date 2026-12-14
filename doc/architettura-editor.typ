@@ -7367,6 +7367,13 @@ dice dove è il punto. Una sequenza `%` che non conosce
 resta com'è scritta. `%M` omette il suffisso `-mode`, `%N` riduce alle iniziali
 le etichette dei modi minori. Un formato mal composto ricade sul predefinito.
 
+Il campo `%C` legge `mode-line-context` dal buffer. Il valore è una coppia
+tra la versione del testo e un vettore di intervalli `[inizio, fine, testo]`.
+Ogni finestra usa il proprio punto e mostra il testo dell’intervallo più
+corto che lo contiene, con estremo finale escluso. Una modifica invalida
+tutti gli intervalli. La composizione legge dati già pronti sotto il lock
+del buffer. Qualsiasi modulo può pubblicarli con `buffer-put`.
+
 `%d` non sta nel formato predefinito: chi la vuole la mette in
 `mode-line-format`. Poiché `ui/` non nomina `editor/`, la composizione riceve
 in `ComposeSettings` un `ModeLineDirectory` già pronto --- la directory
@@ -13328,6 +13335,32 @@ Il modulo è una variabile, `clipboard-sync`, e un comando che la inverte.
   metà di OSC 52, che lascerebbe leggere gli appunti a chiunque scriva sul
   terminale, e la risposta arriverebbe mescolata ai tasti. Il testo entra con
   l'incolla, come `insert-pasted-text`.
+
+=== `code-inspection` <mod-code-inspection>
+
+Il modulo raccoglie `imenu`, `which-function-mode` ed `eldoc-mode`.
+La configurazione standard lo carica alla prima richiesta. I due modi
+minori si attivano per buffer, anche separatamente.
+
++ *Un indice per buffer.* La chiave comprende versione, parte accessibile,
+  modo maggiore, regole, server e URI. Ogni voce conserva il nome semplice,
+  l’etichetta qualificata, la posizione del nome, i limiti della definizione
+  e la descrizione. `imenu` usa il nome per il salto e distingue gli omonimi.
+  Le finestre usano i limiti della definizione per il campo `%C`.
++ *Simboli del documento.* Il modulo usa la coda delle richieste di `lsp`
+  e le sue conversioni di posizione. Una richiesta in corso serve anche a
+  chi interroga l’indice in seguito. I figli di `DocumentSymbol` conservano
+  il percorso dei genitori. Di `SymbolInformation` interessano le sole voci
+  del documento. Prima di aprire il prompt si ricontrollano buffer e chiave.
++ *Regole locali.* In assenza del servizio, in caso di errore o di risposta
+  vuota, `scan-buffer` cerca i nomi con `imenu-generic-expression` del modo.
+  `syntax-ppss` esclude commenti e stringhe. L’opzione `FULL` di `fold-blocks`
+  dà i limiti effettivi dei blocchi, compresi quelli di una sola riga.
++ *Documentazione.* Un solo timer di inattività accorpa i comandi successivi.
+  Eldoc cerca la firma attiva o il testo di `hover`, poi la documentazione
+  del modo o la dichiarazione locale. Verifica punto, buffer e modo prima
+  della visualizzazione. `current-message` legge lo stesso messaggio
+  visibile nel frame per dare precedenza a quello di un comando.
 
 === `compile` <mod-compile>
 

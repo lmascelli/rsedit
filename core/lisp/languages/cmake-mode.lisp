@@ -7,6 +7,9 @@
 (require 'indent)
 
 (make-mode 'cmake-mode)
+(put 'cmake-mode 'imenu-generic-expression
+     '((nil "(?i)^[ \\t]*(?:function|macro)[ \\t]*\\([ \\t]*([\\w.-]+)" 1)))
+(put 'cmake-mode 'imenu-body-end "(?i)^[ \\t]*end(?:function|macro)[ \\t]*\\(")
 
 ;; Bracket comments and bracket arguments, at the three lengths of = most
 ;; written: the closer repeats the opener's =, and a region has no

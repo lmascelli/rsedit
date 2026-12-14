@@ -1013,6 +1013,32 @@ mod tests {
     }
 
     #[test]
+    fn imenu_loads_inspection_on_demand_and_eldoc_runs_after_a_pause() {
+        use crate::input::parse_key_sequence;
+        let (ctx, env) = default_init_editor();
+        let eval = |s| run(s, &env, &ctx);
+        eval(DEFAULT_INIT_LISP);
+        eval(
+            r#"(set-major-mode 'python-mode)
+                (insert "def go(x): pass\ngo(1)") (goto-char 0)"#,
+        );
+        assert!(eval("(featurep 'code-inspection)").is_nil());
+        for key in parse_key_sequence("M-g i").unwrap() {
+            ctx.handle_key_event(key, &env);
+        }
+        assert!(ctx.minibuffer_is_open(), "{}", ctx.get_echo_message());
+        assert!(eval("(featurep 'code-inspection)").is_truthy());
+        assert!(eval("(featurep 'lsp)").is_nil());
+        eval(
+            "(minibuffer-cancel) (setq eldoc-idle-delay 0) (eldoc-mode 1) (goto-char (point-max))",
+        );
+        ctx.handle_key_event(parse_key_sequence("C-b").unwrap().remove(0), &env);
+        ctx.next_redraw_in(&env, &ctx.snapshot(&env, 80, 24));
+        ctx.tick(&env);
+        assert_eq!(ctx.get_echo_message(), "def go(x): pass");
+    }
+
+    #[test]
     fn the_default_init_binds_tab_keys_and_loads_tabs_on_demand() {
         let (ctx, env) = default_init_editor();
         run(DEFAULT_INIT_LISP, &env, &ctx);

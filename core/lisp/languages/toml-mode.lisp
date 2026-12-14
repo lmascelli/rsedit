@@ -7,6 +7,8 @@
 (require 'indent)
 
 (make-mode 'toml-mode)
+(put 'toml-mode 'imenu-generic-expression
+     '((nil "^[ \\t]*\\[\\[?([^\\]]+)\\]\\]?" 1)))
 (add-syntax-region 'toml-mode "\"\"\"" "\"\"\"" 'string "\\\\.")
 (add-syntax-region 'toml-mode "'''" "'''" 'string)
 (add-syntax-region 'toml-mode "\"" "\"" 'string "\\\\.")

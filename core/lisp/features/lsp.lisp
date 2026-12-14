@@ -337,7 +337,9 @@ turn, or SERVER is not running."
 it has not heard of, whatever `lsp-send-delay' says; the result goes to
 CALLBACK with SERVER. OPTIONS: :buffer, the result is wanted only while that
 buffer has the same text; :timed, it is dropped after `lsp-request-timeout';
-:replace, it takes the place of one of the same METHOD for the same buffer."
+:replace, it takes the place of one of the same METHOD for the same buffer;
+:on-error, a function of SERVER and reason for a failure or timeout while
+the request is still current, in place of the usual error message."
   ;; Every request leaves from here, so every answer is about the text of now.
   (lsp--flush server)
   (let ((id (+ 1 (or (get server 'last-id) 0)))
@@ -350,7 +352,8 @@ buffer has the same text; :timed, it is dropped after `lsp-request-timeout';
                      (and buffer (buffer-get 'lsp-version buffer))
                      (and (lsp--prop options :timed) lsp--now)
                      (and buffer (buffer-modified-tick buffer))
-                     (and buffer (buffer-get 'lsp-uri buffer)))
+                     (and buffer (buffer-get 'lsp-uri buffer))
+                     (lsp--prop options :on-error))
                (get server 'requests)))
     (let ((message (make-map "jsonrpc" "2.0" "id" id "method" method)))
       (lsp--send server (if params (map-insert message "params" params) message)))
@@ -631,7 +634,11 @@ changes of a document quiet for `lsp-send-delay' sent."
       (when (and (nth 5 request)
                  (> (- lsp--now (nth 5 request)) (* 1000 lsp-request-timeout)))
         (lsp--drop-request server (car request))
-        (lsp--say server (format "no answer to %s" (nth 1 request)))))
+        (let ((reason (format "no answer to %s" (nth 1 request))))
+          (if (nth 8 request)
+              (when (lsp--still-asked-p server request)
+                (funcall (nth 8 request) server reason))
+              (lsp--say server reason)))))
     (put server 'crashes (lsp--recent (get server 'crashes))))
   (unless (lsp--clock-needed-p)
     (setq lsp--clock-running nil)
@@ -696,8 +703,10 @@ notification."
                    (progn (lsp--say server "refused to start")
                           (put server 'asked-stop t)
                           (process-stop server))
-                   (if (nth 3 request)
-                       (message "%s: %s" (lsp--label server) (map-elt failure "message")))))
+                   (cond ((nth 8 request)
+                          (funcall (nth 8 request) server (map-elt failure "message")))
+                         ((nth 3 request)
+                          (message "%s: %s" (lsp--label server) (map-elt failure "message"))))))
               (t
                (funcall (nth 2 request) server (map-elt message "result")))))))
   nil)

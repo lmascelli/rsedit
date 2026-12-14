@@ -7,6 +7,8 @@
 (require 'indent)
 
 (make-mode 'python-mode)
+(put 'python-mode 'imenu-generic-expression
+     '((nil "^[ \\t]*(?:async[ \\t]+)?(?:def|class)[ \\t]+(\\w+)" 1)))
 
 ;; Triple quotes precede the one-quote regions: they start at the same column.
 (add-syntax-region 'python-mode "(?i:[rubf]{0,2})\"\"\"" "\"\"\"" 'string "\\\\.")

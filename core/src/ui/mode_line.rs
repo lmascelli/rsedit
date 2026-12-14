@@ -146,6 +146,42 @@ pub struct ModeLineView {
     pub bottom: usize,
 }
 
+/// The shortest matching interval at this window's point. The provider
+/// publishes a tick and a vector of [start, end, text] records together.
+/// Never call Lisp while composing a frame under the buffer lock.
+fn context_at<B: BufferTrait>(buffer: &Buffer<B>, line: usize, column: usize) -> Option<&str> {
+    let ELispExp::Cons(data) = buffer.data::<ELispExp<B>>("lisp:mode-line-context")? else {
+        return None;
+    };
+    let (ELispExp::Number(tick), ELispExp::Vector(ranges)) = (&data.car, &data.cdr) else {
+        return None;
+    };
+    if *tick != buffer.version as f64 {
+        return None;
+    }
+    let point = buffer.text.cursor_2d_to_1d(line, column) as f64;
+    let mut smallest = f64::INFINITY;
+    let mut text = None;
+    for range in ranges.iter() {
+        let ELispExp::Vector(fields) = range else {
+            continue;
+        };
+        if let [
+            ELispExp::Number(start),
+            ELispExp::Number(end),
+            ELispExp::String(label),
+        ] = fields.as_slice()
+            && *start <= point
+            && point < *end
+            && end - start < smallest
+        {
+            smallest = end - start;
+            text = Some(label.as_str());
+        }
+    }
+    text
+}
+
 /// Returns FORMAT with its escapes expanded against BUFFER, shown in a window
 /// as VIEW says, FINDINGS being what `%!` shows. The escapes are Emacs's, but
 /// for `%!`:
@@ -156,6 +192,7 @@ pub struct ModeLineView {
 /// | `%i`   | I/O causes, and a warning while auto-save fails |
 /// | `%f`   | file path, or the buffer name when unvisited |
 /// | `%d`   | the buffer's directory, as DIRECTORY's style says |
+/// | `%C`   | buffer-local context at the window's point    |
 /// | `%s`   | buffer-local mode-line-state string          |
 /// | `%m`   | major mode                                   |
 /// | `%M`   | major mode without a trailing `-mode`         |
@@ -218,6 +255,7 @@ fn expand_field<B: BufferTrait>(
                     out.push_str(" Narrow");
                 }
             }
+            Some('C') => out.push_str(context_at(buffer, line, column).unwrap_or_default()),
             Some('s') => {
                 if let Some(ELispExp::String(state)) =
                     buffer.data::<ELispExp<B>>("lisp:mode-line-state")
