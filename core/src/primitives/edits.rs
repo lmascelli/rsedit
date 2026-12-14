@@ -15,6 +15,8 @@ pub(crate) enum Refusal {
     ReadOnly,
     /// The edit reaches outside the part of the buffer it is narrowed to.
     Restricted,
+    /// A change would reach protected text between editable fields.
+    Protected,
 }
 
 impl Refusal {
@@ -22,6 +24,7 @@ impl Refusal {
     pub(crate) fn message(self) -> &'static str {
         match self {
             Refusal::ReadOnly => "Buffer is read-only",
+            Refusal::Protected => "Text is outside an editable field",
             Refusal::Restricted => "Text is outside the accessible portion of the buffer",
         }
     }
@@ -83,6 +86,12 @@ pub(crate) fn delete_range<B: BufferTrait>(buf: &mut Buffer<B>, from: usize, to:
     if !buf.accessible(start, end) {
         return refuse(Refusal::Restricted);
     }
+    if !buf.editable.apply(undo::Step::Delete {
+        from: start,
+        to: end,
+    }) {
+        return refuse(Refusal::Protected);
+    }
     let point = buf.text.cursor_pos_1d();
     let whole_buffer = start == 0 && end == buf.text.len();
     // Read before the deletion, the only time it can be: the whole buffer in
@@ -132,6 +141,9 @@ pub(crate) fn insert_text<B: BufferTrait>(buf: &mut Buffer<B>, at: usize, conten
     }
     let point = buf.text.cursor_pos_1d();
     let inserted = content.chars().count();
+    if !buf.editable.apply(undo::Step::Insert { at, len: inserted }) {
+        return refuse(Refusal::Protected);
+    }
     buf.undo.record_insert(at, inserted, point);
     buf.touched.note(&buf.text, at, at);
     buf.mark = deactivated(buf.mark);
@@ -196,6 +208,21 @@ pub(crate) fn replay<B: BufferTrait>(buf: &mut Buffer<B>, way: Replay) -> Replay
     if buf.narrowed() && !replay_accessible(buf, way) {
         refuse(Refusal::Restricted);
         return Replayed::Refused;
+    }
+    if !buf.editable.0.is_empty() {
+        // Simulate the entire group before replay. A rejected step must
+        // leave both the text and the real field coordinates untouched.
+        let mut fields = buf.editable.clone();
+        if !buf
+            .undo
+            .next_steps(way == Replay::Undo)
+            .into_iter()
+            .all(|step| fields.apply(step))
+        {
+            refuse(Refusal::Protected);
+            return Replayed::Refused;
+        }
+        buf.editable = fields;
     }
     // Split borrow: the history writes the text, and each change it is about
     // to make moves what is anchored to it, all fields of the one buffer.

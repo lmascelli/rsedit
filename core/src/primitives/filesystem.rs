@@ -106,6 +106,50 @@ primitive!(rename_file, args, _env, ctx, {
     }
 });
 
+const RENAME_FILE_CHECKED_DOC: &str = "(rename-file-checked FROM TO VERSION): Rename a local \
+    entry only after rechecking VERSION from file-attributes. Return (ok t) or (error KIND MESSAGE). \
+    The filesystem must support atomic refusal to replace TO, even a dangling link. The version \
+    check precedes the rename and cannot exclude a concurrent replacement of FROM. Linux and macOS only.";
+
+primitive!(rename_file_checked, args, _env, ctx, {
+    use super::file_attributes::{failure, problem, success};
+    use crate::paths::{split_remote, without_trailing_separator};
+    exact_arity(args, 3)?;
+    let from = without_trailing_separator(&path_arg(ctx, args.first())?);
+    let to = without_trailing_separator(&path_arg(ctx, args.get(1))?);
+    let version = args::text(args.get(2))?;
+    if split_remote(&from).is_some()
+        || split_remote(&to).is_some()
+        || !cfg!(any(target_os = "linux", target_os = "macos"))
+    {
+        return Ok(problem(
+            "unsupported",
+            "Checked rename is unavailable on this host",
+        ));
+    }
+    if from == to {
+        return Ok(problem(
+            "already-exists",
+            "Source and destination are identical",
+        ));
+    }
+    let current = match Host::Local.attributes(&from) {
+        Ok(a) => a,
+        Err(e) => return Ok(failure(e)),
+    };
+    if current.version.as_deref() != Some(version.as_str()) {
+        return Ok(problem("stale", "Source version changed"));
+    }
+    Ok(match Host::Local.rename(&from, &to) {
+        Ok(()) => success(ELispExp::t()),
+        Err(Refusal::Exists) => problem("already-exists", "Destination already exists"),
+        Err(Refusal::Failed(why)) => failure(why),
+        Err(Refusal::Directory | Refusal::IntoItself) => {
+            problem("invalid-input", "Invalid destination")
+        }
+    })
+});
+
 pub const COPY_FILE_DOC: &str = "(copy-file FROM TO &optional RECURSIVE): Copy the file FROM \
          to TO, and return t, or nil when it failed. A directory is copied, with everything \
          under it, only when RECURSIVE is non-nil; a symbolic link inside one is copied as a \
@@ -150,6 +194,72 @@ primitive!(copy_file, args, _env, ctx, {
             Ok(ELispExp::nil())
         }
     }
+});
+
+const SET_FILE_MODES_DOC: &str = "(set-file-modes PATH MODE): Set the Unix permission bits of a \
+    readable local regular file or directory. Reject symbolic links. MODE is an integer from \
+    0 to 4095. Return (ok t) or (error KIND MESSAGE).";
+
+primitive!(set_file_modes, args, _env, ctx, {
+    exact_arity(args, 2)?;
+    let path = crate::paths::without_trailing_separator(&path_arg(ctx, args.first())?);
+    let mode = match args[1] {
+        ELispExp::Number(n) if (0.0..=4095.0).contains(&n) && n.fract() == 0.0 => n as u32,
+        _ => return Err(args::out_of_range(args)),
+    };
+    Ok(set_modes(&path, mode))
+});
+
+fn set_modes<B: BufferTrait>(path: &str, mode: u32) -> ELispExp<B> {
+    #[cfg(unix)]
+    if crate::paths::split_remote(path).is_none() {
+        return mutation(crate::host::local::set_modes(path, mode));
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
+    super::file_attributes::problem(
+        "unsupported",
+        "Changing permissions requires a local Unix path",
+    )
+}
+
+#[cfg(unix)]
+fn mutation<B: BufferTrait>(result: std::io::Result<()>) -> ELispExp<B> {
+    match result {
+        Ok(()) => super::file_attributes::success(ELispExp::t()),
+        Err(e) => super::file_attributes::failure(e),
+    }
+}
+
+fn link<B: BufferTrait>(target: &str, name: &str, symbolic: bool) -> ELispExp<B> {
+    #[cfg(unix)]
+    if crate::paths::split_remote(target).is_none() && crate::paths::split_remote(name).is_none() {
+        return mutation(crate::host::local::create_link(target, name, symbolic));
+    }
+    #[cfg(not(unix))]
+    let _ = (target, name, symbolic);
+    super::file_attributes::problem("unsupported", "Creating links requires local Unix paths")
+}
+
+const MAKE_SYMBOLIC_LINK_DOC: &str = "(make-symbolic-link TARGET NAME): Make a local Unix symbolic \
+    link NAME containing TARGET verbatim. Relative targets are relative to the link. Never replace \
+    any entry. Return (ok t) or (error KIND MESSAGE).";
+
+primitive!(make_symbolic_link, args, _env, ctx, {
+    exact_arity(args, 2)?;
+    let target = args::text(args.first())?;
+    let name = path_arg(ctx, args.get(1))?;
+    Ok(link(&target, &name, true))
+});
+
+const ADD_NAME_TO_FILE_DOC: &str = "(add-name-to-file FILE NAME): Make NAME a hard link to an \
+    existing local Unix regular file FILE. Never replace an entry. Return (ok t) or (error KIND MESSAGE).";
+
+primitive!(add_name_to_file, args, _env, ctx, {
+    exact_arity(args, 2)?;
+    let target = path_arg(ctx, args.first())?;
+    let name = path_arg(ctx, args.get(1))?;
+    Ok(link(&target, &name, false))
 });
 
 pub const MAKE_DIRECTORY_DOC: &str = "(make-directory PATH &optional PARENTS): Make the \
@@ -199,7 +309,7 @@ fn reached<B: BufferTrait>(
 
 /// Reads a path argument: a string, expanded, so that every one of these
 /// takes `~`.
-fn path_arg<B: BufferTrait>(
+pub(super) fn path_arg<B: BufferTrait>(
     ctx: &EditorState<B>,
     arg: Option<&ELispExp<B>>,
 ) -> Result<String, EvalError<EditorState<B>>> {
@@ -577,8 +687,20 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         DIRECTORY_ENTRY_COUNT_DOC,
     );
     into.function("delete-file", delete_file, DELETE_FILE_DOC);
+    into.function(
+        "rename-file-checked",
+        rename_file_checked,
+        RENAME_FILE_CHECKED_DOC,
+    );
     into.function("rename-file", rename_file, RENAME_FILE_DOC);
     into.function("copy-file", copy_file, COPY_FILE_DOC);
+    into.function("set-file-modes", set_file_modes, SET_FILE_MODES_DOC);
+    into.function(
+        "make-symbolic-link",
+        make_symbolic_link,
+        MAKE_SYMBOLIC_LINK_DOC,
+    );
+    into.function("add-name-to-file", add_name_to_file, ADD_NAME_TO_FILE_DOC);
     into.function("make-directory", make_directory, MAKE_DIRECTORY_DOC);
     into.function(
         "directory-files-recursive",

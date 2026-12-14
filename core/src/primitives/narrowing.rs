@@ -41,6 +41,70 @@ fn position<B: BufferTrait>(exp: Option<&ELispExp<B>>) -> Result<usize, EvalErro
     }
 }
 
+const SET_BUFFER_EDITABLE_RANGES_DOC: &str = "(set-buffer-editable-ranges RANGES): Allow text \
+    changes only within the given ((START END) ...) in the current buffer. Positions are character \
+    offsets. Give ordered, non-overlapping fields separated by at least one protected character. \
+    Insertions at either edge belong to the field. An empty field can be refilled. Pass nil to \
+    clear the restriction. Does not override narrowing or read-only mode. Return nil.";
+
+primitive!(set_buffer_editable_ranges, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let (items, tail) = args[0].split_list();
+    if !tail.is_nil() {
+        return Err(args::out_of_range(args));
+    }
+    ctx.consume_fuel(u32::try_from(items.len()).unwrap_or(u32::MAX))?;
+    let mut fields = Vec::with_capacity(items.len());
+    let mut previous = None;
+    for item in items {
+        let (pair, tail) = item.split_list();
+        let [ELispExp::Number(start), ELispExp::Number(end)] = pair.as_slice() else {
+            return Err(args::out_of_range(args));
+        };
+        if !tail.is_nil()
+            || start.fract() != 0.0
+            || end.fract() != 0.0
+            || *start < 0.0
+            || start > end
+            || previous.is_some_and(|last| last >= *start)
+        {
+            return Err(args::out_of_range(args));
+        }
+        previous = Some(*end);
+        fields.push(*start as usize..*end as usize);
+    }
+    ctx.with_current_buffer_mut(|buf| {
+        if fields
+            .last()
+            .is_some_and(|field| field.end > buf.text.len())
+        {
+            return Err(args::out_of_range(args));
+        }
+        buf.editable.0 = fields;
+        Ok(ELispExp::nil())
+    })
+});
+
+const BUFFER_EDITABLE_RANGES_DOC: &str = "(buffer-editable-ranges): Return the current positions \
+    of fields set by set-buffer-editable-ranges, or nil if no such constraint is active.";
+
+primitive!(buffer_editable_ranges, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    let ranges = ctx.with_current_buffer(|buf| buf.editable.0.clone());
+    ctx.consume_fuel(u32::try_from(ranges.len()).unwrap_or(u32::MAX))?;
+    Ok(ELispExp::proper_list(
+        ranges
+            .into_iter()
+            .map(|r| {
+                ELispExp::proper_list(vec![
+                    ELispExp::number(r.start as f64),
+                    ELispExp::number(r.end as f64),
+                ])
+            })
+            .collect(),
+    ))
+});
+
 pub const NARROW_TO_REGION_DOC: &str = "(narrow-to-region START END): Restrict the current buffer \
          to the text between START and END, which may come in either order: the rest of it is \
          not shown, point cannot leave the part left, nothing outside it can be changed, and \
@@ -642,6 +706,16 @@ primitive!(count_lines_page, args, env, ctx, {
 });
 
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
+    into.function(
+        "set-buffer-editable-ranges",
+        set_buffer_editable_ranges,
+        SET_BUFFER_EDITABLE_RANGES_DOC,
+    );
+    into.function(
+        "buffer-editable-ranges",
+        buffer_editable_ranges,
+        BUFFER_EDITABLE_RANGES_DOC,
+    );
     into.command(
         "narrow-to-region",
         narrow_to_region,

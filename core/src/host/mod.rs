@@ -9,6 +9,7 @@
 //! knows the editor.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
+pub(crate) mod attributes;
 pub mod disk;
 pub mod ignore;
 pub mod local;
@@ -722,6 +723,18 @@ fn list(connection: &Connection, directory: &str) -> std::io::Result<Vec<(String
     if let Some(kept) = connection.cache.list(directory) {
         return Ok(kept);
     }
+    let entries = read_list(connection, directory, false)?;
+    connection.cache.keep_list(directory, &entries);
+    Ok(entries)
+}
+
+/// An explicit inspection needs a fresh listing and exact names. Completion
+/// can still display lossy names on platforms with non-UTF-8 paths.
+fn read_list(
+    connection: &Connection,
+    directory: &str,
+    exact: bool,
+) -> std::io::Result<Vec<(String, Status)>> {
     let mut entries = Vec::new();
     let deadline = Instant::now() + connection.timeout();
     let pending = question(connection, Op::List, |w| {
@@ -730,13 +743,16 @@ fn list(connection: &Connection, directory: &str) -> std::io::Result<Vec<(String
     let reply = receive(pending, Patience::Until(deadline), &|| true, &mut |body| {
         let mut r = Reader::new(body);
         while r.remaining() > 0 {
-            let name = r.path()?.to_string_lossy().into_owned();
+            let name = if exact {
+                r.text()?
+            } else {
+                r.path()?.to_string_lossy().into_owned()
+            };
             entries.push((name, Status::read(&mut r)?));
         }
         Ok(())
     })?;
     whole(&reply.unwrap_or_default(), |_| Ok(()))?;
-    connection.cache.keep_list(directory, &entries);
     Ok(entries)
 }
 

@@ -11,6 +11,8 @@ SYNOPSIS
     (count-lines-page)
     (widen)
     (buffer-narrowed-p)
+    (set-buffer-editable-ranges RANGES)
+    (buffer-editable-ranges)
     (save-restriction BODY...)
     page-delimiter
     narrow-to-defun-include-comments
@@ -32,6 +34,20 @@ DESCRIPTION
 
     The status line says Narrow after the modes while the buffer is
     narrowed, and `buffer-narrowed-p' says t.
+
+EDITABLE FIELDS
+    Use (set-buffer-editable-ranges '((2 5) (8 12))) to keep the whole
+    buffer visible and allow editing only between offsets 2 and 5 and
+    between 8 and 12. Count characters from zero. Separate consecutive
+    fields by at least one protected character. Text inserted at either
+    end belongs to that field. Deleting its contents leaves an empty
+    field at the same position. (buffer-editable-ranges) returns all
+    current bounds in order. The text within a field can span lines.
+
+    Edits must still respect narrowing and read-only mode. Undo and redo
+    check a whole group before applying it. Widening keeps the fields.
+    (set-buffer-editable-ranges nil) removes them. Rereading the buffer
+    from disk clears them too.
 
 POSITIONS
     Positions are still counted from the start of the whole buffer, as

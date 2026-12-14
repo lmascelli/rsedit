@@ -96,6 +96,48 @@ pub(crate) fn delete(path: &str, recursive: bool) -> std::io::Result<()> {
     }
 }
 
+/// Set permissions on an opened regular file or directory. The descriptor
+/// keeps a later substitution of the name from redirecting the change.
+#[cfg(unix)]
+pub(crate) fn set_modes(path: &str, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::{fs, io};
+    let allowed = |m: &fs::Metadata| {
+        if m.is_file() || m.is_dir() {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a regular file or directory",
+            ))
+        }
+    };
+    allowed(&fs::symlink_metadata(path)?)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)?;
+    allowed(&file.metadata()?)?;
+    file.set_permissions(fs::Permissions::from_mode(mode))
+}
+
+/// Create a new directory entry. For a symbolic link TARGET is the text to
+/// store, including any relative components, independent of the working directory.
+#[cfg(unix)]
+pub(crate) fn create_link(target: &str, name: &str, symbolic: bool) -> std::io::Result<()> {
+    if symbolic {
+        std::os::unix::fs::symlink(target, name)
+    } else {
+        if !std::fs::symlink_metadata(target)?.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "expected a regular file",
+            ));
+        }
+        std::fs::hard_link(target, name)
+    }
+}
+
 /// Makes the directory PATH; with PARENTS, the ones above it that are not
 /// there too, and a directory already there is no error.
 pub(crate) fn make_dir(path: &str, parents: bool) -> std::io::Result<()> {
@@ -109,23 +151,60 @@ pub(crate) fn make_dir(path: &str, parents: bool) -> std::io::Result<()> {
 /// Renames FROM to TO, which may be in another directory of the same
 /// filesystem; an existing TO is not replaced.
 pub(crate) fn rename(from: &str, to: &str) -> Result<(), Refusal> {
-    let from_path = Path::new(from);
-    let to_path = Path::new(to);
-    // Same file, so there is nothing to refuse and nothing to do. Checked
-    // before the existence test below, which would otherwise reject
-    // `(rename-file "a" "a")` as clobbering a file that is the one being
-    // renamed.
-    let same = std::fs::canonicalize(from_path)
-        .ok()
-        .zip(std::fs::canonicalize(to_path).ok())
-        .is_some_and(|(a, b)| a == b);
-    if same {
+    // Distinct links to the same file are distinct entries. Only the
+    // identical name of an existing entry is a successful no-op.
+    if from == to {
+        return std::fs::symlink_metadata(from)
+            .map(|_| ())
+            .map_err(Refusal::Failed);
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let result = rename_exclusive(from, to);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let result = {
+        // Preserve the legacy operation on other hosts. Checked callers
+        // never use this path.
+        match std::fs::symlink_metadata(to) {
+            Ok(_) => return Err(Refusal::Exists),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::rename(from, to),
+            Err(e) => Err(e),
+        }
+    };
+    result.map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => Refusal::Exists,
+        _ => Refusal::Failed(e),
+    })
+}
+
+/// Ask the kernel to test the destination within the rename itself.
+/// Do not fall back to a check followed by a replacing rename.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn rename_exclusive(from: &str, to: &str) -> std::io::Result<()> {
+    use std::{ffi::CString, io};
+    let from = CString::new(from)?;
+    let to = CString::new(to)?;
+    // SAFETY: both pointers are live, NUL-terminated strings for the call.
+    #[cfg(target_os = "linux")]
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    #[cfg(target_os = "macos")]
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 {
         return Ok(());
     }
-    if std::fs::symlink_metadata(to_path).is_ok() {
-        return Err(Refusal::Exists);
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::ENOSYS | libc::EOPNOTSUPP) => Err(io::Error::new(io::ErrorKind::Unsupported, e)),
+        _ => Err(e),
     }
-    std::fs::rename(from_path, to_path).map_err(Refusal::Failed)
 }
 
 /// Copies FROM to TO; a directory, with everything under it, only when
@@ -526,7 +605,7 @@ pub(crate) fn list(directory: &Path) -> std::io::Result<Vec<(OsString, Status)>>
 }
 
 /// Returns what METADATA says of a path: its kind, its stamp, its permissions.
-fn status_of(metadata: &std::fs::Metadata) -> Status {
+pub(super) fn status_of(metadata: &std::fs::Metadata) -> Status {
     let file_type = metadata.file_type();
     let kind = if file_type.is_symlink() {
         FileKind::Link

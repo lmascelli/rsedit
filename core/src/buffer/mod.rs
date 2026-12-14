@@ -156,6 +156,8 @@ pub struct Buffer<B: BufferTrait> {
     /// [`crate::buffer::restriction`]. Private, so that it is read through
     /// [`Buffer::begv`] and [`Buffer::zv`], which clamp it to the text.
     restriction: Option<Restriction>,
+    /// Optional editable fields. Unlike narrowing, this does not hide text.
+    pub(crate) editable: restriction::EditableRanges,
 }
 
 /// The name of the minor mode a buffer that refuses to have its text changed
@@ -265,6 +267,7 @@ impl<B: BufferTrait> Buffer<B> {
             text_scale: 0,
             role: BufferRole::Editing,
             restriction: None,
+            editable: Default::default(),
         }
     }
 
@@ -326,6 +329,7 @@ impl<B: BufferTrait> Buffer<B> {
         // The restriction described the old text: whatever it bounded may
         // not be there any more.
         self.widen();
+        self.editable = Default::default();
         self.text = B::from(text);
         self.version = self.version.wrapping_add(1);
         // From line zero: every line is new.
@@ -403,6 +407,7 @@ impl<B: BufferTrait> Buffer<B> {
             text_scale: 0,
             role: BufferRole::Editing,
             restriction: None,
+            editable: Default::default(),
         }
     }
 }

@@ -748,4 +748,25 @@ mod tests {
         assert_eq!(strings(&all), ["/ssh:dev:", "/ssh:build:", "/ssh:devbox:"]);
         assert!(ctx.all_connections().is_empty(), "no machine is asked");
     }
+
+    #[test]
+    fn attributes_read_fresh_remote_entries_without_following_links() {
+        let Some(agent) = built_agent() else {
+            return;
+        };
+        let machine = Machine::new("attributes", &agent);
+        machine.write("a.txt", "a");
+        let (ctx, env) = machine.editor();
+        open(&ctx, &env, "/ssh:dev:~/a.txt").expect("connected");
+        let check = |src: &str| assert!(run(src, &env, &ctx).is_truthy(), "{src}");
+        check(r#"(eq (car (directory-files-and-attributes "/ssh:dev:~/")) 'ok)"#);
+        std::os::unix::fs::symlink("gone", machine.there("link")).unwrap();
+        check(
+            r#"(let ((a (cdr (assoc "link" (nth 1 (directory-files-and-attributes "/ssh:dev:~/"))))))
+                  (and (eq (cdr (assoc 'type a)) 'link)
+                       (equal a (nth 1 (file-attributes "/ssh:dev:~/link")))
+                       (not (assoc 'version a))))"#,
+        );
+        close_all(&ctx);
+    }
 }

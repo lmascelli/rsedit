@@ -1293,4 +1293,119 @@ end
         press("C-x C-p", &env, &ctx);
         assert_eq!(number("(region-end)", &env, &ctx), 21);
     }
+
+    #[test]
+    fn editable_fields_track_unicode_empty_fields_and_protected_gaps() {
+        let (ctx, env) = editor("A:one\nB:two");
+        run("(set-buffer-editable-ranges '((2 5) (8 11)))", &env, &ctx);
+        run(
+            "(goto-char 0) (insert \"x\") (delete-region 3 10)",
+            &env,
+            &ctx,
+        );
+        assert_eq!(text(&ctx), "A:one\nB:two");
+        run(
+            "(goto-char 2) (insert \"è\") (goto-char 6) (insert \"!\")",
+            &env,
+            &ctx,
+        );
+        assert_eq!(text(&ctx), "A:èone!\nB:two");
+        assert!(
+            run(
+                "(equal (buffer-editable-ranges) '((2 7) (10 13)))",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        run("(delete-region 2 7)", &env, &ctx);
+        assert!(
+            run(
+                "(equal (buffer-editable-ranges) '((2 2) (5 8)))",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        run("(goto-char 2) (insert \"new\") (clear-buffer)", &env, &ctx);
+        assert_eq!(text(&ctx), "A:new\nB:two");
+        run(
+            "(set-buffer-editable-ranges nil) (clear-buffer)",
+            &env,
+            &ctx,
+        );
+        assert_eq!(text(&ctx), "");
+    }
+
+    #[test]
+    fn editable_fields_validate_before_replacing_and_respect_other_limits() {
+        let (ctx, env) = editor("aa-bb");
+        run("(set-buffer-editable-ranges '((0 2) (3 5)))", &env, &ctx);
+        for bad in [
+            "((0 1) (1 3))",
+            "((3 2))",
+            "((0 7))",
+            "((0.2 2))",
+            "((0 2) . x)",
+            "foo",
+        ] {
+            assert!(eval_str(&format!("(set-buffer-editable-ranges '{bad})"), &env, &ctx).is_err());
+        }
+        run(
+            "(goto-char 2) (delete-char 1) (narrow-to-region 3 5)",
+            &env,
+            &ctx,
+        );
+        ctx.with_current_buffer_mut(|b| assert!(!crate::primitives::edits::insert_text(b, 1, "x")));
+        run(
+            "(widen) (goto-char 0) (set-buffer-read-only t) (insert \"x\")",
+            &env,
+            &ctx,
+        );
+        assert_eq!(text(&ctx), "aa-bb");
+        assert!(
+            run(
+                "(equal (buffer-editable-ranges) '((0 2) (3 5)))",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        ctx.with_current_buffer_mut(|b| b.adopt_text("new"));
+        assert!(run("(buffer-editable-ranges)", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn editable_fields_preflight_undo_and_redo() {
+        let (ctx, env) = editor("a-b");
+        run("(set-buffer-editable-ranges '((0 1) (2 3)))", &env, &ctx);
+        press("x", &env, &ctx);
+        assert_eq!(text(&ctx), "xa-b");
+        run("(undo)", &env, &ctx);
+        assert_eq!(text(&ctx), "a-b");
+        assert!(
+            run(
+                "(equal (buffer-editable-ranges) '((0 1) (2 3)))",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        run("(set-buffer-editable-ranges '((2 3))) (redo)", &env, &ctx);
+        assert_eq!(text(&ctx), "a-b");
+        run(
+            "(set-buffer-editable-ranges '((0 1) (2 3))) (redo)",
+            &env,
+            &ctx,
+        );
+        assert_eq!(text(&ctx), "xa-b");
+        assert!(
+            run(
+                "(equal (buffer-editable-ranges) '((0 2) (3 4)))",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+    }
 }

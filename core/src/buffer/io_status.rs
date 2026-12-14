@@ -170,13 +170,13 @@ fn seconds(at: SystemTime) -> i128 {
         }
     }
 }
-fn clock(at: SystemTime) -> String {
-    let s = seconds(at).rem_euclid(86400);
-    format!("{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
-}
 pub(crate) fn utc(at: SystemTime) -> String {
+    utc_seconds(seconds(at))
+}
+
+pub(crate) fn utc_seconds(seconds: i128) -> String {
     // Gregorian civil date from days since 1970; no platform timezone calls.
-    let z = seconds(at).div_euclid(86400) + 719468;
+    let z = seconds.div_euclid(86400) + 719468;
     let era = z.div_euclid(146097);
     let day = z - era * 146097;
     let year = (day - day / 1460 + day / 36524 - day / 146096) / 365;
@@ -185,9 +185,12 @@ pub(crate) fn utc(at: SystemTime) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = mp + if mp < 10 { 3 } else { -9 };
     let y = year + era * 400 + i128::from(m <= 2);
+    let s = seconds.rem_euclid(86400);
     format!(
-        "{y:04}-{m:02}-{d:02} {} UTC",
-        clock(at).trim_end_matches('Z')
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC",
+        s / 3600,
+        s / 60 % 60,
+        s % 60
     )
 }
 

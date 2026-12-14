@@ -2094,4 +2094,180 @@ mod tests {
             .unwrap_or_default();
         assert!(!status.contains("**"), "{status}");
     }
+
+    #[test]
+    fn attributes_distinguish_empty_missing_and_sorted_entries() {
+        let sandbox = Sandbox::new("attrs");
+        let (ctx, env) = setup();
+        env.set_variable("root".into(), LispExp::string(sandbox.lisp()));
+        let check = |src: &str| assert!(run(src, &env, &ctx).is_truthy(), "{src}");
+        check(r#"(equal (directory-files-and-attributes root) '(ok nil))"#);
+        check(r#"(eq (nth 1 (file-attributes (concat root "missing"))) 'not-found)"#);
+        sandbox.file("z z", "è");
+        sandbox.file("a/n", "");
+        check(r#"(eq (car (directory-files-and-attributes (concat root "z z"))) 'error)"#);
+        check(
+            r#"(let ((entries (nth 1 (directory-files-and-attributes root))))
+                   (and (equal (mapcar 'car entries) '("a" "z z"))
+                        (eq (cdr (assoc 'type (cdr (car entries)))) 'directory)
+                        (= (cdr (assoc 'size (cdr (nth 1 entries)))) 2)
+                        (equal (cdr (nth 1 entries)) (nth 1 (file-attributes (concat root "z z"))))))"#,
+        );
+        check(r#"(equal (format-time-utc (- 0 1)) "1969-12-31 23:59:59 UTC")"#);
+        assert!(eval_str("(format-time-utc 0.1)", &env, &ctx).is_err());
+        assert!(eval_str("(file-attributes)", &env, &ctx).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attributes_preserve_link_identity_and_reject_lossy_names() {
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+        let sandbox = Sandbox::new("attrs-links");
+        let (ctx, env) = setup();
+        env.set_variable("root".into(), LispExp::string(sandbox.lisp()));
+        symlink("gone", sandbox.path().join("link")).unwrap();
+        assert!(run(r#"(let ((a (nth 1 (file-attributes (concat root "link")))))
+                         (and (eq (cdr (assoc 'type a)) 'link)
+                              (equal (cdr (assoc 'target a)) "gone")
+                              (cdr (assoc 'version a)) (cdr (assoc 'id a))
+                              (equal a (cdr (car (nth 1 (directory-files-and-attributes root)))))))"#,
+                   &env, &ctx).is_truthy());
+        std::fs::write(
+            sandbox.path().join(std::ffi::OsStr::from_bytes(b"bad\xff")),
+            "",
+        )
+        .unwrap();
+        assert!(
+            run(
+                "(eq (nth 1 (directory-files-and-attributes root)) 'invalid-data)",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn checked_rename_preserves_existing_entries_and_detects_stale_sources() {
+        let sandbox = Sandbox::new("rename-checked");
+        let from = sandbox.file("from", "first");
+        let to = sandbox.file("to", "keep");
+        let (ctx, env) = setup();
+        env.set_variable("src".into(), LispExp::string(from.display().to_string()));
+        env.set_variable("dst".into(), LispExp::string(to.display().to_string()));
+        let version = "(setq v (cdr (assoc 'version (nth 1 (file-attributes src)))))";
+        let checked = "(rename-file-checked src dst v)";
+        let check = |expected: &str| {
+            assert!(run(&format!("(eq (nth 1 {checked}) '{expected})"), &env, &ctx).is_truthy());
+        };
+        run(version, &env, &ctx);
+        check("already-exists");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "keep");
+        std::fs::remove_file(&to).unwrap();
+        std::fs::write(&from, "changed length").unwrap();
+        check("stale");
+        assert!(from.exists() && !to.exists());
+        run(version, &env, &ctx);
+        std::fs::rename(&from, sandbox.path().join("old")).unwrap();
+        sandbox.file("from", "changed length");
+        check("stale");
+        run(version, &env, &ctx);
+        assert!(run(&format!("(equal {checked} '(ok t))"), &env, &ctx).is_truthy());
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "changed length");
+        check("not-found");
+        assert!(
+            run(
+                r#"(eq (nth 1 (rename-file-checked dst "/ssh:dev:~/file" v)) 'unsupported)"#,
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        assert!(to.exists());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn checked_rename_does_not_follow_links_or_clobber_a_dangling_link() {
+        use std::os::unix::fs::symlink;
+        let sandbox = Sandbox::new("rename-link");
+        let (ctx, env) = setup();
+        sandbox.file("target", "data");
+        let first = sandbox.path().join("first");
+        let second = sandbox.path().join("second");
+        symlink("target", &first).unwrap();
+        symlink("target", &second).unwrap();
+        env.set_variable("src".into(), LispExp::string(first.display().to_string()));
+        env.set_variable("dst".into(), LispExp::string(second.display().to_string()));
+        assert!(run("(rename-file src dst)", &env, &ctx).is_nil());
+        std::fs::remove_file(&second).unwrap();
+        symlink("missing", &second).unwrap();
+        run(
+            "(setq v (cdr (assoc 'version (nth 1 (file-attributes src)))))",
+            &env,
+            &ctx,
+        );
+        assert!(
+            run(
+                "(eq (nth 1 (rename-file-checked src dst v)) 'already-exists)",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        assert_eq!(second.read_link().unwrap(), Path::new("missing"));
+        std::fs::remove_file(&second).unwrap();
+        assert!(
+            run(
+                "(equal (rename-file-checked src dst v) '(ok t))",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        assert!(!first.is_symlink());
+        assert_eq!(second.read_link().unwrap(), Path::new("target"));
+        assert_eq!(
+            std::fs::read_to_string(sandbox.path().join("target")).unwrap(),
+            "data"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_links_and_modes_reject_replacement_and_never_chmod_a_link() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let sandbox = Sandbox::new("links-modes");
+        let (ctx, env) = setup();
+        let file = sandbox.file("file", "original");
+        env.set_variable("root".into(), LispExp::string(sandbox.lisp()));
+        let check = |src: &str| assert!(run(src, &env, &ctx).is_truthy(), "{src}");
+        run(
+            r#"(setq src (concat root "file") sym (concat root "sym") hard (concat root "hard"))"#,
+            &env,
+            &ctx,
+        );
+        check("(equal (set-file-modes src 384) '(ok t))");
+        check(r#"(equal (make-symbolic-link "file" sym) '(ok t))"#);
+        check("(eq (car (set-file-modes sym 511)) 'error)");
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        check(r#"(eq (nth 1 (make-symbolic-link "missing" sym)) 'already-exists)"#);
+        assert_eq!(
+            sandbox.path().join("sym").read_link().unwrap(),
+            Path::new("file")
+        );
+        check("(equal (add-name-to-file src hard) '(ok t))");
+        assert_eq!(
+            file.metadata().unwrap().ino(),
+            sandbox.path().join("hard").metadata().unwrap().ino()
+        );
+        check("(eq (nth 1 (add-name-to-file src sym)) 'already-exists)");
+        check("(eq (car (add-name-to-file sym (concat root \"other\"))) 'error)");
+        check(r#"(eq (nth 1 (set-file-modes "/ssh:dev:~/file" 384)) 'unsupported)"#);
+        check(r#"(eq (nth 1 (add-name-to-file src "/ssh:dev:~/hard")) 'unsupported)"#);
+        assert!(eval_str("(set-file-modes src 4096)", &env, &ctx).is_err());
+        assert!(eval_str("(set-file-modes src 1.5)", &env, &ctx).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+    }
 }

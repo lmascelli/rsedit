@@ -31,6 +31,11 @@ pub struct FileTime {
 }
 
 impl FileTime {
+    /// Whole seconds since the Unix epoch and the nanoseconds within that second.
+    pub(crate) fn parts(self) -> (i64, u32) {
+        (self.secs, self.nanos)
+    }
+
     /// Returns the instant SECS seconds and NANOS nanoseconds from the epoch;
     /// `None` when NANOS are a second or more.
     pub fn new(secs: i64, nanos: u32) -> Option<FileTime> {

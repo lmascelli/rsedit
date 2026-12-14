@@ -42,6 +42,9 @@ SYNOPSIS
     (file-exists-p PATH)
     (file-directory-p PATH)
     (list-dir &optional DIRECTORY ORDER)
+    (file-attributes PATH)
+    (directory-files-and-attributes DIRECTORY)
+    (format-time-utc SECONDS)
     (file-name-completions PREFIX &optional DIRECTORY)
     (directory-files-recursive &optional DIRECTORY LIMIT PRUNE SUFFIXES)
     (directory-entry-count PATH)
@@ -55,6 +58,10 @@ SYNOPSIS
     file-index-max-age
     (delete-file PATH &optional RECURSIVE)
     (rename-file FROM TO)
+    (rename-file-checked FROM TO VERSION)
+    (set-file-modes PATH MODE)
+    (make-symbolic-link TARGET NAME)
+    (add-name-to-file FILE NAME)
     (copy-file FROM TO &optional RECURSIVE)
     (make-directory PATH &optional PARENTS)
 
@@ -438,9 +445,44 @@ FILES FROM LISP
     whole path, and those that begin with a dot only once a dot is typed;
     after /ssh:, the hosts `remote-hosts' names, as /ssh:HOST:. A prompt of
     your own completes file names with it.
+    `file-attributes' returns (ok ALIST) or (error KIND MESSAGE).
+    Read a field with (cdr (assoc 'size ALIST)). The type is file,
+    directory, link or other. Size counts bytes. Mode holds permission
+    bits (an approximation on non-Unix hosts). Modified counts whole
+    Unix seconds, modified-ns the nanoseconds within that second.
+    `format-time-utc' turns the seconds into a UTC date and time.
+    The final link is never followed. Its target is the raw link text.
+    Local Unix files also have uid, gid, id (device and inode as one
+    string) and version (an opaque change token). Compare ids only on
+    the same host. Unavailable fields are absent.
+
+    `directory-files-and-attributes' returns (ok ((NAME . ALIST) ...))
+    in name order. Names are exact, without a trailing slash. An empty
+    directory gives (ok nil). A failed read or a name that cannot be
+    represented exactly gives (error KIND MESSAGE). Remote directories
+    take one fresh listing. The agent supplies type, size, mode and
+    modification time. A remote single entry needs its parent readable.
+
     `directory-files-recursive' lists every file under a directory,
     skipping the directory names and the file endings it is given, and
     stops at a limit; its answer says whether it stopped.
+
+    `rename-file-checked' takes the version from `file-attributes'.
+    It returns (ok t) or (error KIND MESSAGE). Check the first element,
+    since both replies are non-nil. A changed source gives stale. An
+    occupied destination gives already-exists, even for a dangling link.
+    The kernel rejects an occupied name as part of the rename. Another
+    process can still change the source between the version check and
+    the rename. Each call moves one entry. Use only on local Linux and
+    macOS filesystems with exclusive rename support. Other hosts give
+    unsupported. A failed exclusive rename never retries with replacement.
+
+    Three further operations return (ok t) or (error KIND MESSAGE).
+    They require local Unix paths. `set-file-modes' sets permission bits
+    on a readable file or directory. For example, 384 is octal 0600.
+    It rejects symbolic links. `make-symbolic-link' stores the target
+    text as given, even a relative or dangling path. `add-name-to-file'
+    makes a hard link to a regular file. Both refuse existing names.
 
     `delete-file' refuses a directory that is not empty unless it is told
     otherwise, and deletes a symbolic link rather than what it points to.

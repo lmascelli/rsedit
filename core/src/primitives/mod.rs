@@ -43,6 +43,7 @@ mod window_configuration;
 pub(crate) mod file_names;
 pub(crate) mod files;
 mod findings;
+mod file_attributes;
 pub(crate) mod filesystem;
 pub(crate) mod fill;
 mod folds;
@@ -162,6 +163,7 @@ pub fn install_primitives<B: BufferTrait>(
     file_io::install(&into);
     files::install(&into);
     findings::install(&into);
+    file_attributes::install(&into);
     filesystem::install(&into);
     fill::install(&into);
     folds::install(&into);

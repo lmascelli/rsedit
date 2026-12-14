@@ -111,3 +111,37 @@ impl<B: BufferTrait> Buffer<B> {
         true
     }
 }
+
+/// Optional disjoint fields in a fully visible buffer. A protected gap
+/// between fields makes insertion at either edge unambiguous. An empty
+/// field survives deletion, so the caller can still find it by index.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct EditableRanges(pub Vec<std::ops::Range<usize>>);
+
+impl EditableRanges {
+    /// Apply one edit to the coordinates or refuse it without moving them.
+    pub(crate) fn apply(&mut self, step: super::undo::Step) -> bool {
+        use super::undo::Step;
+        if self.0.is_empty() {
+            return true;
+        }
+        let (from, to, added) = match step {
+            Step::Insert { at, len } => (at, at, len),
+            Step::Delete { from, to } => (from, to, 0),
+        };
+        let i = self.0.partition_point(|range| range.end < from);
+        let Some(field) = self.0.get_mut(i) else {
+            return false;
+        };
+        if from < field.start || to > field.end {
+            return false;
+        }
+        let removed = to - from;
+        field.end = field.end - removed + added;
+        for later in &mut self.0[i + 1..] {
+            later.start = later.start - removed + added;
+            later.end = later.end - removed + added;
+        }
+        true
+    }
+}

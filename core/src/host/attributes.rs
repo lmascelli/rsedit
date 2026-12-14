@@ -1,0 +1,104 @@
+//! Fresh entry metadata. Do not follow the final link or round-trip a
+//! lossy display name into an operation on a different file.
+use super::{Host, local, read_list, status};
+use crate::wire::{FileKind, Status};
+use std::io;
+use std::path::Path;
+
+pub(crate) struct Attributes {
+    pub status: Status,
+    pub target: Option<String>,
+    pub owner: Option<(u32, u32)>,
+    pub id: Option<String>,
+    pub version: Option<String>,
+}
+
+impl Attributes {
+    fn basic(status: Status) -> Self {
+        Self {
+            status,
+            target: None,
+            owner: None,
+            id: None,
+            version: None,
+        }
+    }
+
+    fn local(path: &Path) -> io::Result<Self> {
+        let meta = path.symlink_metadata()?;
+        let mut attrs = Self::basic(local::status_of(&meta));
+        if attrs.status.kind == FileKind::Link {
+            attrs.target = path.read_link()?.into_os_string().into_string().ok();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            attrs.owner = Some((meta.uid(), meta.gid()));
+            // Device and inode can exceed Lisp's exact integer range.
+            let id = format!("{}:{}", meta.dev(), meta.ino());
+            attrs.version = Some(format!(
+                "{id}:{}:{}:{}:{}:{}",
+                meta.ctime(),
+                meta.ctime_nsec(),
+                meta.mtime(),
+                meta.mtime_nsec(),
+                meta.len()
+            ));
+            attrs.id = Some(id);
+        }
+        Ok(attrs)
+    }
+}
+
+impl Host {
+    pub(crate) fn attributes(&self, path: &str) -> io::Result<Attributes> {
+        match self {
+            Host::Local => Attributes::local(Path::new(path)),
+            Host::Remote(connection) => {
+                // Stat follows links. For a named entry ask for its parent's
+                // list, which also includes dangling links. Roots have no parent.
+                let windows = crate::paths::is_windows(path);
+                if let Some(i) = path.rfind(|c| c == '/' || (windows && c == '\\'))
+                    && i + 1 < path.len()
+                {
+                    let name = &path[i + 1..];
+                    return read_list(connection, &path[..=i], true)?
+                        .into_iter()
+                        .find(|(entry, _)| entry == name)
+                        .map(|(_, s)| Attributes::basic(s))
+                        .ok_or(io::ErrorKind::NotFound.into());
+                }
+                status(connection, path)?
+                    .map(Attributes::basic)
+                    .ok_or(io::ErrorKind::NotFound.into())
+            }
+        }
+    }
+
+    pub(crate) fn entries_with_attributes(
+        &self,
+        directory: &str,
+    ) -> io::Result<Vec<(String, Attributes)>> {
+        match self {
+            Host::Remote(connection) => Ok(read_list(connection, directory, true)?
+                .into_iter()
+                .map(|(name, s)| (name, Attributes::basic(s)))
+                .collect()),
+            Host::Local => {
+                let mut entries = Vec::new();
+                for entry in std::fs::read_dir(directory)? {
+                    let entry = entry?;
+                    let name = entry.file_name().into_string().map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "directory contains a non-UTF-8 name",
+                        )
+                    })?;
+                    entries.push((name, Attributes::local(&entry.path())?));
+                }
+                entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+                Ok(entries)
+            }
+        }
+    }
+}
