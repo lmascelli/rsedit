@@ -436,7 +436,8 @@ its page shows on a line of its own: see `help--call'."
   "The lines of PAGE, which is (KIND . ARGUMENTS)."
   (let ((kind (car page))
         (rest (cdr page)))
-    (cond ((string= kind "function") (help--function-lines (nth 0 rest)))
+    (cond ((string= kind "lines") rest)
+          ((string= kind "function") (help--function-lines (nth 0 rest)))
           ((string= kind "variable") (help--variable-lines (nth 0 rest)))
           ((string= kind "key") (help--key-lines (nth 0 rest) (nth 1 rest) (nth 2 rest)))
           ((string= kind "bindings") (help--bindings-lines (nth 0 rest)))
@@ -500,6 +501,10 @@ its page shows on a line of its own: see `help--call'."
 ;; ---------------------------------------------------------------------------
 ;; The commands
 ;; ---------------------------------------------------------------------------
+
+(defun help-display-lines (lines)
+  "Show LINES as a page in the help buffer and remember it in help history."
+  (help--goto (cons "lines" lines)))
 
 (defun help-function (name)
   "Show what the function NAME is and does."

@@ -1,5 +1,5 @@
-//! Unicode character names for Lisp. Lookup and completion use the same
-//! spelling table so that every candidate can be passed to char-from-name.
+//! Unicode lookups, scalar values and UTF-8 conversion for Lisp.
+//! Design: `doc/architettura-editor.typ, <mod-characters>`.
 use super::*;
 use std::sync::LazyLock;
 
@@ -13,7 +13,8 @@ static OLD_NAMES: LazyLock<Vec<(char, &str)>> = LazyLock::new(|| {
             let (hex, name) = line.split_once(';').unwrap();
             (
                 char::from_u32(u32::from_str_radix(hex, 16).unwrap()).unwrap(),
-                name,
+                // The old name BELL now belongs to U+1F514.
+                if hex == "0007" { "BELL (BEL)" } else { name },
             )
         })
         .collect()
@@ -44,29 +45,87 @@ static NAMES: LazyLock<Vec<(String, char)>> = LazyLock::new(|| {
         }
     }
     names.extend(OLD_NAMES.iter().map(|&(c, name)| (name.to_owned(), c)));
-    names.push(("BELL (BEL)".into(), '\x07'));
-    // Stable sort keeps the current name when an old one collides (BELL).
+    // Stable sort keeps the current name when an old one collides.
     names.sort_by(|a, b| a.0.cmp(&b.0));
     names.dedup_by(|a, b| a.0 == b.0);
     names
 });
 
-const CHAR_TO_NAME_DOC: &str = "(char-to-name CHAR): Return the Unicode name of CHAR. \
-    CHAR can be an integer code point or a one-character string. Use the old Unicode \
-    name when there is no current name. Return nil for an unnamed or invalid character.\n\n\
-    (char-to-name 65) => \"LATIN CAPITAL LETTER A\"";
+fn scalar(n: f64) -> Option<char> {
+    if n >= 0.0 && n.fract() == 0.0 {
+        char::from_u32(n as u32)
+    } else {
+        None
+    }
+}
 
-primitive!(char_to_name, args, _env, _ctx, {
+const CHAR_TO_STRING_DOC: &str = "(char-to-string CODE): Return the one-character string for the \
+    integer Unicode scalar CODE, or nil for an invalid code.";
+
+primitive!(char_to_string, args, _env, _ctx, {
     exact_arity(args, 1)?;
     let c = match &args[0] {
-        ELispExp::Number(n) if *n >= 0.0 && n.fract() == 0.0 => char::from_u32(*n as u32),
-        ELispExp::String(s) => {
-            let mut chars = s.chars();
-            chars.next().filter(|_| chars.next().is_none())
-        }
+        ELispExp::Number(n) => scalar(*n),
         _ => None,
     };
-    let Some(c) = c else {
+    Ok(c.map_or_else(ELispExp::nil, |c| ELispExp::string(c.to_string())))
+});
+
+const STRING_TO_CHAR_DOC: &str = "(string-to-char STRING): Return the Unicode code of the first \
+    character in STRING, or zero for an empty string.";
+
+primitive!(string_to_char, args, _env, _ctx, {
+    exact_arity(args, 1)?;
+    let s = args::text(args.first())?;
+    Ok(ELispExp::number(
+        s.chars().next().map_or(0, u32::from) as f64
+    ))
+});
+
+const UTF8_BYTES_DOC: &str =
+    "(utf8-bytes STRING): Return the UTF-8 bytes of STRING as a list of integers.";
+
+primitive!(utf8_bytes, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let text = args::text(args.first())?;
+    ctx.consume_fuel(text.len() as u32)?;
+    Ok(ELispExp::proper_list(
+        text.bytes().map(|b| ELispExp::number(b as f64)).collect(),
+    ))
+});
+
+const UTF8_DECODE_DOC: &str = "(utf8-decode BYTES): Decode a list of byte values as UTF-8. \
+    Return nil for an invalid byte or malformed UTF-8.";
+
+primitive!(utf8_decode, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let mut bytes = Vec::new();
+    let mut rest = &args[0];
+    while let ELispExp::Cons(cell) = rest {
+        ctx.consume_fuel(1)?;
+        match &cell.car {
+            ELispExp::Number(n) if (0.0..=255.0).contains(n) && n.fract() == 0.0 => {
+                bytes.push(*n as u8)
+            }
+            _ => return Ok(ELispExp::nil()),
+        }
+        rest = &cell.cdr;
+    }
+    if !rest.is_nil() {
+        return Ok(ELispExp::nil());
+    }
+    Ok(String::from_utf8(bytes).map_or_else(|_| ELispExp::nil(), ELispExp::string))
+});
+
+const UNICODE_CHARACTER_NAME_DOC: &str = "(unicode-character-name CODE): Return the Unicode name \
+    of CODE, falling back to its historical name, or nil if unknown.";
+
+primitive!(unicode_character_name, args, _env, _ctx, {
+    exact_arity(args, 1)?;
+    let Some(c) = (match &args[0] {
+        ELispExp::Number(n) => scalar(*n),
+        _ => None,
+    }) else {
         return Ok(ELispExp::nil());
     };
     let name = unicode_name(c).or_else(|| {
@@ -76,24 +135,13 @@ primitive!(char_to_name, args, _env, _ctx, {
     Ok(name.map_or_else(ELispExp::nil, ELispExp::string))
 });
 
-const CHAR_FROM_NAME_DOC: &str = "(char-from-name &optional NAME IGNORE-CASE): Return the numeric \
-    Unicode code point named by NAME, or nil if unknown. A non-nil IGNORE-CASE allows \
-    lower-case letters.\n\n\
-    With no arguments, return a function for minibuffer-read. It takes a prefix and \
-    returns up to 256 matching names in alphabetical order, ignoring case.\n\n\
-    (char-from-name \"SNOWMAN\") => 9731\n\
-    (funcall (char-from-name) \"snowm\")";
+const UNICODE_CHARACTER_CODE_DOC: &str = "(unicode-character-code NAME &optional IGNORE-CASE): \
+    Return the Unicode code of NAME or nil. With IGNORE-CASE, accept lowercase letters.";
 
-primitive!(char_from_name, args, _env, _ctx, {
-    if args.is_empty() {
-        return Ok(ELispExp::primitive(
-            complete_char_name,
-            Some("(complete-char-name PREFIX): Complete Unicode names ignoring case.".into()),
-        ));
-    }
-    if args.len() > 2 {
+primitive!(unicode_character_code, args, _env, _ctx, {
+    if !(1..=2).contains(&args.len()) {
         return Err(EvalError::WrongNumberOfArguments {
-            expected: 2,
+            expected: args.len().clamp(1, 2),
             got: args.len(),
         });
     }
@@ -107,24 +155,46 @@ primitive!(char_from_name, args, _env, _ctx, {
     })
 });
 
-primitive!(complete_char_name, args, _env, ctx, {
-    exact_arity(args, 1)?;
-    let mut prefix = args::text(args.first())?;
-    prefix.make_ascii_uppercase();
+const UNICODE_NAME_CANDIDATES_DOC: &str = "(unicode-name-candidates PREFIX LIMIT): Return up to \
+    LIMIT Unicode names starting with PREFIX, in alphabetical order. Case matters.";
+
+primitive!(unicode_name_candidates, args, _env, ctx, {
+    exact_arity(args, 2)?;
+    let prefix = args::text(args.first())?;
+    let limit = match &args[1] {
+        ELispExp::Number(n) if *n >= 0.0 && n.fract() == 0.0 => *n as usize,
+        _ => return Err(args::out_of_range(args)),
+    };
     let start = NAMES.partition_point(|(name, _)| name < &prefix);
-    // An empty prompt would otherwise allocate the entire Unicode database
-    // as a Lisp list. The minibuffer requests a fresh list on every edit.
-    let items: Vec<_> = NAMES[start..]
-        .iter()
-        .take_while(|(name, _)| name.starts_with(&prefix))
-        .take(256)
-        .map(|(name, _)| ELispExp::string(name.clone()))
-        .collect();
-    ctx.consume_fuel(items.len() as u32)?;
+    let mut items = Vec::new();
+    for (name, _) in NAMES[start..].iter().take(limit) {
+        if !name.starts_with(&prefix) {
+            break;
+        }
+        ctx.consume_fuel(1)?;
+        items.push(ELispExp::string(name.clone()));
+    }
     Ok(ELispExp::proper_list(items))
 });
 
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
-    into.function("char-from-name", char_from_name, CHAR_FROM_NAME_DOC);
-    into.function("char-to-name", char_to_name, CHAR_TO_NAME_DOC);
+    into.function("char-to-string", char_to_string, CHAR_TO_STRING_DOC);
+    into.function("string-to-char", string_to_char, STRING_TO_CHAR_DOC);
+    into.function("utf8-bytes", utf8_bytes, UTF8_BYTES_DOC);
+    into.function("utf8-decode", utf8_decode, UTF8_DECODE_DOC);
+    into.function(
+        "unicode-character-name",
+        unicode_character_name,
+        UNICODE_CHARACTER_NAME_DOC,
+    );
+    into.function(
+        "unicode-character-code",
+        unicode_character_code,
+        UNICODE_CHARACTER_CODE_DOC,
+    );
+    into.function(
+        "unicode-name-candidates",
+        unicode_name_candidates,
+        UNICODE_NAME_CANDIDATES_DOC,
+    );
 }

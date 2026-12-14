@@ -1443,6 +1443,8 @@ BEGIN {
         }
         for (uri, file) in [
             ("file:///src/a%20b/%231.rs", "/src/a b/#1.rs"),
+            ("file:///src/%FF.bin", "/src/%FF.bin"),
+            ("file:///src/%C3.bin", "/src/%C3.bin"),
             ("file:///src/caff%C3%A8.rs", "/src/caffè.rs"),
             ("file:///src/%F0%9F%98%80.rs", "/src/\u{1F600}.rs"),
             ("file:///C:/src/a.rs", "C:/src/a.rs"),

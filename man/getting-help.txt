@@ -12,6 +12,7 @@ SYNOPSIS
     (help-for-help)
     (describe-prefix-keys PREFIX)
     (help-function NAME)
+    (help-display-lines LINES)
     (help-variable NAME)
     (help-apropos PATTERN)
     (help-where-is NAME)

@@ -260,6 +260,9 @@ mod tests {
     #[test]
     fn tab_completes_unicode_names_for_char_from_name() {
         let (ctx, env) = setup();
+        for name in ["commands", "characters"] {
+            eval_str(&crate::tests::shipped::module_source(name), &env, &ctx).unwrap();
+        }
         let result = eval_str(
             r#"(setq *chosen-code* nil)
                (minibuffer-read "Character"

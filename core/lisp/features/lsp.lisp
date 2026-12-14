@@ -201,40 +201,10 @@ without its prefix."
       (setq i (+ i 1)))
     found))
 
-(defun lsp--hex4 (number)
-  "NUMBER, below 65536, as four hexadecimal digits."
-  (let ((digits "0123456789abcdef") (out "") (left 4))
-    (while (> left 0)
-      (let ((digit (mod number 16)))
-        (setq out (concat (substring digits digit (+ digit 1)) out))
-        (setq number (floor (/ number 16)))
-        (setq left (- left 1))))
-    out))
-
-(defun lsp--escape (code)
-  "The JSON escape of the character whose code is CODE."
-  (if (< code 65536)
-      (concat "\\u" (lsp--hex4 code))
-      (let ((above (- code 65536)))
-        (concat "\\u" (lsp--hex4 (+ 55296 (floor (/ above 1024))))
-                "\\u" (lsp--hex4 (+ 56320 (mod above 1024)))))))
-
-(defun lsp--utf-8 (bytes)
-  "The string the UTF-8 BYTES, a list of numbers, spell."
-  (let ((escapes nil))
-    (while bytes
-      (let* ((byte (car bytes))
-             (more (cond ((< byte 128) 0) ((< byte 224) 1) ((< byte 240) 2) (t 3)))
-             (code (cond ((< byte 128) byte) ((< byte 224) (- byte 192))
-                         ((< byte 240) (- byte 224)) (t (- byte 240)))))
-        (setq bytes (cdr bytes))
-        (while (and (> more 0) bytes)
-          (setq code (+ (* code 64) (- (car bytes) 128)))
-          (setq bytes (cdr bytes))
-          (setq more (- more 1)))
-        (setq escapes (cons (lsp--escape (max code 0)) escapes))))
-    ;; The interpreter has no function from a code to a character; JSON does.
-    (json-parse-string (concat "\"" (apply 'concat (reverse escapes)) "\""))))
+(defun lsp--decode-escapes (path end bytes)
+  "Decode consecutive escapes ending at END in PATH, leaving bad UTF-8 intact."
+  (or (utf8-decode (reverse bytes))
+      (substring path (- end (* 3 (length bytes))) end)))
 
 (defun lsp--file (uri &optional server)
   "The file the file URI names, its escapes read; nil for another URI. The name
@@ -252,11 +222,11 @@ prefix put back."
               (progn (setq bytes (cons (+ (* high 16) low) bytes))
                      (setq i (+ i 3)))
               (progn (when bytes
-                       (setq pieces (cons (lsp--utf-8 (reverse bytes)) pieces))
+                       (setq pieces (cons (lsp--decode-escapes path i bytes) pieces))
                        (setq bytes nil))
                      (setq pieces (cons char pieces))
                      (setq i (+ i 1))))))
-      (if bytes (setq pieces (cons (lsp--utf-8 (reverse bytes)) pieces)))
+      (if bytes (setq pieces (cons (lsp--decode-escapes path i bytes) pieces)))
       (let ((file (apply 'concat (reverse pieces)))
             (prefix (if server (get server 'prefix) lsp--prefix)))
         ;; file:///C:/x names C:/x, not /C:/x.

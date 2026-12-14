@@ -13321,6 +13321,28 @@ la storia della finestra con il focus, `window-history` (@primitive-finestre).
   mai in quello corrente, e non prende la finestra al prompt. Un buffer che
   un modulo tiene aperto non si conta tra gli uccisi e tiene i suoi segni.
 
+=== `characters` <mod-characters>
+
+Il modulo espone i nomi Unicode e i comandi di inserimento e ispezione.
+Ogni posizione indica un valore scalare. Il modulo accetta anche una
+stringa di un carattere per cercarne il nome. Il percorso inverso
+restituisce un numero. La conversione esplicita con `char-to-string`
+conserva il comportamento di `insert` sui numeri.
+
+Le primitive in `characters.rs` condividono un indice ordinato dei nomi
+attuali e storici. La prima ricerca inversa o per prefisso lo costruisce
+una sola volta. La ricerca diretta usa la tabella Unicode senza costruire
+l’indice. Il nome storico di U+0007 diventa `BELL (BEL)` per distinguerlo
+da U+1F514. Il chiamante sceglie quanti risultati chiedere per un prefisso.
+Anche la codifica e la decodifica UTF-8 sono indipendenti dall’editor.
+Il modulo LSP usa la decodifica per i percorsi nelle URI.
+
+Lisp interpreta il prefisso numerico prima di aprire il minibuffer.
+Il callback controlla il buffer di destinazione e inserisce tutte le
+ripetizioni in una sola modifica. Per la descrizione estesa il modulo
+compone una pagina al punto corrente. `help-display-lines` la conserva
+nella cronologia di Help anche se il testo di origine cambia.
+
 === `clipboard` <mod-clipboard>
 
 Ogni uccisione e ogni copia va anche agli appunti di sistema: il front-end

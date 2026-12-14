@@ -175,6 +175,7 @@
            ("C-x t f" . find-file-other-tab) ("C-x t d" . dired-other-tab)))
   (use-package winner)
   (use-package registers)
+  (use-package characters)
   (use-package desktop)
   (use-package recent-files
     :bind ("M-g r" . find-recent-file))

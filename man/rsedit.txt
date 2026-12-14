@@ -59,6 +59,7 @@ MODULES
     tabs                 C-x t, layouts of windows, one in view at a time
     winner               per-tab window configuration history
     registers            C-x r, registers and named bookmarks
+    characters           insert and describe Unicode characters
     desktop              save and restore named desktops on request
     recent-files         M-g r, a file opened before
     shell                M-! and its output buffer
