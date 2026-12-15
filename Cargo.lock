@@ -2009,7 +2009,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 [[package]]
 name = "risp"
 version = "0.1.0"
-source = "git+https://github.com/lmascelli/risp.git?branch=main#77ce3a8013bb02b83680c6322297ef41a50ad42b"
+source = "git+https://github.com/lmascelli/risp.git?branch=main#2935dd631c6c2fb92a102210d47e5ba9a2f7cf17"
 
 [[package]]
 name = "rsedit"
