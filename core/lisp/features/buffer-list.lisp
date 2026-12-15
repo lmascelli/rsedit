@@ -125,19 +125,6 @@ A function of a buffer name may also return its group label.")
         (if (numberp a) (< a b) (string< a b)))
       (string< (car left) (car right))))
 
-(defun buffer-list--sort (items)
-  "Stable merge sort of (GROUP KEY NAME) entries, preserving ties."
-  (if (null (cdr items)) items
-      (let ((left nil) (right items) (out nil) (half (floor (/ (length items) 2))))
-        (while (> half 0)
-          (setq left (cons (car right) left) right (cdr right) half (- half 1)))
-        (setq left (buffer-list--sort (reverse left)) right (buffer-list--sort right))
-        (while (and left right)
-          (if (buffer-list--before (car right) (car left))
-              (setq out (cons (car right) out) right (cdr right))
-              (setq out (cons (car left) out) left (cdr left))))
-        (append (reverse out) (or left right)))))
-
 (defun buffer-list--entries (names filters)
   "Filter and order NAMES without widening the scope supplied by the tab."
   (let ((items nil))
@@ -152,7 +139,7 @@ A function of a buffer name may also return its group label.")
         (setq items (cons (list (buffer-list--group name) (buffer-list--key name) name) items))))
     (setq items (reverse items))
     (when (or buffer-list-group-by (memq buffer-list-sort-key '(size mode file name)))
-      (setq items (buffer-list--sort items)))
+      (setq items (sort items 'buffer-list--before)))
     (if buffer-list-reverse-sort (reverse items) items)))
 
 (defun buffer-list--summary (count filters)

@@ -26,17 +26,16 @@ DESCRIPTION
     moves to another directory and D for deletions.
 
 PERMISSIONS
-    To edit permissions alongside names, use a short or long listing and
-    enable the option before entering Wdired.
+    Short and long listings let you edit permissions by default after you
+    enter Wdired. Ordinary Dired stays read-only. For names alone, use the
+    compact listing or set this option before entering Wdired.
 
-        (setq dired-listing-style 'long)
-        (setq wdired-allow-to-change-permissions t)
+        (setq wdired-allow-to-change-permissions nil)
 
-    Press g to refresh an existing listing. Edit the nine characters after
-    the file type, for example rwxr-x--- for 0750. The special bits use
-    s/S for setuid and setgid and t/T for sticky. Only readable local Unix
-    regular files and directories support mode changes. Changing a mode
-    affects all hard links to that file.
+    Edit the nine characters after the file type, for example rwxr-x---
+    for 0750. The special bits use s/S for setuid and setgid and t/T for
+    sticky. Only readable local Unix regular files and directories support
+    mode changes. Changing a mode affects all hard links to that file.
 
 SAFETY AND LIMITS
     Wdired requires local version information. Checked renames need Linux

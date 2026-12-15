@@ -1603,6 +1603,30 @@ BEGIN {
     }
 
     #[test]
+    fn replacements_keep_the_server_order_for_equal_starts() {
+        let sandbox = Sandbox::new("stable-edits");
+        let (ctx, env) = editor(&sandbox, "utf-32");
+        assert!(
+            run(
+                r#"(insert "abc")
+               (put 'test-server 'unit 'char)
+               (let ((at (lambda (n) (make-map "line" 0 "character" n))))
+                 (let ((edit (lambda (start end text)
+                               (make-map "range" (make-map "start" (funcall at start)
+                                                          "end" (funcall at end))
+                                         "newText" text))))
+                   (equal (lsp--replacements 'test-server
+                            (list (funcall edit 2 3 "late") (funcall edit 0 0 "first")
+                                  (funcall edit 0 0 "second") (funcall edit 0 1 "replace")))
+                          '((0 0 "first") (0 0 "second") (0 1 "replace") (2 3 "late")))))"#,
+                &env,
+                &ctx,
+            )
+            .is_truthy()
+        );
+    }
+
+    #[test]
     fn an_edit_for_another_version_or_with_changes_that_overlap_is_refused_whole() {
         let sandbox = Sandbox::new("action-refused");
         let a = sandbox.file("a.fake", "one\n");

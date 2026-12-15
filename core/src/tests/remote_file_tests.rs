@@ -634,6 +634,8 @@ mod tests {
             include_str!("../../lisp/base/commands.lisp"),
             include_str!("../../lisp/base/debug.lisp"),
             include_str!("../../lisp/features/dired.lisp"),
+            include_str!("../../lisp/features/dired-details.lisp"),
+            include_str!("../../lisp/features/dired-icons.lisp"),
         ] {
             run(&format!("(progn {module})"), &env, &ctx);
         }

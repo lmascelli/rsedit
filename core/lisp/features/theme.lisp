@@ -43,13 +43,6 @@ monochrome.lisp puts them on monochrome-theme.")
           (theme--directories))
     found))
 
-(defun theme--insert-sorted (name names)
-  "NAMES, a sorted list of strings, with NAME in its place, once."
-  (cond ((null names) (list name))
-        ((string= name (car names)) names)
-        ((string< name (car names)) (cons name names))
-        (t (cons (car names) (theme--insert-sorted name (cdr names))))))
-
 (defun theme--name-of (file)
   "The theme name a file is called, or nil if it is not a theme file."
   (let ((name (file-name-nondirectory file)))
@@ -60,14 +53,14 @@ monochrome.lisp puts them on monochrome-theme.")
 ;; Read from the directories: listing the themes loads none of them.
 (defun available-themes ()
   "The names of the themes in `theme-path', sorted, each once."
-  (let ((names nil))
-    (mapc (lambda (directory)
-            (mapc (lambda (file)
-                    (let ((name (theme--name-of file)))
-                      (if name (setq names (theme--insert-sorted name names)))))
-                  (list-dir directory)))
-          (theme--directories))
-    names))
+  (let ((names nil) (unique nil))
+    (dolist (directory (theme--directories))
+      (dolist (file (list-dir directory))
+        (let ((name (theme--name-of file)))
+          (when name (setq names (cons name names))))))
+    (dolist (name (sort names 'string<))
+      (unless (equal name (car unique)) (setq unique (cons name unique))))
+    (reverse unique)))
 
 (defun theme--symbol (name)
   "The symbol a theme called NAME defines."

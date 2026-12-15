@@ -57,6 +57,8 @@ DESCRIPTION
     f finds one anywhere in the project.
 
 THE LISTING
+    The compact view with icons turned off looks like this.
+
         /home/me/project/:
           ..
           Cargo.toml
@@ -71,11 +73,11 @@ THE LISTING
     shell command run from it, are read in that directory.
 
 DETAILS AND ORDER
-    Press ( to cycle dired-listing-style through compact (the default),
-    short and long. Short adds Unix permissions and size. Long also shows
-    numeric uid and gid when available, and modification time in UTC.
+    Press ( to cycle dired-listing-style through long (the default),
+    compact and short. Short adds Unix permissions and size. Long also
+    shows numeric uid and gid when available, and modification time in UTC.
 
-        * -rwxr-xr-x  1000  1000     1.5K 2026-10-08 14:32Z build.sh
+        * -rwxr-xr-x  1000  1000     1.5K 2026-10-08 14:32Z ▶  build.sh
 
     Sizes use powers of 1024. Set dired-human-readable to nil for bytes.
     Set dired-show-owner, dired-show-group or dired-show-link-target to
@@ -87,10 +89,12 @@ DETAILS AND ORDER
     (newest first) and extension. r toggles dired-sort-reverse. Refresh
     follows the same name when possible.
 
-    I toggles dired-show-icons, initially nil. The default dired-icon-theme
-    is unicode. Use nerd-font with a suitable font. The dired-icons module
-    defines dired-icon-alist with rows (KEY UNICODE NERD). Exact names
-    come first, followed by special types, extensions and fallbacks.
+    I toggles dired-show-icons, initially t. Icons appear as virtual text
+    and stay out of searches and copied file names. The default theme is
+    unicode. Set dired-icon-theme to nerd-font with a suitable font.
+    The dired-icons module defines dired-icon-alist with rows of the form
+    (KEY UNICODE NERD). Exact names come first, followed by special types,
+    extensions and fallbacks.
 
 MOVING AND OPENING
         <ret>           open what the cursor is on
@@ -204,6 +208,11 @@ LIMITS
     case always differ.
 
 EXAMPLES
+    To keep a compact listing without icons, set these in init.lisp.
+
+        (setq dired-listing-style 'compact)
+        (setq dired-show-icons nil)
+
     Directories first, in every listing:
 
         (setq dired-sort 'type)

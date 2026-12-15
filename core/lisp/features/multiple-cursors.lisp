@@ -192,18 +192,6 @@
               (cdr reversed))
       (cons range reversed))))
 
-(defun mc--place-caret (at primary reversed)
-  "Insert a caret at AT into REVERSED, keeping it in descending order."
-  ;; A vertical motion can send cursors from different lines to the same
-  ;; boundary line, where their columns may put them back in another order.
-  (let ((later nil))
-    (while (and reversed (> (car (car reversed)) at))
-      (setq later (cons (car reversed) later))
-      (setq reversed (cdr reversed)))
-    (setq reversed (mc--coalesce (list at at primary) reversed))
-    (dolist (range later) (setq reversed (cons range reversed)))
-    reversed))
-
 (defun mc--edit (text reach)
   "Replace each selection with TEXT, or delete REACH at empty cursors."
   (if (not (mc--valid-p))
@@ -258,13 +246,20 @@
   "Apply MOTION with COUNT to each cursor."
   (if (not (mc--valid-p))
       (progn (mc--check) (message "Multiple cursor positions changed"))
-    (let ((moved nil))
+    (let ((moved nil) (merged nil) (ordered t))
       (save-excursion
         (dolist (range (buffer-get 'mc--ranges))
           (goto-char (nth 1 range))
           (funcall motion (or count 1))
-          (setq moved (mc--place-caret (point) (nth 2 range) moved))))
-      (mc--show (reverse moved)))))
+          (let ((at (point)))
+            (when (and moved (< at (car (car moved)))) (setq ordered nil))
+            (setq moved (cons (list at at (nth 2 range)) moved)))))
+      ;; Vertical motion can reorder carets on the first or last line.
+      ;; Keep ordinary moves linear, then merge coincident landings.
+      (dolist (range (if ordered (reverse moved)
+                         (sort moved (lambda (a b) (< (car a) (car b))))))
+        (setq merged (mc--coalesce range merged)))
+      (mc--show (reverse merged)))))
 
 (defmacro mc--motion (name motion)
   "Define NAME to apply MOTION at all cursors."

@@ -30,6 +30,8 @@ mod tests {
             include_str!("../../lisp/base/commands.lisp"),
             include_str!("../../lisp/base/debug.lisp"),
             include_str!("../../lisp/features/dired.lisp"),
+            include_str!("../../lisp/features/dired-details.lisp"),
+            include_str!("../../lisp/features/dired-icons.lisp"),
             include_str!("../../lisp/features/occur.lisp"),
             include_str!("../../lisp/features/shell.lisp"),
             include_str!("../../lisp/features/compile.lisp"),

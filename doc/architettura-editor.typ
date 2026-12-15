@@ -13586,8 +13586,11 @@ usa l'indice del nucleo (@indice-file).
   finché quel valore coincide. Il cambio di una marca aggiorna il valore.
   Le prime due righe sono riservate all'intestazione e a `..`.
 + *Colonne e icone.* `dired-details` formatta i permessi, le dimensioni e
-  le date. `dired-icons` sceglie i simboli. La larghezza sullo schermo
-  determina la spaziatura, mentre gli intervalli contano caratteri.
+  le date. La vista estesa mostra le icone Unicode per impostazione
+  predefinita. `dired-icons` riserva due celle per il simbolo. Dired lo
+  disegna come testo virtuale ancorato allo spazio protetto prima del nome.
+  Così il movimento verticale conserva la colonna del nome anche fra
+  simboli di larghezza diversa.
 + *Modifiche in più righe.* `wdired` protegge il testo fra i campi con
   `set-buffer-editable-ranges`. L'indice del campo resta stabile anche
   quando si cancella il nome. Prima di scrivere, il modulo convalida tutte

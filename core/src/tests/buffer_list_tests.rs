@@ -614,6 +614,23 @@ mod tests {
     }
 
     #[test]
+    fn sorting_by_size_keeps_the_input_order_for_equal_buffers() {
+        let (ctx, env) = editor();
+        assert!(
+            run(
+                r#"(buffer-create "z") (buffer-create "a") (buffer-create "m")
+               (setq buffer-list-sort-key 'size)
+               (equal (mapcar (lambda (item) (nth 2 item))
+                              (buffer-list--entries '("z" "a" "m") nil))
+                      '("z" "a" "m"))"#,
+                &env,
+                &ctx,
+            )
+            .is_truthy()
+        );
+    }
+
+    #[test]
     fn recent_order_and_project_groups_stay_within_the_listed_names() {
         let (ctx, env) = editor();
         run(

@@ -37,9 +37,18 @@ mod tests {
         }
     }
 
-    /// Returns an editor with the shipped modules loaded, in the order the
-    /// default `init.lisp` loads them.
+    /// Most command tests use literal compact rows to locate their targets.
     fn setup() -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = with_defaults();
+        run(
+            "(setq dired-listing-style 'compact dired-show-icons nil)",
+            &env,
+            &ctx,
+        );
+        (ctx, env)
+    }
+
+    fn with_defaults() -> (Ctx, Arc<Env<Ctx>>) {
         let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
         env.set_variable("frame-width".into(), LispExp::number(80.0));
         env.set_variable("frame-height".into(), LispExp::number(24.0));
@@ -2307,6 +2316,59 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn default_icons_keep_wdired_on_the_same_visible_column() {
+        let sandbox = Sandbox::new("cursor");
+        sandbox.file("alpha.rs", &"a".repeat(1536));
+        sandbox.file("beta.txt", "b");
+        let (ctx, env) = with_defaults();
+        run(
+            &format!(r#"(dired "{}") (goto-line 3)"#, sandbox.lisp()),
+            &env,
+            &ctx,
+        );
+        assert!(
+            run(
+                "(and (eq dired-listing-style 'long) dired-human-readable
+                       dired-show-icons (eq dired-icon-theme 'unicode)
+                       (buffer-read-only-p) (not (featurep 'wdired)))",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        let shown = || ctx.snapshot(&env, 100, 24).focused_view().unwrap().clone();
+        let initial = shown();
+        assert!(initial.lines[2].contains("1.5K") && initial.lines[2].contains("Z "));
+        assert!(initial.lines[2].contains("⚙") && initial.lines[3].contains("📄"));
+        assert!(!listing(&env, &ctx).contains("📄"));
+        run("(wdired-change-to-wdired-mode)", &env, &ctx);
+        assert!(run("(= (length (buffer-editable-ranges)) 4)", &env, &ctx).is_truthy());
+        let check = |name: &str| {
+            let frame = shown();
+            let (x, y) = frame.cursor_rel_pos.unwrap();
+            let (prefix, _) = frame.lines[y].split_once(name).unwrap();
+            assert_eq!(x, crate::ui::width::cells(prefix), "{}", frame.lines[y]);
+            assert_eq!(
+                string_of(&run("(buffer-substring (point) (+ 1 (point)))", &env, &ctx)),
+                name[..1].to_string()
+            );
+            x
+        };
+        let column = check("alpha.rs");
+        run("(next-line)", &env, &ctx);
+        assert_eq!(check("beta.txt"), column);
+        run("(insert \"x\") (backward-char 1)", &env, &ctx);
+        assert_eq!(check("xbeta.txt"), column);
+        run("(previous-line)", &env, &ctx);
+        assert_eq!(check("alpha.rs"), column);
+        run("(wdired-abort-changes) (dired-toggle-icons)", &env, &ctx);
+        assert!(!shown().lines[3].contains("📄"));
+        run("(dired-toggle-icons) (dired-refresh)", &env, &ctx);
+        assert_eq!(shown().lines[3], initial.lines[3]);
+    }
+
     #[test]
     fn details_icons_and_sort_follow_the_marked_name() {
         let sandbox = Sandbox::new("columns");
@@ -2332,7 +2394,12 @@ mod tests {
                 .is_truthy()
             );
         }
-        let text = listing(&env, &ctx);
+        let text = ctx
+            .snapshot(&env, 100, 24)
+            .focused_view()
+            .unwrap()
+            .lines
+            .join("\n");
         assert!(
             text.contains("Z ") && text.contains("⚙") && text.contains("☷"),
             "{text}"
@@ -2389,7 +2456,8 @@ mod tests {
         let (ctx, env) = setup();
         open_on(&sandbox, "à name.rs", &env, &ctx);
         run(
-            "(setq dired-listing-style 'long dired-show-icons t) (dired-refresh)",
+            "(setq dired-listing-style 'long dired-show-icons t
+                   wdired-allow-to-change-permissions nil) (dired-refresh)",
             &env,
             &ctx,
         );

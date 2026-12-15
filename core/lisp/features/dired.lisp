@@ -17,8 +17,8 @@
 
 (defvar dired-sort 'name "Sort by name, type, size, time or extension.")
 (defvar dired-sort-reverse nil "Reverse the chosen sort order.")
-(defvar dired-listing-style 'compact "Show compact, short or long listings.")
-(defvar dired-show-icons nil "Show icons before file names.")
+(defvar dired-listing-style 'long "Show compact, short or long listings.")
+(defvar dired-show-icons t "Show icons before file names.")
 
 ;; ---------------------------------------------------------------------------
 ;; Paths
@@ -227,7 +227,7 @@ for deletion stay flagged."
 Each pair of ranges describes permissions (optional) and name, in characters."
   (let* ((detailed (not (eq dired-listing-style 'compact)))
          (header (concat (dired--one-line directory) ":\n  ..\n"))
-         (pos (length header)) (line 3) (found nil) (lines nil) (fields nil))
+         (pos (length header)) (line 3) (found nil) (lines nil) (fields nil) (icons nil))
     (when detailed (require 'dired-details))
     (when dired-show-icons (require 'dired-icons))
     (dolist (entry entries)
@@ -235,12 +235,17 @@ Each pair of ranges describes permissions (optional) and name, in characters."
              (path (concat directory (dired--entry-name entry)))
              (prefix (concat (or (dired--mark-of path) " ") " "
                              (if detailed (dired--details entry) "")
-                             (if dired-show-icons (dired--icon entry) "")))
+                             (if dired-show-icons " " "")))
              (start (+ pos (length prefix)))
              (target (and detailed dired-show-link-target (cdr (assoc 'target (cdr entry)))))
              (text (concat prefix display
                            (if (eq (cdr (assoc 'type (cdr entry))) 'directory) "/" "")
                            (if target (concat " -> " (dired--one-line target)) "") "\n")))
+        ;; Vertical motion counts characters. Anchor the icon to a protected
+        ;; space so that one- and two-cell glyphs leave names at the same
+        ;; buffer column, even when inserting at the very start of a name.
+        (when dired-show-icons
+          (setq icons (cons (cons (- start 1) (dired--icon entry)) icons)))
         (when (equal anchor name) (setq found line))
         (setq fields (cons (list (and detailed (list (+ pos 3) (+ pos 12)))
                                  (list start (+ start (length display)))) fields)
@@ -249,8 +254,11 @@ Each pair of ranges describes permissions (optional) and name, in characters."
       (set-buffer-read-only nil)
       (unwind-protect
           (progn
+            (clear-virtual-text 'dired-icon)
             (clear-buffer)
             (insert text)
+            (dolist (icon (reverse icons))
+              (make-virtual-text (car icon) (cdr icon) 'default 0 'dired-icon))
             (set-buffer-directory directory)
             (buffer-put 'dired--directory directory)
             (buffer-put 'dired--entries entries)

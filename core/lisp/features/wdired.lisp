@@ -8,7 +8,7 @@
 (require 'dired-details)
 (make-mode 'wdired-mode)
 
-(defvar wdired-allow-to-change-permissions nil
+(defvar wdired-allow-to-change-permissions t
   "Allow editing permission characters in short and long local listings.")
 
 (defun wdired--begin ()

@@ -1,4 +1,4 @@
-;;; dired-icons --- optional text icons. Each pair is (Unicode Nerd-Font).
+;;; dired-icons --- virtual file icons. Each pair is (Unicode Nerd-Font).
 ;;; User manual: the `dired' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-dired>`.
 
@@ -11,7 +11,7 @@
   "Rows of (KEY UNICODE NERD). Look up exact name, kind, extension, executable, file.")
 
 (defun dired--icon (entry)
-  "Return a padded icon. Width in cells is independent of buffer offsets."
+  "Pad the icon to two cells. Dired supplies a separate space after it."
   (let* ((kind (cdr (assoc 'type (cdr entry))))
          (mode (cdr (assoc 'mode (cdr entry))))
          (row (or (assoc (car entry) dired-icon-alist)
@@ -22,6 +22,6 @@
                        (assoc 'executable dired-icon-alist))
                   (assoc 'file dired-icon-alist)))
          (icon (or (and (eq dired-icon-theme 'nerd-font) (nth 2 row)) (nth 1 row) "")))
-    (concat icon (make-string (max 1 (- 3 (string-width icon))) " "))))
+    (concat icon (make-string (max 0 (- 2 (string-width icon))) " "))))
 
 (provide 'dired-icons)

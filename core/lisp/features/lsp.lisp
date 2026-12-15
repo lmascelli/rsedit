@@ -1342,24 +1342,19 @@ changes, or a string saying why it cannot be made."
           (dolist (each files) (if (null (car each)) (setq unknown t)))
           (if unknown "it names a file that is not local" (reverse files))))))
 
-(defun lsp--insert-sorted (edit edits)
-  "EDITS, sorted by start, with EDIT, (START END TEXT), after those that start
-where it does or before."
-  (if (or (null edits) (< (car edit) (car (car edits))))
-      (cons edit edits)
-      (cons (car edits) (lsp--insert-sorted edit (cdr edits)))))
-
 (defun lsp--replacements (server edits)
   "(START END TEXT) for each TextEdit of EDITS from SERVER, in the current
 buffer, sorted by start; a string when two overlap."
-  (let ((sorted nil) (unit (get server 'unit)) (why nil) (previous nil))
-    (dolist (edit edits)
-      (let ((range (map-elt edit "range")))
-        (setq sorted (lsp--insert-sorted
-                      (list (lsp--position (map-elt range "start") unit)
-                            (lsp--position (map-elt range "end") unit)
-                            (or (map-elt edit "newText") ""))
-                      sorted))))
+  ;; A server can send several insertions at one position. Keep their
+  ;; original order when sorting by start, including before a replacement.
+  (let* ((unit (get server 'unit)) (why nil) (previous nil)
+         (changes (mapcar (lambda (edit)
+                            (let ((range (map-elt edit "range")))
+                              (list (lsp--position (map-elt range "start") unit)
+                                    (lsp--position (map-elt range "end") unit)
+                                    (or (map-elt edit "newText") ""))))
+                          edits))
+         (sorted (sort changes (lambda (a b) (< (car a) (car b))))))
     (dolist (edit sorted)
       (if (and previous (< (car edit) (nth 1 previous))) (setq why t))
       (setq previous edit))
