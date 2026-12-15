@@ -1,7 +1,7 @@
 ;;; dired --- a directory in a buffer.
 ;;;
 ;;; A file manager written as a module: a mode, a keymap and a handful of
-;;; commands, over primitives that know nothing of file managers -- `list-dir',
+;;; commands, over primitives that know nothing of file managers -- `directory-files-and-attributes',
 ;;; `delete-file', `rename-file', `copy-file'. Files are marked, as in Emacs,
 ;;; and the commands act on the marked ones, or on the one under the cursor.
 ;;; User manual: the `dired' page.
@@ -15,9 +15,10 @@
 (defconst dired-buffer-name "*dired*"
   "The buffer every listing is shown in.")
 
-(defvar dired-sort 'name
-  "How a listing is ordered: the symbol name for one alphabetical run, type
-for the directories first and then the files.")
+(defvar dired-sort 'name "Sort by name, type, size, time or extension.")
+(defvar dired-sort-reverse nil "Reverse the chosen sort order.")
+(defvar dired-listing-style 'compact "Show compact, short or long listings.")
+(defvar dired-show-icons nil "Show icons before file names.")
 
 ;; ---------------------------------------------------------------------------
 ;; Paths
@@ -33,39 +34,74 @@ for the directories first and then the files.")
 ;; Reading the buffer back
 ;; ---------------------------------------------------------------------------
 
+;; One immutable (NAME . ATTRIBUTES) per real entry. Never decode a path
+;; from displayed text: even a newline is a legal character in a file name.
 (defun dired--directory ()
-  "The directory this listing is of, read from its first line; point stays."
-  (let ((here (point)))
-    (goto-line 1)
-    (let ((header (current-line)))
-      (goto-char here)
-      ;; The header ends in the `:' that marks it as one.
-      (file-name-as-directory (substring header 0 -1)))))
+  "Return the exact directory stored with the listing."
+  (buffer-get 'dired--directory))
+
+(defun dired--live-p ()
+  "Check that the current text still corresponds to the stored rows."
+  (and (eq (major-mode) 'dired-mode) (dired--directory)
+       (equal (buffer-get 'dired--tick) (buffer-modified-tick))))
+
+(defun dired--entries ()
+  "Return the entries in display order for a valid listing."
+  (and (dired--live-p) (buffer-get 'dired--entries)))
+
+(defun dired--entry-at-point ()
+  "Return the entry at point, excluding the header and parent."
+  (let ((line (line-number-at-point)))
+    (and (> line 2) (nth (- line 3) (dired--entries)))))
+
+(defun dired--entry-name (entry)
+  "Give ENTRY its trailing separator when it represents a directory."
+  (if (eq (cdr (assoc 'type (cdr entry))) 'directory)
+      (file-name-as-directory (car entry)) (car entry)))
 
 (defun dired--name-here ()
-  "The name on point's line, or nil when the line is not an entry."
-  ;; An entry is a mark, or a blank, then a blank, then its name; the header,
-  ;; on the first line, is the directory.
-  (let ((line (current-line)))
-    (if (and (> (line-number-at-point) 1)
-             (> (length line) 2)
-             (string= (substring line 1 2) " "))
-        (substring line 2)
-        nil)))
+  "Return the original name at point, including its directory suffix."
+  (if (dired--parent-entry-p) ".."
+      (let ((entry (dired--entry-at-point)))
+        (and entry (dired--entry-name entry)))))
 
 (defun dired--parent-entry-p ()
-  "Whether point's line is the `..' entry."
-  (equal (dired--name-here) ".."))
+  "Whether point is on the synthetic parent of a live listing."
+  (and (dired--live-p) (= (line-number-at-point) 2)))
 
 (defun dired--path-here ()
-  "The full path of the entry on point's line, or nil; a directory keeps its
-trailing slash."
+  "Return the full path at point, or nil off an entry."
   (let ((name (dired--name-here)))
-    (if name (concat (dired--directory) name) nil)))
+    (and name (concat (dired--directory) name))))
 
-;; ---------------------------------------------------------------------------
-;; Showing a directory
-;; ---------------------------------------------------------------------------
+(defun dired--extension (name)
+  "Return the lowercase extension of NAME, ignoring an initial dot."
+  (let ((parts (split-string name ".")))
+    (if (and (cdr parts) (or (not (equal (car parts) "")) (nth 2 parts)))
+        (downcase (car (last parts))) "")))
+
+(defun dired--sort-key (entry)
+  "Compute the selected sort key once for ENTRY."
+  (let ((a (cdr entry)))
+    (cond ((eq dired-sort 'type) (if (eq (cdr (assoc 'type a)) 'directory) 0 1))
+          ((eq dired-sort 'size) (- 0 (cdr (assoc 'size a))))
+          ((eq dired-sort 'time) (- 0 (or (cdr (assoc 'modified a)) 0)))
+          ((eq dired-sort 'extension) (dired--extension (car entry)))
+          (t (car entry)))))
+
+(defun dired--sort-entries (entries)
+  "The host supplies name order. Stable sort keeps it for ties."
+  (unless (eq dired-sort 'name)
+    (setq entries
+          (mapcar 'cdr
+                  (sort (mapcar (lambda (e) (cons (dired--sort-key e) e)) entries)
+                        (lambda (a b) (if (numberp (car a)) (< (car a) (car b))
+                                          (string< (car a) (car b))))))))
+  (if dired-sort-reverse (reverse entries) entries))
+
+(defun dired--one-line (name)
+  "Quote NAME when it contains a line break or a tab."
+  (if (string-match-p "[\n\r\t]" name) (prin1-to-string name) name))
 
 ;; ---------------------------------------------------------------------------
 ;; Marks
@@ -108,6 +144,7 @@ first column of its line and in `dired--marks'. Point stays on the line."
     (delete-char 1)
     (insert (if mark mark " "))
     (beginning-of-line)
+    (buffer-put 'dired--tick (buffer-modified-tick))
     (set-buffer-modified-p nil)
     (set-buffer-read-only t)))
 
@@ -116,16 +153,14 @@ first column of its line and in `dired--marks'. Point stays on the line."
   (let ((found nil))
     (mapc (lambda (pair) (if (equal (cdr pair) mark) (setq found (cons (car pair) found))))
           dired--marks)
-    (dired--in-listing-order (reverse found))))
+    (and found (dired--in-listing-order found))))
 
 (defun dired--in-listing-order (paths)
   "PATHS, those still listed, in the order the listing shows them."
-  (let ((directory (dired--directory))
-        (out nil))
-    (mapc (lambda (entry)
-            (let ((path (concat directory entry)))
-              (if (member path paths) (setq out (cons path out)))))
-          (list-dir directory dired-sort))
+  (let ((directory (dired--directory)) (marked (listed--map paths)) (out nil))
+    (dolist (entry (dired--entries))
+      (let ((path (concat directory (dired--entry-name entry))))
+        (when (map-elt marked path) (setq out (cons path out)))))
     (reverse out)))
 
 (defun dired--targets ()
@@ -183,46 +218,66 @@ for deletion stay flagged."
                ((equal mark dired-del-marker) (setq kept (cons (cons path mark) kept)))
                ((equal mark dired-marker-char) nil)
                (t (setq kept (cons (cons path dired-marker-char) kept))))))
-          (list-dir directory dired-sort))
+          (mapcar 'dired--entry-name (dired--entries)))
     (setq dired--marks (reverse kept))
     (dired-refresh)))
 
-(defun dired--draw (directory)
-  "Replace the listing with one of DIRECTORY, each entry with its mark."
-  ;; Writable only while it is written.
-  (set-buffer-read-only nil)
-  (clear-buffer)
-  ;; The listing's own directory, as Emacs' default-directory is: a relative
-  ;; name, or a shell command run from here, is read in it.
-  (set-buffer-directory directory)
-  (insert directory ":\n")
-  ;; `..' listed, which `list-dir' leaves out: a listing shows its way out.
-  (insert "  ..\n")
-  ;; `list-dir' sorts: it has already asked what each entry is.
-  (mapc (lambda (entry)
-          (let ((mark (dired--mark-of (concat directory entry))))
-            (insert (if mark mark " ") " " entry "\n")))
-        (list-dir directory dired-sort))
-  ;; Written by the listing, not by you: nothing to save, and no ** in the
-  ;; status line or * in the buffer list.
-  (set-buffer-modified-p nil)
-  (set-buffer-read-only t))
+(defun dired--render (directory entries anchor fallback)
+  "Build the text and all field offsets together before replacing the view.
+Each pair of ranges describes permissions (optional) and name, in characters."
+  (let* ((detailed (not (eq dired-listing-style 'compact)))
+         (header (concat (dired--one-line directory) ":\n  ..\n"))
+         (pos (length header)) (line 3) (found nil) (lines nil) (fields nil))
+    (when detailed (require 'dired-details))
+    (when dired-show-icons (require 'dired-icons))
+    (dolist (entry entries)
+      (let* ((name (car entry)) (display (dired--one-line name))
+             (path (concat directory (dired--entry-name entry)))
+             (prefix (concat (or (dired--mark-of path) " ") " "
+                             (if detailed (dired--details entry) "")
+                             (if dired-show-icons (dired--icon entry) "")))
+             (start (+ pos (length prefix)))
+             (target (and detailed dired-show-link-target (cdr (assoc 'target (cdr entry)))))
+             (text (concat prefix display
+                           (if (eq (cdr (assoc 'type (cdr entry))) 'directory) "/" "")
+                           (if target (concat " -> " (dired--one-line target)) "") "\n")))
+        (when (equal anchor name) (setq found line))
+        (setq fields (cons (list (and detailed (list (+ pos 3) (+ pos 12)))
+                                 (list start (+ start (length display)))) fields)
+              lines (cons text lines) pos (+ pos (length text)) line (+ line 1))))
+    (let ((text (concat header (string-join (reverse lines) ""))))
+      (set-buffer-read-only nil)
+      (unwind-protect
+          (progn
+            (clear-buffer)
+            (insert text)
+            (set-buffer-directory directory)
+            (buffer-put 'dired--directory directory)
+            (buffer-put 'dired--entries entries)
+            (buffer-put 'dired--fields (reverse fields))
+            (buffer-put 'dired--tick (buffer-modified-tick))
+            (set-buffer-modified-p nil))
+        (set-buffer-read-only t)))
+    (goto-line (or found (min fallback (- line 1))))))
+
+(defun dired--read-directory (directory anchor fallback)
+  "Keep the last good listing on errors, including errors from remote hosts."
+  (let ((result (directory-files-and-attributes directory)))
+    (if (eq (car result) 'ok)
+        (progn
+          (unless (equal (current-buffer) dired-buffer-name)
+            (buffer-create dired-buffer-name :mode 'dired-mode :role 'view)
+            (switch-to-buffer dired-buffer-name))
+          (unless (equal directory (dired--directory)) (setq dired--marks nil))
+          (dired--render directory (dired--sort-entries (nth 1 result)) anchor fallback))
+        (message "Cannot list %s: %s" directory (nth 2 result)))))
 
 (defun dired--show (directory)
-  "Show a listing of DIRECTORY in the dired buffer, and go to its first entry."
-  ;; Expanded: a relative path in the header has no parent to work out.
-  (let ((directory (file-name-as-directory (expand-file-name directory))))
-    ;; Marks belong to the directory they were made in.
-    (if (not (and (member dired-buffer-name (all-buffer-names))
-                  (equal directory
-                         (with-current-buffer dired-buffer-name
-                           (lambda () (dired--directory))))))
-        (setq dired--marks nil))
-    (buffer-create dired-buffer-name :mode 'dired-mode :role 'view)
-    (switch-to-buffer dired-buffer-name)
-    (dired--draw directory)
-    ;; Line 2, `..', the first line a key can act on.
-    (goto-line 2)))
+  "Visit DIRECTORY unless the shared listing has pending Wdired edits."
+  (if (and (member dired-buffer-name (all-buffer-names))
+           (buffer-get 'wdired--session dired-buffer-name))
+      (message "Finish or abort Wdired first")
+      (dired--read-directory directory nil 2)))
 
 (defcommand dired (directory) ("fDired: ")
   "List DIRECTORY in a buffer where keys open, delete and rename its files; on
@@ -235,22 +290,22 @@ another machine, once its connection is open."
                     (lambda (open failure)
                       (setq called t)
                       (cond ((not open) (message "Cannot list %s: %s" directory failure))
-                            ((file-directory-p directory) (dired--show directory))
+                            ((file-directory-p directory) (dired--show (file-name-as-directory directory)))
                             (t (message "%s is not a directory" directory))))
                     t)
     (unless called
       (message "Connecting to %s..." directory))))
 
 (defcommand dired-refresh () nil
-  "Read the directory being listed again, keeping the cursor on the same line."
-  ;; Every change ends here: rebuilt from the disk, not edited to match.
-  (let ((here (line-number-at-point)))
-    (dired--draw (dired--directory))
-    (goto-line here)))
+  "Read the directory again, following the current file across changes in order."
+  (when (and (eq (major-mode) 'dired-mode) (dired--directory)
+             (not (buffer-get 'wdired--session)))
+    (dired--read-directory (dired--directory) (car (dired--entry-at-point))
+                           (line-number-at-point))))
 
 (defcommand dired-up-directory () nil
   "List the directory above the one being listed."
-  (dired--show (dired--parent (dired--directory))))
+  (when (dired--live-p) (dired--show (dired--parent (dired--directory)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Opening
@@ -287,7 +342,8 @@ another machine, once its connection is open."
     (cond
      ((null path) (message "No file on this line"))
      ;; A directory opens here: there is one listing buffer.
-     ((not (string= path (directory-file-name path))) (dired--visit path))
+     ((or (dired--parent-entry-p) (not (string= path (directory-file-name path))))
+      (dired--visit path))
      (t (dired--visit-other-window path)))))
 
 (defun dired--visit-other-window (path)
@@ -427,9 +483,9 @@ path may go to a new name, or into a directory; more go into a directory."
      nil nil)))
 
 (defun dired--transferred (verb paths outcomes)
-  "Report OUTCOMES, one t or nil for each of PATHS, which VERB, Copy or
-Rename, acted on, and read the listing again."
-  (let ((done-verb (if (string= verb "Copy") "Copied" "Renamed"))
+  "Report OUTCOMES for each of PATHS after VERB and read the listing again."
+  (let ((done-verb (cond ((equal verb "Copy") "Copied")
+                         ((equal verb "Link") "Linked") (t "Renamed")))
         (failed 0) (done 0))
     (mapc (lambda (outcome)
             (if outcome (setq done (+ done 1)) (setq failed (+ failed 1))))
@@ -516,6 +572,101 @@ files go, and without one they go after it. What it prints is shown as by
          nil nil)))))
 
 ;; ---------------------------------------------------------------------------
+;; Listing options and local operations
+
+(defcommand dired-hide-details-mode () nil
+  "Cycle compact, short and long listings."
+  (setq dired-listing-style (cond ((eq dired-listing-style 'compact) 'short)
+                                  ((eq dired-listing-style 'short) 'long) (t 'compact)))
+  (dired-refresh))
+
+(defcommand dired-toggle-icons () nil
+  "Toggle file icons."
+  (setq dired-show-icons (not dired-show-icons))
+  (dired-refresh))
+
+(defcommand dired-sort-toggle () nil
+  "Cycle the sort key, keeping the cursor on the same entry."
+  (setq dired-sort (or (nth 1 (member dired-sort '(name type size time extension))) 'name))
+  (dired-refresh)
+  (message "Sort by %s" dired-sort))
+
+(defcommand dired-sort-reverse-toggle () nil
+  "Reverse the current order."
+  (setq dired-sort-reverse (not dired-sort-reverse))
+  (dired-refresh))
+
+(defcommand dired-show-attributes () nil
+  "Report all known attributes of the current entry."
+  (let ((entry (dired--entry-at-point)))
+    (if entry (message "%s %S" (car entry) (cdr entry)) (message "No file on this line"))))
+
+(defcommand dired-do-chmod () nil
+  "Set modes on marked files or the current entry. Accept 755, 0755 or rwxr-xr-x."
+  (let ((paths (dired--targets)))
+    (cond ((null paths) (message "No files selected"))
+          ((file-remote-p (car paths)) (message "Chmod needs local Unix files"))
+          (t (require 'dired-details)
+             (minibuffer-read
+              (format "Chmod %s to:" (dired--file-count paths))
+              (lambda (text)
+                (let ((mode (dired--octal-mode text)) (done 0) (failed nil))
+                  (if (not mode) (message "Invalid mode: %s" text)
+                      (progn
+                        (dolist (path paths)
+                          (let ((result (set-file-modes path mode)))
+                            (if (eq (car result) 'ok) (setq done (+ done 1))
+                                (setq failed (cons (format "%s: %s" path (nth 2 result)) failed)))))
+                        (dired-refresh)
+                        (message "Chmod: %d changed. %s" done (string-join failed ", "))))))
+              nil nil)))))
+
+(defun dired--relative-link (source destination)
+  "Relative path from DESTINATION's directory to local Unix SOURCE."
+  (let ((from (split-string (directory-file-name (file-name-directory destination)) "/"))
+        (to (split-string source "/")) (up ""))
+    (while (and from to (equal (car from) (car to)))
+      (setq from (cdr from) to (cdr to)))
+    (dolist (part from) (unless (equal part "") (setq up (concat up "../"))))
+    (if (and (null to) (equal up "")) "." (concat up (string-join to "/")))))
+
+(defun dired--link (kind)
+  "Use the same destination prompt and marked-file rules as Copy."
+  (let ((paths (dired--targets)))
+    (cond ((null paths) (message "No files selected"))
+          ((file-remote-p (car paths)) (message "Links need local Unix paths"))
+          (t (dired--transfer
+              "Link" paths (dired--directory)
+              (lambda (path to)
+                (let* ((source (directory-file-name path))
+                       (result (cond ((eq kind 'hard) (add-name-to-file source to))
+                                     ((eq kind 'relative)
+                                      (make-symbolic-link (dired--relative-link source to) to))
+                                     (t (make-symbolic-link source to)))))
+                  (unless (eq (car result) 'ok) (message "%s: %s" to (nth 2 result)))
+                  (eq (car result) 'ok))))))))
+
+(defcommand dired-do-symlink () nil "Create absolute symbolic links." (dired--link 'absolute))
+(defcommand dired-do-relsymlink () nil "Create relative symbolic links." (dired--link 'relative))
+(defcommand dired-do-hardlink () nil "Create hard links." (dired--link 'hard))
+
+(defcommand wdired-change-to-wdired-mode () nil
+  "Edit names in place. Finish with C-c C-c or discard with C-c C-k."
+  (require 'wdired)
+  (wdired--begin))
+
+(define-key 'dired-mode "(" 'dired-hide-details-mode)
+(define-key 'dired-mode "s" 'dired-sort-toggle)
+(define-key 'dired-mode "r" 'dired-sort-reverse-toggle)
+(define-key 'dired-mode "I" 'dired-toggle-icons)
+(define-key 'dired-mode "=" 'dired-show-attributes)
+(define-key 'dired-mode "M" 'dired-do-chmod)
+(define-key 'dired-mode "S" 'dired-do-symlink)
+(define-key 'dired-mode "Y" 'dired-do-relsymlink)
+(define-key 'dired-mode "H" 'dired-do-hardlink)
+(define-key 'dired-mode "C-x C-q" 'wdired-change-to-wdired-mode)
+
+;; ---------------------------------------------------------------------------
 ;; Keys
 ;; ---------------------------------------------------------------------------
 ;;
@@ -565,6 +716,16 @@ files go, and without one they go after it. What it prints is shown as by
               :mode 'dired-mode)
 (menu-bar-add '("Dired" "Shell Command...") 'dired-do-shell-command nil
               :mode 'dired-mode)
+(menu-bar-add '("Dired" "Listing Style") 'dired-hide-details-mode nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "Icons") 'dired-toggle-icons nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "Sort") 'dired-sort-toggle nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "Reverse Order") 'dired-sort-reverse-toggle nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "Attributes") 'dired-show-attributes nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "Edit File Names") 'wdired-change-to-wdired-mode nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "Change Permissions...") 'dired-do-chmod nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "Symbolic Link...") 'dired-do-symlink nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "Relative Symbolic Link...") 'dired-do-relsymlink nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "Hard Link...") 'dired-do-hardlink nil :mode 'dired-mode)
 (menu-bar-add '("Dired" "--find") nil nil :mode 'dired-mode)
 (menu-bar-add '("Dired" "Find File Below...") 'dired-find-recursive nil
               :mode 'dired-mode)

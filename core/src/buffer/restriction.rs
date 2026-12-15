@@ -119,6 +119,18 @@ impl<B: BufferTrait> Buffer<B> {
 pub(crate) struct EditableRanges(pub Vec<std::ops::Range<usize>>);
 
 impl EditableRanges {
+    /// A replacement must fit in one field, including both endpoints of
+    /// an empty match. An empty table means the whole buffer is editable.
+    pub(crate) fn allows(&self, from: usize, to: usize) -> bool {
+        self.0.is_empty() || self.field(from, to).is_some()
+    }
+
+    fn field(&self, from: usize, to: usize) -> Option<usize> {
+        let i = self.0.partition_point(|range| range.end < from);
+        let field = self.0.get(i)?;
+        (field.start <= from && to <= field.end).then_some(i)
+    }
+
     /// Apply one edit to the coordinates or refuse it without moving them.
     pub(crate) fn apply(&mut self, step: super::undo::Step) -> bool {
         use super::undo::Step;
@@ -129,13 +141,10 @@ impl EditableRanges {
             Step::Insert { at, len } => (at, at, len),
             Step::Delete { from, to } => (from, to, 0),
         };
-        let i = self.0.partition_point(|range| range.end < from);
-        let Some(field) = self.0.get_mut(i) else {
+        let Some(i) = self.field(from, to) else {
             return false;
         };
-        if from < field.start || to > field.end {
-            return false;
-        }
+        let field = &mut self.0[i];
         let removed = to - from;
         field.end = field.end - removed + added;
         for later in &mut self.0[i + 1..] {

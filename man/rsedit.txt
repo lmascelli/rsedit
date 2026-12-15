@@ -38,6 +38,9 @@ MODULES
     zig-mode             colouring and indentation for Zig and ZON
     matlab-mode          colouring and indentation for MATLAB
     dired                a directory in a buffer, and C-x C-r
+    dired-details        permissions, file sizes and dates in Dired
+    dired-icons          optional file icons in Dired
+    wdired               edit file names and permissions in Dired
     completion           the strip that narrows as you type
     preview              C-x r t shows its replacement before you commit
     clipboard            kills also reach the system clipboard

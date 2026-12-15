@@ -39,6 +39,7 @@ THE REFERENCE
         windows           what shows a buffer
         tabs              layouts of windows, one in view at a time
         dired             a directory in a buffer
+        wdired            edit file names and permissions in Dired
         mouse             clicking, dragging and the wheel
         menus             the menu bar, the context menu, and adding to them
         keymaps           how a key becomes a command

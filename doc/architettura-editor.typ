@@ -13576,22 +13576,26 @@ l'ordine di `default-configuration-modules`. Alla fine il modulo imposta
 
 === `dired` <mod-dired>
 
-Un file manager scritto come modulo: un modo, una keymap e pochi comandi, su
-primitive che non sanno di file manager --- `list-dir`, `delete-file`,
-`rename-file`. Cerca anche un file in tutto l'albero sotto la directory, con
-l'indice dei file del nucleo (@indice-file).
+Il modulo usa `directory-files-and-attributes` per leggere nomi e metadati
+in una sola richiesta anche da remoto. Per cercare file in tutto l'albero
+usa l'indice del nucleo (@indice-file).
 
-+ *Il buffer è lo stato.* Nessuna variabile tiene la directory, nessuna
-  tabella lega le righe ai nomi: la prima riga dice la directory, ogni riga
-  porta un nome, e ogni comando rilegge lo schermo. Una directory ricordata a
-  parte potrebbe non essere quella mostrata, e `D` cancellerebbe in una
-  directory che l'utente non sta guardando.
-+ *Un formato semplice.* L'intestazione, poi un nome per riga rientrato di due
-  spazi: il rientro distingue una voce dall'intestazione. Colonne di dimensioni
-  e date obbligherebbero ogni comando che legge un nome ad accordarsi con ogni
-  comando che lo scrive.
-+ *`..` si elenca.* Un elenco che non mostra la sua uscita sembra un vicolo
-  cieco; `list-dir` lo omette, e il modulo lo rimette.
++ *I nomi appartengono al buffer.* Il disegno registra nel buffer la directory,
+  le voci in ordine di visualizzazione, gli intervalli dei campi e il valore
+  di `buffer-modified-tick`. I comandi risalgono dalla riga alla voce solo
+  finché quel valore coincide. Il cambio di una marca aggiorna il valore.
+  Le prime due righe sono riservate all'intestazione e a `..`.
++ *Colonne e icone.* `dired-details` formatta i permessi, le dimensioni e
+  le date. `dired-icons` sceglie i simboli. La larghezza sullo schermo
+  determina la spaziatura, mentre gli intervalli contano caratteri.
++ *Modifiche in più righe.* `wdired` protegge il testo fra i campi con
+  `set-buffer-editable-ranges`. L'indice del campo resta stabile anche
+  quando si cancella il nome. Prima di scrivere, il modulo convalida tutte
+  le modifiche, ordina le rinomine e riserva nomi temporanei per i cicli.
+  Ogni passo usa `rename-file-checked`. Se un passo fallisce, il modulo
+  tenta i passi inversi e segnala eventuali errori di ripristino.
+  I permessi si modificano per ultimi, con gli stessi limiti di
+  `set-file-modes`.
 + *Dopo ogni modifica si rilegge il disco.* L'elenco si ricostruisce da ciò che
   c'è, non si corregge per accordarsi a ciò che ci si aspettava.
 + *Un buffer di elenco.* Una directory aperta in un'altra finestra sarebbe un

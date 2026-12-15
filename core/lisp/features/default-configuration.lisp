@@ -120,6 +120,10 @@
     :bind (("C-x d" . dired) ("C-x C-r" . dired-find-recursive))
     :init (setq *open-directory-callback* 'dired))
 
+  (use-package dired-details :defer t)
+  (use-package dired-icons :defer t)
+  (use-package wdired :defer t)
+
   ;; Install the behaviors the editor applies from the first keystroke.
   (use-package completion)
   (use-package preview)

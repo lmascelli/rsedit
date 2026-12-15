@@ -21,7 +21,25 @@ SYNOPSIS
     (dired-delete-file)
     (dired-rename-file)
     (dired-find-recursive)
+    (dired-hide-details-mode)
+    (dired-sort-toggle)
+    (dired-sort-reverse-toggle)
+    (dired-toggle-icons)
+    (dired-show-attributes)
+    (dired-do-chmod)
+    (dired-do-symlink)
+    (dired-do-relsymlink)
+    (dired-do-hardlink)
+    dired-listing-style
+    dired-human-readable
+    dired-show-owner
+    dired-show-group
+    dired-show-link-target
+    dired-show-icons
+    dired-icon-theme
+    dired-icon-alist
     dired-sort
+    dired-sort-reverse
     dired-window-width
     dired-buffer-name
     dired-marker-char
@@ -51,6 +69,28 @@ THE LISTING
     going into a directory replaces the one you were in. The listing has
     the directory it lists as its own: a relative name typed there, and a
     shell command run from it, are read in that directory.
+
+DETAILS AND ORDER
+    Press ( to cycle dired-listing-style through compact (the default),
+    short and long. Short adds Unix permissions and size. Long also shows
+    numeric uid and gid when available, and modification time in UTC.
+
+        * -rwxr-xr-x  1000  1000     1.5K 2026-10-08 14:32Z build.sh
+
+    Sizes use powers of 1024. Set dired-human-readable to nil for bytes.
+    Set dired-show-owner, dired-show-group or dired-show-link-target to
+    nil to hide individual details. The link target is shown when known.
+    SSH supplies type, mode, size and time. Non-Unix permissions are
+    approximate. Press = for all known attributes of the current entry.
+
+    s cycles dired-sort through name, type, size (largest first), time
+    (newest first) and extension. r toggles dired-sort-reverse. Refresh
+    follows the same name when possible.
+
+    I toggles dired-show-icons, initially nil. The default dired-icon-theme
+    is unicode. Use nerd-font with a suitable font. The dired-icons module
+    defines dired-icon-alist with rows (KEY UNICODE NERD). Exact names
+    come first, followed by special types, extensions and fallbacks.
 
 MOVING AND OPENING
         <ret>           open what the cursor is on
@@ -111,6 +151,16 @@ CHANGING FILES
     copy, and copies a directory with everything under it. Neither ever
     replaces a file that is there already: that one is left, and the
     message says how many could not be moved or copied.
+
+    M changes permissions on local Unix files and directories. Enter
+    three or four octal digits, such as 0755, or a string like rwxr-xr-x.
+    Symbolic links are refused. S creates absolute symbolic links, Y
+    relative symbolic links and H hard links to regular files. These
+    local Unix commands use the same destination prompt as C.
+
+    C-x C-q starts Wdired to edit names directly, including several names
+    at once. C-c C-c applies the edits and C-c C-k discards them. See
+    wdired for optional permission fields and recovery after errors.
 
     In a listing of another machine's directory, D, x, R and C act on
     that machine, each file at once. C copies a file to another machine
@@ -185,6 +235,16 @@ KEYS
     C-x C-r                 dired-find-recursive
 
 KEYS IN DIRED MODE
+    (                   dired-hide-details-mode
+    s                   dired-sort-toggle
+    r                   dired-sort-reverse-toggle
+    I                   dired-toggle-icons
+    =                   dired-show-attributes
+    M                   dired-do-chmod
+    S                   dired-do-symlink
+    Y                   dired-do-relsymlink
+    H                   dired-do-hardlink
+    C-x C-q             wdired-change-to-wdired-mode
     <ret>                   dired-find-file
     o                       dired-find-file-other-window
     ^                       dired-up-directory
@@ -204,4 +264,4 @@ KEYS IN DIRED MODE
     p                       previous-line
 
 SEE ALSO
-    files, buffers, windows, completion
+    wdired, files, buffers, windows, completion

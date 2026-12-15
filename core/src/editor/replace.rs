@@ -51,7 +51,7 @@ impl<B: BufferTrait> EditorState<B> {
             let start = start.clamp(begv, zv);
             (start, end.clamp(start, zv))
         });
-        let mut session = Replace::new(
+        let session = Replace::new(
             buffer,
             pattern,
             replacement.to_string(),
@@ -59,9 +59,8 @@ impl<B: BufferTrait> EditorState<B> {
             limit,
             preserve_case,
         );
-        self.with_current_buffer(|buf| session.seek(&buf.text));
         self.runtime_mut(|runtime| runtime.begin_replace(session));
-        self.show_replace_match();
+        self.seek_next_replace();
         None
     }
 
@@ -136,13 +135,22 @@ impl<B: BufferTrait> EditorState<B> {
         let text = expand_replacement(&replacement, &found, &matched, preserve_case);
         let new_len = text.chars().count();
 
-        self.with_current_buffer_mut(|buf| {
-            let _ = edits::delete_range(buf, found.start, found.end);
-            let _ = edits::insert_text(buf, found.start, &text);
+        // The fields may have changed since a query offered this match.
+        let changed = self.with_current_buffer_mut(|buf| {
+            if !edits::delete_range(buf, found.start, found.end)
+                || !edits::insert_text(buf, found.start, &text)
+            {
+                return false;
+            }
             if alone {
                 buf.undo.boundary();
             }
+            true
         });
+        if !changed {
+            self.replace_skip();
+            return false;
+        }
 
         self.runtime_mut(|runtime| {
             if let Some(session) = runtime.replace_mut() {
@@ -221,7 +229,18 @@ impl<B: BufferTrait> EditorState<B> {
             Some(session) => session,
             None => return,
         };
-        self.with_buffer(&buffer, |buf| session.seek(&buf.text));
+        self.with_buffer(&buffer, |buf| {
+            loop {
+                session.seek(&buf.text);
+                let Some(found) = &session.found else { break };
+                if buf.editable.allows(found.start, found.end) {
+                    break;
+                }
+                // Skip a protected match without changing the replacement
+                // count, scan limit or undo history.
+                session.decline();
+            }
+        });
         self.runtime_mut(|runtime| runtime.begin_replace(session));
         self.show_replace_match();
     }

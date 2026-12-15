@@ -1,0 +1,68 @@
+NAME
+    wdired - edit file names and Unix permissions in a Dired listing
+
+SYNOPSIS
+    (wdired-change-to-wdired-mode)
+    (wdired-finish-edit)
+    (wdired-abort-changes)
+    (wdired-next-field)
+    (wdired-previous-field)
+    wdired-allow-to-change-permissions
+
+DESCRIPTION
+    Press C-x C-q in Dired to edit file names. All editable entries in
+    the listing take part, regardless of marks. Use ordinary editing,
+    undo, redo or replace-regexp. Tab and Shift-Tab move between fields.
+    The header, .., marks, icons, directory suffixes and link targets
+    stay protected. A replacement must fit entirely inside one field.
+
+    C-c C-k discards the edits. C-c C-c applies them and re-reads the
+    directory. Undo affects text during editing. It cannot undo changes
+    already made on disk.
+
+    Give each entry a single name in the current directory. Empty names,
+    . and .., slashes, NUL, tabs and line breaks are rejected. Names
+    displayed with escaped tabs or line breaks are protected. Use R for
+    moves to another directory and D for deletions.
+
+PERMISSIONS
+    To edit permissions alongside names, use a short or long listing and
+    enable the option before entering Wdired.
+
+        (setq dired-listing-style 'long)
+        (setq wdired-allow-to-change-permissions t)
+
+    Press g to refresh an existing listing. Edit the nine characters after
+    the file type, for example rwxr-x--- for 0750. The special bits use
+    s/S for setuid and setgid and t/T for sticky. Only readable local Unix
+    regular files and directories support mode changes. Changing a mode
+    affects all hard links to that file.
+
+SAFETY AND LIMITS
+    Wdired requires local version information. Checked renames need Linux
+    or macOS with exclusive rename support. SSH listings remain read-only
+    in Wdired. Links are renamed as links. Editing several names for the
+    same inode in one batch is refused.
+
+    Validation errors leave the edits open for correction. If a source
+    changed externally, discard the edits and start from a fresh listing.
+    An occupied destination is allowed only if its entry moves away in
+    the same batch. Swaps use temporary .wdired-N names.
+
+    Each move refuses to replace an existing destination. The batch is
+    not atomic. A source may change between a version check and an
+    operation. On a failed move, Wdired attempts to reverse earlier moves,
+    clears marks and reports any paths requiring manual recovery.
+    Review the messages and the directory before retrying. Permission
+    changes run last. If one fails, successful renames and permission
+    changes remain in effect.
+
+KEYS IN WDIRED MODE
+    C-c C-c                 wdired-finish-edit
+    C-x C-q                 wdired-finish-edit
+    C-c C-k                 wdired-abort-changes
+    <tab>                   wdired-next-field
+    S-<tab>                 wdired-previous-field
+
+SEE ALSO
+    dired, files, narrowing

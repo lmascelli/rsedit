@@ -51,6 +51,12 @@ mod tests {
         ] {
             eval_str(source, &env, &ctx).expect("loading the shipped lisp");
         }
+        // Load optional modules on first use, just as the editor does.
+        let features = Path::new(env!("CARGO_MANIFEST_DIR")).join("lisp/features");
+        env.set_variable(
+            "lisp-path".into(),
+            LispExp::proper_list(vec![LispExp::string(features.display().to_string())]),
+        );
         (ctx, env)
     }
 
@@ -2269,5 +2275,336 @@ mod tests {
         assert!(eval_str("(set-file-modes src 4096)", &env, &ctx).is_err());
         assert!(eval_str("(set-file-modes src 1.5)", &env, &ctx).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+    }
+
+    #[test]
+    fn permission_characters_round_trip_including_special_bits() {
+        let (ctx, env) = setup();
+        run("(require 'dired-details)", &env, &ctx);
+        for (mode, expected) in [
+            (0o644, "-rw-r--r--"),
+            (0o4755, "-rwsr-xr-x"),
+            (0o7666, "-rwSrwSrwT"),
+            (0o1777, "-rwxrwxrwt"),
+        ] {
+            let printed = run(
+                &format!("(dired--format-permissions 'file {mode})"),
+                &env,
+                &ctx,
+            );
+            assert_eq!(string_of(&printed), expected);
+            assert_eq!(
+                run(
+                    &format!("(dired--parse-permissions \"{}\")", &expected[1..]),
+                    &env,
+                    &ctx
+                ),
+                LispExp::number(mode as f64)
+            );
+        }
+        for invalid in ["rwxrwxtwx", "rw", "rwxrwxrws", "999", "u=rwx"] {
+            assert!(run(&format!("(dired--octal-mode \"{invalid}\")"), &env, &ctx).is_nil());
+        }
+    }
+
+    #[test]
+    fn details_icons_and_sort_follow_the_marked_name() {
+        let sandbox = Sandbox::new("columns");
+        sandbox.file("z z.rs", "1234");
+        sandbox.file("a.org", "1");
+        let (ctx, env) = setup();
+        open_on(&sandbox, "z z.rs", &env, &ctx);
+        run(
+            "(dired-mark) (goto-line 4) (setq dired-sort 'size) (dired-refresh)",
+            &env,
+            &ctx,
+        );
+        for key in ['(', '(', 'I', 'r', 's'] {
+            press(&ctx, &env, key);
+            assert_eq!(string_of(&run("(dired--name-here)", &env, &ctx)), "z z.rs");
+            assert!(string_of(&run("(current-line)", &env, &ctx)).starts_with("* -"));
+            assert!(
+                run(
+                    "(and (buffer-read-only-p) (not (buffer-modified-p)))",
+                    &env,
+                    &ctx
+                )
+                .is_truthy()
+            );
+        }
+        let text = listing(&env, &ctx);
+        assert!(
+            text.contains("Z ") && text.contains("⚙") && text.contains("☷"),
+            "{text}"
+        );
+        assert_eq!(
+            string_of(&run("(car (dired--targets))", &env, &ctx)),
+            format!("{}z z.rs", sandbox.lisp())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn link_and_chmod_commands_use_the_exact_entry() {
+        use std::os::unix::fs::MetadataExt;
+        let sandbox = Sandbox::new("commands");
+        let src = sandbox.file("a", "file");
+        sandbox.dir("sub");
+        let (ctx, env) = setup();
+        open_on(&sandbox, "a", &env, &ctx);
+        for (key, response) in [('M', "0751"), ('H', "hard"), ('S', "abs"), ('Y', "sub/rel")] {
+            press(&ctx, &env, key);
+            answer(response, &env, &ctx);
+        }
+        let meta = src.metadata().unwrap();
+        assert_eq!(meta.mode() & 0o7777, 0o751);
+        assert_eq!(
+            meta.ino(),
+            sandbox.path().join("hard").metadata().unwrap().ino()
+        );
+        assert_eq!(sandbox.path().join("abs").read_link().unwrap(), src);
+        assert_eq!(
+            sandbox.path().join("sub/rel").read_link().unwrap(),
+            Path::new("../a")
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn edit_field(index: usize, value: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        run(
+            &format!(
+                r#"(let ((field (nth {index} (buffer-editable-ranges))))
+            (goto-char (car field)) (delete-region (car field) (nth 1 field)) (insert {value:?}))"#
+            ),
+            env,
+            ctx,
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn wdired_protects_decorations_and_aborts_text_edits() {
+        let sandbox = Sandbox::new("abort");
+        sandbox.file("à name.rs", "");
+        let (ctx, env) = setup();
+        open_on(&sandbox, "à name.rs", &env, &ctx);
+        run(
+            "(setq dired-listing-style 'long dired-show-icons t) (dired-refresh)",
+            &env,
+            &ctx,
+        );
+        let before = listing(&env, &ctx);
+        run(
+            "(wdired-change-to-wdired-mode) (goto-char 0) (insert \"x\")",
+            &env,
+            &ctx,
+        );
+        assert!(run("(eq (major-mode) 'wdired-mode)", &env, &ctx).is_truthy());
+        assert_eq!(listing(&env, &ctx), before);
+        edit_field(0, "new", &env, &ctx);
+        assert!(listing(&env, &ctx).contains("new\n"));
+        run("(wdired-abort-changes)", &env, &ctx);
+        assert_eq!(before, listing(&env, &ctx));
+        assert!(run("(and (null (buffer-editable-ranges)) (buffer-read-only-p) (not (buffer-modified-p)))",&env,&ctx).is_truthy());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn wdired_swaps_and_moves_a_chain_without_overwriting() {
+        let sandbox = Sandbox::new("cycle");
+        for name in ["a", "b", "c", "d"] {
+            sandbox.file(name, name);
+        }
+        let (ctx, env) = setup();
+        open_on(&sandbox, "a", &env, &ctx);
+        run(
+            "(dired-mark) (goto-line 3) (wdired-change-to-wdired-mode)",
+            &env,
+            &ctx,
+        );
+        for (i, name) in ["b", "a", "d", "long è"].iter().enumerate() {
+            edit_field(i, name, &env, &ctx);
+        }
+        assert_eq!(
+            std::fs::read_to_string(sandbox.path().join("a")).unwrap(),
+            "a"
+        );
+        run("(wdired-finish-edit)", &env, &ctx);
+        for (from, to) in [("a", "b"), ("b", "a"), ("c", "d"), ("d", "long è")] {
+            assert_eq!(
+                std::fs::read_to_string(sandbox.path().join(to)).unwrap(),
+                from
+            );
+        }
+        assert_eq!(sandbox.path().read_dir().unwrap().count(), 4);
+        assert_eq!(string_of(&run("(current-line)", &env, &ctx)), "* b");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn wdired_validation_is_all_or_nothing_and_allows_correction() {
+        let sandbox = Sandbox::new("reject");
+        sandbox.file("a", "one");
+        sandbox.file("b", "two");
+        let (ctx, env) = setup();
+        open_on(&sandbox, "a", &env, &ctx);
+        run("(wdired-change-to-wdired-mode)", &env, &ctx);
+        edit_field(0, "new", &env, &ctx);
+        for bad in ["", "..", "../escape", "new", "a\nb"] {
+            edit_field(1, bad, &env, &ctx);
+            run("(wdired-finish-edit)", &env, &ctx);
+            assert!(run("(eq (major-mode) 'wdired-mode)", &env, &ctx).is_truthy());
+            assert!(!sandbox.path().join("new").exists());
+        }
+        edit_field(1, "other", &env, &ctx);
+        sandbox.file("b", "changed externally");
+        run("(wdired-finish-edit)", &env, &ctx);
+        assert!(!sandbox.path().join("new").exists());
+        assert_eq!(
+            std::fs::read_to_string(sandbox.path().join("b")).unwrap(),
+            "changed externally"
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn wdired_changes_modes_after_renaming_and_protects_links() {
+        use std::os::unix::fs::PermissionsExt;
+        let sandbox = Sandbox::new("mode");
+        sandbox.file("a", "test");
+        std::os::unix::fs::symlink("gone", sandbox.path().join("link")).unwrap();
+        let (ctx, env) = setup();
+        open_on(&sandbox, "a", &env, &ctx);
+        run(
+            "(setq wdired-allow-to-change-permissions t dired-listing-style 'short)
+             (dired-refresh) (wdired-change-to-wdired-mode)",
+            &env,
+            &ctx,
+        );
+        assert!(run("(= 3 (length (buffer-editable-ranges)))", &env, &ctx).is_truthy());
+        edit_field(0, "rwxr-x---", &env, &ctx);
+        edit_field(1, "renamed", &env, &ctx);
+        edit_field(2, "moved-link", &env, &ctx);
+        run("(wdired-finish-edit)", &env, &ctx);
+        assert_eq!(
+            sandbox
+                .path()
+                .join("renamed")
+                .metadata()
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o750
+        );
+        assert_eq!(
+            sandbox.path().join("moved-link").read_link().unwrap(),
+            Path::new("gone")
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn wdired_keys_load_the_module_and_replace_only_names() {
+        let sandbox = Sandbox::new("keys");
+        sandbox.file("old-1", "one");
+        sandbox.file("old-2", "two");
+        let (ctx, env) = setup();
+        open_on(&sandbox, "old-1", &env, &ctx);
+        let keys = |sequence: &str| {
+            for event in crate::input::parse_key_sequence(sequence).unwrap() {
+                ctx.handle_key_event(event, &env);
+            }
+        };
+        assert!(run("(not (featurep 'wdired))", &env, &ctx).is_truthy());
+        keys("C-x C-q");
+        assert!(
+            run("(eq (major-mode) 'wdired-mode)", &env, &ctx).is_truthy(),
+            "{}",
+            ctx.get_echo_message()
+        );
+        keys("d");
+        assert!(listing(&env, &ctx).contains("dold-1"));
+        run("(undo)", &env, &ctx);
+        assert!(listing(&env, &ctx).contains("  old-1"));
+        keys("<tab>");
+        assert!(string_of(&run("(current-line)", &env, &ctx)).contains("old-2"));
+        keys("S-<tab>");
+        run(r#"(replace-regexp "old-" "new-")"#, &env, &ctx);
+        keys("C-c C-c");
+        assert_eq!(
+            std::fs::read_to_string(sandbox.path().join("new-2")).unwrap(),
+            "two"
+        );
+        assert_eq!(
+            std::fs::read_to_string(sandbox.path().join("new-1")).unwrap(),
+            "one"
+        );
+        keys("C-x C-q x C-c C-k");
+        assert!(run("(eq (major-mode) 'dired-mode)", &env, &ctx).is_truthy());
+        assert!(!sandbox.path().join("xnew-1").exists());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn wdired_recovers_prior_steps_if_a_destination_becomes_occupied() {
+        let sandbox = Sandbox::new("recovery");
+        sandbox.file("a", "one");
+        sandbox.file("b", "two");
+        let (ctx, env) = setup();
+        open_on(&sandbox, "a", &env, &ctx);
+        run("(wdired-change-to-wdired-mode)", &env, &ctx);
+        edit_field(0, "first", &env, &ctx);
+        edit_field(1, "second", &env, &ctx);
+        run(
+            "(setq plan (wdired--plan-renames (wdired--collect-changes (buffer-get 'wdired--session))))",
+            &env,
+            &ctx,
+        );
+        let last = string_of(&run("(nth 1 (nth 1 plan))", &env, &ctx));
+        std::fs::write(&last, "external").unwrap();
+        assert!(run("(nth 1 (wdired--execute-plan plan))", &env, &ctx).is_truthy());
+        assert_eq!(std::fs::read_to_string(&last).unwrap(), "external");
+        assert_eq!(
+            std::fs::read_to_string(sandbox.path().join("a")).unwrap(),
+            "one"
+        );
+        assert_eq!(
+            std::fs::read_to_string(sandbox.path().join("b")).unwrap(),
+            "two"
+        );
+        assert_eq!(sandbox.path().read_dir().unwrap().count(), 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn multiline_names_do_not_change_row_identity_and_links_are_not_followed() {
+        let sandbox = Sandbox::new("controls");
+        sandbox.file("a\nb", "x");
+        std::os::unix::fs::symlink("gone\nhere", sandbox.path().join("link")).unwrap();
+        let (ctx, env) = setup();
+        run(
+            &format!(
+                r#"(setq dired-listing-style 'long) (dired "{}") (goto-line 3)"#,
+                sandbox.lisp()
+            ),
+            &env,
+            &ctx,
+        );
+        assert_eq!(listing(&env, &ctx).lines().count(), 4);
+        assert_eq!(string_of(&run("(dired--name-here)", &env, &ctx)), "a\nb");
+        assert_eq!(
+            string_of(&run("(goto-line 4) (dired--name-here)", &env, &ctx)),
+            "link"
+        );
+        assert!(string_of(&run("(current-line)", &env, &ctx)).contains("link -> "));
+        assert!(
+            run(
+                "(wdired-change-to-wdired-mode) (= (length (buffer-editable-ranges)) 1)",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
     }
 }

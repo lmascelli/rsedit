@@ -69,6 +69,18 @@ mod tests {
         })
     }
 
+    #[test]
+    fn replace_skips_protected_matches_and_never_partially_replaces_a_field() {
+        let (ctx, env) = editor("ab/ ab/ ab/");
+        run("(set-buffer-editable-ranges '((0 2) (8 11)))", &env, &ctx);
+        // The first match starts in a field but includes the protected slash.
+        // The second is entirely protected. Only the third may be replaced.
+        run(r#"(replace-regexp "ab/" "new")"#, &env, &ctx);
+        assert_eq!(text(&ctx), "ab/ ab/ new");
+        run("(undo)", &env, &ctx);
+        assert_eq!(text(&ctx), "ab/ ab/ ab/");
+    }
+
     // ----------------------------------------------------------------
     // Casing, on its own
     // ----------------------------------------------------------------
