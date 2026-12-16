@@ -456,6 +456,19 @@ fn encode_for<B: BufferTrait>(
     }
 }
 
+pub const GET_FILE_BUFFER_DOC: &str = "(get-file-buffer PATH): Return the name of the buffer \
+         visiting PATH, or nil if no buffer visits it. Leave the selected buffer unchanged.\n\n\
+         Example:\n\
+         (get-file-buffer \"~/notes.txt\")";
+
+primitive!(get_file_buffer, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let path = ctx.expand_path(&args::text(args.first())?);
+    Ok(crate::editor::file_io::visiting(ctx, &path)
+        .map(ELispExp::string)
+        .unwrap_or_else(ELispExp::nil))
+});
+
 pub const FIND_FILE_DOC: &str = "(find-file PATH): Open the file at PATH in a buffer, make it \
          current, and return the buffer's name. A file open already is gone back to; a name \
          another file's buffer has gets a suffix, as in name<2>. A PATH that does not exist gives \
@@ -1229,6 +1242,7 @@ primitive!(clear_recent_files, _args, _env, ctx, {
 ///
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
+    into.function("get-file-buffer", get_file_buffer, GET_FILE_BUFFER_DOC);
     into.command("find-file", find_file, &["fFind file: "], FIND_FILE_DOC);
     into.command("save-buffer", save_buffer, &[], SAVE_BUFFER_DOC);
     into.function(

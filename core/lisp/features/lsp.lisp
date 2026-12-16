@@ -975,10 +975,12 @@ changed for `lsp-send-delay'."
   "The server for FILE under ENTRY, made and started if need be; timeout when
 its root is not known yet."
   (let* ((function (lsp--prop (nthcdr 3 entry) :root))
-         (root (if function
-                   (funcall function file)
-                   (or (run-hook-with-args-until-success "lsp-root-functions" file)
-                       (project-root file)))))
+         (override (if function
+                       (funcall function file)
+                       (run-hook-with-args-until-success "lsp-root-functions" file)))
+         (use-project (not (or function override)))
+         (root (if use-project (project-root file) override)))
+    (buffer-put 'lsp-uses-project use-project)
     (cond ((eq root 'timeout) 'timeout)
           (t
            (let* ((root (if (stringp root) root (file-name-directory file)))
@@ -1053,7 +1055,7 @@ turning lsp-mode off where it cannot be one."
                                  (track-changes-end 'lsp-signal)
                                  (lsp--clear-decorations))))
       (if document (lsp--close server document))
-      (dolist (key '(lsp-server lsp-uri lsp-language lsp-version lsp-tick
+      (dolist (key '(lsp-server lsp-uses-project lsp-uri lsp-language lsp-version lsp-tick
                      lsp-seen-tick lsp-changed-at lsp-diagnostic-id))
         (buffer-put key nil buffer))))
   nil)
@@ -1065,6 +1067,16 @@ turning lsp-mode off where it cannot be one."
       (lsp--attach)
       (lsp--detach (current-buffer)))
   nil)
+
+(defun lsp--project-changed (root)
+  "Move an attached document when its project changes. Keep explicit LSP
+roots and leave file name changes to `lsp--renamed'."
+  (let ((server (buffer-get 'lsp-server)))
+    (when (and server (buffer-get 'lsp-uses-project)
+               (equal (buffer-get 'lsp-uri) (lsp--uri (buffer-file-name)))
+               (not (equal (get server 'root)
+                           (or root (file-name-directory (buffer-file-name))))))
+      (lsp--attach))))
 
 (defun lsp--renamed ()
   "nil, after the current buffer, written to another file, has left the
@@ -2323,6 +2335,7 @@ changes made as one undo."
 
 (add-hook 'lsp-mode "minor-mode-hook" 'lsp--toggled)
 (add-hook 'lsp-mode "after-save-hook" 'lsp--saved)
+(add-hook nil "project-file-functions" 'lsp--project-changed)
 (add-hook nil "after-set-visited-file-name-hook" 'lsp--renamed)
 (add-hook nil "after-close-hook" 'lsp--closed)
 (add-hook nil "kill-editor-hook" 'lsp--killed)

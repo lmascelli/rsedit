@@ -1130,6 +1130,40 @@ BEGIN {
     }
 
     #[test]
+    fn a_project_visit_attaches_to_the_opening_root_before_the_file_hooks() {
+        let sandbox = Sandbox::new("project-origin");
+        std::fs::create_dir(sandbox.path("lib")).unwrap();
+        sandbox.file("CMakeLists.txt", "");
+        sandbox.file("lib/CMakeLists.txt", "");
+        sandbox.file("lib/a.fake", "one");
+        let (ctx, env) = editor(&sandbox, "utf-32");
+        run(
+            &format!(
+                r#"(remove-hook nil "lsp-root-functions" 'test-root)
+                   (setq project-markers '("CMakeLists.txt"))
+                   (project--open "lib/a.fake" {:?})"#,
+                sandbox.root()
+            ),
+            &env,
+            &ctx,
+        );
+        ready(&sandbox, &env, &ctx);
+        assert_eq!(
+            text(&run("(get (buffer-get 'lsp-server) 'root)", &env, &ctx)),
+            sandbox.root()
+        );
+        assert_eq!(
+            run("(length lsp--servers)", &env, &ctx),
+            LispExp::number(1.0)
+        );
+        run("(project-recompute-root)", &env, &ctx);
+        assert_eq!(
+            text(&run("(get (buffer-get 'lsp-server) 'root)", &env, &ctx)),
+            sandbox.path("lib/")
+        );
+    }
+
+    #[test]
     fn a_root_not_known_yet_is_asked_for_again_after_the_next_command() {
         let sandbox = Sandbox::new("later");
         let file = sandbox.file("a.fake", "one\n");

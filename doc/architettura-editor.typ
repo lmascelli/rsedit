@@ -14709,8 +14709,8 @@ per primo.
   un nome o una lista di nomi, e la prima voce che trova qualcosa decide:
   `.git` in testa vince su un `Cargo.toml` più vicino, e il progetto di un
   repository con più crate è il repository. Dentro una voce vince la
-  directory più vicina, che è la sola risposta che la risalita dà per più
-  nomi insieme. Scartato: una lista piatta con la più vicina che vince, che
+  directory più vicina. Con `project-root-strategy` impostata a `topmost`
+  si usa la directory più alta del gruppo. Scartato: una lista piatta con la più vicina che vince, che
   fa di ogni crate un progetto; e due variabili, una per il controllo di
   versione e una per il resto, che non dicono che cosa vince tra `.hg` e
   `.git`.
@@ -14831,9 +14831,21 @@ Chi vuole sapere di quale progetto è un buffer lo chiede a
 `project-of-buffer`, che legge la risposta tenuta in `project--found` e la
 rifà solo se la chiave è cambiata: la radice, nil per un buffer di nessun
 progetto o dell'editor, `timeout` finché il disco non ha risposto.
-`project-file-p` dice se un file è di un progetto confrontando la radice che
-`project-root` trova per il file con quella data: un file di un progetto
-dentro un altro è solo di quello interno, come un buffer.
+`project-file-p` confronta la radice calcolata per il file con quella data.
+Con `project-root-strategy` a `inherit`, il valore predefinito, `C-x p f`
+e `C-x p r` passano a `find-file-async` la radice come dato iniziale
+`project--origin`. Il dato è disponibile prima degli hook del modo e di
+`lsp`. Se il buffer era già aperto, la funzione di completamento aggiorna
+l'origine. Per le aperture da una tab di progetto, `buffer-created-hook`
+ricava la radice dalla tab della richiesta, registrata in `find-file-tab`
+per le letture asincrone.
+
+La radice ereditata vale entro il suo albero e fino a un repository Git
+interno. Le radici dichiarate hanno precedenza. `project-root` con un
+percorso usa `get-file-buffer` per trovare l'origine del file aperto.
+`project--found` ha già il buffer e include l'origine nella chiave della
+cache. `project-recompute-root` elimina l'origine del buffer corrente,
+invalida le risposte del disco e comunica la radice aggiornata agli hook.
 
 Chi vuole saperlo nel momento in cui lo si sa --- un server da avviare, le
 impostazioni di un progetto da leggere --- mette una funzione su uno dei due

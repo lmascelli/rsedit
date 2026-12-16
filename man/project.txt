@@ -20,6 +20,7 @@ SYNOPSIS
     (project-lsp-mode &optional ARG)
     (project-declare-root DIRECTORY)
     (project-forget)
+    (project-recompute-root)
     (project-root &optional DIRECTORY)
     (project-known-projects)
     (project-name &optional ROOT)
@@ -34,6 +35,7 @@ SYNOPSIS
     (project-with-root ROOT FUNCTION)
     (project-tab-root &optional TAB)
     project-markers
+    project-root-strategy
     project-roots
     project-buffer-name-rules
     project-buffer-ignore
@@ -86,10 +88,32 @@ WHERE THE ROOT IS
         CMakeLists.txt  Makefile
         .project                        an empty file, to mark one by hand
 
-    The first line that finds something decides, and within a line the
-    nearest directory wins. So a .git wins over a nearer Cargo.toml: in a
-    repository holding several crates, the project is the repository, not
-    the crate. Outside any repository, the nearest build file is the root.
+    The first group with a match decides. By default the nearest match
+    in that group wins. A .git therefore wins over a nearer Cargo.toml.
+
+    `project-root-strategy' controls nested projects.
+
+        inherit    Keep the opening project for files chosen with C-x p f
+                   or C-x p r, and for new files opened in its project
+                   tab. This is the default.
+        nearest    Always use the nearest match in the first group.
+        topmost    Use the outermost match in the first group.
+
+    For example, suppose app/, app/lib/ and app/lib/sub/ each have a
+    CMakeLists.txt and there is no repository. From app/lib/main.cpp,
+    use C-x p f to open sub/inner.cpp. With inherit the project stays
+    app/lib/ as you switch buffers. With nearest it becomes app/lib/sub/.
+    With topmost both files belong to app/.
+
+    Inheritance stops at the edge of the opening tree and at a nested
+    Git repository. Files opened directly outside project tabs follow
+    the nearest rule when there is no inherited root. The opening root
+    stays with the buffer until you close it, choose it from another
+    project, or run M-x project-recompute-root to check the disk again.
+    Explicit claims and declared roots still apply. To restore the old
+    behavior, put this in init.lisp.
+
+        (setq project-root-strategy 'nearest)
 
     Each entry of `project-markers' is a name or a list of names; a name
     may be a file or a directory. A .git that is a file, as in a worktree
@@ -231,8 +255,9 @@ WHICH PROJECT A FILE IS IN
     `project-of-buffer' returns the root of the project a buffer belongs
     to, as THE BUFFERS OF A PROJECT says, or nil; asked again, it costs a
     look at what the buffer keeps, not a climb on the disk.
-    `project-file-p' says whether a file is in a project: the inner one,
-    when a project holds another.
+    `project-file-p' and `project-root' use an open file's inherited root
+    too. Language servers follow this choice unless they supply their
+    own root through :root or `lsp-root-functions'.
 
     A module that does something as the project of a file becomes known
     -- starts a server, reads the project's settings -- adds a function to
@@ -423,9 +448,10 @@ LIMITS
     current project apart from it, but for the tab's with
     project-tab-mode. The project of each other buffer, which C-x p b,
     C-x p k and the lists of a tab of a project ask about, is kept with
-    the buffer, and found again only when its file, its directory or its
-    name change, when `project-markers', `project-roots', the roots
-    declared or `project-buffer-ignore' change, or after
+    the buffer. It is found again when the file, directory, buffer name
+    or opening project changes, when `project-root-strategy',
+    `project-markers', `project-roots', the declared roots or
+    `project-buffer-ignore' change, or after
     `locate-dominating-file-forget'.
 
     In a tab of a project, M-| still writes to *Shell Output*, as without

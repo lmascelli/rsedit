@@ -2,7 +2,7 @@ NAME
     files - opening, saving, and leaving
 
 SYNOPSIS
-    (find-file-async PATH &optional AFTER)
+    (find-file-async PATH &optional AFTER INITIAL)
     (find-file-noselect-async PATH AFTER)
     (file-name-absolute-p PATH)
     (save-buffer-async &optional AFTER)
@@ -15,6 +15,7 @@ SYNOPSIS
     file-io-timeout
 
     (find-file PATH)
+    (get-file-buffer PATH)
     (save-buffer)
     (write-file PATH)
     (save-some-buffers &optional AFTER)
@@ -295,7 +296,13 @@ SLOW OR DISCONNECTED MOUNTS
     absolute local paths and remote names without connecting.
 
     find-file-async accepts AFTER, called with the buffer name, or nil on
-    failure or for a directory. save-buffer-async and write-file-async call
+    failure or for a directory. In a new buffer, (buffer-get 'find-file-tab)
+    returns the tab number where the request began. An optional INITIAL
+    pair (KEY . VALUE) sets a buffer datum before the mode and file hooks
+    run. Existing buffers keep their data. (get-file-buffer PATH) returns
+    the name of the buffer visiting PATH or nil, leaving selection alone.
+
+    save-buffer-async and write-file-async call
         AFTER with t when the snapshot was written, nil on I/O failure. A
     refused
     request, failing before-save hook or cancelled conflict does not call

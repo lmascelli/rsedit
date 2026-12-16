@@ -34,13 +34,15 @@ fn read(host: &Host, path: &str) -> std::io::Result<Read> {
 /// are still so.
 struct Asked<B: BufferTrait> {
     window: WindowId,
+    tab: crate::ui::TabId,
+    initial: Option<(String, ELispExp<B>)>,
     name: String,
     handle: Handle<B>,
     version: u64,
 }
 
 impl<B: BufferTrait> Asked<B> {
-    fn now(ctx: &EditorState<B>) -> Asked<B> {
+    fn now(ctx: &EditorState<B>, initial: Option<(String, ELispExp<B>)>) -> Self {
         let name = ctx.get_current_buffer_name();
         let handle = ctx.file_handle(&name).expect("current buffer");
         let version = handle
@@ -49,6 +51,8 @@ impl<B: BufferTrait> Asked<B> {
             .version;
         Asked {
             window: ctx.get_focused_window_id(),
+            tab: ctx.selected_tab(),
+            initial,
             name,
             handle,
             version,
@@ -82,9 +86,11 @@ fn after<B: BufferTrait>(
     }
 }
 
-pub const FIND_ASYNC_DOC: &str = "(find-file-async PATH &optional AFTER): Start opening PATH \
+pub const FIND_ASYNC_DOC: &str = "(find-file-async PATH &optional AFTER INITIAL): Start opening PATH \
     without blocking the command thread. Return t when accepted, nil when refused. AFTER is \
-    called with the buffer name on success, nil on failure or a directory. A remote PATH whose \
+    called with the buffer name on success, nil on failure or a directory. A new buffer holds \
+    the requesting tab number under 'find-file-tab. INITIAL, a pair (KEY . VALUE), sets one \
+    more buffer datum before the mode and file hooks run. A remote PATH whose \
     host is not connected yet is opened once its connection is, as `remote-connect' does, and \
     its ~ is that host's home. The ordinary find-file remains synchronous.\n\n\
     Example:\n\
@@ -155,6 +161,20 @@ fn begin_open<B: BufferTrait>(
     };
     let path = ctx.expand_path(path);
     let callback = args.get(1).cloned().unwrap_or_else(ELispExp::nil);
+    let initial = match args.get(2) {
+        None => None,
+        Some(value) if value.is_nil() => None,
+        Some(ELispExp::Cons(pair)) => {
+            let key = args::name(Some(&pair.car))?;
+            Some((super::buffers::lisp_key(&key), pair.cdr.clone()))
+        }
+        Some(value) => {
+            return Err(EvalError::WrongArgumentType {
+                expected: "a (key . value) pair".into(),
+                got: value.clone(),
+            });
+        }
+    };
     if let Some(name) = file_io::visiting(ctx, &path) {
         if !background {
             ctx.switch_to_buffer(&name);
@@ -162,7 +182,7 @@ fn begin_open<B: BufferTrait>(
         after(ctx, &env, &callback, &[ELispExp::string(name)]);
         return Ok(ELispExp::t());
     }
-    let asked = Asked::now(ctx);
+    let asked = Asked::now(ctx, initial);
     // A host still connecting is waited for off the command thread, and the
     // file opened in the callback: its `~` is known only then.
     if let (Host::Remote(connection), _) = ctx.host_of(&path)
@@ -302,6 +322,11 @@ fn open<B: BufferTrait>(
                             }
                         };
                         buf.file_path = Some(path.clone());
+                        let tab: ELispExp<B> = asked.tab.into();
+                        buf.put_data(&super::buffers::lisp_key("find-file-tab"), tab);
+                        if let Some((key, value)) = asked.initial {
+                            buf.put_data(&key, value);
+                        }
                         if let Some(place) = state.place_for(&path, env) {
                             super::movement::goto_offset(&mut buf.text, place);
                         }

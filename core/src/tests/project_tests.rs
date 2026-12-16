@@ -422,6 +422,97 @@ mod tests {
     }
 
     #[test]
+    fn nested_cmake_files_keep_the_opening_project_until_recomputed() {
+        let sandbox = Sandbox::new("cmake");
+        sandbox
+            .file("CMakeLists.txt", "project(app)")
+            .file("lib/CMakeLists.txt", "add_subdirectory(sub)")
+            .file("lib/main.cpp", "")
+            .file("lib/sub/CMakeLists.txt", "add_library(sub inner.cpp)")
+            .file("lib/sub/inner.cpp", "");
+        let (ctx, env) = editor();
+        let ask = |code: &str| run(code, &env, &ctx);
+        ask(r#"(setq project-markers '("CMakeLists.txt"))"#);
+        visit(&sandbox, "lib/main.cpp", &env, &ctx);
+        let file = sandbox.path("lib/sub/inner.cpp");
+        let parent = sandbox.root("lib");
+        let child = sandbox
+            .root("lib/sub")
+            .replace('/', std::path::MAIN_SEPARATOR_STR);
+        assert_eq!(string(root_of(&file, &env, &ctx)), child);
+        ask(r#"(setq announced nil)
+               (defun note-project (root) (setq announced root))
+               (add-hook nil "project-file-functions" 'note-project)
+               (project-find-file)"#);
+        answer("sub/inner.cpp", &env, &ctx);
+        crate::tests::file_io_tests::settle(&ctx, &env);
+        for query in ["announced", "(project-root)", "(project-of-buffer)"] {
+            assert_eq!(string(ask(query)), parent);
+        }
+        ask(r#"(switch-to-buffer "main.cpp")"#);
+        assert_eq!(string(root_of(&file, &env, &ctx)), parent);
+        assert!(ask(&format!("(project-file-p {file:?})")).is_truthy());
+        assert!(ask(r#"(project-buffer-p "inner.cpp")"#).is_truthy());
+        ask(r#"(switch-to-buffer "inner.cpp")"#);
+        assert_eq!(string(ask("(project-root)")), parent);
+        ask("(setq project-root-strategy 'nearest)");
+        assert_eq!(string(ask("(project-of-buffer)")), child);
+        ask("(setq project-root-strategy 'topmost)");
+        assert_eq!(string(ask("(project-of-buffer)")), sandbox.root(""));
+        ask("(setq project-root-strategy 'inherit)");
+        assert_eq!(string(ask("(project-of-buffer)")), parent);
+        ask("(project-recompute-root)");
+        assert_eq!(string(ask("(project-of-buffer)")), child);
+        // Reopening an existing buffer also updates the origin.
+        ask(r#"(switch-to-buffer "main.cpp") (project-find-recent-file)"#);
+        answer("sub/inner.cpp", &env, &ctx);
+        assert_eq!(string(ask("(project-of-buffer)")), parent);
+        ask(&format!("(setq project-roots (list {child:?}))"));
+        assert_eq!(string(ask("(project-of-buffer)")), child);
+        assert_eq!(string(root_of(&file, &env, &ctx)), child);
+    }
+
+    #[test]
+    fn project_tabs_keep_the_requesting_tab_and_respect_nested_git_and_siblings() {
+        let sandbox = Sandbox::new("tab-origin");
+        sandbox
+            .file("app/CMakeLists.txt", "")
+            .file("app/lib/CMakeLists.txt", "")
+            .file("app/lib/sync.cpp", "")
+            .file("app/lib/async.cpp", "")
+            .file("app/vendor/.git", "gitdir: elsewhere")
+            .file("app/vendor/file.cpp", "")
+            .file("app2/CMakeLists.txt", "")
+            .file("app2/file.cpp", "");
+        let (ctx, env) = editor();
+        let ask = |code: &str| run(code, &env, &ctx);
+        let root = sandbox.root("app");
+        ask(&format!(
+            r#"(setq project-markers '("CMakeLists.txt"))
+               (project-tab-mode 1) (tab-put 'project-root {root:?})"#
+        ));
+        visit(&sandbox, "app/lib/sync.cpp", &env, &ctx);
+        assert_eq!(string(ask("(project-root)")), root);
+        visit(&sandbox, "app/vendor/file.cpp", &env, &ctx);
+        assert_eq!(
+            string(ask("(project-root)")),
+            sandbox
+                .root("app/vendor")
+                .replace('/', std::path::MAIN_SEPARATOR_STR)
+        );
+        visit(&sandbox, "app2/file.cpp", &env, &ctx);
+        assert_eq!(string(ask("(project-root)")), sandbox.root("app2"));
+        let file = sandbox.path("app/lib/async.cpp");
+        ask(&format!(
+            r#"(setq project-tab-new-tab nil) (find-file-async {file:?}) (tab-new "other")"#
+        ));
+        crate::tests::file_io_tests::settle(&ctx, &env);
+        assert!(ask("(project-tab-root)").is_nil());
+        assert_eq!(string(root_of(&file, &env, &ctx)), root);
+        assert_eq!(string(ask(r#"(project-of-buffer "sync.cpp")"#)), root);
+    }
+
+    #[test]
     fn project_grep_searches_under_the_root() {
         let sandbox = Sandbox::new("grep");
         sandbox

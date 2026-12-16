@@ -234,7 +234,7 @@
            ("C-x p b" . project-switch-to-buffer) ("C-x p e" . project-eshell)
            ("C-x p d" . project-dired) ("C-x p k" . project-kill-buffers))
     :commands (project-claim-mode project-tab-mode project-lsp-mode
-               project-declare-root project-forget)
+               project-declare-root project-forget project-recompute-root)
     :autoload (project-root project-name project-buffers project-with-root
                project-buffer-p project-claim-buffer project-known-projects
                project-compile-command project-tab-root project-of-buffer

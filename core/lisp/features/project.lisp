@@ -38,6 +38,13 @@ entries, each a name or a list of names. The first entry found above a
 directory decides, and within an entry the nearest directory wins, so a
 repository's .git wins over a nearer Cargo.toml.")
 
+(defvar project-root-strategy 'inherit
+  "How to choose among nested projects. With inherit, a file opened by
+C-x p f, C-x p r or in a project tab keeps the opening root within its tree,
+up to a nested Git repository. Otherwise use the nearest marker in the first
+matching group. With nearest always use that marker. With topmost use the
+outermost match in the group. Declared roots take priority in all cases.")
+
 (defvar project-roots nil
   "Directories that are project roots whatever they hold, as
 `project-declare-root' declares them. The nearest above a directory wins over
@@ -146,14 +153,27 @@ or the working directory."
 when none is found, or timeout while the disk has not answered."
   (catch 'found
     (dolist (entry project-markers)
-      (let ((root (locate-dominating-file start entry)))
+      (let ((root (locate-dominating-file start entry
+                      (if (eq project-root-strategy 'topmost) 'topmost 'nearest))))
         (if root (throw 'found root))))
     nil))
+
+(defun project--resolve (start origin)
+  "Resolve START using a declared root, the opening project or the markers."
+  (or (project--declared-above start)
+      (and (eq project-root-strategy 'inherit)
+           origin (string-prefix-p origin start)
+           (let ((git (locate-dominating-file start ".git")))
+             (cond ((eq git 'timeout) 'timeout)
+                   ((and git (string-prefix-p origin git)) git)
+                   (t origin))))
+      (project--marked-above start)))
 
 (defun project-root (&optional directory)
   "Return the root of the project DIRECTORY is in, ending in a separator: the
 nearest root declared in `project-roots' or with `project-declare-root', or
-else the one `project-markers' finds. nil when there is none, and the symbol
+else the root chosen by `project-root-strategy'. For an open file this
+includes its opening project. nil when there is none, and the symbol
 timeout when the disk has not answered yet. DIRECTORY is by default the
 current buffer's: the project the buffer was claimed by, when it was, as the
 project's shell is wherever it has gone; else its file, or its directory;
@@ -164,9 +184,12 @@ Example:
   (let ((claimed (and (null directory)
                       (or project--forced-root (buffer-get 'project-root)))))
     (or claimed
-        (let ((start (project--start directory)))
-          (or (project--declared-above start)
-              (project--marked-above start)))
+        (let* ((start (project--start directory))
+               (buffer (and (eq project-root-strategy 'inherit)
+                            (if (or (null directory) (equal start (buffer-file-name)))
+                                (current-buffer)
+                                (get-file-buffer start)))))
+          (project--resolve start (and buffer (buffer-get 'project--origin buffer))))
         (and (null directory) (project-tab-root)))))
 
 ;; The root `project-with-root' makes the current project's while it runs a
@@ -328,10 +351,11 @@ makes them."
 
 (defun project--generation ()
   "The number the answers kept in the buffers' data are good for: it moves
-when `project-markers', `project-roots', the roots declared in the session or
+when `project-root-strategy', `project-markers', `project-roots',
+the roots declared in the session or
 `project-buffer-ignore' change, and when `locate-dominating-file-forget'
 forgets what the disk said."
-  (let ((now (list project-markers project-roots
+  (let ((now (list project-root-strategy project-markers project-roots
                    (session-value 'project-declared-roots)
                    project-buffer-ignore
                    (locate-dominating-file-generation))))
@@ -347,15 +371,15 @@ else the root its file or its directory is in, or nil. Kept in its data while
 GENERATION, by default `project--generation', its name and its place stay the
 same; timeout, and not kept, while the disk has not answered."
   (let* ((claimed (buffer-get 'project-root buffer))
+         (origin (buffer-get 'project--origin buffer))
          (key (list (or generation (project--generation))
-                    buffer
-                    (or claimed (project--place buffer))))
+                    buffer (or claimed (project--place buffer)) origin))
          (kept (buffer-get 'project--found buffer)))
     (if (equal (car kept) key)
         (nth 1 kept)
         (let ((answer (cond ((project--ignored-p buffer) 'ignored)
                             (claimed claimed)
-                            (t (project-root (nth 2 key))))))
+                            (t (project--resolve (nth 2 key) origin)))))
           (if (eq answer 'timeout)
               'timeout
               (progn (buffer-put 'project--found (list key answer) buffer)
@@ -477,8 +501,8 @@ Example:
 
 (defun project-file-p (file &optional root)
   "Return t when the file FILE is in the project at ROOT, the current one by
-default: when ROOT is the root `project-root' finds for FILE, so that a file
-of a project inside another is in the inner one. nil outside it, and while
+default, as `project-root' decides for FILE, including the opening project
+of a visited file. nil outside it, and while
 the disk has not answered.
 
 Example:
@@ -553,6 +577,47 @@ disk had not said. On `post-command-hook'."
   (setq project--waiting (project--without closed-buffer-name project--waiting))
   nil)
 
+(defun project--tab-origin ()
+  "Remember a new file's project tab before the mode and file hooks run."
+  (when (and project-tab-mode (eq project-root-strategy 'inherit)
+             (buffer-file-name) (null (buffer-get 'project--origin)))
+    (let ((root (project-tab-root (buffer-get 'find-file-tab))))
+      (when (and root (string-prefix-p root (buffer-file-name)))
+        (buffer-put 'project--origin root)))))
+
+(defun project--set-origin (root)
+  "Change the current file's opening root and notify users of its project."
+  (let ((previous (project-of-buffer)))
+    (buffer-put 'project--origin root)
+    (unless (equal previous (project-of-buffer))
+      (project--announce)
+      (project--follow))))
+
+(defcommand project-recompute-root () nil
+  "Forget the current file's inherited root and check the disk again.
+Keep explicit claims and declared roots."
+  (if (buffer-file-name)
+      (progn
+        (locate-dominating-file-forget)
+        (buffer-put 'project--origin nil)
+        (project--announce)
+        (project--follow)
+        (message "Project root: %s" (project-root)))
+      (message "This buffer visits no file")))
+
+(defun project--open (path root)
+  "Visit PATH relative to ROOT, passing the origin to the new buffer before
+its hooks. An existing buffer has already run those hooks."
+  (let ((file (expand-file-name path root)))
+    (if (and (eq project-root-strategy 'inherit) (string-prefix-p root file))
+        (find-file-async file
+          (lambda (buffer)
+            (when (and buffer (not (equal root (buffer-get 'project--origin buffer))))
+              (with-current-buffer buffer (lambda () (project--set-origin root)))))
+          (cons 'project--origin root))
+        (find-file-async file))))
+
+(add-hook nil "buffer-created-hook" 'project--tab-origin)
 (add-hook nil "find-file-hook" 'project--announce)
 (add-hook nil "after-set-visited-file-name-hook" 'project--announce)
 (add-hook nil "window-buffer-change-functions" 'project--window-shown)
@@ -805,7 +870,7 @@ unsaved changes are asked about once more, all together."
           (minibuffer-read (format "Find file in %s:" (project--abbreviate root))
                            (lambda (path)
                              (unless (string= path "")
-                               (find-file-async (expand-file-name path root))))
+                               (project--open path root)))
                            'project-find-file--candidates
                            nil nil "project-find-file")))))
 
@@ -918,7 +983,7 @@ part of its path relative to the root, and open it."
                                    (project--abbreviate root))
                            (lambda (path)
                              (unless (string= path "")
-                               (find-file-async (expand-file-name path root))))
+                               (project--open path root)))
                            'project-find-recent-file--candidates
                            nil nil "project-find-recent-file")))))
 
