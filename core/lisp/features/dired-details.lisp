@@ -1,4 +1,4 @@
-;;; dired-details --- display and edit Unix permission bits in Dired.
+;;; dired-details --- display and edit file attributes in Dired.
 ;;; User manual: the `dired' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-dired>`.
 
@@ -15,10 +15,14 @@
             (elt (if (= (mod (floor (/ mode special)) 2) 1) letters "-x")
                  (mod bits 2)))))
 
+(defun dired--type-char (type)
+  "Return the single listing character for entry TYPE."
+  (cond ((eq type 'directory) "d") ((eq type 'link) "l")
+        ((eq type 'file) "-") (t "?")))
+
 (defun dired--format-permissions (type mode)
   "Format TYPE and MODE as ten ls-style characters."
-  (concat (cond ((eq type 'directory) "d") ((eq type 'link) "l")
-                ((eq type 'file) "-") (t "?"))
+  (concat (dired--type-char type)
           (dired--triplet mode 64 2048 "Ss")
           (dired--triplet mode 8 1024 "Ss")
           (dired--triplet mode 1 512 "Tt")))
@@ -61,7 +65,9 @@
   "All columns between the mark and the optional icon, beginning with type."
   (let* ((a (cdr entry)) (uid (cdr (assoc 'uid a))) (gid (cdr (assoc 'gid a)))
          (time (cdr (assoc 'modified a))) (long (eq dired-listing-style 'long)))
-    (concat (dired--format-permissions (cdr (assoc 'type a)) (cdr (assoc 'mode a))) " "
+    (concat (let ((type (cdr (assoc 'type a))) (win (assoc 'windows-read-only a)))
+              (if win (concat (dired--type-char type) (if (cdr win) "R" "-"))
+                  (dired--format-permissions type (cdr (assoc 'mode a))))) " "
             (if (and long dired-show-owner uid) (dired--column (format "%d" uid) 5) "")
             (if (and long dired-show-group gid) (dired--column (format "%d" gid) 5) "")
             (dired--column (dired--format-size (cdr (assoc 'size a))) 8)

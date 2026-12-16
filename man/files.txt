@@ -453,8 +453,10 @@ FILES FROM LISP
     `format-time-utc' turns the seconds into a UTC date and time.
     The final link is never followed. Its target is the raw link text.
     Local Unix files also have uid, gid, id (device and inode as one
-    string) and version (an opaque change token). Compare ids only on
-    the same host. Unavailable fields are absent.
+    string) and version (an opaque change token). Local Windows entries
+    have windows-read-only (t or nil), plus id (volume and file ID) and
+    version when available. Compare ids only on the same host.
+    Unavailable fields are absent.
 
     `directory-files-and-attributes' returns (ok ((NAME . ALIST) ...))
     in name order. Names are exact, without a trailing slash. An empty
@@ -473,14 +475,17 @@ FILES FROM LISP
     occupied destination gives already-exists, even for a dangling link.
     The kernel rejects an occupied name as part of the rename. Another
     process can still change the source between the version check and
-    the rename. Each call moves one entry. Use only on local Linux and
-    macOS filesystems with exclusive rename support. Other hosts give
+    the rename. Each call moves one entry. Use only on local Linux,
+    macOS or Windows filesystems with exclusive rename support. Others give
     unsupported. A failed exclusive rename never retries with replacement.
 
     Three further operations return (ok t) or (error KIND MESSAGE).
-    They require local Unix paths. `set-file-modes' sets permission bits
-    on a readable file or directory. For example, 384 is octal 0600.
-    It rejects symbolic links. `make-symbolic-link' stores the target
+    On Unix `set-file-modes' sets permission bits on a readable local
+    file or directory. For example, 384 is octal 0600. On Windows it
+    accepts only 292 (0444) to set READONLY and 438 (0666) to clear it
+    on a local regular file. It rejects links on both systems.
+
+    On local Unix paths `make-symbolic-link' stores the target
     text as given, even a relative or dangling path. `add-name-to-file'
     makes a hard link to a regular file. Both refuse existing names.
 

@@ -109,7 +109,7 @@ primitive!(rename_file, args, _env, ctx, {
 const RENAME_FILE_CHECKED_DOC: &str = "(rename-file-checked FROM TO VERSION): Rename a local \
     entry only after rechecking VERSION from file-attributes. Return (ok t) or (error KIND MESSAGE). \
     The filesystem must support atomic refusal to replace TO, even a dangling link. The version \
-    check precedes the rename and cannot exclude a concurrent replacement of FROM. Linux and macOS only.";
+    check precedes the rename and cannot exclude a concurrent replacement of FROM. Linux, macOS and Windows only.";
 
 primitive!(rename_file_checked, args, _env, ctx, {
     use super::file_attributes::{failure, problem, success};
@@ -120,7 +120,7 @@ primitive!(rename_file_checked, args, _env, ctx, {
     let version = args::text(args.get(2))?;
     if split_remote(&from).is_some()
         || split_remote(&to).is_some()
-        || !cfg!(any(target_os = "linux", target_os = "macos"))
+        || !cfg!(any(windows, target_os = "linux", target_os = "macos"))
     {
         return Ok(problem(
             "unsupported",
@@ -198,7 +198,8 @@ primitive!(copy_file, args, _env, ctx, {
 
 const SET_FILE_MODES_DOC: &str = "(set-file-modes PATH MODE): Set the Unix permission bits of a \
     readable local regular file or directory. Reject symbolic links. MODE is an integer from \
-    0 to 4095. Return (ok t) or (error KIND MESSAGE).";
+    0 to 4095. On Windows only 0444 (read-only) and 0666 (clear read-only) are supported \
+    on regular files. Return (ok t) or (error KIND MESSAGE).";
 
 primitive!(set_file_modes, args, _env, ctx, {
     exact_arity(args, 2)?;
@@ -211,19 +212,19 @@ primitive!(set_file_modes, args, _env, ctx, {
 });
 
 fn set_modes<B: BufferTrait>(path: &str, mode: u32) -> ELispExp<B> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if crate::paths::split_remote(path).is_none() {
         return mutation(crate::host::local::set_modes(path, mode));
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let _ = (path, mode);
     super::file_attributes::problem(
         "unsupported",
-        "Changing permissions requires a local Unix path",
+        "Changing permissions requires a local Unix or Windows path",
     )
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn mutation<B: BufferTrait>(result: std::io::Result<()>) -> ELispExp<B> {
     match result {
         Ok(()) => super::file_attributes::success(ELispExp::t()),

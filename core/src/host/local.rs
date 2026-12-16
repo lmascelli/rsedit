@@ -96,6 +96,11 @@ pub(crate) fn delete(path: &str, recursive: bool) -> std::io::Result<()> {
     }
 }
 
+#[cfg(windows)]
+use super::windows_files::rename_exclusive;
+#[cfg(windows)]
+pub(crate) use super::windows_files::set_modes;
+
 /// Set permissions on an opened regular file or directory. The descriptor
 /// keeps a later substitution of the name from redirecting the change.
 #[cfg(unix)]
@@ -158,9 +163,9 @@ pub(crate) fn rename(from: &str, to: &str) -> Result<(), Refusal> {
             .map(|_| ())
             .map_err(Refusal::Failed);
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let result = rename_exclusive(from, to);
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let result = {
         // Preserve the legacy operation on other hosts. Checked callers
         // never use this path.
@@ -828,14 +833,33 @@ pub(crate) struct Spec {
 /// pipes are left in the process, as the standard library gives them.
 pub(crate) fn spawn(spec: Spec) -> std::io::Result<(Child, Option<PipeReader>)> {
     let mut command = Command::new(&spec.program);
-    command
-        .args(&spec.arguments)
-        .current_dir(&spec.directory)
-        .stdin(if spec.input {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
+    command.args(&spec.arguments);
+    spawn_with(spec, command)
+}
+
+#[cfg(not(windows))]
+pub(crate) use spawn as spawn_shell;
+
+/// Only the explicit shell command line uses cmd's quoting rules. The
+/// ordinary argument encoder would turn quoted Dired paths into \"path\".
+#[cfg(windows)]
+pub(crate) fn spawn_shell(spec: Spec) -> std::io::Result<(Child, Option<PipeReader>)> {
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new(&spec.program);
+    let [flag, line] = spec.arguments.as_slice() else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    // /S strips exactly the outer pair of quotes following /C.
+    command.args(["/S", flag]).raw_arg(format!(r#""{line}""#));
+    spawn_with(spec, command)
+}
+
+fn spawn_with(spec: Spec, mut command: Command) -> std::io::Result<(Child, Option<PipeReader>)> {
+    command.current_dir(&spec.directory).stdin(if spec.input {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
     let merged = if spec.merged {
         let (reader, writer) = std::io::pipe()?;
         command.stdout(writer.try_clone()?).stderr(writer);

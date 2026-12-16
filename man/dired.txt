@@ -74,10 +74,14 @@ THE LISTING
 
 DETAILS AND ORDER
     Press ( to cycle dired-listing-style through long (the default),
-    compact and short. Short adds Unix permissions and size. Long also
+    compact and short. Short adds attributes and size. Long also
     shows numeric uid and gid when available, and modification time in UTC.
 
         * -rwxr-xr-x  1000  1000     1.5K 2026-10-08 14:32Z ▶  build.sh
+
+    On local Windows listings the type character is followed by R when
+    the READONLY attribute is set and - when clear. For example, -R
+    marks a read-only file. This flag tells you nothing about NTFS ACLs.
 
     Sizes use powers of 1024. Set dired-human-readable to nil for bytes.
     Set dired-show-owner, dired-show-group or dired-show-link-target to
@@ -158,7 +162,10 @@ CHANGING FILES
 
     M changes permissions on local Unix files and directories. Enter
     three or four octal digits, such as 0755, or a string like rwxr-xr-x.
-    Symbolic links are refused. S creates absolute symbolic links, Y
+    On Windows, M accepts 0444 to set READONLY and 0666 to clear it
+    on local regular files. Symbolic links are refused.
+
+    S creates absolute symbolic links, Y
     relative symbolic links and H hard links to regular files. These
     local Unix commands use the same destination prompt as C.
 

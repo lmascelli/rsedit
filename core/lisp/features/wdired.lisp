@@ -1,4 +1,4 @@
-;;; wdired --- edit Dired names and optional Unix permissions in place.
+;;; wdired --- edit Dired names and file attributes in place.
 ;;; The snapshot and editable fields belong to the listing buffer. Changes
 ;;; are collected by field index, even after text has grown or disappeared.
 ;;; User manual: the `wdired' page.
@@ -21,6 +21,7 @@
                         (member (cdr (assoc 'type a)) '(file directory)) (car pair))))
         ;; Escaped names cannot safely be read back as literal names.
         (when (and (assoc 'version a) (assoc 'id a)
+                   (or (not (assoc 'windows-read-only a)) (wdired--windows-name-p (car entry)))
                    (equal (car entry) (dired--one-line (car entry))))
           (when mode (setq ranges (cons mode ranges)))
           (setq ranges (cons name ranges) rows (cons (cons entry mode) rows))
@@ -80,6 +81,18 @@
   "Read the current text between the two offsets in RANGE."
   (buffer-substring (car range) (nth 1 range)))
 
+(defun wdired--windows-name-p (name)
+  "Require a single Win32 component, without device names or streams."
+  (not (or (string-match-p "[<>:\"/\\\\|?*\\x00-\\x1f]|[ .]$" name)
+           (string-match-p "^(con|prn|aux|nul|conin\\$|conout\\$|(com|lpt)[0-9¹²³]) *(\\.|$)"
+                           (downcase name)))))
+
+(defun wdired--parse-mode (attrs text)
+  "Windows exposes one attribute. 0444 and 0666 match file-attributes."
+  (if (assoc 'windows-read-only attrs)
+      (cond ((equal text "R") 292) ((equal text "-") 438))
+      (dired--parse-permissions text)))
+
 (defun wdired--collect-changes (session)
   "Return (OLD NEW ATTRIBUTES NEW-MODE) for each changed row.
 OLD and NEW are full paths without directory suffixes. A nil mode means keep."
@@ -88,13 +101,14 @@ OLD and NEW are full paths without directory suffixes. A nil mode means keep."
       (wdired--reject "Field bounds changed or buffer narrowed"))
     (dolist (row (car session))
       (let* ((entry (car row)) (attrs (cdr entry)) (old (car entry))
-             (mode (and (cdr row) (dired--parse-permissions (wdired--text (car ranges))))))
+             (mode (and (cdr row) (wdired--parse-mode attrs (wdired--text (car ranges))))))
         (when (cdr row)
           (unless mode (wdired--reject (format "Invalid permissions for %s" old)))
           (when (= mode (cdr (assoc 'mode attrs))) (setq mode nil))
           (setq ranges (cdr ranges)))
         (let ((name (wdired--text (car ranges))))
-          (when (or (member name '("" "." "..")) (string-match-p "[/\n\r\t\\x00]" name))
+          (when (or (member name '("" "." "..")) (string-match-p "[/\n\r\t\\x00]" name)
+                    (and (assoc 'windows-read-only attrs) (not (wdired--windows-name-p name))))
             (wdired--reject (format "Invalid name for %s" old)))
           (when (or mode (not (equal old name)))
             (setq changes (cons (list (concat dir old) (concat dir name) attrs mode) changes))))
@@ -105,34 +119,41 @@ OLD and NEW are full paths without directory suffixes. A nil mode means keep."
   "Look up KEY in the saved attributes ATTRS."
   (cdr (assoc key attrs)))
 
-(defun wdired--absent (path)
-  "An inaccessible path is not a free destination. Include dangling links."
+(defun wdired--available (path &optional alias-id)
+  "Require a missing PATH or a verified case alias of ALIAS-ID on Windows."
   (let ((result (file-attributes path)))
-    (and (eq (car result) 'error) (eq (nth 1 result) 'not-found))))
+    (if (eq (car result) 'ok)
+        (and alias-id (equal alias-id (wdired--attribute (nth 1 result) 'id)))
+        (eq (nth 1 result) 'not-found))))
 
 (defun wdired--validate (changes)
   "Check every source, name and dependency before the first write."
   (let ((seen nil) (ids nil))
     (dolist (change changes)
       (let* ((old (car change)) (new (nth 1 change)) (attrs (nth 2 change))
-             (id (wdired--attribute attrs 'id)) (fresh (file-attributes old)))
+             (id (wdired--attribute attrs 'id)) (fresh (file-attributes old))
+             (windows (assoc 'windows-read-only attrs))
+             (key (if windows (downcase new) new)))
         (unless (and (eq (car fresh) 'ok)
                      (equal (wdired--attribute attrs 'version)
                             (wdired--attribute (nth 1 fresh) 'version)))
           (wdired--reject (format "Missing or changed since listing: %s" old)))
         (when (member id ids)
           (wdired--reject (format "Multiple edits of hard links to the same file: %s" old)))
-        (when (member new seen) (wdired--reject (format "Duplicate destination: %s" new)))
-        (unless (or (assoc new changes) (wdired--absent new))
+        (when (member key seen) (wdired--reject (format "Duplicate destination: %s" new)))
+        ;; A case-only rename may resolve to the source itself on Windows.
+        ;; Still require its exact identity and a no-replace kernel move.
+        (unless (or (assoc new changes)
+                    (wdired--available new (and windows (equal (downcase old) key) id)))
           (wdired--reject (format "Destination occupied or inaccessible: %s" new)))
-        (setq seen (cons new seen) ids (cons id ids))))))
+        (setq seen (cons key seen) ids (cons id ids))))))
 
 (defun wdired--temporary (reserved)
   "Choose a spare name. Exclusive rename checks it again at use time."
   (let ((i 0) (temp nil))
     (while (and (not temp) (< i 1000))
       (let ((path (format "%s.wdired-%d" (dired--directory) i)))
-        (unless (or (member path reserved) (not (wdired--absent path))) (setq temp path)))
+        (unless (or (member path reserved) (not (wdired--available path))) (setq temp path)))
       (setq i (+ 1 i)))
     (or temp (wdired--reject "No spare name for a rename cycle"))))
 
@@ -150,7 +171,11 @@ Unique destinations mean a cycle can only close on its starting name."
             (setq seen (cons (car next) seen)
                   chain (cons next chain)
                   next (assoc (nth 1 next) moves)))
-          (if (and next (equal (car next) (car first)))
+          ;; Some Windows volumes treat a case-only move as a no-op.
+          ;; Route it through a spare name like a one-entry cycle.
+          (if (or (and next (equal (car next) (car first)))
+                  (and (assoc 'windows-read-only (nth 2 first))
+                       (equal (downcase (car first)) (downcase (nth 1 first)))))
               (let ((temp (wdired--temporary reserved)) (attrs (nth 2 first)))
                 (setq reserved (cons temp reserved)
                       steps (cons (list (car first) temp attrs) steps))
@@ -193,7 +218,7 @@ before its new token can authorize another step, including recovery."
     (list versions failure)))
 
 (defun wdired--apply-modes (changes versions)
-  "Check identity and version again immediately before each local chmod.
+  "Check identity and version again before changing local attributes.
 There is no atomic compare-and-chmod. Report partial failures individually."
   (let ((errors nil))
     (dolist (change changes)
@@ -204,7 +229,7 @@ There is no atomic compare-and-chmod. Report partial failures individually."
                  (result (if (and version (eq (car fresh) 'ok)
                                   (equal version (wdired--attribute (nth 1 fresh) 'version)))
                              (set-file-modes path mode)
-                             '(error stale "File changed before chmod"))))
+                             '(error stale "File changed before attribute update"))))
             (unless (eq (car result) 'ok)
               (setq errors (cons (format "%s: %s" path (nth 2 result)) errors)))))))
     (reverse errors)))
@@ -239,7 +264,7 @@ There is no atomic compare-and-chmod. Report partial failures individually."
                                   (wdired--new-path (concat (dired--directory) anchor) changes))))))
             (wdired--leave session anchor)
             (cond (failure (message "Wdired stopped: %s" failure))
-                  (errors (message "Renames applied. Chmod failures: %s" (string-join errors ", ")))
+                  (errors (message "Renames applied. Attribute failures: %s" (string-join errors ", ")))
                   (t (message "Wdired: %d entries changed" (length changes))))))))))
 
 (define-key 'wdired-mode "C-c C-c" 'wdired-finish-edit)

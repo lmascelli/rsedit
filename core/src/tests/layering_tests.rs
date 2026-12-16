@@ -53,6 +53,10 @@ mod tests {
         ("host/disk.rs", include_str!("../host/disk.rs")),
         ("host/ignore.rs", include_str!("../host/ignore.rs")),
         ("host/local.rs", include_str!("../host/local.rs")),
+        (
+            "host/windows_files.rs",
+            include_str!("../host/windows_files.rs"),
+        ),
         ("host/process.rs", include_str!("../host/process.rs")),
         ("host/pty.rs", include_str!("../host/pty.rs")),
     ];

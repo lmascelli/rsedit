@@ -13599,6 +13599,13 @@ usa l'indice del nucleo (@indice-file).
   tenta i passi inversi e segnala eventuali errori di ripristino.
   I permessi si modificano per ultimi, con gli stessi limiti di
   `set-file-modes`.
++ *File locali su Windows.* Il nucleo apre la voce senza seguire i
+  collegamenti. Ricava l’identità dal volume e dall’ID a 128 bit del file.
+  La versione include i tempi di creazione, modifica dei dati e dei
+  metadati, gli attributi e la dimensione. Le voci senza identità restano
+  protette. `MoveFileExW` con flag zero impedisce di sovrascrivere la
+  destinazione. Per i file regolari Wdired espone il solo attributo
+  `READONLY` con i caratteri `R` e `-`. Le ACL restano invariate.
 + *Dopo ogni modifica si rilegge il disco.* L'elenco si ricostruisce da ciò che
   c'è, non si corregge per accordarsi a ciò che ci si aspettava.
 + *Un buffer di elenco.* Una directory aperta in un'altra finestra sarebbe un

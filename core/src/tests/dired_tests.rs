@@ -87,7 +87,13 @@ mod tests {
 
         /// The sandbox as Lisp would write it: a string, with a trailing slash.
         fn lisp(&self) -> String {
-            format!("{}/", self.0.display())
+            format!("{}/", lisp_path(&self.0))
+        }
+
+        // The editor expands the paths in Lisp source to native separators.
+        fn native(&self, suffix: &str) -> String {
+            let suffix = suffix.replace('/', std::path::MAIN_SEPARATOR_STR);
+            self.0.join(suffix).display().to_string()
         }
 
         fn file(&self, name: &str, contents: &str) -> PathBuf {
@@ -187,7 +193,7 @@ mod tests {
         ] {
             assert_eq!(
                 run(&format!(r#"(dired--parent "{given}")"#), &env, &ctx),
-                LispExp::string(expected.into()),
+                LispExp::string(std::path::absolute(expected).unwrap().display().to_string()),
                 "parent of {given}"
             );
         }
@@ -210,7 +216,7 @@ mod tests {
         );
         assert_eq!(
             run("(dired--directory)", &env, &ctx),
-            LispExp::string(format!("{}inner/", sandbox.lisp())),
+            LispExp::string(sandbox.native("inner/")),
             "the header is absolute and the `.' is gone"
         );
 
@@ -218,7 +224,7 @@ mod tests {
 
         assert_eq!(
             run("(dired--directory)", &env, &ctx),
-            LispExp::string(sandbox.lisp()),
+            LispExp::string(sandbox.native("")),
             "up from inner/ is the sandbox, not /"
         );
     }
@@ -236,7 +242,7 @@ mod tests {
 
         assert_eq!(
             run("(dired--directory)", &env, &ctx),
-            LispExp::string(sandbox.lisp())
+            LispExp::string(sandbox.native(""))
         );
     }
 
@@ -257,7 +263,7 @@ mod tests {
 
         assert_eq!(
             run("(dired--directory)", &env, &ctx),
-            LispExp::string(format!("{}inner/", sandbox.lisp()))
+            LispExp::string(sandbox.native("inner/"))
         );
     }
 
@@ -271,7 +277,7 @@ mod tests {
 
         assert_eq!(
             run(r#"(dired--parent "src/")"#, &env, &ctx),
-            LispExp::string(format!("{}/", here.display())),
+            LispExp::string(here.join("").display().to_string()),
             "up from ./src is the working directory"
         );
     }
@@ -283,7 +289,7 @@ mod tests {
         let (ctx, env) = setup();
         assert_eq!(
             run(r#"(dired--parent "/")"#, &env, &ctx),
-            LispExp::string("/".into())
+            LispExp::string(std::path::absolute("/").unwrap().display().to_string())
         );
     }
 
@@ -303,7 +309,7 @@ mod tests {
                 &env,
                 &ctx
             ),
-            LispExp::string(format!("{}b.txt", sandbox.lisp()))
+            LispExp::string(sandbox.native("b.txt"))
         );
         assert_eq!(
             run(
@@ -311,7 +317,7 @@ mod tests {
                 &env,
                 &ctx
             ),
-            LispExp::string(format!("{}sub/b.txt", sandbox.lisp()))
+            LispExp::string(sandbox.native("sub/b.txt"))
         );
     }
 
@@ -322,13 +328,17 @@ mod tests {
         let (ctx, env) = setup();
         open_on(&sandbox, "a.txt", &env, &ctx);
 
+        let to = std::env::temp_dir().join("elsewhere.txt");
         assert_eq!(
             run(
-                r#"(dired--destination (dired--directory) "/tmp/elsewhere.txt")"#,
+                &format!(
+                    r#"(dired--destination (dired--directory) "{}")"#,
+                    lisp_path(&to)
+                ),
                 &env,
                 &ctx
             ),
-            LispExp::string("/tmp/elsewhere.txt".into())
+            LispExp::string(to.display().to_string())
         );
     }
 
@@ -344,7 +354,7 @@ mod tests {
 
         let shown = listing(&env, &ctx);
         let lines: Vec<&str> = shown.lines().collect();
-        assert_eq!(lines[0], format!("{}:", sandbox.lisp()));
+        assert_eq!(lines[0], format!("{}:", sandbox.native("")));
         assert_eq!(lines[1], "  ..");
         // Sorted, because `list-dir` sorts -- the listing is not in whatever
         // order the filesystem happened to hand them over.
@@ -400,7 +410,7 @@ mod tests {
         let sandbox = Sandbox::new("not-a-dir");
         let file = sandbox.file("a.txt", "");
         let (ctx, env) = setup();
-        run(&format!(r#"(dired "{}")"#, file.display()), &env, &ctx);
+        run(&format!(r#"(dired "{}")"#, lisp_path(&file)), &env, &ctx);
 
         assert_ne!(ctx.get_current_buffer_name(), "*dired*");
         assert!(
@@ -488,7 +498,7 @@ mod tests {
 
         assert_eq!(
             run("(dired--path-here)", &env, &ctx),
-            LispExp::string(format!("{}target.txt", sandbox.lisp()))
+            LispExp::string(sandbox.native("target.txt"))
         );
     }
 
@@ -517,7 +527,7 @@ mod tests {
 
         assert_eq!(
             run("(dired--directory)", &env, &ctx),
-            LispExp::string(sandbox.lisp())
+            LispExp::string(sandbox.native(""))
         );
         assert_eq!(run("(point)", &env, &ctx), before);
     }
@@ -553,7 +563,7 @@ mod tests {
         assert_eq!(ctx.get_current_buffer_name(), "*dired*");
         assert_eq!(
             run("(dired--directory)", &env, &ctx),
-            LispExp::string(format!("{}sub/", sandbox.lisp()))
+            LispExp::string(sandbox.native("sub/"))
         );
         assert!(listing(&env, &ctx).contains("  inner.txt"));
     }
@@ -571,7 +581,7 @@ mod tests {
 
         assert_eq!(
             run("(dired--directory)", &env, &ctx),
-            LispExp::string(sandbox.lisp())
+            LispExp::string(sandbox.native(""))
         );
     }
 
@@ -586,7 +596,7 @@ mod tests {
 
         assert_eq!(
             run("(dired--directory)", &env, &ctx),
-            LispExp::string(sandbox.lisp())
+            LispExp::string(sandbox.native(""))
         );
         assert!(listing(&env, &ctx).contains("  sub/"));
     }
@@ -672,7 +682,7 @@ mod tests {
         assert_eq!(run("(count-windows)", &env, &ctx), LispExp::number(1.0));
         assert_eq!(
             run("(dired--directory)", &env, &ctx),
-            LispExp::string(format!("{}sub/", sandbox.lisp()))
+            LispExp::string(sandbox.native("sub/"))
         );
     }
 
@@ -771,7 +781,7 @@ mod tests {
         assert!(directory.display().to_string().len() > 80);
         let (ctx, env) = setup();
         run(
-            &format!(r#"(dired "{}/")"#, directory.display()),
+            &format!(r#"(dired "{}/")"#, lisp_path(&directory)),
             &env,
             &ctx,
         );
@@ -1070,7 +1080,7 @@ mod tests {
 
         assert_eq!(
             run(
-                &format!(r#"(delete-file "{}")"#, tree.display()),
+                &format!(r#"(delete-file "{}")"#, lisp_path(&tree)),
                 &env,
                 &ctx
             ),
@@ -1087,7 +1097,7 @@ mod tests {
 
         assert_eq!(
             run(
-                &format!(r#"(delete-file "{}")"#, hollow.display()),
+                &format!(r#"(delete-file "{}")"#, lisp_path(&hollow)),
                 &env,
                 &ctx
             ),
@@ -1105,7 +1115,7 @@ mod tests {
 
         assert_eq!(
             run(
-                &format!(r#"(delete-file "{}" t)"#, tree.display()),
+                &format!(r#"(delete-file "{}" t)"#, lisp_path(&tree)),
                 &env,
                 &ctx
             ),
@@ -1177,7 +1187,7 @@ mod tests {
         let missing = sandbox.path().join("never-existed");
         assert_eq!(
             run(
-                &format!(r#"(delete-file "{}")"#, missing.display()),
+                &format!(r#"(delete-file "{}")"#, lisp_path(&missing)),
                 &env,
                 &ctx
             ),
@@ -1196,8 +1206,8 @@ mod tests {
         let outcome = run(
             &format!(
                 r#"(list (delete-file "{}") (delete-file "{}"))"#,
-                sandbox.path().join("missing.txt").display(),
-                second.display()
+                lisp_path(&sandbox.path().join("missing.txt")),
+                lisp_path(&second)
             ),
             &env,
             &ctx,
@@ -1219,7 +1229,11 @@ mod tests {
 
         assert_eq!(
             run(
-                &format!(r#"(rename-file "{}" "{}")"#, from.display(), to.display()),
+                &format!(
+                    r#"(rename-file "{}" "{}")"#,
+                    lisp_path(&from),
+                    lisp_path(&to)
+                ),
                 &env,
                 &ctx
             ),
@@ -1240,7 +1254,11 @@ mod tests {
 
         assert_eq!(
             run(
-                &format!(r#"(rename-file "{}" "{}")"#, file.display(), file.display()),
+                &format!(
+                    r#"(rename-file "{}" "{}")"#,
+                    lisp_path(&file),
+                    lisp_path(&file)
+                ),
                 &env,
                 &ctx
             ),
@@ -1259,7 +1277,11 @@ mod tests {
 
         assert_eq!(
             run(
-                &format!(r#"(rename-file "{}" "{}")"#, from.display(), to.display()),
+                &format!(
+                    r#"(rename-file "{}" "{}")"#,
+                    lisp_path(&from),
+                    lisp_path(&to)
+                ),
                 &env,
                 &ctx
             ),
@@ -1277,21 +1299,24 @@ mod tests {
         let (ctx, env) = setup();
 
         for (src, expected) in [
-            (format!(r#"(file-exists-p "{}")"#, file.display()), true),
-            (format!(r#"(file-exists-p "{}")"#, dir.display()), true),
+            (format!(r#"(file-exists-p "{}")"#, lisp_path(&file)), true),
+            (format!(r#"(file-exists-p "{}")"#, lisp_path(&dir)), true),
             (
                 format!(
                     r#"(file-exists-p "{}")"#,
-                    sandbox.path().join("nope").display()
+                    lisp_path(&sandbox.path().join("nope"))
                 ),
                 false,
             ),
-            (format!(r#"(file-directory-p "{}")"#, dir.display()), true),
-            (format!(r#"(file-directory-p "{}")"#, file.display()), false),
+            (format!(r#"(file-directory-p "{}")"#, lisp_path(&dir)), true),
+            (
+                format!(r#"(file-directory-p "{}")"#, lisp_path(&file)),
+                false,
+            ),
             (
                 format!(
                     r#"(file-directory-p "{}")"#,
-                    sandbox.path().join("nope").display()
+                    lisp_path(&sandbox.path().join("nope"))
                 ),
                 false,
             ),
@@ -1354,7 +1379,7 @@ mod tests {
 
         assert_eq!(
             run(
-                &format!(r#"(directory-entry-count "{}")"#, file.display()),
+                &format!(r#"(directory-entry-count "{}")"#, lisp_path(&file)),
                 &env,
                 &ctx
             ),
@@ -1426,7 +1451,7 @@ mod tests {
 
         assert_eq!(
             run("(dired--directory)", &env, &ctx),
-            LispExp::string(sandbox.lisp())
+            LispExp::string(sandbox.native(""))
         );
     }
 
@@ -1897,7 +1922,12 @@ mod tests {
             "{}",
             prompt_title(&ctx)
         );
-        answer("cat * > joined.out", &env, &ctx);
+        let command = if cfg!(windows) {
+            "type * > joined.out"
+        } else {
+            "cat * > joined.out"
+        };
+        answer(command, &env, &ctx);
         // The command runs in the background: wait for its file.
         let joined = sandbox.path().join("joined.out");
         for _ in 0..200 {
@@ -1964,7 +1994,12 @@ mod tests {
     // ---------------- copy-file ----------------
 
     fn lisp_path(path: &Path) -> String {
-        path.display().to_string()
+        let path = path.display().to_string();
+        if cfg!(windows) {
+            path.replace('\\', "/")
+        } else {
+            path
+        }
     }
 
     #[test]
@@ -2114,7 +2149,7 @@ mod tests {
     fn attributes_distinguish_empty_missing_and_sorted_entries() {
         let sandbox = Sandbox::new("attrs");
         let (ctx, env) = setup();
-        env.set_variable("root".into(), LispExp::string(sandbox.lisp()));
+        env.set_variable("root".into(), LispExp::string(sandbox.native("")));
         let check = |src: &str| assert!(run(src, &env, &ctx).is_truthy(), "{src}");
         check(r#"(equal (directory-files-and-attributes root) '(ok nil))"#);
         check(r#"(eq (nth 1 (file-attributes (concat root "missing"))) 'not-found)"#);
@@ -2139,7 +2174,7 @@ mod tests {
         use std::os::unix::{ffi::OsStrExt, fs::symlink};
         let sandbox = Sandbox::new("attrs-links");
         let (ctx, env) = setup();
-        env.set_variable("root".into(), LispExp::string(sandbox.lisp()));
+        env.set_variable("root".into(), LispExp::string(sandbox.native("")));
         symlink("gone", sandbox.path().join("link")).unwrap();
         assert!(run(r#"(let ((a (nth 1 (file-attributes (concat root "link")))))
                          (and (eq (cdr (assoc 'type a)) 'link)
@@ -2162,7 +2197,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn checked_rename_preserves_existing_entries_and_detects_stale_sources() {
         let sandbox = Sandbox::new("rename-checked");
@@ -2256,7 +2291,7 @@ mod tests {
         let sandbox = Sandbox::new("links-modes");
         let (ctx, env) = setup();
         let file = sandbox.file("file", "original");
-        env.set_variable("root".into(), LispExp::string(sandbox.lisp()));
+        env.set_variable("root".into(), LispExp::string(sandbox.native("")));
         let check = |src: &str| assert!(run(src, &env, &ctx).is_truthy(), "{src}");
         run(
             r#"(setq src (concat root "file") sym (concat root "sym") hard (concat root "hard"))"#,
@@ -2316,7 +2351,7 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn default_icons_keep_wdired_on_the_same_visible_column() {
         let sandbox = Sandbox::new("cursor");
@@ -2406,7 +2441,7 @@ mod tests {
         );
         assert_eq!(
             string_of(&run("(car (dired--targets))", &env, &ctx)),
-            format!("{}z z.rs", sandbox.lisp())
+            sandbox.native("z z.rs")
         );
     }
 
@@ -2436,7 +2471,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn edit_field(index: usize, value: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
         run(
             &format!(
@@ -2448,7 +2483,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn wdired_protects_decorations_and_aborts_text_edits() {
         let sandbox = Sandbox::new("abort");
@@ -2476,7 +2511,7 @@ mod tests {
         assert!(run("(and (null (buffer-editable-ranges)) (buffer-read-only-p) (not (buffer-modified-p)))",&env,&ctx).is_truthy());
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn wdired_swaps_and_moves_a_chain_without_overwriting() {
         let sandbox = Sandbox::new("cycle");
@@ -2508,7 +2543,7 @@ mod tests {
         assert_eq!(string_of(&run("(current-line)", &env, &ctx)), "* b");
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn wdired_validation_is_all_or_nothing_and_allows_correction() {
         let sandbox = Sandbox::new("reject");
@@ -2571,7 +2606,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn wdired_keys_load_the_module_and_replace_only_names() {
         let sandbox = Sandbox::new("keys");
@@ -2613,7 +2648,7 @@ mod tests {
         assert!(!sandbox.path().join("xnew-1").exists());
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn wdired_recovers_prior_steps_if_a_destination_becomes_occupied() {
         let sandbox = Sandbox::new("recovery");
@@ -2642,6 +2677,126 @@ mod tests {
             "two"
         );
         assert_eq!(sandbox.path().read_dir().unwrap().count(), 3);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wdired_windows_rechecks_readonly_and_keeps_hard_link_identity() {
+        let sandbox = Sandbox::new("win-links");
+        let file = sandbox.file("first", "data");
+        let alias = sandbox.path().join("second");
+        std::fs::hard_link(&file, &alias).unwrap();
+        let (ctx, env) = setup();
+        open_on(&sandbox, "first", &env, &ctx);
+        run("(wdired-change-to-wdired-mode)", &env, &ctx);
+        edit_field(0, "a", &env, &ctx);
+        edit_field(1, "b", &env, &ctx);
+        run("(wdired-finish-edit)", &env, &ctx);
+        assert!(file.exists() && alias.exists());
+        run("(wdired-abort-changes)", &env, &ctx);
+
+        press(&ctx, &env, 'M');
+        answer("0444", &env, &ctx);
+        assert!(alias.metadata().unwrap().permissions().readonly());
+        run("(wdired-change-to-wdired-mode)", &env, &ctx);
+        edit_field(0, "changed", &env, &ctx);
+        crate::host::local::set_modes(alias.to_str().unwrap(), 0o666).unwrap();
+        run("(wdired-finish-edit)", &env, &ctx);
+        assert!(run("(eq (major-mode) 'wdired-mode)", &env, &ctx).is_truthy());
+        assert!(file.exists() && !sandbox.path().join("changed").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wdired_windows_changes_only_the_readonly_attribute_after_rename() {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_READONLY;
+
+        let sandbox = Sandbox::new("win-attributes");
+        let file = sandbox.file("alpha", "original");
+        let flags = file.metadata().unwrap().file_attributes();
+        let dir = sandbox.dir("folder");
+        let (ctx, env) = setup();
+        open_on(&sandbox, "alpha", &env, &ctx);
+        run(
+            "(setq dired-listing-style 'short) (dired-refresh) (wdired-change-to-wdired-mode)",
+            &env,
+            &ctx,
+        );
+        // Only a regular file exposes a second field.
+        assert!(run("(= (length (buffer-editable-ranges)) 3)", &env, &ctx).is_truthy());
+        assert!(listing(&env, &ctx).contains("  -- "));
+        edit_field(0, "w", &env, &ctx);
+        edit_field(1, "résumé.txt", &env, &ctx);
+        run("(wdired-finish-edit)", &env, &ctx);
+        assert!(file.exists() && !file.metadata().unwrap().permissions().readonly());
+        edit_field(0, "R", &env, &ctx);
+        run("(wdired-finish-edit)", &env, &ctx);
+        let renamed = sandbox.path().join("résumé.txt");
+        assert_eq!(
+            renamed.metadata().unwrap().file_attributes(),
+            flags | FILE_ATTRIBUTE_READONLY
+        );
+        assert!(listing(&env, &ctx).contains("  -R "));
+        assert_eq!(std::fs::read_to_string(&renamed).unwrap(), "original");
+        run("(wdired-change-to-wdired-mode)", &env, &ctx);
+        edit_field(1, "-", &env, &ctx);
+        run("(wdired-finish-edit)", &env, &ctx);
+        assert_eq!(
+            renamed.metadata().unwrap().file_attributes(),
+            flags,
+            "{}\n{}",
+            ctx.get_echo_message(),
+            listing(&env, &ctx)
+        );
+        assert!(crate::host::local::set_modes(dir.to_str().unwrap(), 0o444).is_err());
+        assert!(crate::host::local::set_modes(renamed.to_str().unwrap(), 0o755).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wdired_windows_rejects_aliases_devices_and_streams_before_writing() {
+        let sandbox = Sandbox::new("win-names");
+        sandbox.file("a", "first");
+        sandbox.file("b", "second");
+        let (ctx, env) = setup();
+        open_on(&sandbox, "a", &env, &ctx);
+        run("(wdired-change-to-wdired-mode)", &env, &ctx);
+        edit_field(0, "new", &env, &ctx);
+        for bad in [
+            r"..\escape",
+            "b:stream",
+            "NUL.txt",
+            "com1",
+            "x.",
+            "x ",
+            "a?",
+            "NEW",
+        ] {
+            edit_field(1, bad, &env, &ctx);
+            run("(wdired-finish-edit)", &env, &ctx);
+            assert!(
+                run("(eq (major-mode) 'wdired-mode)", &env, &ctx).is_truthy(),
+                "{bad}"
+            );
+            assert!(sandbox.path().join("a").exists());
+        }
+        edit_field(1, "B", &env, &ctx);
+        run("(wdired-finish-edit)", &env, &ctx);
+        assert!(
+            sandbox
+                .path()
+                .read_dir()
+                .unwrap()
+                .any(|e| e.unwrap().file_name() == "B"),
+            "{}\n{}",
+            ctx.get_echo_message(),
+            listing(&env, &ctx)
+        );
+        assert_eq!(
+            std::fs::read_to_string(sandbox.path().join("new")).unwrap(),
+            "first"
+        );
     }
 
     #[cfg(unix)]

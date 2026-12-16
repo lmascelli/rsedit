@@ -95,7 +95,7 @@ fn start<B: BufferTrait>(
         return Ok((process, Box::new(channels.output), stdin));
     }
     let (mut child, output) =
-        local::spawn(invocation).map_err(|why| cannot_run("the shell", directory, &why))?;
+        local::spawn_shell(invocation).map_err(|why| cannot_run("the shell", directory, &why))?;
     let stdin = child
         .stdin
         .take()
@@ -500,7 +500,7 @@ primitive!(shell_command_to_string, args, _env, ctx, {
             if let Host::Remote(connection) = &host {
                 return output_there(connection, &invocation, input.as_deref());
             }
-            let output = local::spawn(invocation).and_then(|(mut child, _)| {
+            let output = local::spawn_shell(invocation).and_then(|(mut child, _)| {
                 if let (Some(stdin), Some(input)) = (child.stdin.take(), &input)
                     && let Err(why) = feed(stdin, input)
                 {

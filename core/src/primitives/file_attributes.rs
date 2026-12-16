@@ -47,6 +47,17 @@ fn attributes<B: BufferTrait>(a: Attributes) -> ELispExp<B> {
     put("type", ELispExp::symbol(kind.into()));
     put("size", ELispExp::number(a.status.len as f64));
     put("mode", ELispExp::number(a.status.mode as f64));
+    #[cfg(windows)]
+    if let Some(readonly) = a.windows_read_only {
+        put(
+            "windows-read-only",
+            if readonly {
+                ELispExp::t()
+            } else {
+                ELispExp::nil()
+            },
+        );
+    }
     if let Some(time) = a.status.modified {
         let (seconds, nanos) = time.parts();
         put("modified", ELispExp::number(seconds as f64));
@@ -68,7 +79,8 @@ const FILE_ATTRIBUTES_DOC: &str = "(file-attributes PATH): Return (ok ALIST) for
     including a dangling symbolic link, or (error KIND MESSAGE). Fields are type (file, directory, \
     link or other), size in bytes, mode (permission bits), modified (whole Unix seconds), \
     modified-ns (fractional nanoseconds), uid, gid, id (identity within one host), version \
-    (opaque change token) and target (unexpanded link text). Unavailable fields are omitted.";
+    (opaque change token), target (unexpanded link text) and windows-read-only (local Windows attribute). \
+    Unavailable fields are omitted.";
 
 primitive!(file_attributes, args, _env, ctx, {
     exact_arity(args, 1)?;

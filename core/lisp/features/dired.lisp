@@ -237,6 +237,11 @@ Each pair of ranges describes permissions (optional) and name, in characters."
                              (if detailed (dired--details entry) "")
                              (if dired-show-icons " " "")))
              (start (+ pos (length prefix)))
+             (mode (and detailed
+                        (if (assoc 'windows-read-only (cdr entry))
+                            (and (eq (cdr (assoc 'type (cdr entry))) 'file)
+                                 (list (+ pos 3) (+ pos 4)))
+                            (list (+ pos 3) (+ pos 12)))))
              (target (and detailed dired-show-link-target (cdr (assoc 'target (cdr entry)))))
              (text (concat prefix display
                            (if (eq (cdr (assoc 'type (cdr entry))) 'directory) "/" "")
@@ -247,8 +252,7 @@ Each pair of ranges describes permissions (optional) and name, in characters."
         (when dired-show-icons
           (setq icons (cons (cons (- start 1) (dired--icon entry)) icons)))
         (when (equal anchor name) (setq found line))
-        (setq fields (cons (list (and detailed (list (+ pos 3) (+ pos 12)))
-                                 (list start (+ start (length display)))) fields)
+        (setq fields (cons (list mode (list start (+ start (length display)))) fields)
               lines (cons text lines) pos (+ pos (length text)) line (+ line 1))))
     (let ((text (concat header (string-join (reverse lines) ""))))
       (set-buffer-read-only nil)
@@ -610,13 +614,15 @@ files go, and without one they go after it. What it prints is shown as by
     (if entry (message "%s %S" (car entry) (cdr entry)) (message "No file on this line"))))
 
 (defcommand dired-do-chmod () nil
-  "Set modes on marked files or the current entry. Accept 755, 0755 or rwxr-xr-x."
+  "Set modes on local entries. Windows regular files accept 0444 or 0666."
   (let ((paths (dired--targets)))
     (cond ((null paths) (message "No files selected"))
-          ((file-remote-p (car paths)) (message "Chmod needs local Unix files"))
+          ((file-remote-p (car paths)) (message "Chmod needs local files"))
           (t (require 'dired-details)
              (minibuffer-read
-              (format "Chmod %s to:" (dired--file-count paths))
+              (format (if (eq (host-system-type) 'windows-nt)
+                          "Chmod %s to (0444 read-only, 0666 clear):" "Chmod %s to:")
+                      (dired--file-count paths))
               (lambda (text)
                 (let ((mode (dired--octal-mode text)) (done 0) (failed nil))
                   (if (not mode) (message "Invalid mode: %s" text)

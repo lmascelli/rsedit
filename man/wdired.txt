@@ -1,5 +1,5 @@
 NAME
-    wdired - edit file names and Unix permissions in a Dired listing
+    wdired - edit file names and attributes in a Dired listing
 
 SYNOPSIS
     (wdired-change-to-wdired-mode)
@@ -32,14 +32,23 @@ PERMISSIONS
 
         (setq wdired-allow-to-change-permissions nil)
 
-    Edit the nine characters after the file type, for example rwxr-x---
+    On Unix edit the nine characters after the type, for example rwxr-x---
     for 0750. The special bits use s/S for setuid and setgid and t/T for
     sticky. Only readable local Unix regular files and directories support
     mode changes. Changing a mode affects all hard links to that file.
 
+    On Windows, edit the character just after the file type. Use R to
+    set READONLY or - to clear it. Only regular files support this edit.
+    Directories and links can still be renamed. NTFS ACLs are unchanged.
+    Windows names must be single components without reserved device
+    names, stream separators, trailing spaces or trailing dots. Choose
+    distinct destinations even when ignoring case. Changes of case
+    alone use a temporary name.
+
 SAFETY AND LIMITS
-    Wdired requires local version information. Checked renames need Linux
-    or macOS with exclusive rename support. SSH listings remain read-only
+    Wdired requires local version information. Checked renames need
+    Linux, macOS or Windows with exclusive rename support. Entries
+    without a verified file ID stay protected. SSH listings remain read-only
     in Wdired. Links are renamed as links. Editing several names for the
     same inode in one batch is refused.
 

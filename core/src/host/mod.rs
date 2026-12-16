@@ -23,6 +23,8 @@ pub mod pty;
 // when it does.
 #[cfg_attr(not(test), expect(dead_code))]
 pub mod remote;
+#[cfg(windows)]
+mod windows_files;
 
 use crate::buffer::{Eol, FileStamp, coding::Coding};
 use crate::text::search::Found;

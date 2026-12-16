@@ -8,6 +8,8 @@ use std::path::Path;
 pub(crate) struct Attributes {
     pub status: Status,
     pub target: Option<String>,
+    #[cfg(windows)]
+    pub windows_read_only: Option<bool>,
     pub owner: Option<(u32, u32)>,
     pub id: Option<String>,
     pub version: Option<String>,
@@ -18,6 +20,8 @@ impl Attributes {
         Self {
             status,
             target: None,
+            #[cfg(windows)]
+            windows_read_only: None,
             owner: None,
             id: None,
             version: None,
@@ -45,6 +49,16 @@ impl Attributes {
                 meta.len()
             ));
             attrs.id = Some(id);
+        }
+        #[cfg(windows)]
+        {
+            attrs.windows_read_only = Some(meta.permissions().readonly());
+            // A restricted entry or a volume without file IDs can still
+            // be listed. Wdired protects rows without a verified identity.
+            if let Ok((id, version)) = super::windows_files::identity(path) {
+                attrs.id = Some(id);
+                attrs.version = Some(version);
+            }
         }
         Ok(attrs)
     }
