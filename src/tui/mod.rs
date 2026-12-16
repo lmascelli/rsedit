@@ -23,7 +23,7 @@ use crossterm::event::{
 use crate::backend::Backend;
 use crate::front_end::FrontEnd;
 use crossterm::{cursor, execute, terminal};
-use rsedit_core::{FrameSnapshot, MenuKind, MenuRequest};
+use rsedit_core::{FrameSnapshot, KeyCode, KeyEvent, MenuKind, MenuRequest};
 use std::{
     io::stdout,
     sync::{
@@ -398,6 +398,8 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
                     let outcome = match mouse_event.kind {
                         CrossMouseKind::Down(CrossMouseButton::Left) => open.click(x, y, screen),
                         CrossMouseKind::Down(_) => Outcome::Close,
+                        CrossMouseKind::ScrollUp => open.key(&KeyEvent::new(KeyCode::Up), screen),
+                        CrossMouseKind::ScrollDown => open.key(&KeyEvent::new(KeyCode::Down), screen),
                         CrossMouseKind::Moved | CrossMouseKind::Drag(_) => {
                             open.hover(x, y);
                             Outcome::Stay

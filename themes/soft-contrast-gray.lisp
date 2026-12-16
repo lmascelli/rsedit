@@ -19,6 +19,7 @@
 
        ;; Editor UI furniture
        (region           nil       "#444444" nil)
+       (line-number      "#888888" nil       nil)
        (hl-line          nil       "#2a2a2a" nil)
        (mode-line        "#ffffff" "#333333" ("bold"))
        (mode-line-inactive "#aaaaaa" "#222222" nil)

@@ -513,3 +513,44 @@ fn an_empty_menu_has_nothing_to_choose() {
     assert_eq!(menus.key(&key(KeyCode::Enter), SCREEN), Outcome::Stay);
     let _ = MenuItem::Separator;
 }
+
+#[test]
+fn short_boxes_keep_keyboard_selection_and_mouse_rows_in_sync() {
+    let (ctx, env) = editor();
+    let screen = (40, 4);
+    let mut menus = OpenMenus::bar(ctx.menu_bar(&env), 0, screen, true);
+    let draw = |menus: &OpenMenus| {
+        let mut out = Vec::new();
+        menus.draw(&mut out, &Theme::default(), ColorDepth::TrueColor, screen).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    assert!(draw(&menus).contains('▼'));
+    menus.key(&key(KeyCode::Up), screen);
+    assert!(draw(&menus).contains("Save"));
+    menus.key(&key(KeyCode::Down), screen);
+    assert!(draw(&menus).contains("Open"));
+    menus.key(&key(KeyCode::Char('s')), screen);
+    let drawn = draw(&menus);
+    assert!(drawn.contains('▲') && drawn.contains("Save") && !drawn.contains("Open"));
+    act(menus.click(2, 2, screen), &ctx, &env);
+    assert_eq!(text(&ctx, &env), "save");
+}
+
+#[test]
+fn narrow_bar_scrolls_the_active_label_and_its_click_target_together() {
+    let (ctx, env) = editor();
+    let screen = (8, 24);
+    let mut menus = OpenMenus::bar(ctx.menu_bar(&env), 1, screen, true);
+    let mut out = Vec::new();
+    draw_bar(
+        &mut out,
+        &menus.bar_labels().unwrap(),
+        menus.bar_open(),
+        &Theme::default(),
+        ColorDepth::TrueColor,
+        screen.0,
+    )
+    .unwrap();
+    assert!(String::from_utf8(out).unwrap().contains("Edit"));
+    assert_eq!(menus.click(7, 0, screen), Outcome::Close);
+}

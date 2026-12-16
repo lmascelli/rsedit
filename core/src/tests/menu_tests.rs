@@ -844,7 +844,7 @@ mod tests {
             LispExp::string("monochrome".into())
         );
         let bar = ctx.menu_bar(&env);
-        let id = action(submenu(submenu(&bar, "Options"), "Theme"), "monochrome  <", true);
+        let id = action(submenu(submenu(&bar, "Options"), "Theme"), "monochrome  ✓", true);
         assert_eq!(called(&ctx, id).as_deref(), Some("select-theme"));
         let id = action(submenu(submenu(&bar, "Options"), "Theme"), "No Theme", true);
         assert!(ctx.run_menu_item(id, &env));
@@ -859,7 +859,7 @@ mod tests {
         let id = action(submenu(&ctx.menu_bar(&env), "Options"), "Line Numbers", true);
         assert!(ctx.run_menu_item(id, &env));
         assert!(!run(on, &env, &ctx).is_nil());
-        let id = action(submenu(&ctx.menu_bar(&env), "Options"), "Line Numbers", true);
+        let id = action(submenu(&ctx.menu_bar(&env), "Options"), "Line Numbers  ✓", true);
         assert!(ctx.run_menu_item(id, &env));
         assert!(run(on, &env, &ctx).is_nil());
     }

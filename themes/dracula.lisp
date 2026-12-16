@@ -5,7 +5,7 @@
 ;;; Zenburn desaturated, this is light: the accents are high-value rather
 ;;; than high-chroma.
 ;;;
-;;; The comment colour is the unusual decision -- #6272a4, a blue, rather than
+;;; The comment colour is the unusual decision -- #8591b8, a blue, rather than
 ;;; a grey. Comments read as a different *kind* of text rather than as quieter
 ;;; text.
 ;;;
@@ -19,7 +19,7 @@
        (hl-line             nil       "#343746" nil)
 
        ;; Furniture: the gutter, the status line, the rule between windows
-       (line-number         "#6272a4" nil       nil)
+       (line-number         "#8591b8" nil       nil)
        (line-number-current "#ffffff" nil       ("bold"))
        (mode-line           "#f8f8f2" "#44475a" ("bold"))
        (mode-line-inactive  "#9ba8d4" "#343746" nil)
@@ -37,7 +37,7 @@
        (function            "#50fa7b" nil       nil)
        (builtin             "#bd93f9" nil       nil)
        (string              "#f1fa8c" nil       nil)
-       (comment             "#6272a4" nil       ("italic"))
+       (comment             "#8591b8" nil       ("italic"))
        (doc-comment         "#8f9bc4" nil       ("italic"))
        (attribute           "#bd93f9" nil       nil)
        (preprocessor        "#ffb86c" nil       nil)

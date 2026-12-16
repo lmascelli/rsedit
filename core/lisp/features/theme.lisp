@@ -92,6 +92,29 @@ moment to adjust what a module draws in colours of its own."
   :arguments '(theme)
   :scope 'global)
 
+(defvar theme--saved-faces nil
+  "Face styles before preview, including customisations outside a theme.")
+
+(defun theme--apply (faces)
+  "Draw FACES without committing a selection or running its hooks."
+  (reset-faces)
+  (dolist (entry faces)
+    (set-face (nth 0 entry) (nth 1 entry) (nth 2 entry) (nth 3 entry))))
+
+(defun theme--restore ()
+  "Leave preview, restoring even faces changed by a user's init file."
+  (when theme--saved-faces
+    (theme--apply theme--saved-faces)
+    (setq theme--saved-faces nil)))
+
+(defun theme--check-buffer ()
+  "A preview only lasts while the list has focus."
+  (when (and theme--saved-faces (not (equal (current-buffer) theme-list-buffer-name)))
+    (theme--restore)))
+
+(add-hook nil "post-command-hook" 'theme--check-buffer)
+(add-hook 'theme-list-mode "before-close-hook" 'theme--restore)
+
 (defun select-theme (name)
   "Make the editor look like the theme called NAME, a symbol or a string, and
 return t; nil, with a message, when there is no such theme. Every face is put
@@ -101,10 +124,8 @@ back with `reset-faces' first, so that nothing of the theme before is left."
     (if (null faces)
         (progn (message "No theme called %s" name) nil)
         (progn
-          (reset-faces)
-          (mapc (lambda (entry)
-                  (set-face (nth 0 entry) (nth 1 entry) (nth 2 entry) (nth 3 entry)))
-                faces)
+          (theme--apply faces)
+          (setq theme--saved-faces nil)
           (setq current-theme name)
           (message "Theme %s" name)
           (run-hook-with-args "enable-theme-functions" name)
@@ -113,6 +134,7 @@ back with `reset-faces' first, so that nothing of the theme before is left."
 (defcommand reset-theme () nil
   "Take the theme away: put the faces back with `reset-faces'."
   (reset-faces)
+  (setq theme--saved-faces nil)
   (setq current-theme nil)
   (message "Default appearance"))
 
@@ -148,13 +170,40 @@ and a space.")
         (let ((name (substring line theme-list-name-column)))
           (if (member name (available-themes)) name nil)))))
 
+(defcommand theme-list-preview () nil
+  "Try the theme at point until Return commits it or the list is left."
+  (let ((name (theme-list--name-here)))
+    (if (null name)
+        (theme--restore)
+        (condition-case err
+            (progn
+              (unless theme--saved-faces
+                (setq theme--saved-faces
+                      (mapcar (lambda (face)
+                                (let ((style (face-style face)))
+                                  (list face (car style) (nth 1 style) (cdr (cdr style)))))
+                              (list-faces))))
+              (let ((faces (theme--faces name)))
+                (if faces
+                    (progn (theme--apply faces)
+                           (message "Preview %s   RET apply   ESC cancel" name))
+                    (progn (theme--restore) (message "No theme called %s" name)))))
+          (error (theme--restore) (message "Cannot preview %s: %s" name err))))))
+
+(defcommand theme-list-quit () nil
+  "Close the list and discard any unconfirmed preview."
+  (theme--restore)
+  (close-buffer theme-list-buffer-name))
+
 (defcommand theme-list () nil
   "Show the themes installed, the one in force marked with a *, for Return to
 apply one."
+  (theme--restore)
   (buffer-create theme-list-buffer-name :mode 'theme-list-mode :role 'view)
   (switch-to-buffer theme-list-buffer-name)
   (theme-list--draw)
-  (goto-line 1))
+  (goto-line 1)
+  (message "n/p preview   RET apply   ESC cancel"))
 
 (defcommand theme-list-select () nil
   "Apply the theme on the cursor's line."
@@ -169,6 +218,7 @@ apply one."
 
 (defcommand theme-list-refresh () nil
   "Read the themes installed again, keeping the cursor where it is."
+  (theme--restore)
   (let ((here (line-number-at-point)))
     (theme-list--draw)
     (goto-line here)))
@@ -178,16 +228,20 @@ apply one."
 ;; A double click on a line chooses it, as Return does: the `mouse' page.
 (put 'theme-list-mode 'double-click-command 'theme-list-select)
 (define-key 'theme-list-mode "g" 'theme-list-refresh)
-(define-key 'theme-list-mode "n" 'next-line)
-(define-key 'theme-list-mode "p" 'previous-line)
-(define-key 'theme-list-mode "q" '(close-buffer theme-list-buffer-name))
+(dolist (key '("n" "<down>" "C-n"))
+  (define-key 'theme-list-mode key '(progn (next-line) (theme-list-preview))))
+(dolist (key '("p" "<up>" "C-p"))
+  (define-key 'theme-list-mode key '(progn (previous-line) (theme-list-preview))))
+(define-key 'theme-list-mode "<space>" 'theme-list-preview)
+(dolist (key '("q" "<esc>" "C-g"))
+  (define-key 'theme-list-mode key 'theme-list-quit))
 
 ;; The Themes menu, on the bar of the list: the `menus' page.
 (menu-bar-add '("Themes" "Apply") 'theme-list-select nil :mode 'theme-list-mode)
 (menu-bar-add '("Themes" "Refresh") 'theme-list-refresh nil :mode 'theme-list-mode)
 (menu-bar-add '("Themes" "No Theme") 'reset-theme nil :mode 'theme-list-mode)
 (menu-bar-add '("Themes" "--close") nil nil :mode 'theme-list-mode)
-(menu-bar-add '("Themes" "Close") '(close-buffer theme-list-buffer-name) nil
+(menu-bar-add '("Themes" "Close") 'theme-list-quit nil
               :mode 'theme-list-mode)
 
 ;; The mark on the theme in force.

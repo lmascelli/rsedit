@@ -81,7 +81,7 @@ mod tests {
         run("(tab-new \"notes\")", &env, &ctx);
         let two = frame(&ctx, &env);
         assert!(ctx.tab_bar_shown(&env));
-        assert_eq!(labels(&two), "*scratch*|*scratch*");
+        assert_eq!(labels(&two), "1 · *scratch*|notes · *scratch*");
         let bar = two.tab_bar.as_ref().unwrap();
         assert!(bar.tabs[1].selected && !bar.tabs[0].selected);
         assert_eq!(
@@ -89,6 +89,8 @@ mod tests {
             "the bar takes no row of the frame: the front end gives it one"
         );
 
+        run("(setq tab-bar-label-format \"%b\")", &env, &ctx);
+        assert_eq!(labels(&frame(&ctx, &env)), "*scratch*|*scratch*");
         run("(tab-close)", &env, &ctx);
         let back = frame(&ctx, &env);
         assert_eq!(back.tab_bar, None, "one tab again, and the bar goes");
@@ -121,7 +123,7 @@ mod tests {
             &ctx,
         );
         let shown = frame(&ctx, &env);
-        assert_eq!(labels(&shown), "one|other|other");
+        assert_eq!(labels(&shown), "one|b · other|c · other");
         let bar = shown.tab_bar.as_ref().unwrap();
         let told: Vec<_> = bar
             .tabs
@@ -140,11 +142,11 @@ mod tests {
             &env,
             &ctx,
         );
-        assert_eq!(labels(&frame(&ctx, &env)), "one|one|other");
+        assert_eq!(labels(&frame(&ctx, &env)), "1 · one|b · one|other");
         run("(other-window)", &env, &ctx);
-        assert_eq!(labels(&frame(&ctx, &env)), "one|other|other");
+        assert_eq!(labels(&frame(&ctx, &env)), "one|b · other|c · other");
         run("(other-window) (tab-select \"c\")", &env, &ctx);
-        assert_eq!(labels(&frame(&ctx, &env)), "one|one|other");
+        assert_eq!(labels(&frame(&ctx, &env)), "1 · one|b · one|other");
     }
 
     // ------------------------------------------------------------------

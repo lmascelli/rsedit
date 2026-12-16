@@ -19,7 +19,7 @@
        (hl-line             nil       "#3b4245" nil)
 
        ;; Furniture: the gutter, the status line, the rule between windows
-       (line-number         "#888a85" nil       nil)
+       (line-number         "#9a9c97" nil       nil)
        (line-number-current "#eeeeec" nil       ("bold"))
        (mode-line           "#eeeeec" "#555753" ("bold"))
        (mode-line-inactive  "#babdb6" "#3b4245" nil)
@@ -37,7 +37,7 @@
        (function            "#fce94f" nil       nil)
        (builtin             "#ad7fa8" nil       nil)
        (string              "#e9b96e" nil       nil)
-       (comment             "#888a85" nil       ("italic"))
+       (comment             "#9a9c97" nil       ("italic"))
        (doc-comment         "#babdb6" nil       ("italic"))
        (attribute           "#ad7fa8" nil       nil)
        (preprocessor        "#fcaf3e" nil       nil)

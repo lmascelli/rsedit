@@ -110,7 +110,7 @@ pub const SETTINGS: &[Setting] = &[
               \x20 %b  the buffer of the tab's window with focus\n\
               \x20 %%  a per cent sign\n\n\
               An unknown escape is shown as written; anything but a string shows the \
-              default, \"%b\". The front end puts the room around a label: spaces at its \
+              default, \"%b\" or \"%n · %b\" for a repeated buffer. The front end puts the room around a label: spaces at its \
               ends do not show.\n\n\
               Example:\n\
               \x20 (setq tab-bar-label-format \"%n\")",
@@ -1092,10 +1092,12 @@ pub(super) fn tab_bar_shown<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>, coun
 
 /// Returns the format of a tab's label, as Lisp defines it now; anything but
 /// a string falls back to the default, as [`mode_line_format`] does.
-pub(super) fn tab_bar_label_format<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> String {
+pub(super) fn tab_bar_label_format<B: BufferTrait>(
+    env: &Arc<Env<EditorState<B>>>,
+) -> Option<String> {
     match env.get_variable(TAB_BAR_LABEL_FORMAT) {
-        Some(ELispExp::String(format)) => format.to_string(),
-        _ => crate::ui::DEFAULT_TAB_BAR_LABEL_FORMAT.to_string(),
+        Some(ELispExp::String(format)) => Some(format.to_string()),
+        _ => None,
     }
 }
 

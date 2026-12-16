@@ -6,7 +6,7 @@
 ;;; almost to grey.
 ;;;
 ;;; It reads as washed out beside Monokai, which is exactly what it was for.
-;;; The faded olive-green comment (#7f9f7f) and the dusty red string (#cc9393)
+;;; The faded olive-green comment (#99b299) and the dusty red string (#cc9393)
 ;;; are the two colours everyone recognises it by.
 ;;;
 ;;; Entry format: (FACE FOREGROUND BACKGROUND ATTRIBUTES) -- the same four
@@ -19,7 +19,7 @@
        (hl-line             nil       "#383838" nil)
 
        ;; Furniture: the gutter, the status line, the rule between windows
-       (line-number         "#8f8f8f" nil       nil)
+       (line-number         "#ababab" nil       nil)
        (line-number-current "#ffffef" nil       ("bold"))
        (mode-line           "#8fb28f" "#2b2b2b" ("bold"))
        (mode-line-inactive  "#b5b5a5" "#383838" nil)
@@ -37,7 +37,7 @@
        (function            "#efef8f" nil       nil)
        (builtin             "#dca3a3" nil       nil)
        (string              "#cc9393" nil       nil)
-       (comment             "#7f9f7f" nil       ("italic"))
+       (comment             "#99b299" nil       ("italic"))
        (doc-comment         "#9fc59f" nil       ("italic"))
        (attribute           "#dfaf8f" nil       nil)
        (preprocessor        "#ffcfaf" nil       nil)

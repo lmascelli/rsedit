@@ -164,6 +164,9 @@ SCROLLING
     you choose what to see around it. Any other command in between starts
     from the middle.
 
+    Incremental search follows the match in the window that started it.
+    Other windows on the same buffer keep their point and scroll position.
+
     When the cursor leaves the window, the window follows it. A step past
     the top or the bottom, as C-n on the last row, scrolls one line, so
     you go on reading line by line. A jump further -- a search, goto-line,

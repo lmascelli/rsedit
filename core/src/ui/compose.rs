@@ -271,11 +271,9 @@ impl LayoutNode {
 
                 let mut cursor_rel_pos = None;
 
-                // The focused window follows point, and every tiled one does
-                // while the keyboard is in a floating window, as during an
-                // incremental search; only the focused one draws the cursor.
-
-                let follows_points = is_focused || !focus.tiled;
+                // A prompt moves point in its originating view (e.g. C-s).
+                // Other views of that buffer keep their own markers and scroll.
+                let follows_points = is_focused || win.id == focus.origin;
 
                 // Point, the line count and whether the lines are numbered,
                 // read under one acquisition of the buffer's lock: the gutter
@@ -463,6 +461,7 @@ impl LayoutNode {
                 // What the window gives back when it is focused again, and
                 // what its status line says, once the view has settled.
                 let window_point = keep_window_point(win, &layout, buffers, follows_points);
+                let point_line = window_point.map_or(point_line, |(line, _)| line);
                 let mut mode_line_spans = Vec::new();
                 let mode_line = buffers
                     .handle(&win.buffer_name)

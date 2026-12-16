@@ -119,7 +119,9 @@ THE TAB BAR
         %b   the name of the buffer in the tab's focused window
         %%   a per cent sign
 
-    The default "%b" shows the buffer name for each tab and follows
+    The default nil shows "%b" for a unique buffer and "%n · %b" when
+    several tabs show it. An explicit "%b" always omits the tab name.
+    The label follows
     changes of buffer and window focus. While a prompt or floating window
     has focus, the selected tab shows the buffer in its first tiled
     window. Use (setq tab-bar-label-format "%n") to display the names

@@ -468,7 +468,7 @@ fn layout(report: &mut Report) {
                     screen,
                     Focus {
                         id: WindowId(1),
-                        tiled: true,
+                        origin: WindowId(1),
                     },
                     &buffers,
                     ComposeSettings {

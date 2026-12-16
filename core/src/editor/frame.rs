@@ -198,22 +198,30 @@ impl<B: BufferTrait> EditorState<B> {
                 // selected is the one whose windows are composed below.
                 let tab_bar = label_format.map(|format| {
                     let in_view = windows.tab();
-                    let mut tab_buffers = windows.tab_buffers();
+                    let tab_buffers = windows.tab_buffers();
+                    let mut counts = std::collections::HashMap::new();
+                    if format.is_none() {
+                        for buffer in tab_buffers.values() {
+                            *counts.entry(buffer.as_str()).or_insert(0usize) += 1;
+                        }
+                    }
                     let tabs = tab_names
                         .into_iter()
                         .enumerate()
                         .map(|(index, (tab, name))| {
-                            let buffer = tab_buffers.remove(&tab).unwrap_or_default();
+                            let buffer = tab_buffers.get(&tab).map_or("", String::as_str);
+                            let label = format.as_deref().unwrap_or_else(|| {
+                                if counts.get(buffer).is_some_and(|&n| n > 1) {
+                                    "%n · %b"
+                                } else {
+                                    crate::ui::DEFAULT_TAB_BAR_LABEL_FORMAT
+                                }
+                            });
                             crate::ui::TabLabel {
                                 tab,
-                                text: crate::ui::expand_tab_label(
-                                    &format,
-                                    &name,
-                                    index + 1,
-                                    &buffer,
-                                ),
+                                text: crate::ui::expand_tab_label(label, &name, index + 1, buffer),
                                 name,
-                                buffer,
+                                buffer: buffer.to_owned(),
                                 selected: tab == in_view,
                             }
                         })
@@ -222,15 +230,20 @@ impl<B: BufferTrait> EditorState<B> {
                 });
                 let mut views = Vec::new();
                 let mut separator_rects = Vec::new();
+                // Trace nested popups back to the view that opened them. A
+                // prompt may itself be a split rather than a floating window.
+                let mut origin = focused_window_id;
+                for float in windows.floating().iter().rev() {
+                    if float.window.id == origin {
+                        origin = float.previous_focused_window_id;
+                    }
+                }
+                if let Some(prompt) = windows.root().window(origin).and_then(|w| w.prompt.as_ref()) {
+                    origin = prompt.return_to;
+                }
                 let focus = Focus {
                     id: focused_window_id,
-                    // The minibuffer's split counts as a float here: while
-                    // it is typed in, every other window follows its point,
-                    // as during an incremental search.
-                    tiled: windows
-                        .root()
-                        .window(focused_window_id)
-                        .is_some_and(|window| !window.is_prompt()),
+                    origin,
                 };
                 let spots = paren_spots(
                     parens.as_ref(),

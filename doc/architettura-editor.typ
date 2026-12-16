@@ -6576,7 +6576,8 @@ scrive l'etichetta di ogni tab: `%n` il nome, `%i` il posto da 1, `%b` il
 buffer della finestra con il focus della tab (in vista, la prima affiancata
 quando il focus è in un prompt o in una flottante), `%%`; un'altra sequenza
 resta com'è scritta, come nella riga di stato, e un formato che non è una
-stringa ricade sul formato iniziale `"%b"`. Lo spazio intorno a un'etichetta
+stringa usa `"%b"` per i buffer univoci e `"%n · %b"` per i duplicati.
+Lo spazio intorno a un'etichetta
 è del front-end, che toglie quello che il formato scrive agli estremi.
 
 #estratto("ui/tab_bar.rs")[
@@ -6928,8 +6929,8 @@ quest'ordine:
 + dopo lo scorrimento, che decide quali righe si numerano, calcola le celle del
   margine.
 
-Segue il punto la finestra con il focus, e ogni finestra affiancata mentre la
-tastiera è in una flottante, come durante una ricerca incrementale; il cursore
+Segue il punto la finestra con il focus. Durante una ricerca incrementale
+lo segue anche la finestra di origine, senza spostare le altre viste. Il cursore
 lo disegna solo la finestra con il focus. I colori della sintassi vengono dalla
 cache della colorazione (`syntax_highlights`), che la composizione legge e non
 riempie mai. Gli overlay si chiedono alla loro tabella per le sole righe

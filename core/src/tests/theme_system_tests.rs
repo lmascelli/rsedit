@@ -470,10 +470,12 @@ mod tests {
                     assert!(mark.bg.is_some() && mark.bg != page.bg, "{name}: {face:?}");
                 }
             }
-            for face in marks.into_iter().chain([
+            for face in marks.into_iter().chain((!mono).then_some(Face::LINE_NUMBER)).chain([
                 Face::DEFAULT,
                 Face::MODE_LINE,
                 Face::MODE_LINE_INACTIVE,
+                Face::COMMENT,
+                Face::intern("doc-comment"),
                 Face::intern("completion-annotation"),
             ]) {
                 let style = theme.style(face);
@@ -570,6 +572,28 @@ mod tests {
             "got {:?}",
             listing(&env, &ctx)
         );
+    }
+
+    #[test]
+    fn preview_preserves_custom_faces_until_a_theme_is_confirmed() {
+        let (ctx, env) = editor();
+        run(r##"(select-theme 'monochrome)
+                (set-face 'comment "#123456" nil '("bold" "italic"))
+                (theme-list)"##, &env, &ctx);
+        let before = style("comment", &env, &ctx);
+        let line = listing(&env, &ctx).lines().position(|l| l.contains("nord")).unwrap() + 1;
+        let preview = format!("(goto-line {line}) (theme-list-preview)");
+        run(&preview, &env, &ctx);
+        let shown = style("comment", &env, &ctx);
+        assert_ne!(before, shown);
+        assert_eq!(run("current-theme", &env, &ctx), LispExp::string("monochrome".into()));
+        run("(theme-list-quit)", &env, &ctx);
+        assert_eq!(style("comment", &env, &ctx), before);
+        run("(theme-list)", &env, &ctx);
+        run(&preview, &env, &ctx);
+        run("(theme-list-select) (theme-list-quit)", &env, &ctx);
+        assert_eq!(style("comment", &env, &ctx), shown);
+        assert_eq!(run("current-theme", &env, &ctx), LispExp::string("nord".into()));
     }
 
     #[test]

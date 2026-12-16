@@ -70,14 +70,11 @@ impl<B: BufferTrait> From<WindowId> for ELispExp<B> {
     }
 }
 
-/// Which window has the keyboard, and whether it is a tiled one: a window
-/// without focus follows point when the keyboard is in a floating window.
+/// Keyboard focus and the editing window behind a prompt or popup.
 #[derive(Clone, Copy, Debug)]
 pub struct Focus {
     pub id: WindowId,
-    /// False when the keyboard is in a floating window -- the minibuffer, a
-    /// completion strip -- so that no tiled window is the one being typed in.
-    pub tiled: bool,
+    pub origin: WindowId,
 }
 
 /// What makes a tiled window the minibuffer's: the question it asks, drawn

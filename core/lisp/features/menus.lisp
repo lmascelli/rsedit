@@ -72,7 +72,7 @@ force marked."
     (dolist (name (available-themes))
       (setq entries
             (cons (list (if (and current-theme (string= name current-theme))
-                            (concat name "  <")
+                            (concat name "  ✓")
                             name)
                         (list 'select-theme name))
                   entries)))
@@ -83,11 +83,18 @@ force marked."
 (menu-bar-add '("Options" "Theme" "No Theme") 'reset-theme)
 (menu-bar-add '("Options" "Theme" "List Themes...") 'theme-list)
 (menu-bar-add '("Options" "--modes") nil)
-(menu-bar-add '("Options" "Line Numbers") 'display-line-numbers-mode)
-(menu-bar-add '("Options" "Highlight Current Line") 'hl-line-mode)
-(menu-bar-add '("Options" "Word Wrap") 'visual-line-mode)
-(menu-bar-add '("Options" "Show Whitespace") 'whitespace-mode)
-(menu-bar-add '("Options" "Auto Fill") 'auto-fill-mode)
+(defun menus--mode-entries ()
+  "Mark the minor modes enabled in the buffer the menu is for."
+  (mapcar (lambda (item)
+            (let ((label (car item)) (mode (nth 1 item)))
+              (list (if (minor-mode-p mode) (concat label "  ✓") label) mode)))
+          '(("Line Numbers" display-line-numbers-mode)
+            ("Highlight Current Line" hl-line-mode)
+            ("Word Wrap" visual-line-mode)
+            ("Show Whitespace" whitespace-mode)
+            ("Auto Fill" auto-fill-mode))))
+
+(menu-bar-add-dynamic "Options" 'menus--mode-entries)
 
 ;; ---------------------------------------------------------------------------
 ;; Buffers
@@ -101,7 +108,7 @@ gives but the prompt's, the current one marked."
     (dolist (name (listed-buffer-names))
       (unless (string= name "*Minibuffer*")
         (setq entries
-              (cons (list (if (string= name here) (concat name "  <") name)
+              (cons (list (if (string= name here) (concat name "  ✓") name)
                           (list 'switch-to-buffer name))
                     entries))))
     (reverse entries)))

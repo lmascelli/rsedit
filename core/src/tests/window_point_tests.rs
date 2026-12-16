@@ -1,8 +1,7 @@
 //! Two windows on one buffer: each keeps its own view, and its own point.
 //!
-//! A window's view follows point when the window has focus, or when no tiled
-//! window has it: incremental search moves point from a float, and its match
-//! must not scroll out of every window. Each window remembers where point was
+//! A prompt can move point in the view that opened it. The other views
+//! retain their own positions. Each window remembers where point was
 //! while its view followed it, in a marker that the edits move, and getting
 //! focus back puts point there.
 //! Composing a frame records it, and a frame is composed after every command.
@@ -119,21 +118,19 @@ mod tests {
     }
 
     #[test]
-    fn every_window_follows_point_while_a_float_has_focus() {
-        // Incremental search moves point while the minibuffer has the
-        // keyboard, so no tiled window has focus: if none followed, the match
-        // would scroll off the top, and `C-s` would look broken.
-        let (ctx, env) = split_editor(400);
-        run(r#"(minibuffer-read "P:" nil nil nil)"#, &env, &ctx);
-
-        move_point_from_elsewhere(&ctx, 300);
-        compose(&ctx, &env);
-
-        for window in [0, 1] {
-            assert!(
-                top_line_of(&ctx, &env, window).contains("line 2"),
-                "window {window} should have followed the match"
-            );
+    fn search_follows_only_the_window_that_opened_the_prompt() {
+        for origin in [0, 1] {
+            let (ctx, env) = split_editor(400);
+            if origin == 1 {
+                run("(other-window)", &env, &ctx);
+            }
+            let other = 1 - origin;
+            let before = top_line_of(&ctx, &env, other);
+            run(r#"(minibuffer-read "P:" nil nil nil)"#, &env, &ctx);
+            move_point_from_elsewhere(&ctx, 300);
+            compose(&ctx, &env);
+            assert!(top_line_of(&ctx, &env, origin).contains("line 2"));
+            assert_eq!(top_line_of(&ctx, &env, other), before);
         }
     }
 

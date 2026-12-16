@@ -33,10 +33,10 @@ THE MENU BAR
     and quits; Edit undoes, cuts, copies and pastes, finds and replaces,
     goes to a line, indents, fills and records keyboard macros; Options
     has a Theme menu, which lists the themes installed, the one in force
-    marked with <, then No Theme and the list of themes, and turns line
+    marked with ✓, then No Theme and the list of themes, and turns line
     numbers, the current line's highlight, word wrap, the whitespace drawn
     and auto fill on or off in the buffer; Buffers lists the buffers, the
-    current one marked with <, and ends with the whole buffer list; Window
+    current one marked with ✓, and ends with the whole buffer list; Window
     splits the window below or to the right, goes to the next or the
     previous window, and closes this window or the others, which only
     while there is more than one; Help opens the manual and describes
@@ -54,6 +54,11 @@ THE MENU BAR
     Window | Help.
     While a prompt is open, the bar keeps the menus of the buffer the
     prompt was opened from.
+
+    A ✓ marks enabled modes in Options. In a short terminal the box
+    scrolls with the selection. Click the ▲ or ▼ border to scroll one
+    row, or use the wheel to move the selection. On narrow terminals
+    the menu bar scrolls horizontally to show the active label.
 
     Click a label, or press F10 to open the first menu from the keyboard,
     whether the bar is shown or not. In the terminal the arrows walk the

@@ -53,6 +53,13 @@ pub fn bar_layout(labels: &[String]) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// Keep the active label visible. Use the same cell offset for drawing,
+/// placing its box and hit testing, including for wide characters.
+fn bar_offset(layout: &[(usize, usize)], open: Option<usize>, width: usize) -> usize {
+    open.and_then(|i| layout.get(i))
+        .map_or(0, |&(start, end)| end.saturating_sub(width).min(start))
+}
+
 /// Returns which of LABELS the cell X of the bar is over, its gaps counted
 /// with the label they come before; `None` past the last, and over a
 /// separator, which opens nothing.
@@ -124,11 +131,14 @@ pub fn draw_bar<W: Write>(
     } else {
         &styles.disabled
     };
-    for (index, (label, (start, _))) in labels.iter().zip(bar_layout(labels)).enumerate() {
+    let layout = bar_layout(labels);
+    let offset = bar_offset(&layout, open, width);
+    for (index, (label, (start, _))) in labels.iter().zip(layout).enumerate() {
+        let start = start as isize - offset as isize;
         if is_menu_separator(label) {
             reset(out, &base, depth)?;
             apply_style(out, rule, depth)?;
-            draw_clipped_row(out, start as isize, 0, BAR_SEPARATOR, clip)?;
+            draw_clipped_row(out, start, 0, BAR_SEPARATOR, clip)?;
             reset(out, &base, depth)?;
             apply_style(out, &styles.plain, depth)?;
             continue;
@@ -137,7 +147,7 @@ pub fn draw_bar<W: Write>(
             reset(out, &base, depth)?;
             apply_style(out, &styles.selected, depth)?;
         }
-        draw_clipped_row(out, start as isize, 0, label, clip)?;
+        draw_clipped_row(out, start, 0, label, clip)?;
         if open == Some(index) {
             reset(out, &base, depth)?;
             apply_style(out, &styles.plain, depth)?;
@@ -156,6 +166,9 @@ struct Level {
     y: isize,
     /// The cells between its borders.
     inner: usize,
+    first: usize,
+    rows: usize,
+    border: isize,
 }
 
 impl Level {
@@ -191,13 +204,30 @@ impl Level {
         let selected = select
             .then(|| menu.items.iter().position(MenuItem::is_selectable))
             .flatten();
-        Self {
+        let border = isize::from(screen_h >= 3);
+        let rows = menu.items.len().min((screen_h - 2 * border) as usize);
+        let mut level = Self {
             menu,
             selected,
             x,
             y,
             inner,
+            first: 0,
+            rows,
+            border,
+        };
+        level.reveal();
+        level
+    }
+
+    fn reveal(&mut self) {
+        if let Some(at) = self.selected {
+            self.first = self.first.min(at).max((at + 1).saturating_sub(self.rows));
         }
+    }
+
+    fn bottom(&self) -> isize {
+        self.y + self.border + self.rows as isize + self.border - 1
     }
 
     /// Returns the cells the box takes across, borders included.
@@ -207,15 +237,15 @@ impl Level {
 
     /// Returns which entry the cell (X, Y) is on, if it is on one.
     fn entry_at(&self, x: isize, y: isize) -> Option<usize> {
-        let row = y - self.y - 1;
+        let row = y - self.y - self.border;
         let inside = x > self.x && x < self.x + self.width() - 1;
-        (inside && (0..self.menu.items.len() as isize).contains(&row)).then_some(row as usize)
+        (inside && (0..self.rows as isize).contains(&row)).then(|| self.first + row as usize)
     }
 
     /// Returns whether the cell (X, Y) is on the box, borders included.
     fn covers(&self, x: isize, y: isize) -> bool {
         (self.x..self.x + self.width()).contains(&x)
-            && (self.y..self.y + self.menu.items.len() as isize + 2).contains(&y)
+            && (self.y..=self.bottom()).contains(&y)
     }
 
     /// Moves the selection STEP entries on, past what cannot be chosen, round
@@ -233,6 +263,7 @@ impl Level {
             at = (at + step).rem_euclid(count);
             if self.menu.items[at as usize].is_selectable() {
                 self.selected = Some(at as usize);
+                self.reveal();
                 return;
             }
         }
@@ -257,6 +288,7 @@ impl Level {
             });
         if found.is_some() {
             self.selected = found;
+            self.reveal();
         }
     }
 
@@ -271,11 +303,15 @@ impl Level {
     ) -> std::io::Result<()> {
         let rule = "─".repeat(self.inner);
         apply_style(out, &styles.plain, depth)?;
-        draw_clipped_row(out, self.x, self.y, &format!("┌{rule}┐"), clip)?;
-        let bottom = self.y + self.menu.items.len() as isize + 1;
-        draw_clipped_row(out, self.x, bottom, &format!("└{rule}┘"), clip)?;
-        for (index, item) in self.menu.items.iter().enumerate() {
-            let y = self.y + 1 + index as isize;
+        if self.border != 0 {
+            let up = if self.first > 0 { '▲' } else { '┌' };
+            let down = if self.first + self.rows < self.menu.items.len() { '▼' } else { '└' };
+            draw_clipped_row(out, self.x, self.y, &format!("{up}{rule}┐"), clip)?;
+            draw_clipped_row(out, self.x, self.bottom(), &format!("{down}{rule}┘"), clip)?;
+        }
+        for index in self.first..self.first + self.rows {
+            let item = &self.menu.items[index];
+            let y = self.y + self.border + (index - self.first) as isize;
             let text = match item {
                 MenuItem::Separator => {
                     draw_clipped_row(out, self.x, y, &format!("├{rule}┤"), clip)?;
@@ -381,9 +417,9 @@ impl OpenMenus {
         };
         *at = open.min(bar.items.len().saturating_sub(1));
         self.levels.clear();
-        let x = bar_layout(&bar.bar_labels())
-            .get(*at)
-            .map_or(0, |(start, _)| *start);
+        let layout = bar_layout(&bar.bar_labels());
+        let offset = bar_offset(&layout, Some(*at), screen.0);
+        let x = layout.get(*at).map_or(0, |(start, _)| start - offset);
         if let Some(MenuItem::Submenu { menu, .. }) = bar.items.get(*at) {
             self.levels.push(Level::new(
                 menu.clone(),
@@ -428,7 +464,7 @@ impl OpenMenus {
         let mut inner = Level::new(
             menu.clone(),
             last.x + last.width(),
-            last.y + at as isize,
+            last.y + at.saturating_sub(last.first) as isize,
             screen,
             keyboard,
         );
@@ -514,6 +550,13 @@ impl OpenMenus {
             self.levels.truncate(depth + 1);
             let level = &mut self.levels[depth];
             let Some(at) = level.entry_at(px, py) else {
+                if py == level.y && level.first > 0 {
+                    level.first -= 1;
+                    level.selected = None;
+                } else if py == level.bottom() && level.first + level.rows < level.menu.items.len() {
+                    level.first += 1;
+                    level.selected = None;
+                }
                 return Outcome::Stay;
             };
             if !level.menu.items[at].is_selectable() {
@@ -527,7 +570,8 @@ impl OpenMenus {
         if y == 0
             && let Some(labels) = self.bar_labels()
         {
-            return match bar_label_at(&labels, x) {
+            let offset = bar_offset(&bar_layout(&labels), self.bar_open(), screen.0);
+            return match bar_label_at(&labels, x + offset) {
                 Some(open) if Some(open) == self.bar_open() => Outcome::Close,
                 Some(open) => {
                     self.open_bar_entry(open, screen, false);

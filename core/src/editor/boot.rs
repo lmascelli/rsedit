@@ -592,10 +592,7 @@ pub fn create_global_env<B: BufferTrait>()
 
     // When the tab bar is shown, and what each label says.
     env.set_variable(TAB_BAR_SHOW.into(), ELispExp::number(1.0));
-    env.set_variable(
-        TAB_BAR_LABEL_FORMAT.into(),
-        ELispExp::string(crate::ui::DEFAULT_TAB_BAR_LABEL_FORMAT.to_string()),
-    );
+    env.set_variable(TAB_BAR_LABEL_FORMAT.into(), ELispExp::nil());
 
     // What each window's status line shows.
     env.set_variable(MODE_LINE_FORMAT.into(), default_mode_line_format::<B>());

@@ -4,6 +4,8 @@ NAME
 SYNOPSIS
     (theme-list)
     (theme-list-select)
+    (theme-list-preview)
+    (theme-list-quit)
     (theme-list-refresh)
     (select-theme NAME)
     (reset-theme)
@@ -46,8 +48,11 @@ DESCRIPTION
 
 THE LIST OF THEMES
     C-c t shows the themes installed, one to a line, with a * beside the one
-    in force. Return applies the theme on the cursor's line, g reads the
-    themes again, n and p move, q puts the list away. M-x reset-theme takes
+    in force. Use n/p, C-n/C-p or the arrows to move and preview, or
+    Space to preview the current line. Preview loads the theme file but
+    leaves current-theme and the selection hook alone. Return commits it.
+    Escape, C-g or q closes the list. Leaving the list or refreshing it
+    with g restores any unconfirmed colours. M-x reset-theme takes
     the theme away, and the faces look as the editor ships them.
 
     Once `select-theme' has applied a theme, the hook enable-theme-functions
@@ -222,9 +227,12 @@ KEYS
 KEYS IN THEME LIST MODE
     <ret>                   theme-list-select
     g                       theme-list-refresh
-    n                       next-line
-    p                       previous-line
-    q                       close-buffer
+    n, C-n, Down            next line and preview
+    p, C-p, Up              previous line and preview
+    <space>                 theme-list-preview
+    q                       theme-list-quit
+    <esc>                   theme-list-quit
+    C-g                     theme-list-quit
 
 SEE ALSO
     configuration, modes, writing-modes, overlays
