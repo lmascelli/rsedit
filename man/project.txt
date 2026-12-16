@@ -20,6 +20,7 @@ SYNOPSIS
     (project-lsp-mode &optional ARG)
     (project-declare-root DIRECTORY)
     (project-forget)
+    (project-show-root)
     (project-recompute-root)
     (project-root &optional DIRECTORY)
     (project-known-projects)
@@ -104,6 +105,11 @@ WHERE THE ROOT IS
     use C-x p f to open sub/inner.cpp. With inherit the project stays
     app/lib/ as you switch buffers. With nearest it becomes app/lib/sub/.
     With topmost both files belong to app/.
+
+    The status line shows the buffer project in brackets. An up arrow
+    marks an opening root retained under inherit. File > Project > Show
+    Root (M-x project-show-root) reports the full effective directory,
+    including a project tab fallback. Recompute Root clears inheritance.
 
     Inheritance stops at the edge of the opening tree and at a nested
     Git repository. Files opened directly outside project tabs follow

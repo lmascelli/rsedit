@@ -89,10 +89,12 @@ SEARCHING AS YOU TYPE
     there. Any other key that is not a character stops the search the way
     Return does, and then does what it always does in the buffer: C-s foo
     C-n goes to the line after the match, C-e to the end of its line, and
-    M-x asks for a command. A search that runs out says Failing, and
+    M-x asks for a command. A search that runs out says No match, and
     pressing C-s once more starts again from the top of the buffer, C-r
     from the bottom. A regular expression still being typed, such as [a-,
-    reads as a failing search until it is complete.
+    reads as Invalid regexp until it is complete. Wrapped marks a search
+    that started again at the opposite end. The prompt shows [fold] for
+    case-insensitive matching and [case] for case-sensitive matching.
 
     C-s C-s searches again for the pattern of the last search that was
     not abandoned with C-g or Escape, put in the prompt as though typed;
@@ -104,7 +106,7 @@ SEARCHING AS YOU TYPE
     a letter after a backslash, as in \W, does not count.
 
     The prompt says where the search is among the matches of the whole
-    buffer, and how many there are: 3/17 I-search: foo is the third of
+    buffer, and how many there are: 3/17 I-search [fold]: foo is the third of
     seventeen, counted from the top. ?/17 is a search that has no match on
     offer, run out going one way with matches the other way, and 0/0 a
     pattern that matches nothing. In a buffer of more than a million
@@ -115,7 +117,8 @@ SEARCHING AS YOU TYPE
     While the search is open, every other match on screen is drawn in the
     face lazy-highlight, in every window showing the buffer, and follows
     what you type; the one the search is at is drawn as the region, over
-    it. Only the lines on screen are searched for them, so the drawing
+    it, with isearch-current adding bold and underline by default.
+    Only the lines on screen are searched for them, so the drawing
     costs the same in a short file as in a long one. Setting
     `highlight-all-matches' to nil draws the current match alone.
 
@@ -135,7 +138,9 @@ REPLACING
         M-%             replace text, asking at each match
         C-M-%           the same, for a regular expression
 
-    M-% asks what to replace and what with, then stops at each match:
+    M-% asks what to replace and what with, then stops at each match.
+    The question shows the number already changed, the matched text and
+    its replacement after expanding backreferences and adjusting case.
 
         y               replace this one, and go on
         n               leave this one, and go on

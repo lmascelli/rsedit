@@ -70,6 +70,9 @@ pub struct Isearch {
     pub origin: usize,
     pub direction: Direction,
     pub regexp: bool,
+    /// The effective smart-case choice for the compiled pattern, also
+    /// used when the background count refreshes the report.
+    pub fold_case: bool,
     /// Where the next scan starts. Typing does *not* move it, so extending the
     /// pattern re-searches from the same place and the match grows where the
     /// user is looking; only repeating (`C-s`) advances it.
@@ -110,6 +113,7 @@ impl Isearch {
             found: None,
             pattern: None,
             failing: false,
+            fold_case: false,
             wrapped: false,
             counting: None,
             last: None,
@@ -135,7 +139,7 @@ impl Isearch {
     /// the buffer's, or those of the part it is narrowed to.
     ///
     /// Only for a repeat of a search that is already failing, as in Emacs: the
-    /// "Failing" report is the warning that makes the second press a decision
+    /// "No match" report is the warning that makes the second press a decision
     /// rather than an accident.
     pub fn wrap(&mut self, start: usize, end: usize) {
         self.from = match self.direction {
@@ -173,8 +177,11 @@ impl Isearch {
     /// matches, when they are counted, what it is, and the pattern.
     pub fn report(&self, pattern: &str) -> String {
         let mut label = self.count_label();
+        if self.failing && self.regexp && self.pattern.is_none() {
+            return format!("Invalid regexp: {pattern}");
+        }
         if self.failing {
-            label.push_str("Failing ");
+            label.push_str("No match ");
         }
         if self.wrapped {
             label.push_str("Wrapped ");
@@ -185,6 +192,9 @@ impl Isearch {
             (Direction::Forward, true) => "Regexp I-search",
             (Direction::Backward, true) => "Regexp I-search backward",
         });
+        if !pattern.is_empty() {
+            label.push_str(if self.fold_case { " [fold]" } else { " [case]" });
+        }
         format!("{label}: {pattern}")
     }
 }

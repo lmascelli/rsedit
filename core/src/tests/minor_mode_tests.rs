@@ -484,7 +484,7 @@ mod tests {
             .clone()
             .expect("a status line");
         assert!(
-            mode_line.contains("fundamental-mode One "),
+            mode_line.contains("fundamental One "),
             "an empty lighter shows nothing: {mode_line:?}"
         );
     }

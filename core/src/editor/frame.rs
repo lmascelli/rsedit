@@ -607,6 +607,7 @@ impl<B: BufferTrait> EditorState<B> {
             if let Some(search) = runtime.isearch() {
                 return search.pattern.clone().map(|pattern| SearchMarks {
                     buffer: search.buffer.clone(),
+                    current_region: search.found.is_some(),
                     pattern,
                     from: 0,
                     to: usize::MAX,
@@ -615,6 +616,7 @@ impl<B: BufferTrait> EditorState<B> {
             let replace = runtime.replace().filter(|replace| !replace.done)?;
             Some(SearchMarks {
                 buffer: replace.buffer.clone(),
+                current_region: false,
                 pattern: replace.pattern.clone(),
                 from: replace.from,
                 to: replace.limit,

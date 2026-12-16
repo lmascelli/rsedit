@@ -446,6 +446,7 @@ mod tests {
                (project-find-file)"#);
         answer("sub/inner.cpp", &env, &ctx);
         crate::tests::file_io_tests::settle(&ctx, &env);
+        assert_eq!(string(ask("(buffer-get 'mode-line-project)")), "[lib ↑]");
         for query in ["announced", "(project-root)", "(project-of-buffer)"] {
             assert_eq!(string(ask(query)), parent);
         }
@@ -463,6 +464,7 @@ mod tests {
         assert_eq!(string(ask("(project-of-buffer)")), parent);
         ask("(project-recompute-root)");
         assert_eq!(string(ask("(project-of-buffer)")), child);
+        assert_eq!(string(ask("(buffer-get 'mode-line-project)")), "[sub]");
         // Reopening an existing buffer also updates the origin.
         ask(r#"(switch-to-buffer "main.cpp") (project-find-recent-file)"#);
         answer("sub/inner.cpp", &env, &ctx);

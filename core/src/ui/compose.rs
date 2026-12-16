@@ -103,6 +103,8 @@ pub struct SearchMarks {
     /// The buffer searched.
     pub buffer: String,
     pub pattern: Pattern,
+    /// An incremental search with a live match owns the region.
+    pub current_region: bool,
     /// The characters a match must lie within: a replace's region, or the
     /// whole buffer.
     pub from: usize,
@@ -934,7 +936,22 @@ pub fn window_highlights<B: BufferTrait>(
     ));
     in_buffer.extend(match_highlights(win, rect, buffers, settings.matches));
     in_buffer.extend(overlay_highlights(win, rect, buffers));
-    in_buffer.extend(region_highlights(win, rect, buffers));
+    let region = region_highlights(win, rect, buffers);
+    let current = settings.matches.is_some_and(|marks| {
+        marks.current_region && marks.buffer == win.buffer_name
+    });
+    let start = in_buffer.len();
+    in_buffer.extend(region);
+    if current {
+        // Reuse the region's clipped rows, even for a multiline match or
+        // one beyond the limit on the number of secondary highlights.
+        for i in start..in_buffer.len() {
+            in_buffer.push(BufferHighlight {
+                face: Face::ISEARCH_CURRENT,
+                ..in_buffer[i]
+            });
+        }
+    }
     in_buffer.extend(spot_highlights(win, rect, buffers, settings.spots));
     in_buffer
 }

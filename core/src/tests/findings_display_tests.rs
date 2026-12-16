@@ -458,7 +458,7 @@ mod tests {
             .mode_line
             .clone()
             .expect("a status line");
-        assert!(line.contains(" H1  L1 "), "{line:?}");
+        assert!(line.contains(" H1 utf-8 │ L1 "), "{line:?}");
     }
 
     // ----------------------------------------------------------------

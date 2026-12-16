@@ -215,14 +215,9 @@ primitive!(isearch_update, _args, env, ctx, {
         return Ok(ELispExp::nil());
     }
 
-    // A regexp is invalid for most of the time it is being typed -- `[a-` is
-    // on the way to `[a-z]` -- so a failure to compile is reported the same
-    // way a failure to match is, and typing the next character fixes it.
-    match Pattern::new(
-        &text,
-        session.regexp,
-        isearch::search_folds(&env, &text, session.regexp),
-    ) {
+    // Keep the report and the matcher in sync, even after an asynchronous count.
+    session.fold_case = isearch::search_folds(&env, &text, session.regexp);
+    match Pattern::new(&text, session.regexp, session.fold_case) {
         Ok(pattern) => {
             match isearch::scan(ctx, &session, &pattern) {
                 Some(found) => {

@@ -140,12 +140,16 @@ impl Face {
 
     /// Matched letters in the completion strip, also inside its region.
     pub const COMPLETION_MATCH: Face = Face(37);
+    /// The project label in the status line.
+    pub const MODE_LINE_PROJECT: Face = Face(38);
+    /// Additional emphasis on the current match, above the region.
+    pub const ISEARCH_CURRENT: Face = Face(39);
 
     /// The faces the editor names itself, with their ids: the first entries
     /// of the registry, so that Rust names them as constants. The order and
     /// the constants above agree, as
     /// `built_in_faces_are_interned_at_their_own_ids` checks.
-    pub const BUILT_IN: [(Face, &'static str); 38] = [
+    pub const BUILT_IN: [(Face, &'static str); 40] = [
         (Face::DEFAULT, "default"),
         (Face::REGION, "region"),
         (Face::MODE_LINE, "mode-line"),
@@ -184,6 +188,8 @@ impl Face {
         (Face::MODE_LINE_POSITION, "mode-line-position"),
         (Face::MODE_LINE_FINDINGS, "mode-line-findings"),
         (Face::COMPLETION_MATCH, "completion-match"),
+        (Face::MODE_LINE_PROJECT, "mode-line-project"),
+        (Face::ISEARCH_CURRENT, "isearch-current"),
     ];
 
     /// Returns the face called NAME, defining it if nothing has named it yet.
@@ -571,6 +577,14 @@ impl Default for Theme {
             Face::REGION,
             Style {
                 reverse: true,
+                ..Style::plain()
+            },
+        );
+        theme.set(
+            Face::ISEARCH_CURRENT,
+            Style {
+                underline: true,
+                bold: true,
                 ..Style::plain()
             },
         );

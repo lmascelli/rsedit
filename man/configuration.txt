@@ -268,6 +268,12 @@ EXAMPLES
 
         (minor-mode-enable 'display-line-numbers-mode 'rust-mode)
 
+    %P shows the project label kept by the project module under the
+    mode-line-project buffer property. %e shows the coding of a visited
+    file. Both are empty when unavailable. The default puts the project
+    after the buffer and the coding before the position. A narrow window
+    drops the coding before the project, keeping the name and position.
+
     %C shows the context at each window's point. A module can store
     (cons TICK RANGES) under mode-line-context with buffer-put. TICK
     is the buffer-modified-tick. RANGES is a vector of vectors holding

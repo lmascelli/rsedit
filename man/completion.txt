@@ -54,6 +54,7 @@ SYNOPSIS
     (completion-commands-fuzzy PATTERN)
     completion-window-height
     completion-columns
+    completion-command-list
     completion-min-column-width
     completion-buffer-name
     completion-minibuffer-name
@@ -104,6 +105,12 @@ THE STRIP
     description when available. M-x shows a command's shortest binding
     and the first line of its documentation. A buffer shows its major
     mode and file, a path whether it names a file or a directory.
+
+    M-x shows one command per row, shortcuts on the right and the
+    selected command's documentation below. Taller frames also show
+    navigation keys and the page number for long lists. For the compact
+    grid, set (setq completion-command-list nil). Long file candidates
+    keep the end of the path. Return always inserts the original value.
 
     The strip keeps the selection on resizing. It shows at most
     `completion-window-height' rows (six by default), up to a third of

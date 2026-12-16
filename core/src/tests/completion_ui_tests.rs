@@ -229,7 +229,9 @@ mod tests {
         );
         press(&ctx, &env, KeyCode::Tab);
         let shown = strip(&env, &ctx);
-        assert!(shown.contains("C-x z"), "{shown}");
+        assert!(shown.lines().next().unwrap().trim_end().ends_with("C-x z"), "{shown}");
+        assert!(shown.lines().nth(1).unwrap().starts_with("zz-bravo"), "{shown}");
+        assert!(ctx.transient_message().contains("RET choose"));
         let hint = ctx.transient_message();
         assert!(
             hint.contains("Alpha doc.") && !hint.contains("More text"),
@@ -239,6 +241,26 @@ mod tests {
         assert!(ctx.transient_message().contains("Beta doc."));
         press(&ctx, &env, KeyCode::Enter);
         assert_eq!(minibuffer_text(&env, &ctx), "zz-bravo");
+    }
+
+    #[test]
+    fn truncated_file_paths_keep_the_filename_and_choose_the_full_value() {
+        let (ctx, env) = with_module();
+        let path = "another/directory/with/a/long/name/界.rs";
+        run(
+            &format!(r#"(minibuffer-read "File:" 'ignore
+                  (lambda (s) (list "{path}" "other")) :category 'file)"#),
+            &env,
+            &ctx,
+        );
+        ctx.resize(env.clone(), 20, 12);
+        press(&ctx, &env, KeyCode::Tab);
+        let shown = strip(&env, &ctx);
+        let row = shown.lines().next().unwrap();
+        assert!(row.starts_with('…') && row.contains("界.rs"), "{row}");
+        assert_eq!(crate::ui::width::cells(row), 20);
+        press(&ctx, &env, KeyCode::Enter);
+        assert_eq!(minibuffer_text(&env, &ctx), path);
     }
 
     #[test]

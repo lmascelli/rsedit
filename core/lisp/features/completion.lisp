@@ -18,6 +18,10 @@
 (defvar completion-columns 3
   "Maximum number of candidates side by side.")
 
+(defvar completion-command-list t
+  "Show M-x commands one per row with shortcuts on the right.
+Set to nil for the usual multi-column grid.")
+
 (defvar completion-min-column-width 20
   "Target minimum width in screen cells. One column always fits.")
 
@@ -101,13 +105,32 @@ nil."
                    (setq high mid))))
            (concat (substring text 0 low) completion--ellipsis)))))
 
+(defun completion--tail (text width)
+  "Keep the end of TEXT in WIDTH columns, so a path still names its file."
+  (cond ((< width 1) "")
+        ((<= (string-width text) width) text)
+        (t (let ((low 0) (high (length text)))
+             (while (> (- high low) 1)
+               (let ((mid (floor (/ (+ low high) 2))))
+                 (if (< (string-width (substring text mid)) width)
+                     (setq high mid)
+                     (setq low mid))))
+             (concat completion--ellipsis (substring text high))))))
+
+(defun completion--command-list-p ()
+  "Whether the strip is showing one command per row."
+  (and completion-command-list (eq *completion--kind* 'command)))
+
 (defun completion--cell (item width &optional value-width)
   "Return (TEXT VALUE-END ANNOTATION-START ANNOTATION-END) for ITEM.
 TEXT fills WIDTH screen columns. Positions in it count characters."
   ;; Keep one column clear between neighbours. A value wider than the
   ;; alignment column takes its description along only when it fits whole.
   (let* ((room (max 0 (- width 1)))
-         (value (completion--fit (completion-value item) room))
+         (raw (completion-value item))
+         (value (if (eq *completion--kind* 'file)
+                    (completion--tail raw room)
+                    (completion--fit raw room)))
          (size (string-width value))
          (aligned (and value-width (<= size value-width)))
          (at (+ (if aligned value-width size) completion--gap))
@@ -118,7 +141,10 @@ TEXT fills WIDTH screen columns. Positions in it count characters."
                       ((and aligned (>= left 4))
                        (completion--fit description left))
                       (t nil)))
-         (prefix (if shown (string-pad value at) value))
+         (prefix (cond ((null shown) value)
+                       ((completion--command-list-p)
+                        (string-pad value (- room (string-width shown))))
+                       (t (string-pad value at))))
          (text (if shown (concat prefix shown) value)))
     (list (string-pad text width) (length value)
           (and shown (length prefix)) (and shown (length text)))))
@@ -181,7 +207,11 @@ description after it."
         ((and (eq *completion--kind* 'buffer) (member item (all-buffer-names)))
          (let ((mode (symbol-name (major-mode item)))
                (file (buffer-file-name item)))
-           (cons item (if file (concat mode "  " file) mode))))
+           (cons item (if file
+                          (concat mode "  " (completion--tail file
+                            (max 8 (- (completion--cell-width) (string-width item)
+                                      (string-width mode) 5))))
+                          mode))))
         (t item)))
 
 (defun completion--annotated-page ()
@@ -195,7 +225,7 @@ description after it."
         (mapcar 'completion--annotate items))))
 
 (defun completion--summary ()
-  "The selection count and a single line about the selected candidate."
+  "Selection count and detail, with a navigation row on tall command lists."
   (let* ((total (length *completion--items*))
          (item (nth (- *completion--index* (completion--page-start))
                     *completion--page*))
@@ -203,12 +233,25 @@ description after it."
          (description (and item (completion-description item)))
          (doc (and value (eq *completion--kind* 'command)
                    (condition-case nil (function-doc (intern value)) (error nil))))
-         (detail (if (and doc description) (concat description "  " doc)
-                     (or doc description "C-n/C-p move  C-v/M-v page  RET choose  ESC cancel"))))
-    (completion--fit
-     (format "[%d/%d] %s" (if item (+ *completion--index* 1) 0) total
-             (or (car (split-string detail "\n")) ""))
-     frame-width)))
+         (list-p (completion--command-list-p))
+         (keys "↑↓ move  RET choose  ESC cancel")
+         (detail (cond ((and list-p doc) doc)
+                       ((and doc description) (concat description "  " doc))
+                       (t (or doc description keys))))
+         (line (completion--fit
+                (format "[%d/%d] %s" (if item (+ *completion--index* 1) 0) total
+                        (or (car (split-string detail "\n")) ""))
+                frame-width)))
+    (if (and list-p item (>= frame-height 18) (>= frame-width 32))
+        (let* ((size (completion--per-page))
+               (page (+ 1 (floor (/ *completion--index* size))))
+               (pages (+ 1 (floor (/ (- total 1) size)))))
+          (concat line "\n" (completion--fit
+             (concat (if (> pages 1) (format "Page %d/%d  " page pages) "")
+                     (if (< frame-width 48) "RET choose  ESC cancel" keys)
+                     (if (> pages 1) "  C-v/M-v page" ""))
+             frame-width)))
+        line)))
 
 (defun completion--rows ()
   "Leave at least two thirds of a small frame for the prompt and the text."
@@ -218,7 +261,8 @@ description after it."
   "Fit the configured columns, allowing more room for contextual details."
   (let ((width (max (max 1 completion-min-column-width)
                     (if *completion--kind* 32 1))))
-    (max 1 (min (floor completion-columns) (floor (/ frame-width width))))))
+    (if (completion--command-list-p) 1
+        (max 1 (min (floor completion-columns) (floor (/ frame-width width)))))))
 
 (defun completion--resize (width height)
   "Reflow the page around the selection when the frame changes size."
@@ -300,15 +344,20 @@ description after it."
     (insert (car cell))
     (setq *completion--spans*
           (cons (cons start (+ start (nth 1 cell))) *completion--spans*))
-    ;; Never colour the ellipsis or carry a match into the annotation.
+    ;; Map offsets from the original candidate into the visible prefix or
+    ;; suffix. Neither the ellipsis nor the annotation is a matching letter.
     (unless (equal pattern "")
       (let* ((value (completion-value item))
              (end (nth 1 cell))
-             (limit (if (> (string-width value) (- width 1)) (- end 1) end)))
+             (cut (> (string-width value) (- width 1)))
+             (tail (and cut (eq *completion--kind* 'file)))
+             (offset (if tail (- (length value) end) 0))
+             (limit (if (and cut (not tail)) (- end 1) end)))
         (dolist (pos (fuzzy-match-positions pattern value))
-          (when (< pos limit)
-            (make-overlay (+ start pos) (+ start pos 1)
-                          'completion-match 1 'completion)))))
+          (let ((at (- pos offset)))
+            (when (and (>= at (if tail 1 0)) (< at limit))
+              (make-overlay (+ start at) (+ start at 1)
+                            'completion-match 1 'completion))))))
     (when (nth 2 cell)
       (make-overlay (+ start (nth 2 cell)) (+ start (nth 3 cell))
                     'completion-annotation 0 'completion))))

@@ -64,12 +64,14 @@ THE FACES
                              every cell no other face colours
         region               the region, between point and the mark
         mode-line            the status line of the window you are in
+        mode-line-project    the project label in that line
         mode-line-inactive   the status line of the other windows
         window-separator     the line between windows side by side
         line-number          the line numbers, when they are on
         line-number-current  the number of the line point is on
         replace-match        the match M-% is asking about
         lazy-highlight       the other matches of a search, or of M-%
+        isearch-current      extra emphasis on the current search match
         show-paren-match     the bracket at the cursor, and its partner
         show-paren-mismatch  the same, when the two are not of a kind
         trailing-whitespace  the spaces and Tabs at the end of a line

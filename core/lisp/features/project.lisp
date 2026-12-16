@@ -364,6 +364,14 @@ forgets what the disk said."
       (setq project--generation (+ project--generation 1)))
     project--generation))
 
+(defun project--label (root buffer)
+  "Short project label for BUFFER, marking a retained opening root."
+  (when (stringp root)
+    (let ((inherited (and (eq project-root-strategy 'inherit)
+                          (not (buffer-get 'project-root buffer))
+                          (equal root (buffer-get 'project--origin buffer)))))
+      (concat "[" (project--abbreviate root) (if inherited " ↑]" "]")))))
+
 (defun project--found (buffer &optional generation)
   "What BUFFER is to the projects: ignored when it belongs to none, as
 `project-buffer-ignore' or its role say; else the root that claimed it, or
@@ -380,6 +388,8 @@ same; timeout, and not kept, while the disk has not answered."
         (let ((answer (cond ((project--ignored-p buffer) 'ignored)
                             (claimed claimed)
                             (t (project--resolve (nth 2 key) origin)))))
+          ;; Publish when resolving, not on cache hits or on each redisplay.
+          (buffer-put 'mode-line-project (project--label answer buffer) buffer)
           (if (eq answer 'timeout)
               'timeout
               (progn (buffer-put 'project--found (list key answer) buffer)
@@ -452,6 +462,7 @@ Example:
   (let ((root (project--directory root))
         (buffer (or buffer (current-buffer))))
     (buffer-put 'project-root root buffer)
+    (buffer-put 'mode-line-project (project--label root buffer) buffer)
     (unless (buffer-file-name buffer)
       (with-current-buffer buffer
                            (lambda () (set-buffer-directory root))))
@@ -592,6 +603,12 @@ disk had not said. On `post-command-hook'."
     (unless (equal previous (project-of-buffer))
       (project--announce)
       (project--follow))))
+
+(defcommand project-show-root () nil
+  "Show the effective project directory without changing the opening root."
+  (let ((root (project--current)))
+    (when root
+      (message "Project root: %s" root))))
 
 (defcommand project-recompute-root () nil
   "Forget the current file's inherited root and check the disk again.
@@ -1070,6 +1087,7 @@ next runs, and make it known."
           (unless (member root declared)
             (set-session-value 'project-declared-roots (cons root declared)))
           (project--remember root)
+          (project--follow)
           (message "Project root: %s" root)))))
 
 (defcommand project-forget () nil
@@ -1083,6 +1101,7 @@ and no longer a root if it was declared with `project-declare-root'."
                            (let ((root (project--directory answer)))
                              (project--drop root 'project-known)
                              (project--drop root 'project-declared-roots)
+                             (project--follow)
                              (message "Forgot %s" root))))
                        'project--known-candidates
                        nil nil "project-forget")))

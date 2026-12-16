@@ -395,10 +395,10 @@ mod tests {
 
         press_ctrl(&ctx, &env, 's');
         assert_eq!(point(&ctx), 7, "there is nothing after it");
-        assert_eq!(echo(&ctx, &env), "?/1 Failing I-search: two");
+        assert_eq!(echo(&ctx, &env), "?/1 No match I-search [fold]: two");
     }
 
-    /// Emacs' rule, and worth keeping: the "Failing" report is what turns the
+    /// Emacs' rule, and worth keeping: the "No match" report is what turns the
     /// second press into a decision rather than an accident.
     #[test]
     fn repeating_a_failing_search_wraps_around() {
@@ -409,12 +409,12 @@ mod tests {
         assert_eq!(point(&ctx), 11, "the one after point");
 
         press_ctrl(&ctx, &env, 's');
-        assert_eq!(echo(&ctx, &env), "?/2 Failing I-search: two");
+        assert_eq!(echo(&ctx, &env), "?/2 No match I-search [fold]: two");
         assert_eq!(point(&ctx), 11, "the first press does not move");
 
         press_ctrl(&ctx, &env, 's');
         assert_eq!(point(&ctx), 3, "the second wraps to the one at the top");
-        assert_eq!(echo(&ctx, &env), "1/2 Wrapped I-search: two");
+        assert_eq!(echo(&ctx, &env), "1/2 Wrapped I-search [fold]: two");
     }
 
     #[test]
@@ -425,7 +425,7 @@ mod tests {
         type_pattern(&ctx, &env, "zzz");
 
         assert_eq!(point(&ctx), 2);
-        assert_eq!(echo(&ctx, &env), "0/0 Failing I-search: zzz");
+        assert_eq!(echo(&ctx, &env), "0/0 No match I-search [fold]: zzz");
     }
 
     // -----------------------------------------------------------------------
@@ -631,7 +631,7 @@ mod tests {
         type_pattern(&ctx, &env, "[0-9]+");
 
         assert_eq!(point(&ctx), 6);
-        assert_eq!(echo(&ctx, &env), "1/2 Regexp I-search: [0-9]+");
+        assert_eq!(echo(&ctx, &env), "1/2 Regexp I-search [fold]: [0-9]+");
     }
 
     /// Half a regexp is what every complete one looks like while it is being
@@ -642,7 +642,7 @@ mod tests {
         eval_str("(isearch-forward-regexp)", &env, &ctx).expect("start");
         type_pattern(&ctx, &env, "[a-");
 
-        assert_eq!(echo(&ctx, &env), "Failing Regexp I-search: [a-");
+        assert_eq!(echo(&ctx, &env), "Invalid regexp: [a-");
         assert!(ctx.isearch_active(), "and the search carries on");
 
         type_pattern(&ctx, &env, "c]");
@@ -657,7 +657,7 @@ mod tests {
         type_pattern(&ctx, &env, "one");
 
         assert_eq!(point(&ctx), 8, "point at the start, going backwards");
-        assert_eq!(echo(&ctx, &env), "2/2 I-search backward: one");
+        assert_eq!(echo(&ctx, &env), "2/2 I-search backward [fold]: one");
     }
 
     /// Offsets stay counted in characters across multi-byte text. Searching
@@ -860,7 +860,7 @@ mod tests {
 
         assert_eq!(prompt_text(&ctx), "beta", "in the prompt, as though typed");
         assert_eq!(point(&ctx), 10);
-        assert_eq!(echo(&ctx, &env), "1/2 I-search: beta");
+        assert_eq!(echo(&ctx, &env), "1/2 I-search [fold]: beta");
 
         press_ctrl(&ctx, &env, 's');
         assert_eq!(point(&ctx), 21, "and C-s goes on from there");
@@ -881,7 +881,7 @@ mod tests {
         press_ctrl(&ctx, &env, 'r');
 
         assert_eq!(point(&ctx), 17, "the last beta, at its start");
-        assert_eq!(echo(&ctx, &env), "2/2 I-search backward: beta");
+        assert_eq!(echo(&ctx, &env), "2/2 I-search backward [fold]: beta");
     }
 
     #[test]
@@ -940,13 +940,13 @@ mod tests {
         start_isearch(&ctx, &env);
         type_pattern(&ctx, &env, "Foo");
         assert_eq!(point(&ctx), 11, "only the one written that way");
-        assert_eq!(echo(&ctx, &env), "1/1 I-search: Foo");
+        assert_eq!(echo(&ctx, &env), "1/1 I-search [case]: Foo");
         press(&ctx, &env, KeyCode::Esc);
 
         start_isearch(&ctx, &env);
         type_pattern(&ctx, &env, "foo");
         assert_eq!(point(&ctx), 3, "lower case still folds");
-        assert_eq!(echo(&ctx, &env), "1/3 I-search: foo");
+        assert_eq!(echo(&ctx, &env), "1/3 I-search [fold]: foo");
     }
 
     /// `\W` is an escape, not a capital: the `b` after it still folds.
@@ -957,6 +957,6 @@ mod tests {
         type_pattern(&ctx, &env, "\\Wb");
 
         assert_eq!(point(&ctx), 3);
-        assert_eq!(echo(&ctx, &env), "1/1 Regexp I-search: \\Wb");
+        assert_eq!(echo(&ctx, &env), "1/1 Regexp I-search [fold]: \\Wb");
     }
 }

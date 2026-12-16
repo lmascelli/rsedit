@@ -821,6 +821,9 @@ mod tests {
         assert_eq!(keys_of(edit, "Replace..."), "M-%");
         submenu(edit, "Keyboard Macro");
         assert_eq!(keys_of(submenu(&bar, "File"), "Open File..."), "C-x C-f");
+        let project = submenu(submenu(&bar, "File"), "Project");
+        action(project, "Show Root", true);
+        action(project, "Recompute Root", false);
         let buffers = labels(submenu(&bar, "Buffers"));
         assert!(
             buffers.iter().any(|label| label.starts_with("*scratch*")),

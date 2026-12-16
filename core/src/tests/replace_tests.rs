@@ -441,6 +441,7 @@ mod tests {
         assert_eq!(run("(replace-count)", &env, &ctx), LispExp::Number(1.0));
 
         run("(replace-back)", &env, &ctx);
+        assert!(question(&ctx, &env).contains("[0 changed]"));
         assert_eq!(text(&ctx), "cat cat", "the text is back");
         assert_eq!(run("(replace-count)", &env, &ctx), LispExp::Number(0.0));
         assert_eq!(
@@ -528,8 +529,11 @@ mod tests {
             "it is asking: {:?}",
             question(&ctx, &env)
         );
+        assert!(question(&ctx, &env).contains("[0 changed]"));
         press('y', &ctx, &env);
+        assert!(question(&ctx, &env).contains("[1 changed]"));
         press('n', &ctx, &env);
+        assert!(question(&ctx, &env).contains("[1 changed]"));
         press('y', &ctx, &env);
         assert_eq!(text(&ctx), "dog cat dog");
         assert_eq!(question(&ctx, &env), "", "and it is over");

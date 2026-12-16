@@ -760,7 +760,7 @@ mod tests {
         assert_eq!(point(&ctx), 20);
         press("C-s", &env, &ctx);
         assert_eq!(point(&ctx), 20, "the line after the part is not found");
-        assert!(echo(&ctx, &env).contains("Failing"), "{}", echo(&ctx, &env));
+        assert!(echo(&ctx, &env).contains("No match"), "{}", echo(&ctx, &env));
         press("C-s", &env, &ctx);
         assert_eq!(
             point(&ctx),
@@ -786,7 +786,7 @@ mod tests {
         assert_eq!(point(&ctx), 7);
         press("C-r", &env, &ctx);
         assert_eq!(point(&ctx), 7);
-        assert!(echo(&ctx, &env).contains("Failing"), "{}", echo(&ctx, &env));
+        assert!(echo(&ctx, &env).contains("No match"), "{}", echo(&ctx, &env));
         press("C-r", &env, &ctx);
         assert_eq!(point(&ctx), 14, "round to the end of the part");
     }

@@ -256,6 +256,19 @@ fn expand_field<B: BufferTrait>(
                 }
             }
             Some('C') => out.push_str(context_at(buffer, line, column).unwrap_or_default()),
+            Some('e') => {
+                if buffer.file_path.is_some() {
+                    out.push_str(buffer.coding.name());
+                }
+            }
+            Some('P') => {
+                // Project discovery is a Lisp policy, never a frame-time disk lookup.
+                if let Some(ELispExp::String(label)) =
+                    buffer.data::<ELispExp<B>>("lisp:mode-line-project")
+                {
+                    out.extend(label.chars().map(|c| if c.is_control() { ' ' } else { c }));
+                }
+            }
             Some('s') => {
                 if let Some(ELispExp::String(state)) =
                     buffer.data::<ELispExp<B>>("lisp:mode-line-state")

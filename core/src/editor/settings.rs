@@ -90,7 +90,7 @@ pub const SETTINGS: &[Setting] = &[
               use the adaptive default.\n\n\
               %b buffer, %f file or buffer, %d directory, %* modified and line endings, \
               %i I/O and auto-save, %m major mode (%M without -mode), %n minor modes \
-              (%N initials), scale and narrowing, %s local state, %C context at point, %! findings, \
+              (%N initials), scale and narrowing, %s local state, %C context at point, %P project, %e file coding, %! findings, \
               %l line from 1, %c column from 0, %p All, Top, Bot or percentage, %% per cent.\n\n\
               Example:\n\
               (setq mode-line-format \" %b  L%l C%c \")",
@@ -828,14 +828,16 @@ pub(super) fn default_mode_line_format<B: BufferTrait>() -> ELispExp<B> {
         segment(" %*", 90, None, None),
         segment("%i", 75, None, None),
         segment(" %b", 100, Some("mode-line-buffer"), None),
-        segment("   %m", 40, Some("mode-line-mode"), Some(" %M")),
+        segment("  %P", 55, Some("mode-line-project"), Some(" %P")),
+        segment(" │ %M", 40, Some("mode-line-mode"), Some(" %M")),
         segment("%n", 30, None, Some("%N")),
         segment(" %s", 50, None, None),
         segment(" %C", 35, None, None),
         ELispExp::symbol("mode-line-format-right-align".into()),
         segment("%!", 65, Some("mode-line-findings"), None),
+        segment(" %e", 15, None, None),
         segment(
-            "  L%l C%c",
+            " │ L%l C%c",
             95,
             Some("mode-line-position"),
             Some(" L%l C%c"),

@@ -115,7 +115,10 @@ fn default_view<B: BufferTrait>(ctx: &EditorState<B>) {
     ctx.set_transient_keymap(TransientKeymap {
         keymap,
         on_unbound: OnUnbound::Release,
-        message: format!("Replace {text:?} with {expansion:?}? (y, n, ! = all, ^ = back, q)"),
+        message: format!(
+            "[{} changed] Replace {text:?} → {expansion:?}   y yes  n skip  ! all  ^ undo  q quit",
+            ctx.replace_count()
+        ),
         owner: Some(REPLACE_QUESTION),
     });
     ctx.replace_asked_by_question();

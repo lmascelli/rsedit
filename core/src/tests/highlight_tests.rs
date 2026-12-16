@@ -372,6 +372,10 @@ mod tests {
         // The one the search is at is the region, drawn over its match.
         let region = drawn(&ctx, &env, Face::REGION);
         assert_eq!(cells(&region[0]), vec![(0, 0, 3)]);
+        let current = drawn(&ctx, &env, Face::ISEARCH_CURRENT);
+        assert_eq!(cells(&current[0]), cells(&region[0]));
+        run("(minibuffer-confirm)", &env, &ctx);
+        assert!(drawn(&ctx, &env, Face::ISEARCH_CURRENT)[0].is_empty());
     }
 
     #[test]

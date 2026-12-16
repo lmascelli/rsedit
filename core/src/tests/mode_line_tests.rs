@@ -124,6 +124,26 @@ mod tests {
     }
 
     #[test]
+    fn the_project_and_coding_are_optional_and_yield_to_the_position() {
+        let (ctx, env) = editor_with("text");
+        let original = mode_line(&ctx, &env);
+        assert!(!original.contains("utf-8"));
+        ctx.with_buffer_mut("*scratch*", |b| {
+            b.file_path = Some("/app/file".into());
+            b.coding = crate::buffer::Coding::Windows1252;
+        });
+        eval_str(r#"(buffer-put 'mode-line-project "[app]")"#, &env, &ctx).unwrap();
+        let full = mode_line(&ctx, &env);
+        assert!(full.contains("[app]") && full.contains("windows-1252"), "{full}");
+        let frame = ctx.snapshot(&env, 30, H);
+        let short = frame.views[0].mode_line.as_ref().unwrap();
+        assert!(short.contains("*scratch*") && short.contains("L1 C0"), "{short}");
+        assert!(!short.contains("windows-1252"));
+        eval_str(r#"(setq mode-line-format "%P/%e")"#, &env, &ctx).unwrap();
+        assert_eq!(mode_line(&ctx, &env), "[app]/windows-1252");
+    }
+
+    #[test]
     fn percent_d_shows_the_buffer_s_directory_as_the_style_says() {
         let (ctx, env) = editor_with("text");
         let home = std::env::temp_dir().join("rsedit-mode-line-home");

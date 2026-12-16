@@ -146,11 +146,11 @@ mod tests {
     fn the_report_counts_the_matches_and_follows_the_search() {
         let (ctx, env) = editor_with("foo bar foo baz foo");
         search("foo", &env, &ctx);
-        assert_eq!(ctx.get_echo_message(), "1/3 I-search: foo");
+        assert_eq!(ctx.get_echo_message(), "1/3 I-search [fold]: foo");
         run("(isearch-repeat-forward) (isearch-update)", &env, &ctx);
-        assert_eq!(ctx.get_echo_message(), "2/3 I-search: foo");
+        assert_eq!(ctx.get_echo_message(), "2/3 I-search [fold]: foo");
         type_in("z", &env, &ctx);
-        assert_eq!(ctx.get_echo_message(), "0/0 Failing I-search: fooz");
+        assert_eq!(ctx.get_echo_message(), "0/0 No match I-search [fold]: fooz");
     }
 
     #[test]
@@ -158,10 +158,10 @@ mod tests {
         let (ctx, env) = editor_with("foo bar foo");
         ctx.with_buffer_mut("*scratch*", |b| b.text.cursor_move(0, 5));
         search("foo", &env, &ctx);
-        assert_eq!(ctx.get_echo_message(), "2/2 I-search: foo");
+        assert_eq!(ctx.get_echo_message(), "2/2 I-search [fold]: foo");
         run("(isearch-repeat-forward) (isearch-update)", &env, &ctx);
         run("(isearch-repeat-forward) (isearch-update)", &env, &ctx);
-        assert_eq!(ctx.get_echo_message(), "1/2 Wrapped I-search: foo");
+        assert_eq!(ctx.get_echo_message(), "1/2 Wrapped I-search [fold]: foo");
     }
 
     #[test]
@@ -169,7 +169,7 @@ mod tests {
         let (ctx, env) = editor_with("foo bar foo");
         run("(setq isearch-lazy-count nil)", &env, &ctx);
         search("foo", &env, &ctx);
-        assert_eq!(ctx.get_echo_message(), "I-search: foo");
+        assert_eq!(ctx.get_echo_message(), "I-search [fold]: foo");
     }
 
     // ----------------------------------------------------------------
@@ -188,12 +188,12 @@ mod tests {
         search("foo", &env, &ctx);
         assert_eq!(
             ctx.get_echo_message(),
-            "I-search: foo",
+            "I-search [fold]: foo",
             "the key draws its report before the count"
         );
         assert_eq!(
-            until_echo("1/3 I-search: foo", &env, &ctx),
-            "1/3 I-search: foo"
+            until_echo("1/3 I-search [fold]: foo", &env, &ctx),
+            "1/3 I-search [fold]: foo"
         );
     }
 
@@ -202,7 +202,7 @@ mod tests {
         let (ctx, env) = editor_with(&large());
         search("foo", &env, &ctx);
         type_in("z", &env, &ctx);
-        let wanted = "0/0 Failing I-search: fooz";
+        let wanted = "0/0 No match I-search [fold]: fooz";
         assert_eq!(until_echo(wanted, &env, &ctx), wanted);
         // And nothing owed later puts the old count back.
         std::thread::sleep(Duration::from_millis(50));
