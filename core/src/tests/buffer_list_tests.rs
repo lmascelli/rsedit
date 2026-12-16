@@ -133,17 +133,76 @@ mod tests {
     }
 
     #[test]
-    fn a_long_name_pushes_the_columns_along_rather_than_being_cut() {
-        // A truncated buffer name is one you cannot switch to by reading it,
-        // and the columns after it are only decoration.
+    fn names_and_modes_are_fitted_by_screen_cells_without_moving_later_columns() {
+        use crate::ui::width::{cells, cut};
         let (ctx, env) = editor();
-        let long = "a-really-quite-long-buffer-name-indeed";
         run(
-            &format!(r#"(buffer-create "{long}" 'fundamental-mode) (buffer-list)"#),
+            r#"(make-mode 'very-long-dedicated-editing-mode)
+               (buffer-create "A-really-long-filename-in-the-project.rs" 'very-long-dedicated-editing-mode)
+               (buffer-create "日本語日本語日本語日本語日本語日本語.txt")
+               (buffer-create "12345678901234567890123")
+               (buffer-create "123456789012345678901234")
+               (buffer-list)"#,
             &env,
             &ctx,
         );
-        assert!(listing(&env, &ctx).contains(long));
+        let text = listing(&env, &ctx);
+        let header = text.lines().nth(1).unwrap();
+        assert_eq!(header.find("Size"), Some(28));
+        assert_eq!(header.find("Mode"), Some(41));
+        assert_eq!(header.find("File"), Some(61));
+        for row in text.lines().skip(2) {
+            assert_eq!(cells(row), 61, "{row}");
+            assert!(matches!(cut(row, 27, 2).as_str(), " 0" | " -"), "{row}");
+            assert!(!cut(row, 41, 1).trim().is_empty(), "{row}");
+        }
+        assert!(text.contains("A-really-lo…-project.rs 0"));
+        assert!(text.contains("very-long…ting-mode "));
+        assert!(text.contains("日本語日本…語日本語.txt"));
+        assert!(text.contains("12345678901234567890123 0"));
+        assert!(text.contains("12345678901…45678901234 0"));
+    }
+
+    #[test]
+    fn shortened_names_still_identify_distinct_buffers_after_marking() {
+        let (ctx, env) = editor();
+        let first = "report-2026-first-edition.txt";
+        let second = "report-2026-second-edition.txt";
+        run(
+            &format!(
+                r#"(setq buffer-list-name-width 12 buffer-list-mode-width 8)
+                         (buffer-create "{first}") (buffer-create "{second}") (buffer-list)"#
+            ),
+            &env,
+            &ctx,
+        );
+        let text = listing(&env, &ctx);
+        assert_eq!(text.matches("repor…n.txt ").count(), 2);
+        assert_eq!(text.lines().nth(1).unwrap().find("File"), Some(37));
+        press_on(first, 'm', &env, &ctx);
+        assert_eq!(marks_of(first, &env, &ctx), "> ");
+        assert_eq!(marks_of(second, &env, &ctx), "  ");
+        press_on(second, '=', &env, &ctx);
+        assert!(ctx.get_echo_message().contains(second));
+        run("(buffer-list-refresh) (buffer-list-select)", &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), second);
+    }
+
+    #[test]
+    fn fields_keep_combining_marks_with_their_letters_and_controls_on_one_line() {
+        let (ctx, env) = editor();
+        for (text, expected) in [
+            ("ab\u{301}cdexy", "ab\u{301}…xy "),
+            ("abcdef\u{301}xy", "ab…xy "),
+            ("x\ty\rz", "x y z "),
+            ("a\nb", "a b   "),
+        ] {
+            env.set_variable("sample".into(), LispExp::string(text.into()));
+            assert_eq!(
+                run("(buffer-list--field sample 6)", &env, &ctx),
+                LispExp::string(expected.into())
+            );
+        }
     }
 
     // ----------------------------------------------------------------
@@ -351,12 +410,9 @@ mod tests {
 
     /// The listing's line for the buffer NAME, counting from 1.
     fn line_of(name: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> usize {
-        listing(env, ctx)
-            .lines()
-            .position(|line| {
-                line.get(4..)
-                    .is_some_and(|rest| rest.starts_with(&format!("{name} ")))
-            })
+        run("(mapcar 'buffer-list--live (buffer-list--rows))", env, ctx)
+            .iter()
+            .position(|row| matches!(row, LispExp::String(s) if s.as_str() == name))
             .map(|n| n + 1)
             .unwrap_or_else(|| panic!("{name} is not listed:\n{}", listing(env, ctx)))
     }
@@ -408,7 +464,7 @@ mod tests {
         run(
             &format!(
                 r#"(find-file "{}") (goto-char (point-max)) (insert " after")"#,
-                path.display()
+                path.to_string_lossy().replace('\\', "/")
             ),
             env,
             ctx,

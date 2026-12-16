@@ -838,7 +838,8 @@ chiudono nulla; le altre varianti, più rare, con il loro nome.
 `tui_main` (`src/tui/mod.rs`) disegna un `Backend` (@remoto-schermo):
 `Local`, l'editor del processo, o `Remote`, una sessione a cui il client è
 attaccato; ciò che segue è uguale per entrambi. Attiva la modalità raw e
-l'incolla «bracketed», rileva la profondità di colore (`COLORTERM`, `TERM`),
+l'incolla «bracketed», rileva la profondità di colore da `COLORTERM`,
+`TERM` e su Windows anche da `WT_SESSION`,
 avvia l'editor su di sé con `FrontEnd::start` (@front-end) --- dichiara le
 capacità, dà le dimensioni iniziali con `first_size`, per `Local`
 `frame-width` e `frame-height`, e registra la callback --- e poi gira finché
@@ -7419,9 +7420,11 @@ finestra copre.
 Con una faccia `default` senza colori non si emette nulla in più.
 
 I colori sono risolti dal front-end secondo la profondità del terminale:
-24 bit con `COLORTERM` che contiene `truecolor` o `24bit`; il cubo a 256 colori
-(o la scala di grigi, se più vicina) con `TERM` che contiene `256color`;
-altrimenti la voce più vicina dei 16 colori della tavolozza, nell'ordine di
+24 bit con `COLORTERM` che contiene `truecolor` o `24bit`. Su Windows anche
+`WT_SESSION` non vuota abilita i 24 bit, salvo con `TERM=dumb`. In assenza
+di queste indicazioni, con `256color` in `TERM` si usa il cubo a 256 colori
+(o la scala di grigi, se più vicina). Negli altri casi si sceglie la voce
+più vicina dei 16 colori della tavolozza, nell'ordine di
 `NAMED_COLORS`. Un indice passa com'è a 256 colori e a 24 bit, così il
 terminale lo mostra con la sua tavolozza; a 16 colori passano com'è i primi
 sedici, e degli altri si prende la voce più vicina all'RGB di xterm. Oltre a
@@ -8054,9 +8057,9 @@ egui, come dice @gui.
   terminali lo disattivano, e la risposta arriverebbe mescolata ai tasti; entrano
   con l'incolla. Il base64 è scritto a mano: venti righe, dove un crate sarebbe
   una dipendenza in più per un alfabeto.
-+ *Nel dubbio, meno colori.* La profondità si legge da `COLORTERM` e `TERM`, e
-  si indovina in basso: un terminale a 24 bit che riceve un indice della
-  tavolozza mostra un colore vicino, mentre uno a 16 colori che riceve una
++ *Nel dubbio, meno colori.* La profondità si legge da `COLORTERM`, `TERM` e
+  su Windows anche da `WT_SESSION`. Un terminale a 24 bit che riceve un indice
+  della tavolozza mostra un colore vicino, mentre uno a 16 colori che riceve una
   sequenza a 24 bit non mostra nulla di utile. La tavolozza è la tabella
   `NAMED_COLORS` del core, una sola: il colore di una voce è quello che l'utente
   ha dato al suo terminale. Con 256 colori vince il più vicino tra il cubo e la
@@ -13305,6 +13308,11 @@ la storia della finestra con il focus, `window-history` (@primitive-finestre).
   Le primitive `buffer-size` e `buffer-read-only-p` leggono un buffer per
   nome senza selezionarlo. La dimensione comprende anche il testo nascosto
   da una restrizione.
++ *Colonne.* Nome e modo occupano 24 e 20 celle, spazio finale compreso.
+  Le variabili `buffer-list-name-width` e `buffer-list-mode-width` cambiano
+  le larghezze. Per i valori lunghi la vista conserva le due estremità
+  separate da `…`. Il tasto `=` mostra il nome e il modo completi.
+  La colonna della dimensione si adatta al conteggio più lungo.
 + *Righe e identità.* La vista associa a ogni riga un’intestazione o una
   coppia di nome e numero, e conserva la versione del testo. Una modifica
   manuale invalida la corrispondenza. Il numero e i segni vivono nel buffer

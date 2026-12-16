@@ -125,11 +125,15 @@ SETTING A FACE
 
     A colour is "#rrggbb", "#rgb", or one of sixteen names, which
     `list-colors' gives: black, red, green, yellow, blue, magenta, cyan and
-    white, and each of them with bright- in front. It is drawn as asked on
-    a terminal that says, in COLORTERM, that it shows any colour; on one
-    that says 256color in TERM, as the nearest of its 256; on any other, as
-    the nearest of its sixteen, which are the terminal's own. A name always
-    lands on the colour of the same name.
+    white, and each of them with bright- in front. Named colours use the
+    terminal's own palette.
+
+    The text interface sends exact RGB colours when COLORTERM contains
+    truecolor or 24bit. On Windows, a nonempty WT_SESSION also identifies
+    Windows Terminal as RGB capable unless TERM is dumb. Otherwise rsedit
+    picks the nearest of 256 colours if TERM contains 256color, or one
+    of sixteen if it does not. A nonempty NO_COLOR disables colours.
+    Restart rsedit after changing these environment variables.
 
 THE SIXTEEN COLOURS
     A program in a terminal may ask for one of the 256 colours of xterm by

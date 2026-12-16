@@ -17,25 +17,34 @@ pub enum ColorDepth {
 }
 
 impl ColorDepth {
-    /// Returns the depth the environment claims: 24-bit when `COLORTERM`
-    /// says `truecolor` or `24bit`, 256 colours when `TERM` says `256color`,
-    /// sixteen otherwise. Guessing low draws an approximate colour, guessing
-    /// high nothing useful.
+    /// Windows Terminal sets WT_SESSION even when neither of the usual
+    /// colour hints is set. Only trust it on the Windows host.
     pub fn detect() -> ColorDepth {
+        let windows_terminal =
+            cfg!(windows) && std::env::var_os("WT_SESSION").is_some_and(|id| !id.is_empty());
         ColorDepth::from_env(
             std::env::var("COLORTERM").ok().as_deref(),
             std::env::var("TERM").ok().as_deref(),
+            windows_terminal,
         )
     }
 
-    /// Returns the depth COLORTERM and TERM claim, as [`Self::detect`] reads
-    /// them from the environment.
-    pub fn from_env(colorterm: Option<&str>, term: Option<&str>) -> ColorDepth {
-        let colorterm = colorterm.unwrap_or_default();
-        if colorterm.contains("truecolor") || colorterm.contains("24bit") {
+    /// Keep a conservative fallback for unknown terminals. NO_COLOR is
+    /// handled separately by the renderer for every colour depth.
+    pub fn from_env(
+        colorterm: Option<&str>,
+        term: Option<&str>,
+        windows_terminal: bool,
+    ) -> ColorDepth {
+        let colorterm = colorterm.unwrap_or_default().to_ascii_lowercase();
+        let term = term.unwrap_or_default().to_ascii_lowercase();
+        if colorterm.contains("truecolor")
+            || colorterm.contains("24bit")
+            || (windows_terminal && term != "dumb")
+        {
             return ColorDepth::TrueColor;
         }
-        if term.unwrap_or_default().contains("256color") {
+        if term.contains("256color") {
             return ColorDepth::Ansi256;
         }
         ColorDepth::Ansi16

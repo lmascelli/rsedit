@@ -17,12 +17,11 @@
   "The column the names start at, after the mark, the save flag, the modified
 flag and a space.")
 
-(defconst buffer-list-name-width 24
-  "How many columns the names take. A longer name pushes the rest of its line
-along rather than being cut.")
+(defvar buffer-list-name-width 24
+  "Screen columns for Buffer, including one space. Minimum 7. Refresh with g.")
 
-(defconst buffer-list-mode-width 20
-  "How many columns the mode names take, by the same rule.")
+(defvar buffer-list-mode-width 20
+  "Screen columns for Mode, including one space. Minimum 5. Refresh with g.")
 
 (defvar buffer-list-sort-key nil
   "Order by name, size, mode, file or recent. With nil keep the supplied order.")
@@ -54,28 +53,55 @@ A function of a buffer name may also return its group label.")
   (buffer-put 'buffer-list--save nil name))
 
 (defun buffer-list--one-line (text)
-  "Keep TEXT on one display line even when a file name contains a newline."
-  (if (string-match-p "\n" text) (string-join (split-string text "\n") " ") text))
+  "Keep TEXT on one line and prevent tabs from moving the next column."
+  (when (string-match-p "[\n\r\t]" text)
+    (dolist (sep '("\n" "\r" "\t"))
+      (setq text (string-join (split-string text sep) " "))))
+  text)
 
-(defun buffer-list--pad (text width)
-  "Pad TEXT to WIDTH display columns, always leaving a separating space."
-  (concat text (make-string (max 1 (- width (string-width text))) " ")))
+(defun buffer-list--shorten (text limit)
+  "Fit TEXT in LIMIT cells, keeping both ends around a middle ellipsis."
+  (if (<= (string-width text) limit) text
+    (let ((left 0) (right (length text)) (room (floor (/ (- limit 1) 2))))
+      ;; Count whole characters, giving any unused cell to the suffix.
+      (while (<= (string-width (elt text left)) room)
+        (setq room (- room (string-width (elt text left))) left (+ left 1)))
+      (setq room (- limit 1 (string-width (substring text 0 left))))
+      (while (<= (string-width (elt text (- right 1))) room)
+        (setq right (- right 1) room (- room (string-width (elt text right)))))
+      ;; A combining mark belongs to the omitted base, not to the ellipsis.
+      (while (and (< right (length text)) (= 0 (string-width (elt text right))))
+        (setq right (+ right 1)))
+      (concat (substring text 0 left) "…" (substring text right)))))
+
+(defun buffer-list--field (text width)
+  "Fit TEXT to WIDTH screen cells including a final separator."
+  (string-pad (buffer-list--shorten (buffer-list--one-line text) (- width 1)) width))
 
 (defun buffer-list--size (name)
   "Count characters, excluding the listing's own changing text."
   (if (equal name buffer-list-buffer-name) 0 (buffer-size name)))
 
-(defun buffer-list--line (name)
-  "Format the marks, name, size, access, mode and file of NAME."
+(defun buffer-list--marks (name)
+  "Return the two editable flags for NAME."
   (concat (or (buffer-list--mark-of name) " ")
-          (if (buffer-get 'buffer-list--save name) "S" " ")
+          (if (buffer-get 'buffer-list--save name) "S" " ")))
+
+(defun buffer-list--columns (name size access mode file size-width)
+  "Lay out both the header and the rows with a common SIZE-WIDTH."
+  (concat (buffer-list--field name (max 7 (floor buffer-list-name-width)))
+          (string-pad size size-width) access
+          (buffer-list--field mode (max 5 (floor buffer-list-mode-width)))
+          (buffer-list--one-line file)))
+
+(defun buffer-list--line (name size size-width)
+  "Format NAME with its SIZE label in the listing's SIZE-WIDTH cells."
+  (concat (buffer-list--marks name)
           (if (buffer-modified-p name) "* " "  ")
-          (buffer-list--pad (buffer-list--one-line name) buffer-list-name-width)
-          (buffer-list--pad (if (equal name buffer-list-buffer-name) "-"
-                                 (format "%d" (buffer-list--size name))) 9)
-          (if (buffer-read-only-p name) "RO  " "    ")
-          (buffer-list--pad (symbol-name (major-mode name)) buffer-list-mode-width)
-          (buffer-list--one-line (or (buffer-file-name name) ""))))
+          (buffer-list--columns name size
+                                (if (buffer-read-only-p name) "RO  " "    ")
+                                (symbol-name (major-mode name))
+                                (or (buffer-file-name name) "") size-width)))
 
 (defun buffer-list--matches (name kind pattern)
   "Test NAME against one filter or mark criterion."
@@ -110,9 +136,9 @@ A function of a buffer name may also return its group label.")
            (cond ((stringp root) root) ((eq root 'timeout) "Pending") (t "No project"))))
         (t (or (funcall buffer-list-group-by name) "Other"))))
 
-(defun buffer-list--key (name)
-  "Compute the sort key once for NAME."
-  (cond ((eq buffer-list-sort-key 'size) (- 0 (buffer-list--size name)))
+(defun buffer-list--key (name size)
+  "Compute the sort key once for NAME, reusing its SIZE."
+  (cond ((eq buffer-list-sort-key 'size) (- 0 size))
         ((eq buffer-list-sort-key 'mode) (symbol-name (major-mode name)))
         ((eq buffer-list-sort-key 'file) (or (buffer-file-name name) ""))
         ((eq buffer-list-sort-key 'name) (downcase name))
@@ -126,7 +152,7 @@ A function of a buffer name may also return its group label.")
       (string< (car left) (car right))))
 
 (defun buffer-list--entries (names filters)
-  "Filter and order NAMES without widening the scope supplied by the tab."
+  "Filter and order NAMES into rows of (GROUP KEY NAME SIZE-LABEL)."
   (let ((items nil))
     (when (eq buffer-list-sort-key 'recent)
       (let ((allowed (listed--map names)))
@@ -136,7 +162,10 @@ A function of a buffer name may also return its group label.")
         (setq names (reverse names))))
     (dolist (name names)
       (when (and (major-mode name) (buffer-list--accept name filters))
-        (setq items (cons (list (buffer-list--group name) (buffer-list--key name) name) items))))
+        (let* ((size (buffer-list--size name))
+               (label (if (equal name buffer-list-buffer-name) "-" (format "%d" size))))
+          (setq items (cons (list (buffer-list--group name) (buffer-list--key name size)
+                                  name label) items)))))
     (setq items (reverse items))
     (when (or buffer-list-group-by (memq buffer-list-sort-key '(size mode file name)))
       (setq items (sort items 'buffer-list--before)))
@@ -159,27 +188,31 @@ A function of a buffer name may also return its group label.")
   "Draw the visible rows. Follow ANCHOR across changes in order."
   (let* ((filters (buffer-get 'buffer-list--filters))
          (closed (buffer-get 'buffer-list--closed))
-         (items (buffer-list--entries (listed-buffer-names) filters))
+         (items (buffer-list--entries (listed-buffer-names) filters)) (size-width 9)
          (total (length items)) (lines nil) (rows nil) (at 2) (first nil) (found nil))
+    ;; Never abbreviate a count. Widen Size for the whole table if needed.
+    (dolist (item items)
+      (setq size-width (max size-width (+ 1 (length (nth 3 item))))))
     (while items
       (let* ((group (car (car items))) (hidden (and group (member group closed)))
              (members nil))
         (while (and items (equal group (car (car items))))
-          (setq members (cons (nth 2 (car items)) members) items (cdr items)))
+          (setq members (cons (car items) members) items (cdr items)))
         (when group
           (setq at (+ at 1) rows (cons group rows))
           (when (equal anchor group) (setq found at))
           (setq lines (cons (format "[%s] %s (%d)" (if hidden "+" "-")
                                     (buffer-list--one-line group) (length members)) lines)))
         (unless hidden
-          (dolist (name (reverse members))
-            (let ((row (cons name (buffer-list--token name))))
-              (setq at (+ at 1) rows (cons row rows) lines (cons (buffer-list--line name) lines))
+          (dolist (item (reverse members))
+            (let* ((name (nth 2 item)) (row (cons name (buffer-list--token name))))
+              (setq at (+ at 1) rows (cons row rows)
+                    lines (cons (buffer-list--line name (nth 3 item) size-width) lines))
               (unless first (setq first at))
               (when (equal anchor row) (setq found at)))))))
     (let ((text (concat (buffer-list--summary total filters) "\n"
-                        (buffer-list--pad "    Buffer" (+ buffer-list-name-column buffer-list-name-width))
-                        "Size     RO  " (buffer-list--pad "Mode" buffer-list-mode-width) "File\n"
+                        (make-string buffer-list-name-column " ")
+                        (buffer-list--columns "Buffer" "Size" "RO  " "Mode" "File" size-width) "\n"
                         (if lines (string-join (reverse lines) "\n")
                             "No matching buffers. Use / / to clear filters."))))
       (set-buffer-read-only nil)
@@ -223,6 +256,12 @@ A function of a buffer name may also return its group label.")
   "Refresh the listing and keep the same buffer under point if visible."
   (when (buffer-list--here) (buffer-list--draw (buffer-list--row))))
 
+(defcommand buffer-list-show-name () nil
+  "Show the complete buffer name and major mode for the row at point."
+  (let ((name (buffer-list--name-here)))
+    (if name (message "%s  (%s)" name (major-mode name))
+        (message "No buffer on this line"))))
+
 (defcommand buffer-list-select () nil
   "Visit the buffer here, or fold or unfold a group heading."
   (let ((row (buffer-list--row)))
@@ -254,13 +293,13 @@ A function of a buffer name may also return its group label.")
       (when (> (length (window-list)) 1) (other-window) (switch-to-buffer name)))))
 
 (defun buffer-list--update-line (name)
-  "Redraw only NAME's row when the selection changes."
-  (let ((text (buffer-list--line name)))
+  "Update only the flags so the row keeps the widths of its header."
+  (let ((text (buffer-list--marks name)))
     (beginning-of-line)
     (let ((start (point)))
       (set-buffer-read-only nil)
       (unwind-protect
-          (progn (delete-region start (+ start (length (current-line))))
+          (progn (delete-region start (+ start (length text)))
                  (insert text)
                  (goto-char start)
                  (buffer-put 'buffer-list--tick (buffer-modified-tick))
@@ -708,6 +747,7 @@ Example:
 (define-key 'buffer-list-mode "p" 'previous-line)
 (define-key 'buffer-list-mode "q" '(close-buffer buffer-list-buffer-name))
 
+(define-key 'buffer-list-mode "=" 'buffer-list-show-name)
 (define-key 'buffer-list-mode "j" 'buffer-list-jump)
 (define-key 'buffer-list-mode "o" 'buffer-list-other-window)
 (define-key 'buffer-list-mode "," 'buffer-list-cycle-sort)

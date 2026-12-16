@@ -1245,13 +1245,33 @@ fn colour_depth_is_read_from_the_environment_and_guesses_low() {
         (None, Some("xterm"), Ansi16),
         (None, None, Ansi16),
         (Some("nonsense"), Some("vt100"), Ansi16),
+        (Some("TrueColor"), None, TrueColor),
+        (None, Some("XTERM-256COLOR"), Ansi256),
     ] {
         assert_eq!(
-            ColorDepth::from_env(colorterm, term),
+            ColorDepth::from_env(colorterm, term, false),
             expected,
             "COLORTERM={colorterm:?} TERM={term:?}"
         );
     }
+}
+
+#[test]
+fn windows_terminal_preserves_rgb_even_without_colorterm() {
+    for term in [None, Some(""), Some("xterm-256color")] {
+        let depth = ColorDepth::from_env(None, term, true);
+        assert_eq!(depth, TrueColor);
+        let style = Style {
+            fg: Some(Color::rgb(11, 72, 131)),
+            bg: Some(Color::rgb(12, 73, 132)),
+            ..Style::plain()
+        };
+        let frame = frame_with_style(style, depth);
+        let enabled = !crossterm::style::Colored::ansi_color_disabled_memoized();
+        assert_eq!(frame.contains("\u{1b}[38;2;11;72;131m"), enabled);
+        assert_eq!(frame.contains("\u{1b}[48;2;12;73;132m"), enabled);
+    }
+    assert_eq!(ColorDepth::from_env(None, Some("dumb"), true), Ansi16);
 }
 
 /// A highlight naming a row the view does not have is ignored rather than

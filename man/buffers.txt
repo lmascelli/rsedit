@@ -39,6 +39,7 @@ SYNOPSIS
     (buffer-list)
     (ibuffer)
     (buffer-list-jump)
+    (buffer-list-show-name)
     (buffer-list-other-window)
     (buffer-list-filter-by-name REGEXP)
     (buffer-list-filter-by-mode REGEXP)
@@ -121,6 +122,18 @@ THE BUFFER LIST
     *, means there are unsaved changes. Size counts characters in the
     whole buffer, even if narrowed. The listing omits its own size. RO
     means read-only. Mode and File show the major mode and visited path.
+
+    Buffer and Mode take 24 and 20 screen columns, including a space.
+    Long values keep both ends with … in the middle. Press = for the
+    full name and mode. Jump, filters, sorting and actions always use
+    the complete names. Size widens for the largest count. File shows
+    the full path.
+
+    To change the widths, set these in init.lisp and refresh with g.
+    The minimum widths are 7 for Buffer and 5 for Mode.
+
+        (setq buffer-list-name-width 32
+              buffer-list-mode-width 18)
 
     Use n and p to move, j to jump by name with completion, Return to
     visit a buffer, o to visit it in another window and q to close the
@@ -367,6 +380,7 @@ KEYS IN BUFFER LIST MODE
     D                       buffer-list-kill
     S                       buffer-list-save
     g                       buffer-list-refresh
+    =                       buffer-list-show-name
     j                       buffer-list-jump
     o                       buffer-list-other-window
     ,                       buffer-list-cycle-sort
