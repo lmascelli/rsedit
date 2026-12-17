@@ -604,11 +604,12 @@ mod tests {
         );
         run("(findings-list)", &env, &ctx);
         run("(next-error)", &env, &ctx);
-        // The producer speaks again: a second finding, after the first.
+        // Insert findings on both sides of the visited one.
         run(
             &format!(
                 "(finding-set 'lint {file:?}
-                   '((:start (1 . 1) :severity error :message \"e\")
+                   '((:start (1 . 0) :severity error :message \"before\")
+                     (:start (1 . 1) :severity error :message \"e\")
                      (:start (3 . 2) :severity error :message \"new\")))"
             ),
             &env,
@@ -660,6 +661,32 @@ mod tests {
                 sandbox.path()
             )
         );
+    }
+
+    #[test]
+    fn grouping_and_filtering_keep_only_visible_findings_navigable() {
+        let sandbox = Sandbox::new("filters");
+        let a = sandbox.file("a.txt", TEXT);
+        let b = sandbox.file("b.txt", TEXT);
+        let (ctx, env) = editor();
+        run(
+            &format!(
+                "(finding-set 'lint {a:?} '((:start (1 . 0) :severity error :message \"a\")))
+                 (finding-set 'check {b:?} '((:start (2 . 0) :severity hint :message \"b\")))
+                 (findings-list-under {:?})",
+                sandbox.path()
+            ),
+            &env,
+            &ctx,
+        );
+        let check = |src| assert!(run(src, &env, &ctx).is_truthy(), "{src}");
+        check("(goto-line 3) (findings-list-group) (= (line-number-at-point) 5)");
+        check("(findings-list-previous) (= (line-number-at-point) 3)");
+        check("(findings-list-next) (= (line-number-at-point) 5)");
+        check("(findings-list-producer) (= (length (buffer-get 'findings--rows)) 1)");
+        check("(findings-list-severity) (null (buffer-get 'findings--rows))");
+        check("(findings-list-reset) (= (length (buffer-get 'findings--rows)) 2)");
+        check("(findings-list-show) (eq (major-mode) 'findings-list-mode)");
     }
 
     #[test]

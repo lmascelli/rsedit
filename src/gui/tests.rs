@@ -1262,6 +1262,23 @@ fn tab_click(
 }
 
 #[test]
+fn a_long_unicode_label_keeps_the_tab_close_button_in_reach() {
+    let app = app();
+    expression(&app.core, r#"(tab-new "b")"#);
+    let mut bar = frame(&app.core).tab_bar.unwrap();
+    bar.tabs[1].text = "界abc".repeat(150);
+    let ctx = egui::Context::default();
+    let (_, drawn) = tab_frame(&ctx, &bar, &mut 0., Vec::new());
+    let rect = drawn[1];
+    assert!(rect.width() < 300.);
+    let at = Pos2::new(rect.right() - PADDING.x - CLOSE / 2., rect.center().y);
+    assert_eq!(
+        tab_click(&ctx, &bar, at, egui::PointerButton::Primary),
+        Some(TabBarAction::Close(TabId(1)))
+    );
+}
+
+#[test]
 fn a_click_on_a_tab_selects_it_its_cross_or_the_middle_button_close_it_and_plus_makes_one() {
     let app = app();
     expression(&app.core, r#"(progn (tab-new "b") (tab-new "c"))"#);

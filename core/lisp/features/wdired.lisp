@@ -7,6 +7,7 @@
 (require 'dired)
 (require 'dired-details)
 (make-mode 'wdired-mode)
+(make-mode 'wdired-preview-mode)
 
 (defvar wdired-allow-to-change-permissions t
   "Allow editing permission characters in short and long local listings.")
@@ -38,7 +39,7 @@
       (set-major-mode 'wdired-mode)
       (set-buffer-read-only nil)
       (goto-char (or start (car (car ranges))))
-      (message "Wdired: C-c C-c to apply, C-c C-k to discard")))))
+      (message "Wdired: C-c C-p preview   C-c C-c apply   C-c C-k discard")))))
 
 (defun wdired--move (backward)
   "Visit the next field, or the preceding one when BACKWARD is true."
@@ -56,6 +57,7 @@
 (defun wdired--leave (session anchor)
   "Close the session, even if the directory has since disappeared."
   (set-buffer-read-only t)
+  (wdired--clear-review)
   (set-buffer-editable-ranges nil)
   (buffer-put 'wdired--session nil)
   (set-major-mode 'dired-mode)
@@ -72,8 +74,9 @@
   (let ((session (buffer-get 'wdired--session)))
     (when session (wdired--leave session (nth 1 session)))))
 
-(defun wdired--reject (reason)
+(defun wdired--reject (reason &optional field)
   "Stop before writing anything. Leave the fields open for correction."
+  (when field (goto-char (car field)))
   (message "Wdired: %s" reason)
   (throw 'wdired-invalid nil))
 
@@ -94,24 +97,26 @@
       (dired--parse-permissions text)))
 
 (defun wdired--collect-changes (session)
-  "Return (OLD NEW ATTRIBUTES NEW-MODE) for each changed row.
+  "Return (OLD NEW ATTRIBUTES NEW-MODE NAME-RANGE MODE-RANGE) for each changed row.
 OLD and NEW are full paths without directory suffixes. A nil mode means keep."
   (let ((ranges (buffer-editable-ranges)) (dir (dired--directory)) (changes nil))
     (unless (and (= (length ranges) (nth 3 session)) (not (buffer-narrowed-p)))
       (wdired--reject "Field bounds changed or buffer narrowed"))
     (dolist (row (car session))
       (let* ((entry (car row)) (attrs (cdr entry)) (old (car entry))
+             (permission-field (and (cdr row) (car ranges)))
              (mode (and (cdr row) (wdired--parse-mode attrs (wdired--text (car ranges))))))
         (when (cdr row)
-          (unless mode (wdired--reject (format "Invalid permissions for %s" old)))
+          (unless mode (wdired--reject (format "Invalid permissions for %s" old) permission-field))
           (when (= mode (cdr (assoc 'mode attrs))) (setq mode nil))
           (setq ranges (cdr ranges)))
         (let ((name (wdired--text (car ranges))))
           (when (or (member name '("" "." "..")) (string-match-p "[/\n\r\t\\x00]" name)
                     (and (assoc 'windows-read-only attrs) (not (wdired--windows-name-p name))))
-            (wdired--reject (format "Invalid name for %s" old)))
+            (wdired--reject (format "Invalid name for %s" old) (car ranges)))
           (when (or mode (not (equal old name)))
-            (setq changes (cons (list (concat dir old) (concat dir name) attrs mode) changes))))
+            (setq changes (cons (list (concat dir old) (concat dir name) attrs mode
+                                      (car ranges) permission-field) changes))))
         (setq ranges (cdr ranges))))
     (reverse changes)))
 
@@ -137,15 +142,15 @@ OLD and NEW are full paths without directory suffixes. A nil mode means keep."
         (unless (and (eq (car fresh) 'ok)
                      (equal (wdired--attribute attrs 'version)
                             (wdired--attribute (nth 1 fresh) 'version)))
-          (wdired--reject (format "Missing or changed since listing: %s" old)))
+          (wdired--reject (format "Missing or changed since listing: %s" old) (nth 4 change)))
         (when (member id ids)
-          (wdired--reject (format "Multiple edits of hard links to the same file: %s" old)))
-        (when (member key seen) (wdired--reject (format "Duplicate destination: %s" new)))
+          (wdired--reject (format "Multiple edits of hard links to the same file: %s" old) (nth 4 change)))
+        (when (member key seen) (wdired--reject (format "Duplicate destination: %s" new) (nth 4 change)))
         ;; A case-only rename may resolve to the source itself on Windows.
         ;; Still require its exact identity and a no-replace kernel move.
         (unless (or (assoc new changes)
                     (wdired--available new (and windows (equal (downcase old) key) id)))
-          (wdired--reject (format "Destination occupied or inaccessible: %s" new)))
+          (wdired--reject (format "Destination occupied or inaccessible: %s" new) (nth 4 change)))
         (setq seen (cons key seen) ids (cons id ids))))))
 
 (defun wdired--temporary (reserved)
@@ -240,6 +245,87 @@ There is no atomic compare-and-chmod. Report partial failures individually."
     (cond ((null change) path)
           ((equal bare path) (nth 1 change))
           (t (file-name-as-directory (nth 1 change))))))
+
+(defun wdired--clear-review ()
+  "Remove the marks of the last preview."
+  (remove-overlays 'wdired-review)
+  (buffer-put 'wdired--review-tick nil))
+
+(defun wdired--check-review ()
+  "A further edit invalidates the marks, including an undo."
+  (let ((tick (buffer-get 'wdired--review-tick)))
+    (when (and tick (not (= tick (buffer-modified-tick))))
+      (wdired--clear-review))))
+
+(add-hook 'wdired-mode "post-command-hook" 'wdired--check-review)
+(define-face 'wdired-changed nil nil '("bold" "underline"))
+
+(defun wdired--mark (range)
+  "Mark a changed field in the source listing."
+  (make-overlay (car range) (nth 1 range) 'wdired-changed 1 'wdired-review))
+
+(defun wdired--mode-label (attrs mode)
+  "The permission field as it appears in the listing."
+  (if (assoc 'windows-read-only attrs)
+      (if (= mode 292) "R" "-")
+      (substring (dired--format-permissions (wdired--attribute attrs 'type) mode) 1)))
+
+(defun wdired--preview (changes)
+  "Show final destinations, omitting temporary names used to resolve cycles."
+  (let ((source (current-buffer)) (dir (dired--directory))
+        (name "*Wdired Preview*") (serial 1) (renames 0) (modes 0) (lines nil))
+    (while (member name (all-buffer-names))
+      (setq serial (+ serial 1) name (format "*Wdired Preview*<%d>" serial)))
+    (dolist (change changes)
+      (let* ((old (car change)) (new (nth 1 change))
+             (attrs (nth 2 change)) (mode (nth 3 change))
+             (line (prin1-to-string (file-name-nondirectory old))))
+        (unless (equal old new)
+          (wdired--mark (nth 4 change))
+          (setq renames (+ renames 1)
+                line (concat line " → " (prin1-to-string (file-name-nondirectory new)))))
+        (when mode
+          (wdired--mark (nth 5 change))
+          (setq modes (+ modes 1)
+                line (concat line "   [" (wdired--mode-label attrs (wdired--attribute attrs 'mode))
+                             " → " (wdired--mode-label attrs mode) "]")))
+        (setq lines (cons line lines))))
+    (buffer-put 'wdired--review-tick (buffer-modified-tick))
+    (buffer-create name :mode 'wdired-preview-mode :role 'view)
+    (switch-to-buffer name)
+    (buffer-put 'wdired--source source)
+    (set-buffer-read-only nil)
+    (insert (format "Snapshot   %d entries   Renames %d   Permissions %d\n"
+                    (length changes) renames modes)
+            dir "\n" (string-join (reverse lines) "\n") "\n")
+    (set-buffer-modified-p nil)
+    (set-buffer-read-only t)
+    (goto-char 0)
+    (message "No changes written. q returns to Wdired; C-c C-c there applies the current edits.")))
+
+(defcommand wdired-preview () nil
+  "Validate and review edits without writing files. Apply rechecks the listing."
+  (let ((session (buffer-get 'wdired--session)))
+    (when (and session (eq (major-mode) 'wdired-mode))
+      (wdired--clear-review)
+      (catch 'wdired-invalid
+        (let ((changes (wdired--collect-changes session)))
+          (wdired--validate changes)
+          (if changes (wdired--preview changes) (message "Wdired: no changes")))))))
+
+(defcommand wdired-preview-quit () nil
+  "Close this snapshot and return to the source if still open."
+  (when (eq (major-mode) 'wdired-preview-mode)
+    (let ((name (current-buffer)) (source (buffer-get 'wdired--source)))
+      (when (member source (all-buffer-names)) (switch-to-buffer source))
+      (close-buffer name))))
+
+(define-key 'wdired-preview-mode "q" 'wdired-preview-quit)
+(define-key 'wdired-preview-mode "<esc>" 'wdired-preview-quit)
+(define-key 'wdired-mode "C-c C-p" 'wdired-preview)
+(menu-bar-add '("Wdired" "Preview") 'wdired-preview nil :mode 'wdired-mode)
+(add-syntax-rule 'wdired-preview-mode "^Snapshot.*" 'keyword)
+(add-syntax-rule 'wdired-preview-mode " → (.*)$" 'string 1)
 
 (defcommand wdired-finish-edit () nil
   "Validate the entire edit, apply checked renames, then change permissions."

@@ -85,7 +85,9 @@ fn items(
                 keys,
                 id,
             } => {
-                let button = egui::Button::new(label.as_str()).shortcut_text(keys.as_str());
+                let button = egui::Button::new(label.as_str())
+                    .selected(label.ends_with("  ✓"))
+                    .shortcut_text(keys.as_str());
                 let response = ui.add_enabled(*enabled, button);
                 if response.clicked() {
                     *chosen = Some(*id);

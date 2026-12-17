@@ -321,6 +321,15 @@ fn visit_index<B: BufferTrait>(
         // A place a fold hides opens, now: a preview leaves the buffer before
         // the command ends, which opens the folds of the current one only.
         ctx.with_current_buffer_mut(|buf| buf.reveal_point());
+        if preview {
+            let id = ctx.get_focused_window_id();
+            let at = ctx.with_current_buffer(|buf| buf.text.cursor_pos_1d());
+            ctx.windows_mut(|windows| {
+                if let Some(window) = windows.root_mut().window_mut(id) {
+                    window.preview_point = Some(at);
+                }
+            });
+        }
     }
 
     if preview {
@@ -591,12 +600,13 @@ primitive!(set_results_buffer, args, _env, ctx, {
     Ok(ELispExp::string(name))
 });
 
-pub const RESULTS_PUT_DOC: &str = "(results-put PATTERN OVER ENTRIES &optional BUFFER): Attach \
+pub const RESULTS_PUT_DOC: &str = "(results-put PATTERN OVER ENTRIES &optional BUFFER CURRENT): Attach \
          ENTRIES to BUFFER, or to the current buffer when BUFFER is nil or left off, as a list of \
          places, make it the list `next-error' walks, and return how many there are. PATTERN and \
          OVER say what was looked for, and where. An entry is (KIND SOURCE LINE COLUMN OFFSET TEXT MATCH-START MATCH-END), \
          and all but KIND and SOURCE may be left off; a ninth element is the line of BUFFER it \
-         is shown on, which is otherwise taken to follow one header line.\n\n\
+         is shown on, which is otherwise taken to follow one header line. CURRENT is the \
+         zero-based index to resume from, nil to start over, or omitted to keep the old index.\n\n\
          Example:\n\
          (results-put \"lint\" \"the project\" '((\"file\" \"src/main.rs\" 12)))";
 
@@ -656,6 +666,17 @@ primitive!(results_put, args, _env, ctx, {
     {
         results.current = current.filter(|index| *index < results.len());
         results.marked = marked;
+    }
+    if let Some(current) = args.get(4) {
+        results.current = match current {
+            ELispExp::Number(n) if *n >= 0. && *n < count as f64 => Some(*n as usize),
+            _ => None,
+        };
+        if results.current.is_none() {
+            if let Some(previous) = results.marked.take() {
+                unmark(ctx, &previous, TARGET_CATEGORY);
+            }
+        }
     }
     attach(ctx, &buffer, results);
     ctx.set_current_results(Some(buffer));

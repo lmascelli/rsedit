@@ -453,6 +453,18 @@ mod tests {
     }
 
     #[test]
+    fn compilation_preview_keeps_focus_on_the_output() {
+        use crate::buffer::BufferTrait;
+        let sandbox = Sandbox::new("preview");
+        let path = sandbox.file("thing.rs", "one\ntwo\nthree\n");
+        let (ctx, env) = editor();
+        compilation_with(&format!("$ make\n{path}:2:1: here\n"), &env, &ctx);
+        run("(goto-line 2) (compilation-show)", &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), "*compile*");
+        assert_eq!(ctx.with_buffer("thing.rs", |buf| buf.text.cursor_pos()), Some((1, 0)));
+    }
+
+    #[test]
     fn the_compilation_output_stays_visible_beside_the_file() {
         // The point of having it in a buffer: you read the next complaint
         // without going back for it.

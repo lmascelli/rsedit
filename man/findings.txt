@@ -2,6 +2,13 @@ NAME
     findings - what tools have said about files, kept, drawn and listed
 
 SYNOPSIS
+    (findings-list-next)
+    (findings-list-previous)
+    (findings-list-group)
+    (findings-list-severity)
+    (findings-list-producer)
+    (findings-list-fresh)
+    (findings-list-reset)
     (finding-set PRODUCER FILE ENTRIES &optional UNIT)
     (finding-clear PRODUCER &optional FILE)
     (findings-for-file FILE)
@@ -164,8 +171,15 @@ THE LIST
     The list is the one M-g n and M-g p walk (see searching), and Return
     goes to the finding on the cursor's line. Before each step of M-g n
     the list is asked of the findings again, so that it says what the
-    producers say now; g does the same at once. Its entries are counted by
-    the line they are on, one to a line after the first.
+    producers say now; g does the same at once. The last visited finding
+    remains the starting point if it is still visible.
+
+    G groups by file or restores the flat list. Use n and p to skip
+    headers and Space or o to preview a location. Press s to cycle
+    through error, warning, info, hint and all severities. Use f to
+    restrict the list to the producer at point or lift that restriction.
+    Use h to hide or show stale findings. The header shows active filters
+    and the visible and total counts. Press a to clear all filters.
 
 LIMITS
     A place past the end of its line stops at the end of the line, and a
@@ -241,11 +255,17 @@ KEYS
     M-g p                   previous-error
 
 KEYS IN FINDINGS LIST MODE
+    n                       findings-list-next
+    p                       findings-list-previous
+    G                       findings-list-group
+    s                       findings-list-severity
+    f                       findings-list-producer
+    h                       findings-list-fresh
+    a                       findings-list-reset
+    <space>                 findings-list-show
     <ret>                   findings-list-goto
     o                       findings-list-show
     g                       findings-list-refresh
-    n                       next-line
-    p                       previous-line
     q                       results-quit
 
 SEE ALSO

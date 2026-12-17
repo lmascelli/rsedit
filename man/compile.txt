@@ -2,6 +2,7 @@ NAME
     compile - run a build and jump to what it complained about
 
 SYNOPSIS
+    (compilation-show)
     (compile COMMAND &optional BUFFER)
     (compile-buffer-file PROGRAM)
     (compilation-recompile)
@@ -247,6 +248,8 @@ KEYS
     M-g p                   previous-error
 
 KEYS IN COMPILATION MODE
+    o                       compilation-show
+    <space>                 compilation-show
     <ret>                   compilation-goto
     n                       compilation-next
     p                       compilation-previous

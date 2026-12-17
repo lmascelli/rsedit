@@ -148,6 +148,10 @@ pub struct Window {
     /// from it.
     pub followed: Option<usize>,
 
+    /// A preview returns focus to the list before the next frame. Only
+    /// its destination should follow this offset, for that frame alone.
+    pub preview_point: Option<usize>,
+
     /// How many of the frame's columns it gave to its gutter when the last
     /// frame was composed, zero for none: what a click's column is counted
     /// from.
@@ -184,6 +188,7 @@ impl Window {
         self.row_lines = Vec::new();
         self.point = None;
         self.followed = None;
+        self.preview_point = None;
     }
 
     /// Returns window ID showing BUFFER_NAME, from its top, with a status
@@ -203,6 +208,7 @@ impl Window {
             show_mode_line: true,
             point: None,
             followed: None,
+            preview_point: None,
             gutter_width: 0,
             prompt: None,
             history: Vec::new(),

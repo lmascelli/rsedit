@@ -141,15 +141,23 @@ names none."
         (goto-line here)
         count)))
 
-(defcommand compilation-goto () nil
-  "Open this line's location using the shared results policy."
+(defun compilation--visit (preview)
+  "Visit the location on this line, keeping focus here when PREVIEW is true."
   (let ((index (compilation--index-here))
         (output (current-buffer)))
     (if (null index)
         (message "No file and line on this line")
         (progn
           (compilation--rebuild output)
-          (results-visit index output)))))
+          (results-visit index output preview)))))
+
+(defcommand compilation-goto () nil
+  "Open this line's location using the shared results policy."
+  (compilation--visit nil))
+
+(defcommand compilation-show () nil
+  "Show this location while keeping focus in the compilation buffer."
+  (compilation--visit t))
 
 ;; ---------------------------------------------------------------------------
 ;; Walking the complaints
@@ -474,6 +482,8 @@ Example:
 ;; `M-g n' and `M-g p' are bound in common-keymaps.lisp: they walk whatever
 ;; list was made last, by any producer.
 
+(define-key 'compilation-mode "o" 'compilation-show)
+(define-key 'compilation-mode "<space>" 'compilation-show)
 (define-key 'compilation-mode "<ret>" 'compilation-goto)
 ;; A double click on a line chooses it, as Return does: the `mouse' page.
 (put 'compilation-mode 'double-click-command 'compilation-goto)
@@ -485,6 +495,7 @@ Example:
 (define-key 'compilation-mode "C-c C-k" 'shell-command-kill)
 
 ;; The Compile menu, on the bar of an output: the `menus' page.
+(menu-bar-add '("Compile" "Show Location") 'compilation-show nil :mode 'compilation-mode)
 (menu-bar-add '("Compile" "Go to Place") 'compilation-goto nil :mode 'compilation-mode)
 (menu-bar-add '("Compile" "Next Place") 'compilation-next nil :mode 'compilation-mode)
 (menu-bar-add '("Compile" "Previous Place") 'compilation-previous nil

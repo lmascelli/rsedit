@@ -131,9 +131,11 @@ fn show_tab(
     (fg, bg): (Color32, Color32),
 ) -> (Option<TabBarAction>, Rect) {
     let font = TextStyle::Button.resolve(ui.style());
-    let galley = ui
-        .painter()
-        .layout_no_wrap(tab.text.trim().to_string(), font, fg);
+    let mut job = egui::text::LayoutJob::simple_singleline(tab.text.trim().to_owned(), font, fg);
+    job.wrap.max_width = (ui.clip_rect().width() - 2.5 * PADDING.x - CLOSE).clamp(32., 220.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = ui.painter().layout_job(job);
     let size = Vec2::new(
         PADDING.x * 2. + galley.size().x + PADDING.x / 2. + CLOSE,
         PADDING.y * 2. + galley.size().y.max(CLOSE),
@@ -147,6 +149,9 @@ fn show_tab(
     let close = ui.interact(close_rect, response.id.with("close"), Sense::click());
 
     let hovered = response.hovered() || close.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     let fill = if !tab.selected && hovered {
         bg.lerp_to_gamma(fg, 0.12)
     } else {
@@ -190,7 +195,7 @@ fn show_tab(
         response.scroll_to_me(None);
     }
     let response = response.on_hover_text(format!("{}: {}", tab.name, tab.buffer));
-    let close = close.on_hover_text("Close tab");
+    let close = close.on_hover_text(format!("Close tab {}", tab.name));
     let asked = if close.clicked() || close.middle_clicked() || response.middle_clicked() {
         Some(TabBarAction::Close(tab.tab))
     } else if response.clicked() {

@@ -2,6 +2,8 @@ NAME
     wdired - edit file names and attributes in a Dired listing
 
 SYNOPSIS
+    (wdired-preview)
+    (wdired-preview-quit)
     (wdired-change-to-wdired-mode)
     (wdired-finish-edit)
     (wdired-abort-changes)
@@ -65,7 +67,18 @@ SAFETY AND LIMITS
     changes run last. If one fails, successful renames and permission
     changes remain in effect.
 
+PREVIEW
+    C-c C-p checks the proposed changes and shows a read-only snapshot
+    of the renames and permissions without writing to disk. Press q or
+    Escape to return. Editing invalidates the field highlights. Review
+    again with C-c C-p or use C-c C-c to recheck and apply the edits.
+
+KEYS IN WDIRED PREVIEW MODE
+    q                       wdired-preview-quit
+    <esc>                   wdired-preview-quit
+
 KEYS IN WDIRED MODE
+    C-c C-p                 wdired-preview
     C-c C-c                 wdired-finish-edit
     C-x C-q                 wdired-finish-edit
     C-c C-k                 wdired-abort-changes

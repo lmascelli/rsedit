@@ -2485,6 +2485,29 @@ mod tests {
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
+    fn wdired_preview_keeps_edits_and_rechecks_conflicts_on_finish() {
+        let sandbox = Sandbox::new("preview");
+        let source = sandbox.file("a", "original");
+        let (ctx, env) = setup();
+        open_on(&sandbox, "a", &env, &ctx);
+        run("(wdired-change-to-wdired-mode)", &env, &ctx);
+        edit_field(0, "new", &env, &ctx);
+        run("(wdired-preview)", &env, &ctx);
+        let text = listing(&env, &ctx);
+        assert!(text.contains("Renames 1") && text.contains("new"), "{text}");
+        assert!(run("(buffer-read-only-p)", &env, &ctx).is_truthy());
+        assert!(source.exists() && !source.with_file_name("new").exists());
+        run("(wdired-preview-quit)", &env, &ctx);
+        assert!(listing(&env, &ctx).contains("new"));
+        let dest = sandbox.file("new", "occupied");
+        run("(wdired-finish-edit)", &env, &ctx);
+        assert!(run("(eq (major-mode) 'wdired-mode)", &env, &ctx).is_truthy());
+        assert_eq!(std::fs::read_to_string(source).unwrap(), "original");
+        assert_eq!(std::fs::read_to_string(dest).unwrap(), "occupied");
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
     fn wdired_protects_decorations_and_aborts_text_edits() {
         let sandbox = Sandbox::new("abort");
         sandbox.file("à name.rs", "");
@@ -2528,6 +2551,11 @@ mod tests {
         for (i, name) in ["b", "a", "d", "long è"].iter().enumerate() {
             edit_field(i, name, &env, &ctx);
         }
+        run("(wdired-preview)", &env, &ctx);
+        let text = listing(&env, &ctx);
+        assert!(text.contains("\"a\" → \"b\"") && text.contains("\"b\" → \"a\""), "{text}");
+        assert!(!text.contains(".wdired-"));
+        run("(wdired-preview-quit)", &env, &ctx);
         assert_eq!(
             std::fs::read_to_string(sandbox.path().join("a")).unwrap(),
             "a"
@@ -2588,6 +2616,10 @@ mod tests {
         edit_field(0, "rwxr-x---", &env, &ctx);
         edit_field(1, "renamed", &env, &ctx);
         edit_field(2, "moved-link", &env, &ctx);
+        run("(wdired-preview)", &env, &ctx);
+        let text = listing(&env, &ctx);
+        assert!(text.contains("Permissions 1") && text.contains("rwxr-x---"), "{text}");
+        run("(wdired-preview-quit)", &env, &ctx);
         run("(wdired-finish-edit)", &env, &ctx);
         assert_eq!(
             sandbox

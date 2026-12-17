@@ -51,7 +51,7 @@ SYNOPSIS
     (results-entry N &optional BUFFER)
     (results-state &optional BUFFER)
     (results-visit N &optional BUFFER PREVIEW)
-    (results-put PATTERN OVER ENTRIES &optional BUFFER)
+    (results-put PATTERN OVER ENTRIES &optional BUFFER CURRENT)
     (results-display BUFFER HEIGHT &optional SELECT)
     (results-file-name FILE &optional DIRECTORY)
     (results-quit)
@@ -275,7 +275,9 @@ LIMITS
 LISTS FROM LISP
     A list of places is a set of entries attached to a buffer, and any code
     can make one: `results-put' attaches entries to a buffer and makes it
-    the list M-g n walks. An entry is
+    the list M-g n walks. CURRENT sets the zero-based index of the last
+    visited entry. Omit it to preserve the index or pass nil to start
+    over. An entry is
 
         (KIND SOURCE LINE COLUMN OFFSET TEXT MATCH-START MATCH-END)
 
@@ -361,6 +363,7 @@ KEYS IN ISEARCH MODE
     <esc>                   minibuffer-cancel
 
 KEYS IN OCCUR MODE
+    <space>                 occur-show
     <ret>                   occur-goto
     o                       occur-show
     n                       next-line

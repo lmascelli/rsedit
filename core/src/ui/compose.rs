@@ -296,6 +296,15 @@ impl LayoutNode {
                         )
                     })
                     .unwrap_or((None, false, Visibility::whole(1)));
+                // Ignore a superseded preview if another command has already
+                // moved point in the shared buffer before this frame.
+                let preview = win.preview_point.take().is_some_and(|at| {
+                    point_and_size.is_some_and(|(_, _, offset, _)| offset == at)
+                });
+                let follows_points = follows_points || preview;
+                if preview {
+                    win.followed = None;
+                }
                 // No buffer is numbered as an empty one.
                 let (point_line, line_count) = point_and_size
                     .map(|(line, _, _, count)| (line, count))

@@ -1045,6 +1045,23 @@ mod tests {
         assert_eq!(shown(&ctx, &env), ["*scratch*", "*Occur*"]);
     }
 
+    #[test]
+    fn preview_scrolls_the_target_before_it_regains_focus() {
+        let (ctx, env) = with_view(&format!("{}TODO\n", "line\n".repeat(90)));
+        let target = ctx.get_focused_window_id();
+        run(r#"(occur "TODO")"#, &env, &ctx);
+        let listing = ctx.get_focused_window_id();
+        let top = || ctx.windows(|windows| windows.root().window(target).unwrap().scroll_y);
+        shown(&ctx, &env);
+        assert_eq!(top(), 0);
+        run("(goto-line 2) (occur-show)", &env, &ctx);
+        shown(&ctx, &env);
+        assert_eq!(ctx.get_focused_window_id(), listing);
+        assert!((80..=90).contains(&top()));
+        ctx.select_window(target);
+        assert_eq!(run("(line-number-at-point)", &env, &ctx), LispExp::number(91.));
+    }
+
     /// o shows the match and leaves the focus in the list. It put the list
     /// straight back over the match, in the same window.
     #[test]
