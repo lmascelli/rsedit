@@ -416,6 +416,15 @@ impl<B: BufferTrait> Keymap<B> {
     pub fn is_empty(&self) -> bool {
         self.bindings.is_empty()
     }
+
+    /// Replace the executable bindings and their derived prefixes.
+    ///
+    /// Character and key handlers belong to the keymap itself
+    /// and survive recompilation of its configured bindings.
+    pub fn replace_bindings(&mut self, compiled: Self) {
+        self.bindings = compiled.bindings;
+        self.prefixes = compiled.prefixes;
+    }
 }
 
 /// Fills KEYMAPS with the few bindings written in Rust: `M-x`, the arrows,

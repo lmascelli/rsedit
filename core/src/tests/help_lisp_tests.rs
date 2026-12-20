@@ -953,4 +953,73 @@ mod tests {
             .unwrap();
         assert!(manual.contains("Plugin's demo page"), "{manual:?}");
     }
+
+    #[test]
+    fn prefix_help_identifies_the_named_keymap() {
+        let (ctx, env) = editor();
+
+        run(
+            r#"
+        (make-keymap 'tools-map)
+
+        (define-prefix nil "C-z" 'tools-map)
+
+        (define-map-key 'tools-map "a" 'forward-char)
+        "#,
+            &env,
+            &ctx,
+        );
+
+        press('z', true, &ctx, &env);
+        press('h', true, &ctx, &env);
+
+        let page = page(&ctx);
+
+        assert_says(&page, "C-z continues with:");
+        assert_says(&page, "Named keymap: tools-map");
+        assert_says(&page, "Prefixes: C-z");
+        assert_says(&page, "C-z a");
+        assert_says(&page, "forward-char");
+    }
+
+    #[test]
+    fn prefix_help_lists_other_paths_to_the_same_map() {
+        let (ctx, env) = editor();
+
+        run(
+            r#"
+        (make-keymap 'tools-map)
+
+        (define-prefix nil "C-z" 'tools-map)
+        (define-prefix nil "<f8>" 'tools-map)
+
+        (define-map-key 'tools-map "a" 'forward-char)
+        "#,
+            &env,
+            &ctx,
+        );
+
+        press('z', true, &ctx, &env);
+        press('h', true, &ctx, &env);
+
+        let page = page(&ctx);
+
+        assert_says(&page, "Named keymap: tools-map");
+        assert_says(&page, "Prefixes: <f8>, C-z");
+    }
+
+    #[test]
+    fn implicit_prefix_help_keeps_its_original_layout() {
+        let (ctx, env) = editor();
+
+        press('x', true, &ctx, &env);
+        press('h', true, &ctx, &env);
+
+        let page = page(&ctx);
+
+        assert_says(&page, "C-x continues with:");
+        assert_says(&page, "C-x C-f");
+
+        assert!(!page.contains("Named keymap:"));
+    }
 }

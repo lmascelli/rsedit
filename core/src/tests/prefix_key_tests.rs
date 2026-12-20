@@ -81,6 +81,85 @@ mod tests {
         );
     }
 
+    #[test]
+    fn nested_prefixes_resolve_only_the_complete_sequence() {
+        let (ctx, env) = editor_with("alpha beta");
+
+        eval_str(
+            r#"
+        (defun nested-command ()
+            (set-mark))
+
+        (define-key nil "C-c w a" 'nested-command)
+        "#,
+            &env,
+            &ctx,
+        )
+            .expect("bind a nested key sequence");
+
+        // First prefix.
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+
+        assert!(
+            ctx.with_buffer("*scratch*", |b| b.mark.is_none())
+            .expect("*scratch*"),
+            "the first prefix must not execute a command"
+        );
+
+        // Second prefix.
+        press(&ctx, &env, KeyCode::Char('w'), plain());
+
+        assert!(
+            ctx.with_buffer("*scratch*", |b| b.mark.is_none())
+            .expect("*scratch*"),
+            "the nested prefix must not execute a command"
+        );
+
+        // Complete sequence.
+        press(&ctx, &env, KeyCode::Char('a'), plain());
+
+        assert!(
+            ctx.with_buffer("*scratch*", |b| b.mark.is_some())
+            .expect("*scratch*"),
+            "the complete sequence must execute the command"
+        );
+
+        assert_eq!(text_of(&ctx), "alpha beta");
+    }
+
+    #[test]
+    fn bindings_sharing_a_nested_prefix_are_independent() {
+        let (ctx, env) = editor_with("alpha beta");
+
+        eval_str(
+            r#"
+        (define-key nil "C-c w f" 'forward-char)
+        (define-key nil "C-c w b" 'backward-char)
+        "#,
+            &env,
+            &ctx,
+        )
+            .expect("bind commands sharing a nested prefix");
+
+        assert_eq!(point_1d(&ctx), 0);
+
+        // C-c w f
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+        press(&ctx, &env, KeyCode::Char('w'), plain());
+        press(&ctx, &env, KeyCode::Char('f'), plain());
+
+        assert_eq!(point_1d(&ctx), 1);
+
+        // C-c w b
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+        press(&ctx, &env, KeyCode::Char('w'), plain());
+        press(&ctx, &env, KeyCode::Char('b'), plain());
+
+        assert_eq!(point_1d(&ctx), 0);
+
+        assert_eq!(text_of(&ctx), "alpha beta");
+    }
+
     /// The first key of a sequence must not reach the buffer as text, which is
     /// what would happen if it fell through to the self-insert binding.
     #[test]
@@ -202,6 +281,55 @@ mod tests {
             "",
             "nothing is pending once the sequence completes"
         );
+    }
+
+    // ---------------- nested prefixes ----------------
+
+    #[test]
+    fn nested_prefixes_keep_the_complete_pending_sequence() {
+        let (ctx, env) = editor_with("alpha beta");
+
+        eval_str(
+            r#"
+        (define-key nil "C-c w f" 'forward-char)
+        (define-key nil "C-c w b" 'backward-char)
+        "#,
+            &env,
+            &ctx,
+        )
+            .expect("bind nested sequences");
+
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+
+        assert_eq!(
+            ctx.snapshot(&env, 80, 24).pending_input,
+            "C-c-"
+        );
+
+        press(&ctx, &env, KeyCode::Char('w'), plain());
+
+        assert_eq!(
+            ctx.snapshot(&env, 80, 24).pending_input,
+            "C-c w-"
+        );
+
+        assert_eq!(point_1d(&ctx), 0);
+        assert_eq!(text_of(&ctx), "alpha beta");
+
+        press(&ctx, &env, KeyCode::Char('f'), plain());
+
+        assert_eq!(point_1d(&ctx), 1);
+        assert_eq!(
+            ctx.snapshot(&env, 80, 24).pending_input,
+            ""
+        );
+
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+        press(&ctx, &env, KeyCode::Char('w'), plain());
+        press(&ctx, &env, KeyCode::Char('b'), plain());
+
+        assert_eq!(point_1d(&ctx), 0);
+        assert_eq!(text_of(&ctx), "alpha beta");
     }
 
     // ---------------- the machinery underneath ----------------
@@ -389,6 +517,40 @@ mod tests {
         );
     }
 
+    // -------------------- remapping a binding ----------------------------
+
+    #[test]
+    fn redefining_a_nested_binding_preserves_its_siblings() {
+        let (ctx, env) = editor_with("alpha beta");
+
+        eval_str(
+            r#"
+        (define-key nil "C-c w a" 'forward-char)
+        (define-key nil "C-c w b" 'forward-char)
+
+        (define-key nil "C-c w a" 'backward-char)
+        "#,
+            &env,
+            &ctx,
+        )
+            .expect("redefine a nested binding");
+
+        // The sibling binding must still work.
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+        press(&ctx, &env, KeyCode::Char('w'), plain());
+        press(&ctx, &env, KeyCode::Char('b'), plain());
+
+        assert_eq!(point_1d(&ctx), 1);
+
+        // The redefined binding must run the new command.
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+        press(&ctx, &env, KeyCode::Char('w'), plain());
+        press(&ctx, &env, KeyCode::Char('a'), plain());
+
+        assert_eq!(point_1d(&ctx), 0);
+        assert_eq!(text_of(&ctx), "alpha beta");
+    }
+
     // ---------------- default bindings that are sequences ----------------
 
     #[test]
@@ -567,5 +729,478 @@ mod tests {
         ] {
             assert!(eval_str(call, &env, &ctx).is_err(), "{call}");
         }
+    }
+
+
+    // ----------------------------------------------------------------
+    // Named keymaps from Lisp
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn lisp_can_define_a_named_keymap() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-keymap 'command-map)
+        (define-prefix nil "C-c" 'command-map)
+        (define-map-key 'command-map "a" '(insert "A"))
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+
+        assert_eq!(text_of(&ctx), "");
+
+        press(&ctx, &env, KeyCode::Char('a'), plain());
+
+        assert_eq!(text_of(&ctx), "A");
+    }
+
+    #[test]
+    fn declaring_a_named_keymap_again_preserves_bindings() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-keymap 'command-map)
+        (define-map-key 'command-map "a" '(insert "A"))
+
+        (make-keymap 'command-map)
+        (define-map-key 'command-map "b" '(insert "B"))
+
+        (define-prefix nil "C-c" 'command-map)
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        for key in ['a', 'b'] {
+            press(&ctx, &env, KeyCode::Char('c'), ctrl());
+            press(&ctx, &env, KeyCode::Char(key), plain());
+        }
+
+        assert_eq!(text_of(&ctx), "AB");
+    }
+
+    #[test]
+    fn lisp_can_share_a_named_keymap_between_prefixes() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-keymap 'command-map)
+
+        (define-prefix nil "C-c" 'command-map)
+        (define-prefix nil "C-z" 'command-map)
+
+        (define-map-key 'command-map "a" '(insert "A"))
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        for prefix in ['c', 'z'] {
+            press(
+                &ctx,
+                &env,
+                KeyCode::Char(prefix),
+                ctrl(),
+            );
+
+            press(&ctx, &env, KeyCode::Char('a'), plain());
+        }
+
+        assert_eq!(text_of(&ctx), "AA");
+    }
+
+    #[test]
+    fn lisp_can_define_nested_named_keymaps() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-keymap 'command-map)
+        (make-keymap 'tools-map)
+
+        (define-prefix nil "C-c" 'command-map)
+        (define-prefix 'command-map "t" 'tools-map)
+
+        (define-map-key 'tools-map "a" '(insert "Tool"))
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+        press(&ctx, &env, KeyCode::Char('t'), plain());
+        press(&ctx, &env, KeyCode::Char('a'), plain());
+
+        assert_eq!(text_of(&ctx), "Tool");
+    }
+
+    #[test]
+    fn lisp_can_extend_a_named_keymap_from_a_mode() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-keymap 'command-map)
+        (define-prefix nil "C-c" 'command-map)
+
+        (define-map-key 'command-map "a" '(insert "A"))
+
+        (make-mode 'sample-mode)
+
+        (define-map-key
+            'command-map "b" '(insert "B") 'sample-mode)
+
+        (set-major-mode 'sample-mode)
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        for key in ['a', 'b'] {
+            press(&ctx, &env, KeyCode::Char('c'), ctrl());
+            press(&ctx, &env, KeyCode::Char(key), plain());
+        }
+
+        assert_eq!(text_of(&ctx), "AB");
+    }
+
+    #[test]
+    fn nil_removes_a_named_keymap_binding() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-keymap 'command-map)
+        (define-prefix nil "C-c" 'command-map)
+
+        (define-map-key 'command-map "a" '(insert "A"))
+        (define-map-key 'command-map "b" '(insert "B"))
+
+        (define-map-key 'command-map "a" nil)
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        assert!(
+            eval_str(
+                r#"(key-binding "C-c a")"#,
+                &env,
+                &ctx,
+            )
+            .unwrap()
+            .is_nil()
+        );
+
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+        press(&ctx, &env, KeyCode::Char('b'), plain());
+
+        assert_eq!(text_of(&ctx), "B");
+    }
+
+    #[test]
+    fn a_named_keymap_can_move_between_prefixes_from_lisp() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-keymap 'command-map)
+
+        (define-prefix nil "C-c" 'command-map)
+
+        (define-map-key 'command-map "a" '(insert "A"))
+
+        (define-prefix nil "C-c" nil)
+        (define-prefix nil "C-z" 'command-map)
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        assert!(
+            eval_str(
+                r#"(key-binding "C-c a")"#,
+                &env,
+                &ctx,
+            )
+            .unwrap()
+            .is_nil()
+        );
+
+        press(&ctx, &env, KeyCode::Char('z'), ctrl());
+        press(&ctx, &env, KeyCode::Char('a'), plain());
+
+        assert_eq!(text_of(&ctx), "A");
+    }
+
+    #[test]
+    fn lisp_rejects_circular_named_keymaps() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-keymap 'map-a)
+        (make-keymap 'map-b)
+
+        (define-prefix 'map-a "a" 'map-b)
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        let result = eval_str(
+            r#"(define-prefix 'map-b "b" 'map-a)"#,
+            &env,
+            &ctx,
+        );
+
+        assert!(result.is_err());
+
+        // The failed definition must not remain installed.
+        eval_str(
+            r#"
+        (define-prefix nil "C-c" 'map-a)
+        (define-map-key 'map-b "x" '(insert "X"))
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+        press(&ctx, &env, KeyCode::Char('a'), plain());
+        press(&ctx, &env, KeyCode::Char('x'), plain());
+
+        assert_eq!(text_of(&ctx), "X");
+    }
+
+    #[test]
+    fn named_keymap_primitives_reject_invalid_arguments() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            "(make-keymap 'command-map)",
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        for expression in [
+            "(make-keymap nil)",
+            "(make-keymap 123)",
+            r#"(make-keymap "")"#,
+
+            r#"(define-prefix nil "C-c" 'missing-map)"#,
+            r#"(define-prefix nil "C-" 'command-map)"#,
+
+            r#"(define-map-key 'missing-map "a" 'forward-char)"#,
+            r#"(define-map-key 'command-map "C-" 'forward-char)"#,
+            r#"(define-map-key 'command-map "a" 'forward-char 'missing-mode)"#,
+        ] {
+            assert!(
+                eval_str(expression, &env, &ctx).is_err(),
+                "{expression} should fail"
+            );
+        }
+    }
+
+    #[test]
+    fn lisp_remap_prefix_moves_every_command() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-keymap 'command-map)
+
+        (define-prefix nil "C-c" 'command-map)
+
+        (define-map-key 'command-map "a" '(insert "A"))
+        (define-map-key 'command-map "b" '(insert "B"))
+
+        (remap-prefix nil "C-c" "C-z")
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        for key in ['a', 'b'] {
+            press(&ctx, &env, KeyCode::Char('z'), ctrl());
+            press(&ctx, &env, KeyCode::Char(key), plain());
+        }
+
+        assert_eq!(text_of(&ctx), "AB");
+
+        assert!(
+            eval_str(
+                r#"(key-binding "C-c a")"#,
+                &env,
+                &ctx,
+            )
+            .unwrap()
+            .is_nil()
+        );
+    }
+
+    #[test]
+    fn lisp_remap_prefix_moves_mode_extensions() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-mode 'sample-mode)
+        (make-keymap 'command-map)
+
+        (define-prefix nil "C-c" 'command-map)
+
+        (define-map-key 'command-map "a" '(insert "A"))
+
+        (define-map-key
+            'command-map "b" '(insert "B") 'sample-mode)
+
+        (set-major-mode 'sample-mode)
+
+        (remap-prefix nil "C-c" "C-z")
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        for key in ['a', 'b'] {
+            press(&ctx, &env, KeyCode::Char('z'), ctrl());
+            press(&ctx, &env, KeyCode::Char(key), plain());
+        }
+
+        assert_eq!(text_of(&ctx), "AB");
+
+        assert!(
+            eval_str(
+                r#"(key-binding "C-c b")"#,
+                &env,
+                &ctx,
+            )
+            .unwrap()
+            .is_nil()
+        );
+    }
+
+    #[test]
+    fn lisp_can_remap_a_nested_prefix() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-keymap 'command-map)
+        (make-keymap 'tools-map)
+
+        (define-prefix nil "C-c" 'command-map)
+        (define-prefix 'command-map "t" 'tools-map)
+
+        (define-map-key 'tools-map "a" '(insert "Tool"))
+
+        (remap-prefix 'command-map "t" "m")
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+        press(&ctx, &env, KeyCode::Char('m'), plain());
+        press(&ctx, &env, KeyCode::Char('a'), plain());
+
+        assert_eq!(text_of(&ctx), "Tool");
+
+        assert!(
+            eval_str(
+                r#"(key-binding "C-c t a")"#,
+                &env,
+                &ctx,
+            )
+            .unwrap()
+            .is_nil()
+        );
+    }
+
+    #[test]
+    fn a_moved_prefix_leaves_its_old_key_free() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-keymap 'command-map)
+
+        (define-prefix nil "C-c" 'command-map)
+
+        (define-map-key 'command-map "a" '(insert "A"))
+
+        (remap-prefix nil "C-c" "C-z")
+
+        (define-key nil "C-c" '(insert "Copy"))
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+
+        assert_eq!(text_of(&ctx), "Copy");
+
+        press(&ctx, &env, KeyCode::Char('z'), ctrl());
+        press(&ctx, &env, KeyCode::Char('a'), plain());
+
+        assert_eq!(text_of(&ctx), "CopyA");
+    }
+
+    #[test]
+    fn a_failed_lisp_remap_keeps_the_original_prefix() {
+        let (ctx, env) = editor_with("");
+
+        eval_str(
+            r#"
+        (make-keymap 'command-map)
+
+        (define-prefix nil "C-c" 'command-map)
+
+        (define-map-key 'command-map "a" '(insert "A"))
+
+        (define-key nil "C-z" '(insert "Z"))
+        "#,
+            &env,
+            &ctx,
+        )
+            .unwrap();
+
+        let result = eval_str(
+            r#"(remap-prefix nil "C-c" "C-z")"#,
+            &env,
+            &ctx,
+        );
+
+        assert!(result.is_err());
+
+        press(&ctx, &env, KeyCode::Char('c'), ctrl());
+        press(&ctx, &env, KeyCode::Char('a'), plain());
+
+        press(&ctx, &env, KeyCode::Char('z'), ctrl());
+
+        assert_eq!(text_of(&ctx), "AZ");
     }
 }

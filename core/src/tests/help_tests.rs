@@ -106,6 +106,51 @@ mod tests {
     }
 
     #[test]
+    fn a_mode_can_extend_a_global_prefix() {
+        let (ctx, env) = editor();
+
+        run(
+            r#"
+        (define-key nil "C-c a" '(self-insert "A"))
+
+        (make-mode 'prefix-test-mode)
+
+        (define-key 'prefix-test-mode
+                    "C-c b"
+                    '(self-insert "B"))
+
+        (buffer-create "*prefix-test*" 'prefix-test-mode)
+        (switch-to-buffer "*prefix-test*")
+        "#,
+            &env,
+            &ctx,
+        );
+
+        // The global continuation must remain visible.
+        let (_, _, source) =
+            triple(&run(r#"(key-binding "C-c a")"#, &env, &ctx));
+
+        assert_eq!(source, "global");
+
+        // The mode contributes another continuation.
+        let (_, _, source) =
+            triple(&run(r#"(key-binding "C-c b")"#, &env, &ctx));
+
+        assert_eq!(source, "mode");
+
+        // Both bindings must actually execute.
+        press('c', true, &ctx, &env);
+        press('a', false, &ctx, &env);
+
+        assert_eq!(text(&ctx), "A");
+
+        press('c', true, &ctx, &env);
+        press('b', false, &ctx, &env);
+
+        assert_eq!(text(&ctx), "AB");
+    }
+
+    #[test]
     fn a_transient_map_hides_both() {
         let (ctx, env) = editor();
         run(
@@ -491,5 +536,179 @@ mod tests {
         let (_, target, source) = captured(&env, &ctx);
         assert!(target.contains("mode-answer"), "target was {target}");
         assert_eq!(source, "mode");
+    }
+
+    #[test]
+    fn keymap_prefixes_lists_every_configured_path() {
+        let (ctx, env) = editor();
+
+        run(
+            r#"
+        (make-keymap 'tools-map)
+
+        (define-prefix nil "<f8>" 'tools-map)
+        (define-prefix nil "<f9>" 'tools-map)
+        "#,
+            &env,
+            &ctx,
+        );
+
+        let paths = strings(&run(
+            "(keymap-prefixes 'tools-map)",
+            &env,
+            &ctx,
+        ));
+
+        assert_eq!(
+            paths,
+            vec!["<f8>", "<f9>"]
+        );
+    }
+
+    #[test]
+    fn prefix_keymaps_reports_the_named_map() {
+        let (ctx, env) = editor();
+
+        run(
+            r#"
+        (make-keymap 'tools-map)
+        (define-prefix nil "<f8>" 'tools-map)
+        "#,
+            &env,
+            &ctx,
+        );
+
+        assert_eq!(
+            run(
+                r#"(prefix-keymaps "<f8>")"#,
+                &env,
+                &ctx,
+            ),
+            run(
+                "(list 'tools-map)",
+                &env,
+                &ctx,
+            )
+        );
+    }
+
+    #[test]
+    fn implicit_prefixes_have_no_named_keymap() {
+        let (ctx, env) = editor();
+
+        run(
+            r#"(define-key nil "C-x C-f" 'find-file)"#,
+            &env,
+            &ctx,
+        );
+
+        assert!(
+            run(
+                r#"(prefix-keymaps "C-x")"#,
+                &env,
+                &ctx,
+            )
+            .is_nil()
+        );
+
+        assert!(
+            !run(
+                r#"(keys-with-prefix "C-x")"#,
+                &env,
+                &ctx,
+            )
+            .is_nil()
+        );
+    }
+
+    #[test]
+    fn introspection_follows_a_remapped_prefix() {
+        let (ctx, env) = editor();
+
+        run(
+            r#"
+        (make-keymap 'tools-map)
+
+        (define-prefix nil "<f8>" 'tools-map)
+
+        (define-map-key 'tools-map "a" 'my-command)
+
+        (remap-prefix nil "<f8>" "<f9>")
+        "#,
+            &env,
+            &ctx,
+        );
+
+        assert_eq!(
+            strings(&run(
+                "(keymap-prefixes 'tools-map)",
+                &env,
+                &ctx,
+            )),
+            vec!["<f9>"]
+        );
+
+        assert!(
+            run(
+                r#"(prefix-keymaps "<f8>")"#,
+                &env,
+                &ctx,
+            )
+            .is_nil()
+        );
+
+        assert_eq!(
+            run(
+                r#"(prefix-keymaps "<f9>")"#,
+                &env,
+                &ctx,
+            ),
+            run("(list 'tools-map)", &env, &ctx)
+        );
+
+        assert_eq!(
+            strings(&run(
+                "(where-is 'my-command)",
+                &env,
+                &ctx,
+            )),
+            vec!["<f9> a"]
+        );
+    }
+
+    #[test]
+    fn introspection_reports_complete_nested_prefixes() {
+        let (ctx, env) = editor();
+
+        run(
+            r#"
+        (make-keymap 'tools-map)
+        (make-keymap 'extra-map)
+
+        (define-prefix nil "<f8>" 'tools-map)
+
+        (define-prefix 'tools-map "e" 'extra-map)
+        "#,
+            &env,
+            &ctx,
+        );
+
+        assert_eq!(
+            strings(&run(
+                "(keymap-prefixes 'extra-map)",
+                &env,
+                &ctx,
+            )),
+            vec!["<f8> e"]
+        );
+
+        assert_eq!(
+            run(
+                r#"(prefix-keymaps "<f8> e")"#,
+                &env,
+                &ctx,
+            ),
+            run("(list 'extra-map)", &env, &ctx)
+        );
     }
 }

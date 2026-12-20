@@ -69,6 +69,7 @@ mod hooks_tests;
 mod indent_tests;
 mod isearch_count_tests;
 mod isearch_tests;
+mod keymap_tests;
 mod kill_ring_tests;
 mod language_mode_tests;
 mod layering_tests;

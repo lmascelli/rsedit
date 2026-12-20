@@ -4,7 +4,10 @@
 //! Design: `doc/architettura-editor.typ, <avvio>`.
 
 use super::*;
-use crate::paths::{AppDir, CACHE_DIR, CONFIG_DIR, DATA_DIR, DirOptions, STATE_DIR, app_dir};
+use crate::{
+    keymap::KeymapDefinition,
+    paths::{AppDir, CACHE_DIR, CONFIG_DIR, DATA_DIR, DirOptions, STATE_DIR, app_dir},
+};
 
 /// What the echo area says when the editor starts, until something has more
 /// to say.
@@ -103,6 +106,7 @@ impl<B: BufferTrait> EditorState<B> {
     fn new() -> Self {
         let mut keymaps = Keymap::new();
         fill_default_keymaps(&mut keymaps);
+        let definition = KeymapDefinition::from(&keymaps);
 
         // Made before the editor, so that the WorkManager's reports can go to
         // it.

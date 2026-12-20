@@ -55,6 +55,9 @@
 //!                takes input in. Of what is below, it uses only what a key
 //!                is bound to: ELispExp, whose type names EditorState.
 //!   commands.rs  the registry of what a name can mean as a command.
+//!   keymap.rs    how keys are configured. A sequence may run a command
+//!                or lead to a named keymap, so a whole family of bindings
+//!                can move together when its prefix changes.
 //!   ui/          a description of what to draw: windows and their layout,
 //!                faces and themes, the snapshot of a frame, what a front
 //!                end can draw. Draws nothing: there is no terminal, no
@@ -134,6 +137,7 @@ pub(crate) mod shipped_data;
 // -- what the editor takes in, and what a name can mean ----------------------
 pub(crate) mod commands;
 pub(crate) mod input;
+pub(crate) mod keymap;
 
 // -- the editor's own state, and the jobs that keep it up to date ------------
 pub(crate) mod editor;

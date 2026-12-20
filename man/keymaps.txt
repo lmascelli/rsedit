@@ -3,6 +3,10 @@ NAME
 
 SYNOPSIS
     (define-key MODE KEY COMMAND)
+    (make-keymap NAME)
+    (define-prefix PARENT KEY MAP)
+    (remap-prefix PARENT OLD-KEY NEW-KEY)
+    (define-map-key MAP KEY COMMAND &optional MODE)
     (set-local-keymap MODE)
     (set-transient-keymap BINDINGS &optional MESSAGE PASS-THROUGH)
     (clear-transient-keymap)
@@ -10,6 +14,8 @@ SYNOPSIS
     (repeat)
     (key-binding KEYS)
     (keys-with-prefix KEYS)
+    (keymap-prefixes NAME)
+    (prefix-keymaps KEYS)
     (keymap-bindings)
     (where-is COMMAND)
     (read-key-sequence FUNCTION)
@@ -91,6 +97,97 @@ PREFIXES
     C-c c compiles, C-c ! runs the region through a shell command, C-c t
     lists the themes -- and C-c with any other letter is yours.
 
+NAMED KEYMAPS
+    A named keymap holds bindings relative to a prefix. Changing
+    the prefix moves all the commands reached through it.
+
+    Create a map and give it a prefix:
+
+        (make-keymap 'tools-map)
+        (define-prefix nil "C-z" 'tools-map)
+
+    Bind commands inside the map:
+
+        (define-map-key 'tools-map "c" 'compile)
+        (define-map-key 'tools-map "t" 'theme-list)
+
+    C-z c now compiles and C-z t lists the themes. The commands
+    know only their keys inside the map.
+
+    Declaring an existing map again preserves its bindings.
+    Several modules can therefore contribute to the same map.
+
+    A map may have several prefixes:
+
+        (define-prefix nil "<f8>" 'tools-map)
+
+    Both C-z and <f8> now lead to the same commands.
+
+    A prefix may itself belong to a named map:
+
+        (make-keymap 'extra-map)
+        (define-prefix 'tools-map "e" 'extra-map)
+        (define-map-key 'extra-map "d" 'duplicate-line)
+
+    C-z e d and <f8> e d both duplicate the current line.
+
+MOVING A PREFIX
+    A named prefix can move without changing the commands that
+    belong to its map.
+
+        (make-keymap 'tools-map)
+        (define-prefix nil "C-z" 'tools-map)
+        (define-map-key 'tools-map "c" 'compile)
+
+        (remap-prefix nil "C-z" "<f8>")
+
+    What was C-z c is now <f8> c. The old prefix is free for
+    another binding.
+
+    The first argument names the map containing the prefix.
+    nil denotes the global map. A prefix inside another named
+    map can move independently:
+
+        (remap-prefix 'tools-map "e" "x")
+
+    Every command and mode extension reached through that prefix
+    follows it. Other prefixes leading to the same map keep
+    their bindings.
+
+    The old key must be a named prefix. A destination already
+    bound in the parent map is refused. If the move produces
+    conflicting bindings during expansion, the previous
+    configuration remains in effect.
+
+    A binding made directly with define-key keeps its physical
+    key sequence when a named prefix moves.
+
+MODE EXTENSIONS
+    The optional fourth argument of `define-map-key' restricts a
+    binding to a mode:
+
+        (define-map-key 'tools-map "b" 'my-build 'rust-mode)
+
+    The binding follows every prefix of tools-map and applies
+    only when rust-mode is active. Other modes keep their own
+    bindings under the same prefix.
+
+    A binding made directly with `define-key' keeps the physical
+    sequence it was given and takes precedence over an extension
+    of the same mode.
+
+REMOVING NAMED BINDINGS
+    A nil command removes a binding from a named map:
+
+        (define-map-key 'tools-map "c" nil)
+
+    A nil map removes a prefix association:
+
+        (define-prefix nil "C-z" nil)
+
+    The named map and its commands remain available through
+    any other prefix that leads to it.
+
 WHEN SOMETHING TAKES THE KEYBOARD
     A transient keymap is put up by something waiting for a key, and it is
     looked in before every other until it goes. There are three kinds, and
@@ -145,6 +242,24 @@ FINDING A KEY
     keys pressed to a function instead of running them, which is what C-h k
     does: it sets `*key-capture-function*', and setting that back to nil
     cancels it.
+
+    A named keymap can also be found by its prefixes, and the
+    prefixes by the name of the map.
+
+        (keymap-prefixes 'tools-map)
+        (prefix-keymaps "<f8>")
+
+    The first returns the configured key sequences as strings,
+    including the complete paths through enclosing maps. The
+    second returns the names of the maps associated with that
+    exact sequence, as symbols.
+
+    These describe the configured associations. A named map
+    may have a prefix even while it has no commands of its own.
+    A prefix made implicitly by a longer binding has no name.
+
+    The help key after a named prefix also shows the name of
+    the map and every other prefix leading to it.
 
 MOVING A KEY YOU DISLIKE
     The keys the editor comes with are `define-key' calls -- in
