@@ -560,18 +560,18 @@ its page shows on a line of its own: see `help--call'."
   (fuzzy-filter input (all-commands)))
 
 (defcommand describe-function () nil
-  "Ask which function to describe, completing over every one there is."
+  "Ask for a function or macro, starting with the name at point if known."
   (minibuffer-read "Describe function:"
                    (lambda (name) (unless (string= name "") (help-function name)))
                    'help--function-candidates
-                   nil))
+                   :initial (help--initial-name 'function (help--symbol-at-point))))
 
 (defcommand describe-variable () nil
-  "Ask which variable or hook to describe, completing over every one there is."
+  "Ask for a variable or hook, starting with the name at point if known."
   (minibuffer-read "Describe variable:"
                    (lambda (name) (unless (string= name "") (help-variable name)))
                    'help--variable-candidates
-                   nil))
+                   :initial (help--initial-name 'variable (help--symbol-at-point))))
 
 (defcommand where-is-command () nil
   "Ask which command to locate, and say which keys reach it."

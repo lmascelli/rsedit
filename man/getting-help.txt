@@ -69,6 +69,11 @@ DESCRIPTION
     functions are called with and which functions are on it, as `hooks'
     describes.
 
+    C-h f starts with the symbol at point if it names a function, command
+    or macro. C-h v does the same for a bound or documented variable or a
+    declared hook. Press Return to accept the name or edit it first. If the
+    name does not fit the question, the prompt starts empty.
+
     For a Lisp definition loaded from a file, C-h f shows a Defined in:
     link. Press Return or K there, or double-click it, to visit the opening
     parenthesis. The destination is the position at load time. Reload the

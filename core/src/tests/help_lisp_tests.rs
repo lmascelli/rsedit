@@ -83,6 +83,70 @@ mod tests {
     // A function
     // ----------------------------------------------------------------
 
+    fn help_prompt(key: char, ctx: &Ctx, env: &Arc<Env<Ctx>>) -> String {
+        press('h', true, ctx, env);
+        press(key, false, ctx, env);
+        assert!(ctx.minibuffer_is_open());
+        let LispExp::String(input) = run("(buffer-string)", env, ctx) else {
+            panic!("expected prompt text");
+        };
+        input.to_string()
+    }
+
+    #[test]
+    fn describe_function_starts_with_the_whole_name_and_return_accepts_it() {
+        let (ctx, env) = editor();
+        run(r#"(insert "(find-file path)") (goto-char 4)"#, &env, &ctx);
+        assert_eq!(help_prompt('f', &ctx, &env), "find-file");
+        run("(minibuffer-confirm)", &env, &ctx);
+        assert_says(&page(&ctx), "(find-file PATH)");
+    }
+
+    #[test]
+    fn describe_variable_starts_with_an_editable_name_even_when_its_value_is_nil() {
+        let (ctx, env) = editor();
+        run(
+            r#"(defvar probe-value nil) (defvar probe-value-two 42)
+               (insert "probe-value")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(help_prompt('v', &ctx, &env), "probe-value");
+        run(r#"(insert "-two") (minibuffer-confirm)"#, &env, &ctx);
+        assert_says(&page(&ctx), "Value: 42");
+    }
+
+    #[test]
+    fn help_prompts_only_offer_exact_names_in_the_requested_namespace() {
+        let (ctx, env) = editor();
+        run(
+            r#"(put 'documented-only 'variable-documentation "No value yet.")
+               (defun probe-both () 1) (defvar probe-both 2)"#,
+            &env,
+            &ctx,
+        );
+        for (text, function, variable) in [
+            ("save-match-data", true, false),
+            ("after-save-hook", false, true),
+            ("documented-only", false, true),
+            ("help-key", false, true),
+            ("probe-both", true, true),
+            ("find-fil", false, false),
+            ("unknown-probe-name", false, false),
+            ("  ", false, false),
+        ] {
+            run(&format!(r#"(clear-buffer) (insert "{text}")"#), &env, &ctx);
+            for (key, valid) in [('f', function), ('v', variable)] {
+                assert_eq!(
+                    help_prompt(key, &ctx, &env),
+                    if valid { text } else { "" },
+                    "C-h {key} on {text:?}"
+                );
+                run("(minibuffer-cancel)", &env, &ctx);
+            }
+        }
+    }
+
     #[test]
     fn a_command_links_to_its_declaration_in_the_already_open_file() {
         let (ctx, env) = editor();

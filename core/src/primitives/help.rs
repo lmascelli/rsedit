@@ -284,6 +284,40 @@ primitive!(function_source, args, env, ctx, {
     ]))
 });
 
+pub const HELP_INITIAL_NAME_DOC: &str = "(help--initial-name KIND NAME): Return the string NAME \
+         if it names a function or macro for KIND function, or a bound or documented variable \
+         or declared hook for KIND variable. Return nil for an unknown name or no name at point.";
+
+primitive!(help_initial_name, args, env, ctx, {
+    exact_arity(args, 2)?;
+    let ELispExp::String(name) = &args[1] else {
+        return Ok(ELispExp::nil());
+    };
+    // Probe the exact name without interning arbitrary buffer text, listing
+    // all completions or logging missing documentation for ordinary words.
+    let known = match args::name(args.first())?.as_str() {
+        "function" => {
+            matches!(
+                env.get_function(name),
+                Some(ELispExp::Lambda(_) | ELispExp::Primitive { .. } | ELispExp::Native { .. })
+            ) || matches!(env.get_macro(name), Some(ELispExp::Lambda(_)))
+        }
+        "variable" => {
+            env.get_variable(name).is_some()
+                || env
+                    .get_property(name, risp::VARIABLE_DOCUMENTATION)
+                    .is_some()
+                || ctx.hook_declaration(name).is_some()
+        }
+        _ => false,
+    };
+    Ok(if known {
+        args[1].clone()
+    } else {
+        ELispExp::nil()
+    })
+});
+
 pub const HELP_MACRO_DOC_DOC: &str = "(help--macro-doc SYMBOL): Return (ARGLIST DOC) for the \
          macro SYMBOL names, its parameters as strings and its docstring or nil, or nil when it \
          names no macro.";
@@ -345,6 +379,11 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("where-is", where_is, WHERE_IS_DOC);
     into.function("command-specs", command_specs, COMMAND_SPECS_DOC);
     into.function("function-source", function_source, FUNCTION_SOURCE_DOC);
+    into.function(
+        "help--initial-name",
+        help_initial_name,
+        HELP_INITIAL_NAME_DOC,
+    );
     into.function("help--macro-doc", help_macro_doc, HELP_MACRO_DOC_DOC);
     into.function(
         "read-key-sequence",
