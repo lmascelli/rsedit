@@ -10077,7 +10077,9 @@ recupero, sessione, log --- cioè `paths.rs`, `shipped_data.rs`,
 `editor/boot.rs`, `editor/loader.rs`, `editor/session.rs`, `editor/log.rs`,
 `managers/log.rs`, `editor/file_io.rs`, `jobs/autosave.rs`, e
 `primitives/files.rs` e `primitives/file_io.rs` per la copia di recupero di un
-file. Un file nuovo è controllato senza essere elencato; uno dell'elenco che
+file, e `primitives/help.rs`, che per `function-source` chiede se c'è ancora il
+file da cui una definizione è stata letta: il caricatore legge i suoi file da
+questa macchina. Un file nuovo è controllato senza essere elencato; uno dell'elenco che
 non tocca più il disco ne esce, perché il test lo segnala.
 
 Tre decisioni:
