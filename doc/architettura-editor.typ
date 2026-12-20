@@ -1587,11 +1587,105 @@ Da Lisp le keymap si cambiano con le primitive di `primitives/keymaps.rs`:
 che valuta la forma dell'ultimo comando dentro il comando che la ripete: ne
 eredita il gruppo di undo e gli hook, invece di aprirne altri dentro i suoi.
 
+=== Le mappe nominate e i percorsi <keymap-nominate>
+
+Un modulo che registra `b` in `tools-map` conosce il nome della mappa e il
+suffisso. Chi configura l'editor sceglie come raggiungerla. Con due accessi,
+`<f8>` e `<f9>`, il comando compare due volte. Spostare il primo su `<f10>`
+lascia intatto il secondo. Una sequenza scritta per intero con `define-key`
+rimane sui tasti indicati. In particolare i legami predefiniti sotto `C-c`
+restano sequenze fisiche.
+
+#key[
+  *Un prefisso implicito è un risultato della ricerca.* Se la definizione
+  contiene solo `<f8> b`, il primo tasto fa aspettare il secondo. Per spostare
+  tutto il gruppo con `remap-prefix` occorre invece che nella mappa padre
+  la chiave `<f8>` indichi esplicitamente una mappa nominata.
+]
+
+*Dalle definizioni ai tasti.* In `keymap.rs`, `KeymapDefinition` conserva
+per ogni sequenza una destinazione, `Command` o `Prefix`. La radice globale
+appartiene a `Modes`. Il suo `KeymapRegistry` associa i nomi alle altre
+definizioni. Durante l'avvio la radice importa i comandi che Rust ha installato
+con `fill_default_keymaps`. I due gestori di ripiego rimangono sulla mappa
+eseguibile.
+
+#canvas(height: 4.65cm)[
+  #node(3.75cm, 0.53cm, 7.1cm, 0.92cm, [*Radice globale* \
+    `<f8>` → `tools-map`], fill: accent.lighten(87%))
+  #node(12.45cm, 0.53cm, 7.1cm, 0.92cm, [*Registro* \
+    `tools-map` contiene `b`], fill: accent.lighten(87%))
+  #carrow((3.75cm, 0.99cm), (3.75cm, 1.63cm))
+  #carrow((12.45cm, 0.99cm), (12.45cm, 1.63cm))
+  #node(8.1cm, 2.05cm, 15.8cm, 0.84cm, [`compile_full` espande le sequenze e registra i percorsi])
+  #carrow((3.75cm, 2.47cm), (3.75cm, 3.2cm))
+  #carrow((12.45cm, 2.47cm), (12.45cm, 3.2cm))
+  #node(3.75cm, 3.78cm, 7.1cm, 1.16cm, [*Mappa globale eseguibile* \
+    `<f8> b` esegue il comando], fill: paper)
+  #node(12.45cm, 3.78cm, 7.1cm, 1.16cm, [*Percorsi per le estensioni* \
+    `tools-map` si raggiunge con `<f8>`], fill: paper)
+]
+
+`KeymapCompiler` concatena il percorso accumulato con le chiavi di ogni
+definizione. Alla visita di un riferimento registra il percorso in
+`KeymapPaths` prima di scendere nella mappa. Una mappa vuota può così ricevere
+il suo primo comando da un modo. La pila dei nomi attivi individua i cicli
+lungo il ramo corrente. Quando la visita risale, lo stesso nome può essere
+raggiunto da un altro ramo. Due espansioni che producono lo stesso legame
+esatto nella stessa mappa sono un errore.
+
+*Pubblicazione.* La primitiva in `primitives/keymaps.rs` legge gli argomenti
+e prepara l'espressione prima di entrare in `modes_mut`. Sotto il lock di
+scrittura di `Modes`, `edit_checked` modifica copie della radice e del registro.
+`compile_full` produce i legami globali, i percorsi e il conteggio delle
+espansioni. Per uno spostamento, `remap_prefix` controlla ogni accesso al
+nuovo prefisso. Un comando globale che interromperebbe la sequenza rende
+il percorso inutilizzabile. Si preparano poi le `expanded_extensions` dei
+modi interessati. Se un controllo fallisce restano validi i vecchi percorsi
+e tutti i legami. `replace_bindings` cambia solo legami e prefissi. I gestori
+`character_handler` e `key_handler` sopravvivono alla ricompilazione.
+
+*Il contributo di un modo.* `ModeKeymapExtensions` conserva i comandi
+relativi al nome della mappa. Per ogni percorso di quel nome aggiunge i
+suffissi del modo. Con un accesso `<f8>` e un suffisso locale `r`, il modo
+riceve `<f8> r`. Se si stacca l'ultimo accesso sparisce la sequenza eseguibile.
+Il contributo rimane disponibile per un nuovo accesso.
+
+Nell'ordine stabilito da `keymap_modes`, ciascun modo consulta prima i suoi
+legami fisici, poi le estensioni. Se un prefisso reclama il tasto, i ripieghi
+di quel modo e di quelli inferiori devono aspettare. Un legame esplicito può
+ancora prevalere. La mappa transitoria conserva la precedenza e la propria
+regola per i tasti sconosciuti.
+
+*Configurazione e aiuto.* `keymap-prefixes` e `prefix-keymaps` interrogano
+i percorsi configurati. `keys-with-prefix`, `where-is` e `keymap-bindings`
+usano i legami del buffer. La distinzione conta per le mappe vuote e per i
+modi che nascondono un comando. Per verificare la raggiungibilità di una
+sequenza si devono anche provare i tasti uno alla volta. Un comando esatto
+intermedio può concludere la lettura prima dell'ultimo tasto.
+
+*Dove intervenire.* Per aggiungere un comando che deve seguire un prefisso
+si registra il suffisso nella mappa nominata, indicando anche il modo se
+serve. Le modifiche ai percorsi passano da `edit_checked`. Per una
+nuova forma di legame si verificano sia il risultato di `compile_full` sia
+il percorso incrementale. La pagina `keymaps` raccoglie gli esempi Lisp.
+
 === Le decisioni <decisioni-keymap>
+
++ *Si espande alla modifica.* Sotto il lock di lettura, ogni tasto consulta
+  le mappe già pronte. Una visita ricorsiva per tasto ripeterebbe la ricerca
+  di tutti gli accessi. La compilazione paga invece una copia dei legami per
+  percorso. I comandi globali diretti si aggiornano in entrambe le
+  rappresentazioni e mantengono il conteggio delle espansioni. Togliere un
+  comando richiede ancora di ricostruire i prefissi della mappa.
++ *La posizione di un legame conta.* La definizione esplicita nella mappa
+  padre identifica l'accesso da spostare. Sostituirlo con una rimozione e
+  una nuova associazione in due operazioni lascerebbe uno stato intermedio
+  visibile e, in caso di errore, farebbe perdere l'accesso precedente.
 
 + *I prefissi si conservano, non si cercano.* Ogni tasto chiede se la sequenza
   è l'inizio di un legame. Rispondere scorrendo i legami vorrebbe dire
-  scorrere tutta la mappa, centinaia di voci per i soli caratteri, sul
+  scorrere tutta la mappa sul
   percorso tra il tasto e il carattere che compare. L'insieme cambia solo
   quando si definisce un legame, all'avvio o quando l'utente cambia la sua
   configurazione; la domanda si fa a ogni tasto.

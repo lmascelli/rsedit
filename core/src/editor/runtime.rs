@@ -15,7 +15,7 @@ use crate::host::process::{Process, WeakProcess, kill};
 /// `fetch_update`, because `try_update`, its newer name, is not stable yet
 /// (rust#135894).
 fn finish_one(counter: &AtomicUsize) {
-    let _ = counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+    let _ = counter.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
         Some(n.saturating_sub(1))
     });
 }

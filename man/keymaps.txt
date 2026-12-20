@@ -93,100 +93,79 @@ PREFIXES
     map has a catch-all character handler. An explicit binding of that
     key still runs. For example, / n filters names in the buffer list.
 
-    C-c is the prefix left for you. The editor puts three keys in it --
-    C-c c compiles, C-c ! runs the region through a shell command, C-c t
-    lists the themes -- and C-c with any other letter is yours.
+    C-c starts several ordinary bindings. Use C-c C-h to see them in
+    the current buffer. They keep the physical sequences their modules
+    gave them. Naming a map does not move existing bindings into it.
 
 NAMED KEYMAPS
-    A named keymap holds bindings relative to a prefix. Changing
-    the prefix moves all the commands reached through it.
-
-    Create a map and give it a prefix:
+    Use a named map when a group of commands should move together.
+    Choose a free prefix. For instance, put these lines in init.lisp.
 
         (make-keymap 'tools-map)
-        (define-prefix nil "C-z" 'tools-map)
-
-    Bind commands inside the map:
-
-        (define-map-key 'tools-map "c" 'compile)
-        (define-map-key 'tools-map "t" 'theme-list)
-
-    C-z c now compiles and C-z t lists the themes. The commands
-    know only their keys inside the map.
-
-    Declaring an existing map again preserves its bindings.
-    Several modules can therefore contribute to the same map.
-
-    A map may have several prefixes:
-
         (define-prefix nil "<f8>" 'tools-map)
+        (define-map-key 'tools-map "b" 'beginning-of-line)
+        (define-map-key 'tools-map "e" 'end-of-line)
 
-    Both C-z and <f8> now lead to the same commands.
+    Now <f8> b goes to the beginning of the line and <f8> e to the end.
+    Declaring tools-map again keeps its bindings, so another module can
+    add a command without knowing which key reaches the map. A name may
+    be a symbol or a string. nil denotes the global parent.
 
-    A prefix may itself belong to a named map:
+    Each prefix is one way into a map. To add a second way in, use
 
-        (make-keymap 'extra-map)
-        (define-prefix 'tools-map "e" 'extra-map)
-        (define-map-key 'extra-map "d" 'duplicate-line)
+        (define-prefix nil "<f9>" 'tools-map)
 
-    C-z e d and <f8> e d both duplicate the current line.
+    To add a map inside it, give the parent map as the first argument.
+
+        (make-keymap 'word-map)
+        (define-prefix 'tools-map "w" 'word-map)
+        (define-map-key 'word-map "f" 'forward-word)
+
+    Both <f8> w f and <f9> w f now move forward one word. A cycle in
+    the references is an error. Declare each map before referring to it.
 
 MOVING A PREFIX
-    A named prefix can move without changing the commands that
-    belong to its map.
+    Move just the first of those two ways into tools-map with
 
-        (make-keymap 'tools-map)
-        (define-prefix nil "C-z" 'tools-map)
-        (define-map-key 'tools-map "c" 'compile)
+        (remap-prefix nil "<f8>" "<f10>")
 
-        (remap-prefix nil "C-z" "<f8>")
+    The new keys include <f10> b and <f10> w f. The <f9> keys still work.
+    To change the nested prefix under both paths, use
 
-    What was C-z c is now <f8> c. The old prefix is free for
-    another binding.
+        (remap-prefix 'tools-map "w" "j")
 
-    The first argument names the map containing the prefix.
-    nil denotes the global map. A prefix inside another named
-    map can move independently:
+    A move needs an explicit association made with define-prefix.
+    A sequence that only starts longer define-key bindings, such as
+    the default C-c, has no named association to move.
 
-        (remap-prefix 'tools-map "e" "x")
-
-    Every command and mode extension reached through that prefix
-    follows it. Other prefixes leading to the same map keep
-    their bindings.
-
-    The old key must be a named prefix. A destination already
-    bound in the parent map is refused. If the move produces
-    conflicting bindings during expansion, the previous
-    configuration remains in effect.
-
-    A binding made directly with define-key keeps its physical
-    key sequence when a named prefix moves.
+    The destination must be free in its parent. A move fails if a
+    global command would stop input on the way to the new prefix, or
+    if expansion would create duplicate bindings in a map. The old
+    configuration stays intact. A mode can still claim the same keys.
 
 MODE EXTENSIONS
-    The optional fourth argument of `define-map-key' restricts a
-    binding to a mode:
+    Give a mode as the fourth argument to add a command for that mode.
+    With the maps above and rust-mode loaded, try
 
-        (define-map-key 'tools-map "b" 'my-build 'rust-mode)
+        (define-map-key 'tools-map "d" 'duplicate-line 'rust-mode)
 
-    The binding follows every prefix of tools-map and applies
-    only when rust-mode is active. Other modes keep their own
-    bindings under the same prefix.
+    Both <f9> d and <f10> d run the command in Rust buffers. A binding
+    made with define-key in the same mode takes priority on its exact
+    sequence and stays there when the named prefix moves.
 
-    A binding made directly with `define-key' keeps the physical
-    sequence it was given and takes precedence over an extension
-    of the same mode.
+    To remove the extension, supply the same mode and a nil command.
 
-REMOVING NAMED BINDINGS
-    A nil command removes a binding from a named map:
+        (define-map-key 'tools-map "d" nil 'rust-mode)
 
-        (define-map-key 'tools-map "c" nil)
+    To remove a command from every path or to detach just one path, use
 
-    A nil map removes a prefix association:
+        (define-map-key 'tools-map "e" nil)
+        (define-prefix nil "<f9>" nil)
 
-        (define-prefix nil "C-z" nil)
-
-    The named map and its commands remain available through
-    any other prefix that leads to it.
+    The map keeps its other commands even if its last path is removed.
+    Binding a command directly to a named global prefix with define-key
+    replaces the association. Removing that command later leaves the key
+    free. Use define-prefix again to attach the map.
 
 WHEN SOMETHING TAKES THE KEYBOARD
     A transient keymap is put up by something waiting for a key, and it is
@@ -243,30 +222,20 @@ FINDING A KEY
     does: it sets `*key-capture-function*', and setting that back to nil
     cancels it.
 
-    A named keymap can also be found by its prefixes, and the
-    prefixes by the name of the map.
+    To inspect configured paths after the moves above, ask
 
-        (keymap-prefixes 'tools-map)
-        (prefix-keymaps "<f8>")
+        (keymap-prefixes 'word-map)
+        (prefix-keymaps "<f10> j")
 
-    The first returns the configured key sequences as strings,
-    including the complete paths through enclosing maps. The
-    second returns the names of the maps associated with that
-    exact sequence, as symbols.
-
-    These describe the configured associations. A named map
-    may have a prefix even while it has no commands of its own.
-    A prefix made implicitly by a longer binding has no name.
-
-    The help key after a named prefix also shows the name of
-    the map and every other prefix leading to it.
+    The first gives sorted strings, the second sorted symbols. Each
+    returns nil for no matches. A map can have a path even if it has no
+    commands in this buffer. Prefix help also shows the map names and
+    their paths when there are continuations to list.
 
 MOVING A KEY YOU DISLIKE
-    The keys the editor comes with are `define-key' calls -- in
-    common-keymaps.lisp, and in each module beside what it binds -- and a
-    line in your init.lisp rebinds any of them. A few are built in: M-x,
-    Return, the arrows and the characters that type themselves. A
-    `define-key' rebinds those as well.
+    A line in init.lisp can rebind a key from common-keymaps.lisp,
+    a module or the editor itself. To change one physical sequence,
+    use define-key. To move a named group, use remap-prefix.
 
 COMMAND REMAPPING
     A buffer can remap an interactive command by putting an association
@@ -277,6 +246,18 @@ COMMAND REMAPPING
     directly from Lisp or with M-x use their own names.
 
 EXAMPLES
+    Try a move on two free function keys in one evaluation with M-:.
+
+        (progn
+          (make-keymap 'demo-map)
+          (define-prefix nil "<f6>" 'demo-map)
+          (define-map-key 'demo-map "a" '(insert "Alpha"))
+          (remap-prefix nil "<f6>" "<f7>")
+          (keymap-prefixes 'demo-map))
+
+    The result is ("<f7>"). Press <f7> a to insert Alpha. Detach the
+    example when finished with (define-prefix nil "<f7>" nil).
+
     A key for a command, in every buffer:
 
         (define-key nil "C-c l" 'goto-line)

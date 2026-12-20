@@ -54,6 +54,101 @@ mod tests {
         KeyModifiers::default()
     }
 
+    // Named keymaps: test real dispatch, including intermediate keys.
+    #[test]
+    fn named_move_preserves_aliases_and_mode_extensions() {
+        let (ctx, env) = editor_with("");
+        eval_str(
+            r#"(make-mode 'probe-mode)
+               (set-major-mode 'probe-mode)
+               (make-keymap 'probe-map)
+               (define-prefix nil "<f8>" 'probe-map)
+               (define-prefix nil "<f9>" 'probe-map)
+               (define-map-key 'probe-map "a" '(insert "A"))
+               (define-map-key 'probe-map "b" '(insert "B") 'probe-mode)
+               (remap-prefix nil "<f8>" "<f10>")
+               (define-key nil "<f8>" '(insert "X"))"#,
+            &env, &ctx,
+        ).unwrap();
+
+        press(&ctx, &env, KeyCode::F(8), plain());
+        for f in [9, 10] {
+            for suffix in ['a', 'b'] {
+                press(&ctx, &env, KeyCode::F(f), plain());
+                press(&ctx, &env, KeyCode::Char(suffix), plain());
+            }
+        }
+        assert_eq!(text_of(&ctx), "XABAB");
+        assert!(eval_str(r#"(prefix-keymaps "<f8>")"#, &env, &ctx).unwrap().is_nil());
+    }
+
+    #[test]
+    fn named_move_across_two_levels_rejects_an_extension_collision() {
+        let (ctx, env) = editor_with("");
+        eval_str(
+            r#"(make-mode 'probe-mode)
+               (set-major-mode 'probe-mode)
+               (make-keymap 'left-map)
+               (make-keymap 'right-map)
+               (define-prefix nil "<f8>" 'left-map)
+               (define-prefix nil "<f9>" 'right-map)
+               (define-map-key 'left-map "r a" '(insert "L") 'probe-mode)
+               (define-map-key 'right-map "a" '(insert "R") 'probe-mode)"#,
+            &env, &ctx,
+        ).unwrap();
+        let before = eval_str("(keymap-prefixes 'right-map)", &env, &ctx).unwrap();
+        assert!(eval_str(r#"(remap-prefix nil "<f9>" "<f8> r")"#, &env, &ctx).is_err());
+        assert_eq!(eval_str("(keymap-prefixes 'right-map)", &env, &ctx).unwrap(), before);
+        press(&ctx, &env, KeyCode::F(9), plain());
+        press(&ctx, &env, KeyCode::Char('a'), plain());
+        press(&ctx, &env, KeyCode::F(8), plain());
+        press(&ctx, &env, KeyCode::Char('r'), plain());
+        press(&ctx, &env, KeyCode::Char('a'), plain());
+        assert_eq!(text_of(&ctx), "RL");
+    }
+
+    // The F9 command would stop input before the second key.
+    #[test]
+    fn named_move_rejects_a_destination_hidden_by_a_shorter_command() {
+        let (ctx, env) = editor_with("");
+        eval_str(
+            r#"(make-keymap 'probe-map)
+               (define-prefix nil "<f8>" 'probe-map)
+               (define-map-key 'probe-map "a" '(insert "A"))
+               (define-key nil "<f9>" '(insert "X"))"#,
+            &env, &ctx,
+        ).unwrap();
+        assert!(eval_str(r#"(remap-prefix nil "<f8>" "<f9> t")"#, &env, &ctx).is_err());
+        press(&ctx, &env, KeyCode::F(8), plain());
+        press(&ctx, &env, KeyCode::Char('a'), plain());
+        press(&ctx, &env, KeyCode::F(9), plain());
+        assert_eq!(text_of(&ctx), "AX");
+    }
+
+    #[test]
+    fn named_move_checks_every_path_to_a_shared_parent() {
+        let (ctx, env) = editor_with("");
+        eval_str(
+            r#"(make-keymap 'parent-map)
+               (make-keymap 'child-map)
+               (define-prefix nil "<f8>" 'parent-map)
+               (define-prefix nil "<f9>" 'parent-map)
+               (define-prefix 'parent-map "a" 'child-map)
+               (define-map-key 'child-map "s" '(insert "S"))
+               (define-key nil "<f9> b" '(insert "X"))"#,
+            &env, &ctx,
+        ).unwrap();
+        let before = eval_str("(keymap-prefixes 'child-map)", &env, &ctx).unwrap();
+        assert!(eval_str(r#"(remap-prefix 'parent-map "a" "b")"#, &env, &ctx).is_err());
+        assert_eq!(eval_str("(keymap-prefixes 'child-map)", &env, &ctx).unwrap(), before);
+        for f in [8, 9] {
+            press(&ctx, &env, KeyCode::F(f), plain());
+            press(&ctx, &env, KeyCode::Char('a'), plain());
+            press(&ctx, &env, KeyCode::Char('s'), plain());
+        }
+        assert_eq!(text_of(&ctx), "SS");
+     }
+
     // ---------------- the three-way decision ----------------
 
     #[test]
@@ -666,6 +761,16 @@ mod tests {
                 "{key} scrolls as C-v and M-v do"
             );
         }
+    }
+
+    #[test]
+    fn key_names_accept_multibyte_characters_after_modifiers() {
+        use crate::input::parse_key_sequence;
+        for text in ["€", "C-€", "M-😀", "a €"] {
+            let keys = parse_key_sequence(text).expect("a valid key sequence");
+            assert_eq!(describe_keys(&keys), text);
+        }
+        assert!(parse_key_sequence("a€").is_none());
     }
 
     // ---------------- modifiers in any order ----------------

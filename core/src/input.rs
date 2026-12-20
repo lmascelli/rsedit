@@ -194,7 +194,8 @@ pub(crate) fn parse_key(seq: &str) -> Option<KeyEvent> {
     let mut rest = seq;
     // A prefix only where something follows it: `C--` is Control and `-`.
     while rest.len() > 2 {
-        let held = match &rest[..2] {
+        let Some(prefix) = rest.get(..2) else { break };
+        let held = match prefix {
             "C-" => &mut modifiers.ctrl,
             "M-" => &mut modifiers.alt,
             "S-" => &mut modifiers.shift,

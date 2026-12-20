@@ -231,7 +231,7 @@ pub const DEFINE_PREFIX_DOC: &str =
      prefixes may lead to the same map. Return t.\n\n\
      Example:\n\
      (make-keymap 'command-map)\n\
-     (define-prefix nil \"C-c\" 'command-map)";
+     (define-prefix nil \"<f8>\" 'command-map)";
 
 primitive!(define_prefix, args, _env, ctx, {
     exact_arity(args, 3)?;
@@ -272,11 +272,14 @@ pub const REMAP_PREFIX_DOC: &str =
      PARENT is a named keymap, or nil for the global map. \
      Commands and mode extensions follow the prefix. Other \
      prefixes leading to the same map remain unchanged. \
-     An occupied destination or a failed expansion leaves \
-     the previous configuration intact. Return t.\n\n\
+     A move fails if the destination is occupied, a global \
+     command blocks the new prefix, or expansion fails. \
+     On failure the previous configuration stays intact. Return t.\n\n\
      Example:\n\
-     (remap-prefix nil \"C-c\" \"C-z\")\n\
-     (remap-prefix 'ctl-x-map \"r\" \"a\")";
+     make-keymap 'tools-map)\n\
+     (define-prefix nil \"<f8>\" 'tools-map)\n\
+     (define-map-key 'tools-map \"b\" 'beginning-of-line)\n\
+     (remap-prefix nil \"<f8>\" \"<f10>\")";
 
 primitive!(remap_prefix, args, _env, ctx, {
     exact_arity(args, 3)?;

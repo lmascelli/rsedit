@@ -19,6 +19,7 @@ use crate::{
     },
     keymap::{
         BindingDefinition,
+        CompiledKeymap,
         KeymapCompileError,
         KeymapDefinition,
         KeymapPaths,
@@ -344,6 +345,18 @@ impl<B: BufferTrait> Modes<B> {
             &mut KeymapRegistry<B>,
         ) -> Result<(), KeymapCompileError>,
     ) -> Result<(), KeymapCompileError> {
+        self.edit_checked(edit, |_| Ok(()))
+    }
+
+    /// Check the candidate after expansion and before publishing any changes.
+    fn edit_checked(
+        &mut self,
+        edit: impl FnOnce(
+            &mut KeymapDefinition<B>,
+            &mut KeymapRegistry<B>,
+        ) -> Result<(), KeymapCompileError>,
+        check: impl FnOnce(&CompiledKeymap<B>) -> Result<(), KeymapCompileError>,
+    ) -> Result<(), KeymapCompileError> {
         let mut definition = self.global_definition.clone();
         let mut registry = self.keymap_registry.clone();
 
@@ -355,6 +368,7 @@ impl<B: BufferTrait> Modes<B> {
         }
 
         let compiled = registry.compile_full(&definition)?;
+        check(&compiled)?;
 
         let mut pending = Vec::new();
 
@@ -736,6 +750,7 @@ impl<B: BufferTrait> Modes<B> {
             Ok(())
         })
     }
+
     /// Move a named prefix within the global map or a named
     /// parent map.
     ///
@@ -747,38 +762,56 @@ impl<B: BufferTrait> Modes<B> {
         old: &[KeyEvent],
         new: Vec<KeyEvent>,
     ) -> Result<(), KeymapCompileError> {
-        self.edit_global_keymaps(|root, registry| {
-            match parent {
-                Some(name) => {
-                    let definition = registry.get_mut(name)
-                        .ok_or_else(|| {
-                        KeymapCompileError::UnknownKeymap(
-                            name.to_owned(),
-                        )
-                    })?;
+        self.edit_checked(
+            |root, registry| {
+                let Some(name) = parent else {
+                    return root.remap_prefix(old, new.clone());
+                };
+                registry.get_mut(name)
+                    .ok_or_else(|| KeymapCompileError::UnknownKeymap(name.into()))?
+                    .remap_prefix(old, new.clone())?;
 
-                    definition.remap_prefix(old, new)?;
-
-                    // Validate the parent even when no global
-                    // prefix currently reaches it.
-                    let definition = registry.get(name)
-                        .ok_or_else(|| {
-                        KeymapCompileError::UnknownKeymap(
-                            name.to_owned(),
-                        )
-                    })?;
-
-                    registry.compile(definition)?;
+                // A detached parent is invisible to the global compilation.
+                let map = registry.get(name)
+                    .ok_or_else(|| KeymapCompileError::UnknownKeymap(name.into()))?;
+                let compiled = registry.compile(map)?;
+                if old == new.as_slice() {
+                    return Ok(());
                 }
-
-                None => {
-                    root.remap_prefix(old, new)?;
+                Self::check_destination(&compiled, &new)
+            },
+            |candidate| {
+                if old == new.as_slice() {
+                    return Ok(());
                 }
-            }
-
-            Ok(())
-        })
+                let Some(name) = parent else {
+                    return Self::check_destination(&candidate.keymap, &new);
+                };
+                for base in candidate.paths.get(name) {
+                    let mut path = base.clone();
+                    path.extend_from_slice(&new);
+                    Self::check_destination(&candidate.keymap, &path)?;
+                }
+                Ok(())
+            },
+        )
     }
+
+    /// Input stops as soon as an exact command wins, even at the last
+    /// key of the proposed prefix. Check explicit commands, never fallbacks.
+    fn check_destination(
+        map: &Keymap<B>,
+        path: &[KeyEvent],
+    ) -> Result<(), KeymapCompileError> {
+        for end in 1..=path.len() {
+            let part = &path[..end];
+            if map.get(part).is_some() {
+                return Err(KeymapCompileError::PrefixDestinationOccupied(part.to_vec()));
+            }
+        }
+        Ok(())
+    }
+
 
     #[cfg(test)]
     pub fn global_recompilations(&self) -> usize {
