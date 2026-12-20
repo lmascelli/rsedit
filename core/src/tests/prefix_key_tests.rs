@@ -68,8 +68,10 @@ mod tests {
                (define-map-key 'probe-map "b" '(insert "B") 'probe-mode)
                (remap-prefix nil "<f8>" "<f10>")
                (define-key nil "<f8>" '(insert "X"))"#,
-            &env, &ctx,
-        ).unwrap();
+            &env,
+            &ctx,
+        )
+        .unwrap();
 
         press(&ctx, &env, KeyCode::F(8), plain());
         for f in [9, 10] {
@@ -79,7 +81,11 @@ mod tests {
             }
         }
         assert_eq!(text_of(&ctx), "XABAB");
-        assert!(eval_str(r#"(prefix-keymaps "<f8>")"#, &env, &ctx).unwrap().is_nil());
+        assert!(
+            eval_str(r#"(prefix-keymaps "<f8>")"#, &env, &ctx)
+                .unwrap()
+                .is_nil()
+        );
     }
 
     #[test]
@@ -94,11 +100,16 @@ mod tests {
                (define-prefix nil "<f9>" 'right-map)
                (define-map-key 'left-map "r a" '(insert "L") 'probe-mode)
                (define-map-key 'right-map "a" '(insert "R") 'probe-mode)"#,
-            &env, &ctx,
-        ).unwrap();
+            &env,
+            &ctx,
+        )
+        .unwrap();
         let before = eval_str("(keymap-prefixes 'right-map)", &env, &ctx).unwrap();
         assert!(eval_str(r#"(remap-prefix nil "<f9>" "<f8> r")"#, &env, &ctx).is_err());
-        assert_eq!(eval_str("(keymap-prefixes 'right-map)", &env, &ctx).unwrap(), before);
+        assert_eq!(
+            eval_str("(keymap-prefixes 'right-map)", &env, &ctx).unwrap(),
+            before
+        );
         press(&ctx, &env, KeyCode::F(9), plain());
         press(&ctx, &env, KeyCode::Char('a'), plain());
         press(&ctx, &env, KeyCode::F(8), plain());
@@ -116,8 +127,10 @@ mod tests {
                (define-prefix nil "<f8>" 'probe-map)
                (define-map-key 'probe-map "a" '(insert "A"))
                (define-key nil "<f9>" '(insert "X"))"#,
-            &env, &ctx,
-        ).unwrap();
+            &env,
+            &ctx,
+        )
+        .unwrap();
         assert!(eval_str(r#"(remap-prefix nil "<f8>" "<f9> t")"#, &env, &ctx).is_err());
         press(&ctx, &env, KeyCode::F(8), plain());
         press(&ctx, &env, KeyCode::Char('a'), plain());
@@ -136,18 +149,23 @@ mod tests {
                (define-prefix 'parent-map "a" 'child-map)
                (define-map-key 'child-map "s" '(insert "S"))
                (define-key nil "<f9> b" '(insert "X"))"#,
-            &env, &ctx,
-        ).unwrap();
+            &env,
+            &ctx,
+        )
+        .unwrap();
         let before = eval_str("(keymap-prefixes 'child-map)", &env, &ctx).unwrap();
         assert!(eval_str(r#"(remap-prefix 'parent-map "a" "b")"#, &env, &ctx).is_err());
-        assert_eq!(eval_str("(keymap-prefixes 'child-map)", &env, &ctx).unwrap(), before);
+        assert_eq!(
+            eval_str("(keymap-prefixes 'child-map)", &env, &ctx).unwrap(),
+            before
+        );
         for f in [8, 9] {
             press(&ctx, &env, KeyCode::F(f), plain());
             press(&ctx, &env, KeyCode::Char('a'), plain());
             press(&ctx, &env, KeyCode::Char('s'), plain());
         }
         assert_eq!(text_of(&ctx), "SS");
-     }
+    }
 
     // ---------------- the three-way decision ----------------
 
@@ -190,14 +208,14 @@ mod tests {
             &env,
             &ctx,
         )
-            .expect("bind a nested key sequence");
+        .expect("bind a nested key sequence");
 
         // First prefix.
         press(&ctx, &env, KeyCode::Char('c'), ctrl());
 
         assert!(
             ctx.with_buffer("*scratch*", |b| b.mark.is_none())
-            .expect("*scratch*"),
+                .expect("*scratch*"),
             "the first prefix must not execute a command"
         );
 
@@ -206,7 +224,7 @@ mod tests {
 
         assert!(
             ctx.with_buffer("*scratch*", |b| b.mark.is_none())
-            .expect("*scratch*"),
+                .expect("*scratch*"),
             "the nested prefix must not execute a command"
         );
 
@@ -215,7 +233,7 @@ mod tests {
 
         assert!(
             ctx.with_buffer("*scratch*", |b| b.mark.is_some())
-            .expect("*scratch*"),
+                .expect("*scratch*"),
             "the complete sequence must execute the command"
         );
 
@@ -234,7 +252,7 @@ mod tests {
             &env,
             &ctx,
         )
-            .expect("bind commands sharing a nested prefix");
+        .expect("bind commands sharing a nested prefix");
 
         assert_eq!(point_1d(&ctx), 0);
 
@@ -392,21 +410,15 @@ mod tests {
             &env,
             &ctx,
         )
-            .expect("bind nested sequences");
+        .expect("bind nested sequences");
 
         press(&ctx, &env, KeyCode::Char('c'), ctrl());
 
-        assert_eq!(
-            ctx.snapshot(&env, 80, 24).pending_input,
-            "C-c-"
-        );
+        assert_eq!(ctx.snapshot(&env, 80, 24).pending_input, "C-c-");
 
         press(&ctx, &env, KeyCode::Char('w'), plain());
 
-        assert_eq!(
-            ctx.snapshot(&env, 80, 24).pending_input,
-            "C-c w-"
-        );
+        assert_eq!(ctx.snapshot(&env, 80, 24).pending_input, "C-c w-");
 
         assert_eq!(point_1d(&ctx), 0);
         assert_eq!(text_of(&ctx), "alpha beta");
@@ -414,10 +426,7 @@ mod tests {
         press(&ctx, &env, KeyCode::Char('f'), plain());
 
         assert_eq!(point_1d(&ctx), 1);
-        assert_eq!(
-            ctx.snapshot(&env, 80, 24).pending_input,
-            ""
-        );
+        assert_eq!(ctx.snapshot(&env, 80, 24).pending_input, "");
 
         press(&ctx, &env, KeyCode::Char('c'), ctrl());
         press(&ctx, &env, KeyCode::Char('w'), plain());
@@ -628,7 +637,7 @@ mod tests {
             &env,
             &ctx,
         )
-            .expect("redefine a nested binding");
+        .expect("redefine a nested binding");
 
         // The sibling binding must still work.
         press(&ctx, &env, KeyCode::Char('c'), ctrl());
@@ -836,7 +845,6 @@ mod tests {
         }
     }
 
-
     // ----------------------------------------------------------------
     // Named keymaps from Lisp
     // ----------------------------------------------------------------
@@ -854,7 +862,7 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
         press(&ctx, &env, KeyCode::Char('c'), ctrl());
 
@@ -882,7 +890,7 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
         for key in ['a', 'b'] {
             press(&ctx, &env, KeyCode::Char('c'), ctrl());
@@ -908,15 +916,10 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
         for prefix in ['c', 'z'] {
-            press(
-                &ctx,
-                &env,
-                KeyCode::Char(prefix),
-                ctrl(),
-            );
+            press(&ctx, &env, KeyCode::Char(prefix), ctrl());
 
             press(&ctx, &env, KeyCode::Char('a'), plain());
         }
@@ -941,7 +944,7 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
         press(&ctx, &env, KeyCode::Char('c'), ctrl());
         press(&ctx, &env, KeyCode::Char('t'), plain());
@@ -971,7 +974,7 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
         for key in ['a', 'b'] {
             press(&ctx, &env, KeyCode::Char('c'), ctrl());
@@ -998,16 +1001,12 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
         assert!(
-            eval_str(
-                r#"(key-binding "C-c a")"#,
-                &env,
-                &ctx,
-            )
-            .unwrap()
-            .is_nil()
+            eval_str(r#"(key-binding "C-c a")"#, &env, &ctx,)
+                .unwrap()
+                .is_nil()
         );
 
         press(&ctx, &env, KeyCode::Char('c'), ctrl());
@@ -1034,16 +1033,12 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
         assert!(
-            eval_str(
-                r#"(key-binding "C-c a")"#,
-                &env,
-                &ctx,
-            )
-            .unwrap()
-            .is_nil()
+            eval_str(r#"(key-binding "C-c a")"#, &env, &ctx,)
+                .unwrap()
+                .is_nil()
         );
 
         press(&ctx, &env, KeyCode::Char('z'), ctrl());
@@ -1066,13 +1061,9 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
-        let result = eval_str(
-            r#"(define-prefix 'map-b "b" 'map-a)"#,
-            &env,
-            &ctx,
-        );
+        let result = eval_str(r#"(define-prefix 'map-b "b" 'map-a)"#, &env, &ctx);
 
         assert!(result.is_err());
 
@@ -1085,7 +1076,7 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
         press(&ctx, &env, KeyCode::Char('c'), ctrl());
         press(&ctx, &env, KeyCode::Char('a'), plain());
@@ -1098,21 +1089,14 @@ mod tests {
     fn named_keymap_primitives_reject_invalid_arguments() {
         let (ctx, env) = editor_with("");
 
-        eval_str(
-            "(make-keymap 'command-map)",
-            &env,
-            &ctx,
-        )
-            .unwrap();
+        eval_str("(make-keymap 'command-map)", &env, &ctx).unwrap();
 
         for expression in [
             "(make-keymap nil)",
             "(make-keymap 123)",
             r#"(make-keymap "")"#,
-
             r#"(define-prefix nil "C-c" 'missing-map)"#,
             r#"(define-prefix nil "C-" 'command-map)"#,
-
             r#"(define-map-key 'missing-map "a" 'forward-char)"#,
             r#"(define-map-key 'command-map "C-" 'forward-char)"#,
             r#"(define-map-key 'command-map "a" 'forward-char 'missing-mode)"#,
@@ -1142,7 +1126,7 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
         for key in ['a', 'b'] {
             press(&ctx, &env, KeyCode::Char('z'), ctrl());
@@ -1152,13 +1136,9 @@ mod tests {
         assert_eq!(text_of(&ctx), "AB");
 
         assert!(
-            eval_str(
-                r#"(key-binding "C-c a")"#,
-                &env,
-                &ctx,
-            )
-            .unwrap()
-            .is_nil()
+            eval_str(r#"(key-binding "C-c a")"#, &env, &ctx,)
+                .unwrap()
+                .is_nil()
         );
     }
 
@@ -1185,7 +1165,7 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
         for key in ['a', 'b'] {
             press(&ctx, &env, KeyCode::Char('z'), ctrl());
@@ -1195,13 +1175,9 @@ mod tests {
         assert_eq!(text_of(&ctx), "AB");
 
         assert!(
-            eval_str(
-                r#"(key-binding "C-c b")"#,
-                &env,
-                &ctx,
-            )
-            .unwrap()
-            .is_nil()
+            eval_str(r#"(key-binding "C-c b")"#, &env, &ctx,)
+                .unwrap()
+                .is_nil()
         );
     }
 
@@ -1224,7 +1200,7 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
         press(&ctx, &env, KeyCode::Char('c'), ctrl());
         press(&ctx, &env, KeyCode::Char('m'), plain());
@@ -1233,13 +1209,9 @@ mod tests {
         assert_eq!(text_of(&ctx), "Tool");
 
         assert!(
-            eval_str(
-                r#"(key-binding "C-c t a")"#,
-                &env,
-                &ctx,
-            )
-            .unwrap()
-            .is_nil()
+            eval_str(r#"(key-binding "C-c t a")"#, &env, &ctx,)
+                .unwrap()
+                .is_nil()
         );
     }
 
@@ -1262,7 +1234,7 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
         press(&ctx, &env, KeyCode::Char('c'), ctrl());
 
@@ -1291,13 +1263,9 @@ mod tests {
             &env,
             &ctx,
         )
-            .unwrap();
+        .unwrap();
 
-        let result = eval_str(
-            r#"(remap-prefix nil "C-c" "C-z")"#,
-            &env,
-            &ctx,
-        );
+        let result = eval_str(r#"(remap-prefix nil "C-c" "C-z")"#, &env, &ctx);
 
         assert!(result.is_err());
 

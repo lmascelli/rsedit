@@ -10,21 +10,10 @@ use super::minor_policies::{
 use crate::{
     ELispExp,
     buffer::{BufferRole, BufferTrait},
-    input::{
-        KeyEvent,
-        Keymap,
-        OnUnbound,
-        TransientKeymap,
-        describe_keys,
-    },
+    input::{KeyEvent, Keymap, OnUnbound, TransientKeymap, describe_keys},
     keymap::{
-        BindingDefinition,
-        CompiledKeymap,
-        KeymapCompileError,
-        KeymapDefinition,
-        KeymapPaths,
-        KeymapRegistry,
-        MAX_EXPANSIONS,
+        BindingDefinition, CompiledKeymap, KeymapCompileError, KeymapDefinition, KeymapPaths,
+        KeymapRegistry, MAX_EXPANSIONS,
     },
     modes::{MajorMode, SyntaxTable},
 };
@@ -123,69 +112,53 @@ pub(crate) struct AutoMode {
 /// The mode registry, the global keymap, completion sources and hooks, the
 /// file-name patterns, the transient keymap and the repeat keys.
 pub struct Modes<B: BufferTrait> {
-    /// Registered major modes.
     registry: HashMap<String, MajorMode<B>>,
-
     /// Named keymaps shared by prefix bindings.
     keymap_registry: KeymapRegistry<B>,
-
-    /// The paths through which the global configuration reaches
-    /// named keymaps. Mode extensions follow these paths.
+    /// The paths through which the global configuration reaches named
+    /// keymaps. Mode extensions follow these paths.
     keymap_paths: KeymapPaths,
-
-    /// The configured global bindings, including references
-    /// to named keymaps.
+    /// The configured global bindings, including references to named
+    /// keymaps: what `global_keymap` is compiled from.
     global_definition: KeymapDefinition<B>,
-
     /// Full global recompilations performed by this editor.
     #[cfg(test)]
     global_recompilations: usize,
-
-    /// Number of definitions visited when expanding the current
-    /// global configuration, including named prefix references.
+    /// Number of definitions visited when expanding the current global
+    /// configuration, including named prefix references.
     global_expansions: usize,
-
-    /// The executable global keymap. Its explicit bindings
-    /// are replaced after successful compilation, while its
-    /// character and key handlers are preserved.
+    /// The keymap in force in every buffer, whatever its mode -- the global
+    /// half of what `MajorMode::keymaps` holds per mode. Its explicit
+    /// bindings are replaced after each successful compilation, while its
+    /// character and key handlers are kept.
     global_keymap: Keymap<B>,
-
     /// Where completions come from in any buffer, whatever its mode -- the
     /// global half of `MajorMode::completion_functions`, and the same
     /// relationship `global_keymap` has to `MajorMode::keymaps`.
     global_completions: Vec<ELispExp<B>>,
-
     /// The priority each completion source has been given: the higher are
     /// asked first, and a source never given one has 0.
     completion_priorities: Vec<(ELispExp<B>, f64)>,
-
     /// Which file names get which major mode, in the order they were
     /// declared: patterns overlap, and the first declared wins.
     auto_modes: Vec<(regex::Regex, AutoMode)>,
-
     /// A keymap consulted before every other, for as long as it is
     /// installed: see [`TransientKeymap`].
     transient: Option<TransientKeymap<B>>,
-
     /// Which commands offer to repeat, and with which key.
     repeat_keys: HashMap<String, KeyEvent>,
-
     /// Hooks that run in every major mode, by hook name: the global half of
     /// `MajorMode::hooks`.
     global_hooks: HashMap<String, Vec<ELispExp<B>>>,
-
     /// The hooks declared, by name: those the editor runs, and those the
     /// modules declare with `define-hook`.
     declared_hooks: BTreeMap<String, HookDeclaration>,
-
     /// Which minor modes a buffer gets with its major mode: the major mode,
     /// or `None` for every one, and the minor mode, in the order they were
     /// asked for.
     minor_rules: Vec<(Option<String>, String)>,
-
     /// Which minor modes each buffer role admits.
     policies: MinorPolicies,
-
     /// The buffer roles known by name.
     roles: RoleRegistry,
 }
@@ -193,22 +166,16 @@ pub struct Modes<B: BufferTrait> {
 impl<B: BufferTrait> Modes<B> {
     /// Creates the compartment, with GLOBAL_KEYMAP in force everywhere.
     pub fn new(global_keymap: Keymap<B>) -> Self {
-        let global_definition =
-            KeymapDefinition::from(&global_keymap);
-
-        let global_expansions = global_definition.len();
-
+        let global_definition = KeymapDefinition::from(&global_keymap);
         Self {
             registry: HashMap::new(),
-
             keymap_registry: KeymapRegistry::new(),
-            keymap_paths: KeymapPaths::new(),
+            keymap_paths: KeymapPaths::default(),
             #[cfg(test)]
             global_recompilations: 0,
+            global_expansions: global_definition.len(),
             global_definition,
-            global_expansions,
             global_keymap,
-
             global_completions: Vec::new(),
             completion_priorities: Vec::new(),
             auto_modes: Vec::new(),
@@ -221,6 +188,7 @@ impl<B: BufferTrait> Modes<B> {
             roles: RoleRegistry::default(),
         }
     }
+
     // ------------------------------------------------------------------
     // The registry
     // ------------------------------------------------------------------
@@ -334,10 +302,14 @@ impl<B: BufferTrait> Modes<B> {
         minors
     }
 
+    // ------------------------------------------------------------------
+    // Named keymaps
+    // ------------------------------------------------------------------
+
     /// Apply structural changes to the global configuration.
     ///
-    /// The global bindings and every affected mode extension
-    /// are compiled before any new result becomes visible.
+    /// The global bindings and every affected mode extension are compiled
+    /// before any new result becomes visible.
     pub fn edit_global_keymaps(
         &mut self,
         edit: impl FnOnce(
@@ -348,7 +320,8 @@ impl<B: BufferTrait> Modes<B> {
         self.edit_checked(edit, |_| Ok(()))
     }
 
-    /// Check the candidate after expansion and before publishing any changes.
+    /// The same, with CHECK asked of the compiled candidate before anything
+    /// is published.
     fn edit_checked(
         &mut self,
         edit: impl FnOnce(
@@ -359,66 +332,39 @@ impl<B: BufferTrait> Modes<B> {
     ) -> Result<(), KeymapCompileError> {
         let mut definition = self.global_definition.clone();
         let mut registry = self.keymap_registry.clone();
-
         edit(&mut definition, &mut registry)?;
-
         #[cfg(test)]
         {
             self.global_recompilations += 1;
         }
-
         let compiled = registry.compile_full(&definition)?;
         check(&compiled)?;
 
         let mut pending = Vec::new();
-
         for mode in self.registry.values_mut() {
             let extensions = &mode.keymap_extensions;
-
-            if extensions.is_empty() {
-                continue;
+            if extensions.paths_changed(&self.keymap_paths, &compiled.paths) {
+                let expanded = extensions.compile(&compiled.paths)?;
+                pending.push((&mut mode.expanded_extensions, expanded));
             }
-
-            if !extensions.paths_changed(
-                &self.keymap_paths,
-                &compiled.paths,
-            ) {
-                continue;
-            }
-
-            let expanded =
-                extensions.compile(&compiled.paths)?;
-
-            pending.push((
-                &mut mode.expanded_extensions,
-                expanded,
-            ));
         }
-
-        // Every compilation succeeded. No fallible operation
-        // remains below this point.
+        // Every compilation succeeded: nothing below can fail.
         for (destination, expanded) in pending {
             *destination = expanded;
         }
-
         self.global_definition = definition;
         self.keymap_registry = registry;
-
         self.global_expansions = compiled.expansions;
         self.keymap_paths = compiled.paths;
-
-        self.global_keymap.replace_bindings(
-            compiled.keymap,
-        );
-
+        self.global_keymap.replace_bindings(compiled.keymap);
         Ok(())
     }
 
     /// Define or replace a global command binding.
     ///
-    /// Direct commands update both representations incrementally.
-    /// Replacing a named prefix requires recompilation because
-    /// every command reached through it may disappear.
+    /// A direct command updates both representations incrementally.
+    /// Replacing a named prefix recompiles, because every command reached
+    /// through it may disappear.
     pub fn bind_global_command(
         &mut self,
         keys: Vec<KeyEvent>,
@@ -427,55 +373,58 @@ impl<B: BufferTrait> Modes<B> {
         if keys.is_empty() {
             return Err(KeymapCompileError::EmptySequence);
         }
-
         match self.global_definition.get(&keys) {
             Some(BindingDefinition::Prefix(_)) => {
-                return self.edit_global_keymaps(
-                    |definition, _| {
-                        definition.bind_command(keys, command);
-                        Ok(())
-                    },
-                );
+                return self.edit_global_keymaps(|definition, _| {
+                    definition.bind_command(keys, command);
+                    Ok(())
+                });
             }
-
-            Some(BindingDefinition::Command(_)) => {
-                // Replacing a direct command does not change
-                // the number of expanded definitions.
-            }
-
+            // Replacing a direct command visits as many definitions as before.
+            Some(BindingDefinition::Command(_)) => {}
             None => {
-                // An existing executable binding without a
-                // direct definition came from a named prefix.
+                // An executable binding without a direct definition came
+                // from a named prefix.
                 if self.global_keymap.get(&keys).is_some() {
-                    return Err(
-                        KeymapCompileError::DuplicateBinding(keys)
-                    );
+                    return Err(KeymapCompileError::DuplicateBinding(keys));
                 }
-
                 if self.global_expansions >= MAX_EXPANSIONS {
-                    return Err(
-                        KeymapCompileError::ExpansionLimit
-                    );
+                    return Err(KeymapCompileError::ExpansionLimit);
                 }
-
                 self.global_expansions += 1;
             }
         }
-
-        self.global_definition.bind_command(
-            keys.clone(),
-            command.clone(),
-        );
-
+        self.global_definition
+            .bind_command(keys.clone(), command.clone());
         self.global_keymap.insert(keys, command);
-
         Ok(())
     }
 
-    /// Define or remove a mode's contribution to a named keymap.
+    /// Remove a directly configured global binding.
     ///
-    /// Returns false when MODE does not exist. Changes become
-    /// visible only after successful expansion.
+    /// Removing a command updates the executable keymap directly; removing
+    /// a named prefix recompiles what remains.
+    pub fn unbind_global(&mut self, keys: &[KeyEvent]) -> Result<(), KeymapCompileError> {
+        match self.global_definition.get(keys) {
+            None => Ok(()),
+            Some(BindingDefinition::Command(_)) => {
+                self.global_definition.remove(keys);
+                self.global_keymap.remove(keys);
+                self.global_expansions -= 1;
+                Ok(())
+            }
+            Some(BindingDefinition::Prefix(_)) => self.edit_global_keymaps(|definition, _| {
+                definition.remove(keys);
+                Ok(())
+            }),
+        }
+    }
+
+    /// Define, or with no COMMAND remove, a mode's contribution to the
+    /// named keymap NAME.
+    ///
+    /// Returns false when MODE does not exist. Changes become visible only
+    /// after successful expansion.
     pub fn set_mode_map_key(
         &mut self,
         mode: &str,
@@ -486,332 +435,158 @@ impl<B: BufferTrait> Modes<B> {
         let Some(mode) = self.registry.get_mut(mode) else {
             return Ok(false);
         };
-
         if !self.keymap_registry.contains(name) {
-            return Err(
-                KeymapCompileError::UnknownKeymap(
-                    name.to_owned(),
-                )
-            );
+            return Err(KeymapCompileError::UnknownKeymap(name.to_owned()));
         }
-
         if keys.is_empty() {
             return Err(KeymapCompileError::EmptySequence);
         }
-
-        let mut extensions =
-            mode.keymap_extensions.clone();
-
+        let mut extensions = mode.keymap_extensions.clone();
         match command {
-            Some(command) => {
-                extensions.bind(
-                    name,
-                    keys,
-                    command,
-                );
-            }
-
-            None => {
-                extensions.remove(
-                    name,
-                    &keys,
-                );
-            }
+            Some(command) => extensions.bind(name, keys, command),
+            None => extensions.remove(name, &keys),
         }
-
-        let compiled =
-            extensions.compile(&self.keymap_paths)?;
-
+        mode.expanded_extensions = extensions.compile(&self.keymap_paths)?;
         mode.keymap_extensions = extensions;
-        mode.expanded_extensions = compiled;
-
         Ok(true)
     }
 
-    /// Remove a directly configured global binding.
-    ///
-    /// Removing a command updates the executable keymap directly.
-    /// Removing a named prefix requires expansion of the remaining
-    /// configuration.
-    pub fn unbind_global(
-        &mut self,
-        keys: &[KeyEvent],
-    ) -> Result<(), KeymapCompileError> {
-        match self.global_definition.get(keys) {
-            None => Ok(()),
-
-            Some(BindingDefinition::Command(_)) => {
-                self.global_definition.remove(keys);
-
-                let removed = self.global_keymap.remove(keys);
-
-                debug_assert!(removed);
-                debug_assert!(self.global_expansions > 0);
-
-                self.global_expansions -= 1;
-
-                Ok(())
-            }
-
-            Some(BindingDefinition::Prefix(_)) => {
-                self.edit_global_keymaps(|definition, _| {
-                    definition.remove(keys);
-
-                    Ok(())
-                })
-            }
-        }
-    }
-
     /// Return the configured paths leading to a named keymap.
-    pub fn keymap_paths(
-        &self,
-        name: &str,
-    ) -> &[Vec<KeyEvent>] {
+    pub fn keymap_paths(&self, name: &str) -> &[Vec<KeyEvent>] {
         self.keymap_paths.get(name)
     }
 
     /// Return the named keymaps associated with KEYS.
-    pub fn keymaps_for_prefix(
-        &self,
-        keys: &[KeyEvent],
-    ) -> Vec<String> {
+    pub fn keymaps_for_prefix(&self, keys: &[KeyEvent]) -> Vec<String> {
         self.keymap_paths.names_for(keys)
     }
 
-    /// Set or remove the global character handler.
-    ///
-    /// Character handling is independent of the compiled
-    /// key sequences.
-    pub fn set_global_character_handler(
-        &mut self,
-        handler: ELispExp<B>,
-    ) {
+    /// Set or remove the global character handler, which the compiled key
+    /// sequences leave alone.
+    pub fn set_global_character_handler(&mut self, handler: ELispExp<B>) {
         self.global_keymap.set_character_handler(handler);
     }
 
     /// Declare a named keymap, preserving any existing bindings.
     ///
-    /// An empty, newly declared keymap has no effect on the
-    /// executable bindings until a prefix refers to it.
+    /// A new, empty keymap changes no executable binding until a prefix
+    /// refers to it.
     pub fn make_keymap(&mut self, name: &str) {
         self.keymap_registry.ensure(name);
     }
 
-    /// Whether a named keymap has been declared.
-    pub fn has_keymap(&self, name: &str) -> bool {
-        self.keymap_registry.contains(name)
-    }
-
-    /// Associate KEYS in PARENT with a named keymap.
+    /// Associate KEYS in PARENT with the named keymap TARGET.
     ///
-    /// A missing parent denotes the global map. A missing target
-    /// removes the prefix association while preserving the map.
+    /// A missing parent denotes the global map. A missing target removes
+    /// the prefix association while preserving the map.
     pub fn define_prefix(
         &mut self,
         parent: Option<&str>,
         keys: Vec<KeyEvent>,
         target: Option<&str>,
     ) -> Result<(), KeymapCompileError> {
-        if keys.is_empty() {
-            return Err(KeymapCompileError::EmptySequence);
-        }
-
         self.edit_global_keymaps(|root, registry| {
-            if let Some(name) = target {
-                if !registry.contains(name) {
-                    return Err(
-                        KeymapCompileError::UnknownKeymap(
-                            name.to_owned(),
-                        )
-                    );
-                }
-            }
-
             let definition = match parent {
-                Some(name) => {
-                    registry.get_mut(name).ok_or_else(|| {
-                        KeymapCompileError::UnknownKeymap(
-                            name.to_owned(),
-                        )
-                    })?
-                }
-
+                Some(name) => registry.named_mut(name)?,
                 None => root,
             };
-
-            match target {
-                Some(name) => {
-                    match definition.get(&keys) {
-                        Some(BindingDefinition::Command(_)) => {
-                            return Err(
-                                KeymapCompileError::DuplicateBinding(
-                                    keys,
-                                )
-                            );
-                        }
-
-                        Some(BindingDefinition::Prefix(existing))
-                        if existing != name =>
-                            {
-                            return Err(
-                                KeymapCompileError::DuplicateBinding(
-                                    keys,
-                                )
-                            );
-                        }
-
-                        _ => {}
-                    }
-
-                    definition.bind_prefix(
-                        keys,
-                        name.to_owned(),
-                    );
+            match (target, definition.get(&keys)) {
+                (Some(name), Some(BindingDefinition::Prefix(existing))) if existing == name => {}
+                (Some(_), Some(_)) => return Err(KeymapCompileError::DuplicateBinding(keys)),
+                (Some(name), None) => {
+                    definition.bind_prefix(keys, name.to_owned());
                 }
-
-                None => {
-                    if matches!(
-                        definition.get(&keys),
-                        Some(BindingDefinition::Prefix(_))
-                    ) {
-                        definition.remove(&keys);
-                    }
+                (None, Some(BindingDefinition::Prefix(_))) => {
+                    definition.remove(&keys);
                 }
+                (None, _) => {}
             }
-
-            // A named parent may have no path from the global
-            // map yet. Validate it independently as well.
+            // An unknown or empty target is found by the compilation, global
+            // or, for a parent no prefix reaches yet, this one.
             if let Some(name) = parent {
-                let definition = registry.get(name)
-                    .ok_or_else(|| {
-                    KeymapCompileError::UnknownKeymap(
-                        name.to_owned(),
-                    )
-                })?;
-
-                registry.compile(definition)?;
+                registry.compile_named(name)?;
             }
-
             Ok(())
         })
     }
 
-    /// Define or remove a command relative to a named keymap.
+    /// Define, or with no COMMAND remove, a command relative to the named
+    /// keymap NAME.
     ///
-    /// Every reachable occurrence of that map is updated by
-    /// recompiling the global configuration.
+    /// Every reachable occurrence of that map is updated by recompiling the
+    /// global configuration.
     pub fn set_named_map_key(
         &mut self,
         name: &str,
         keys: Vec<KeyEvent>,
         command: Option<ELispExp<B>>,
     ) -> Result<(), KeymapCompileError> {
-        if keys.is_empty() {
-            return Err(KeymapCompileError::EmptySequence);
-        }
-
         self.edit_global_keymaps(|_, registry| {
-            let definition = registry.get_mut(name)
-                .ok_or_else(|| {
-                KeymapCompileError::UnknownKeymap(
-                    name.to_owned(),
-                )
-            })?;
-
-            if matches!(
-                definition.get(&keys),
-                Some(BindingDefinition::Prefix(_))
-            ) {
-                return Err(
-                    KeymapCompileError::DuplicateBinding(keys)
-                );
+            let definition = registry.named_mut(name)?;
+            if let Some(BindingDefinition::Prefix(_)) = definition.get(&keys) {
+                return Err(KeymapCompileError::DuplicateBinding(keys));
             }
-
             match command {
                 Some(command) => {
                     definition.bind_command(keys, command);
                 }
-
                 None => {
                     definition.remove(&keys);
                 }
             }
-
-            let definition = registry.get(name)
-                .ok_or_else(|| {
-                KeymapCompileError::UnknownKeymap(
-                    name.to_owned(),
-                )
-            })?;
-
-            registry.compile(definition)?;
-
-            Ok(())
+            registry.compile_named(name).map(drop)
         })
     }
 
-    /// Move a named prefix within the global map or a named
-    /// parent map.
+    /// Move a named prefix within the global map or a named parent map.
     ///
-    /// The move and the recompilation of affected mode
-    /// extensions form a single transaction.
+    /// The move and the recompilation of affected mode extensions form a
+    /// single transaction.
     pub fn remap_prefix(
         &mut self,
         parent: Option<&str>,
         old: &[KeyEvent],
         new: Vec<KeyEvent>,
     ) -> Result<(), KeymapCompileError> {
+        let moved = old != new.as_slice();
         self.edit_checked(
             |root, registry| {
                 let Some(name) = parent else {
                     return root.remap_prefix(old, new.clone());
                 };
-                registry.get_mut(name)
-                    .ok_or_else(|| KeymapCompileError::UnknownKeymap(name.into()))?
-                    .remap_prefix(old, new.clone())?;
-
+                registry.named_mut(name)?.remap_prefix(old, new.clone())?;
                 // A detached parent is invisible to the global compilation.
-                let map = registry.get(name)
-                    .ok_or_else(|| KeymapCompileError::UnknownKeymap(name.into()))?;
-                let compiled = registry.compile(map)?;
-                if old == new.as_slice() {
-                    return Ok(());
+                let compiled = registry.compile_named(name)?;
+                if moved {
+                    Self::check_destination(&compiled, &new)?;
                 }
-                Self::check_destination(&compiled, &new)
+                Ok(())
             },
             |candidate| {
-                if old == new.as_slice() {
+                if !moved {
                     return Ok(());
                 }
                 let Some(name) = parent else {
                     return Self::check_destination(&candidate.keymap, &new);
                 };
-                for base in candidate.paths.get(name) {
-                    let mut path = base.clone();
-                    path.extend_from_slice(&new);
-                    Self::check_destination(&candidate.keymap, &path)?;
-                }
-                Ok(())
+                candidate.paths.get(name).iter().try_for_each(|base| {
+                    Self::check_destination(&candidate.keymap, &[base.as_slice(), &new].concat())
+                })
             },
         )
     }
 
-    /// Input stops as soon as an exact command wins, even at the last
-    /// key of the proposed prefix. Check explicit commands, never fallbacks.
-    fn check_destination(
-        map: &Keymap<B>,
-        path: &[KeyEvent],
-    ) -> Result<(), KeymapCompileError> {
-        for end in 1..=path.len() {
-            let part = &path[..end];
-            if map.get(part).is_some() {
-                return Err(KeymapCompileError::PrefixDestinationOccupied(part.to_vec()));
-            }
+    /// Fails when MAP binds a command to PATH or to any sequence it starts
+    /// with: input stops as soon as an exact command wins, even at the last
+    /// key of the proposed prefix. Explicit commands only, never fallbacks.
+    fn check_destination(map: &Keymap<B>, path: &[KeyEvent]) -> Result<(), KeymapCompileError> {
+        match (1..=path.len()).find(|&end| map.get(&path[..end]).is_some()) {
+            Some(end) => Err(KeymapCompileError::PrefixDestinationOccupied(
+                path[..end].to_vec(),
+            )),
+            None => Ok(()),
         }
-        Ok(())
     }
-
 
     #[cfg(test)]
     pub fn global_recompilations(&self) -> usize {
@@ -920,46 +695,34 @@ impl<B: BufferTrait> Modes<B> {
         self.binding_below_transient(modes, keys)
     }
 
-    /// Resolve KEYS through the buffer's active modes and
-    /// finally through the global keymap.
-    pub fn binding_below_transient(
-        &self,
-        modes: &[&str],
-        keys: &[KeyEvent],
-    ) -> Option<Binding<B>> {
+    /// Returns what KEYS runs in the maps below the transient one: MODES'
+    /// keymaps, with what each extends named keymaps with, then the global
+    /// one. Key resolution asks this after handling the transient map
+    /// itself, where a miss may mean refusing the key.
+    pub fn binding_below_transient(&self, modes: &[&str], keys: &[KeyEvent]) -> Option<Binding<B>> {
+        // A higher map may reserve a printable prefix. Lower maps may
+        // still supply an explicit binding (including terminal exceptions),
+        // but a catch-all character or key handler must not swallow it.
         let mut prefix = false;
-
         for (index, name) in modes.iter().enumerate() {
             let Some(mode) = self.registry.get(*name) else {
                 continue;
             };
-
-            if let Some(target) =
-                mode.key_binding(keys, !prefix)
-            {
+            if let Some(target) = mode.key_binding(keys, !prefix) {
                 return Some(Binding::new(
                     keys,
                     target,
                     self.source_of(name, index, modes),
                 ));
             }
-
-            prefix |= keys.len() == 1
-                && mode.is_key_prefix(keys);
+            prefix |= keys.len() == 1 && mode.is_key_prefix(keys);
         }
-
         if prefix {
             self.global_keymap.get(keys).cloned()
         } else {
             self.global_keymap.binding(keys)
         }
-            .map(|target| {
-            Binding::new(
-                keys,
-                target,
-                BindingSource::Global,
-            )
-        })
+        .map(|target| Binding::new(keys, target, BindingSource::Global))
     }
 
     /// Returns what a character typed alone runs when no map in effect binds
@@ -994,19 +757,12 @@ impl<B: BufferTrait> Modes<B> {
         }
     }
 
-    /// Whether KEYS begins a longer binding in an active
-    /// mode or in the global keymap.
-    pub fn is_prefix_below_transient(
-        &self,
-        modes: &[&str],
-        keys: &[KeyEvent],
-    ) -> bool {
-        modes.iter().any(|name| {
+    /// Returns the same, asked of MODES' keymaps and the global one alone.
+    pub fn is_prefix_below_transient(&self, modes: &[&str], keys: &[KeyEvent]) -> bool {
+        modes.iter().any(|mode| {
             self.registry
-                .get(*name)
-                .is_some_and(|mode| {
-                mode.is_key_prefix(keys)
-            })
+                .get(*mode)
+                .is_some_and(|mode| mode.is_key_prefix(keys))
         }) || self.global_keymap.is_prefix(keys)
     }
 
@@ -1029,22 +785,9 @@ impl<B: BufferTrait> Modes<B> {
             let Some(mode) = self.registry.get(*name) else {
                 continue;
             };
-
             let source = self.source_of(name, index, modes);
-
-            for (keys, target) in mode
-                .expanded_extensions
-                .iter()
-                .chain(mode.keymaps.iter())
-            {
-                found.insert(
-                    keys.clone(),
-                    Binding::new(
-                        keys,
-                        target.clone(),
-                        source,
-                    ),
-                );
+            for (keys, target) in mode.expanded_extensions.iter().chain(mode.keymaps.iter()) {
+                found.insert(keys.clone(), Binding::new(keys, target.clone(), source));
             }
         }
         if let Some(map) = self.transient() {

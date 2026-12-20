@@ -101,68 +101,43 @@ primitive!(keys_with_prefix, args, _env, ctx, {
     Ok(ELispExp::proper_list(found))
 });
 
-pub const KEYMAP_PREFIXES_DOC: &str =
-    "(keymap-prefixes NAME): Return the configured prefixes \
-     leading to the named keymap NAME, sorted as strings. \
-     An empty list means no prefix currently leads to the map. \
-     Paths include the complete sequence through any enclosing \
+pub const KEYMAP_PREFIXES_DOC: &str = "(keymap-prefixes NAME): Return the configured prefixes \
+     leading to the named keymap NAME, sorted as strings. An empty list means no prefix \
+     currently leads to the map. Paths include the complete sequence through any enclosing \
      named keymaps.\n\n\
      Example:\n\
      (keymap-prefixes 'tools-map)";
 
 primitive!(keymap_prefixes, args, _env, ctx, {
     exact_arity(args, 1)?;
-
     let name = args::name(args.first())?;
-
-    let mut prefixes = ctx.modes(|modes| {
-        modes.keymap_paths(&name)
+    let mut prefixes: Vec<String> = ctx.modes(|modes| {
+        modes
+            .keymap_paths(&name)
             .iter()
             .map(|keys| describe_keys(keys))
-            .collect::<Vec<String>>()
+            .collect()
     });
-
     prefixes.sort();
     prefixes.dedup();
-
-    let result = prefixes
-        .into_iter()
-        .map(ELispExp::string)
-        .collect();
-
-    Ok(ELispExp::proper_list(result))
+    Ok(ELispExp::proper_list(
+        prefixes.into_iter().map(ELispExp::string).collect(),
+    ))
 });
 
-pub const PREFIX_KEYMAPS_DOC: &str =
-    "(prefix-keymaps KEYS): Return the named keymaps reached \
-     through the complete key sequence KEYS, sorted by name. \
-     Each name is a symbol. Return nil when KEYS is not \
-     associated with a named keymap.\n\n\
+pub const PREFIX_KEYMAPS_DOC: &str = "(prefix-keymaps KEYS): Return the named keymaps reached \
+     through the complete key sequence KEYS, sorted by name. Each name is a symbol. Return nil \
+     when KEYS is not associated with a named keymap.\n\n\
      Example:\n\
      (prefix-keymaps \"<f8>\")";
 
 primitive!(prefix_keymaps, args, _env, ctx, {
     exact_arity(args, 1)?;
-
-    let text = args::text(args.first())?;
-
-    let keys = parse_key_sequence(&text)
-        .ok_or_else(|| {
-            EvalError::RuntimeMessage(format!(
-                "Invalid key sequence: {text}"
-            ))
-        })?;
-
-    let names = ctx.modes(|modes| {
-        modes.keymaps_for_prefix(&keys)
-    });
-
-    let result = names
-        .into_iter()
-        .map(ELispExp::symbol)
-        .collect();
-
-    Ok(ELispExp::proper_list(result))
+    let keys = super::keymaps::keymap_sequence(args.first())?;
+    let names = ctx.modes(|modes| modes.keymaps_for_prefix(&keys));
+    Ok(ELispExp::proper_list(
+        names.into_iter().map(ELispExp::symbol).collect(),
+    ))
 });
 
 pub const KEYMAP_BINDINGS_DOC: &str = "(keymap-bindings): Return every binding in effect in the \
@@ -335,17 +310,8 @@ primitive!(help_macro_doc, args, env, _ctx, {
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("key-binding", key_binding, KEY_BINDING_DOC);
     into.function("keys-with-prefix", keys_with_prefix, KEYS_WITH_PREFIX_DOC);
-    into.function(
-        "keymap-prefixes",
-        keymap_prefixes,
-        KEYMAP_PREFIXES_DOC,
-    );
-
-    into.function(
-        "prefix-keymaps",
-        prefix_keymaps,
-        PREFIX_KEYMAPS_DOC,
-    );
+    into.function("keymap-prefixes", keymap_prefixes, KEYMAP_PREFIXES_DOC);
+    into.function("prefix-keymaps", prefix_keymaps, PREFIX_KEYMAPS_DOC);
     into.function("keymap-bindings", keymap_bindings, KEYMAP_BINDINGS_DOC);
     into.function("where-is", where_is, WHERE_IS_DOC);
     into.function("command-specs", command_specs, COMMAND_SPECS_DOC);

@@ -11,9 +11,6 @@ use crate::host::process::{Process, WeakProcess, kill};
 /// Takes one off COUNTER, and never goes below zero: a stray extra call leaves
 /// the count at zero, rather than at `usize::MAX` with the renderer waking for
 /// the rest of the session.
-///
-/// `fetch_update`, because `try_update`, its newer name, is not stable yet
-/// (rust#135894).
 fn finish_one(counter: &AtomicUsize) {
     let _ = counter.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
         Some(n.saturating_sub(1))

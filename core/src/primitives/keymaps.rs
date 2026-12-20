@@ -3,6 +3,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <keymap>`.
 use super::*;
+use crate::keymap::KeymapCompileError;
 
 /// Returns EXP, the command of a binding, as the expression its key runs: a
 /// symbol naming a function becomes a call, `(next-line)`, and anything else
@@ -43,35 +44,45 @@ fn bound_or_no_mode<B: BufferTrait>(
 // Named keymaps
 // ----------------------------------------------------------------
 
-/// Read the name of a named keymap.
-///
-/// nil is reserved for the global map.
+/// Returns ARG as the name of a named keymap. nil is reserved for the
+/// global map, and so is no name.
 fn keymap_name<B: BufferTrait>(
     arg: Option<&ELispExp<B>>,
 ) -> Result<String, EvalError<EditorState<B>>> {
     let name = args::name(arg)?;
-
     if name.is_empty() || name == "nil" {
         return Err(EvalError::RuntimeMessage(
-            "Expected a non-empty keymap name other than nil"
-            .into(),
+            "Expected a non-empty keymap name other than nil".into(),
         ));
     }
-
     Ok(name)
 }
 
-/// Read and parse a complete key sequence.
-fn keymap_sequence<B: BufferTrait>(
+/// Returns ARG as the name of a named keymap, or `None` for nil: the global
+/// map as a parent, no map as a target.
+fn optional_keymap_name<B: BufferTrait>(
+    arg: &ELispExp<B>,
+) -> Result<Option<String>, EvalError<EditorState<B>>> {
+    if arg.is_nil() {
+        return Ok(None);
+    }
+    keymap_name(Some(arg)).map(Some)
+}
+
+/// Returns ARG, a string, as the key sequence it writes. An error, not a
+/// line in the log: a binding that does not take is one the user is
+/// waiting to see work.
+pub(super) fn keymap_sequence<B: BufferTrait>(
     arg: Option<&ELispExp<B>>,
 ) -> Result<Vec<KeyEvent>, EvalError<EditorState<B>>> {
     let text = args::text(arg)?;
+    parse_key_sequence(&text)
+        .ok_or_else(|| EvalError::RuntimeMessage(format!("Invalid key sequence: {text}")))
+}
 
-    parse_key_sequence(&text).ok_or_else(|| {
-        EvalError::RuntimeMessage(format!(
-            "Invalid key sequence: {text}"
-        ))
-    })
+/// Returns ERROR as the error of the primitive WHO.
+fn keymap_error<B: BufferTrait>(who: &str, error: KeymapCompileError) -> EvalError<EditorState<B>> {
+    EvalError::RuntimeMessage(format!("{who}: {error}"))
 }
 
 pub const DEFINE_KEY_DOC: &str = "(define-key MODE KEY COMMAND): Bind KEY, a key sequence such as \
@@ -88,234 +99,111 @@ pub const DEFINE_KEY_DOC: &str = "(define-key MODE KEY COMMAND): Bind KEY, a key
 
 primitive!(define_key, args, env, ctx, {
     exact_arity(args, 3)?;
+    let mode = args::optional_name(args.first(), "Symbol or String")?;
+    let mode = mode.as_deref();
+    let key = args::text(args.get(1))?;
+    let ast = &args[2];
 
-    let (mode, key, ast) = (&args[0], &args[1], &args[2]);
-
-    let ELispExp::String(key_str) = key else {
-        return Err(EvalError::WrongArgumentType {
-            expected: "String".into(),
-            got: key.clone(),
-        });
-    };
-
-    let mode_name: Option<&str> = match mode {
-        ELispExp::Symbol(name) | ELispExp::String(name) => {
-            if name.as_str() == "nil" {
-                None
-            } else {
-                Some(name.as_str())
-            }
-        }
-
-        _ => {
+    // The characters a keymap does not bind, not a key sequence.
+    if key == "<char>" {
+        if !ast.is_nil() && !matches!(ast, ELispExp::Symbol(_) | ELispExp::Lambda(_)) {
             return Err(EvalError::WrongArgumentType {
-                expected: "Symbol or String".into(),
-                got: mode.clone(),
-            });
-        }
-    };
-
-    // Character handlers are independent of key sequences.
-    if key_str.as_str() == "<char>" {
-        if !ast.is_nil()
-            && !matches!(
-                ast,
-                ELispExp::Symbol(_) | ELispExp::Lambda(_)
-            )
-        {
-            return Err(EvalError::WrongArgumentType {
-                expected:
-                "Function name, lambda or nil for <char>".into(),
+                expected: "Function name, lambda or nil for <char>".into(),
                 got: ast.clone(),
             });
         }
-
-        let bound = ctx.modes_mut(|modes| {
-            match mode_name {
-                Some(name) => modes.edit(name, |mode| {
-                    mode.keymaps.set_character_handler(ast.clone());
-                }),
-
-                None => {
-                    modes.set_global_character_handler(ast.clone());
-                    true
-                }
+        let bound = ctx.modes_mut(|modes| match mode {
+            Some(name) => modes.edit(name, |mode| mode.keymaps.set_character_handler(ast.clone())),
+            None => {
+                modes.set_global_character_handler(ast.clone());
+                true
             }
         });
-
-        return bound_or_no_mode(bound, mode_name);
+        return bound_or_no_mode(bound, mode);
     }
 
-    // Reject malformed sequences before touching any keymap.
-    let Some(keys) = parse_key_sequence(key_str) else {
-        return Err(EvalError::RuntimeMessage(format!(
-            "Invalid key sequence: {key_str}"
-        )));
-    };
-
-    // A nil target takes the binding away.
-    if ast.is_nil() {
-        if let Some(name) = mode_name {
-            let found = ctx.modes_mut(|modes| {
-                modes.edit(name, |mode| {
-                    mode.keymaps.remove(&keys);
-                })
-            });
-
-            return bound_or_no_mode(found, Some(name));
-        }
-
-        ctx.modes_mut(|modes| {
-            modes.unbind_global(&keys)
-        })
-            .map_err(|error| {
-            EvalError::RuntimeMessage(format!(
-                "define-key: {error}"
-            ))
-        })?;
-
-        return Ok(ELispExp::t());
-    }
-
-    let actual_ast = command_ast(ast, &env);
-
-    // Mode-local bindings still use their own keymap.
-    if let Some(name) = mode_name {
+    let keys = keymap_sequence(args.get(1))?;
+    // nil takes the binding away, so that the key is free again -- to a
+    // lower keymap, or for a prefix it kept.
+    let command = (!ast.is_nil()).then(|| command_ast(ast, &env));
+    if let Some(name) = mode {
         let bound = ctx.modes_mut(|modes| {
-            modes.edit(name, |mode| {
-                mode.keymaps.insert(keys, actual_ast);
+            modes.edit(name, |mode| match command {
+                Some(command) => mode.keymaps.insert(keys, command),
+                None => {
+                    mode.keymaps.remove(&keys);
+                }
             })
         });
-
-        return bound_or_no_mode(bound, Some(name));
+        return bound_or_no_mode(bound, mode);
     }
-
-    // Global commands go through the declarative configuration.
-    ctx.modes_mut(|modes| {
-        modes.bind_global_command(keys, actual_ast)
+    // The global map goes through its definition, which named prefixes
+    // are part of.
+    ctx.modes_mut(|modes| match command {
+        Some(command) => modes.bind_global_command(keys, command),
+        None => modes.unbind_global(&keys),
     })
-        .map_err(|error| {
-        EvalError::RuntimeMessage(format!(
-            "define-key: {error}"
-        ))
-    })?;
-
+    .map_err(|error| keymap_error("define-key", error))?;
     Ok(ELispExp::t())
 });
 
-pub const MAKE_KEYMAP_DOC: &str =
-    "(make-keymap NAME): Declare a named keymap and return NAME. \
-     Repeating the declaration preserves its bindings, so several \
-     modules may contribute to the same map. NAME is a symbol or \
-     a string. A new map is empty.\n\n\
+pub const MAKE_KEYMAP_DOC: &str = "(make-keymap NAME): Declare a named keymap and return NAME. \
+     Repeating the declaration preserves its bindings, so several modules may contribute to the \
+     same map. NAME is a symbol or a string. A new map is empty.\n\n\
      Example:\n\
      (make-keymap 'command-map)";
 
 primitive!(make_keymap, args, _env, ctx, {
     exact_arity(args, 1)?;
-
     let name = keymap_name(args.first())?;
-
-    ctx.modes_mut(|modes| {
-        modes.make_keymap(&name);
-    });
-
+    ctx.modes_mut(|modes| modes.make_keymap(&name));
     Ok(ELispExp::symbol(name))
 });
 
-pub const DEFINE_PREFIX_DOC: &str =
-    "(define-prefix PARENT KEY MAP): Make KEY lead to the \
-     named keymap MAP. PARENT is a named keymap, or nil for \
-     the global map. A nil MAP removes the prefix association \
-     while preserving the named map and its commands. Several \
-     prefixes may lead to the same map. Return t.\n\n\
+pub const DEFINE_PREFIX_DOC: &str = "(define-prefix PARENT KEY MAP): Make KEY lead to the named \
+     keymap MAP. PARENT is a named keymap, or nil for the global map. A nil MAP removes the \
+     prefix association while preserving the named map and its commands. Several prefixes may \
+     lead to the same map. Return t.\n\n\
      Example:\n\
      (make-keymap 'command-map)\n\
      (define-prefix nil \"<f8>\" 'command-map)";
 
 primitive!(define_prefix, args, _env, ctx, {
     exact_arity(args, 3)?;
-
-    let parent = if args[0].is_nil() {
-        None
-    } else {
-        Some(keymap_name(args.first())?)
-    };
-
+    let parent = optional_keymap_name(&args[0])?;
     let keys = keymap_sequence(args.get(1))?;
-
-    let target = if args[2].is_nil() {
-        None
-    } else {
-        Some(keymap_name(args.get(2))?)
-    };
-
-    ctx.modes_mut(|modes| {
-        modes.define_prefix(
-            parent.as_deref(),
-            keys,
-            target.as_deref(),
-        )
-    })
-    .map_err(|error| {
-        EvalError::RuntimeMessage(format!(
-            "define-prefix: {error}"
-        ))
-    })?;
-
+    let target = optional_keymap_name(&args[2])?;
+    ctx.modes_mut(|modes| modes.define_prefix(parent.as_deref(), keys, target.as_deref()))
+        .map_err(|error| keymap_error("define-prefix", error))?;
     Ok(ELispExp::t())
 });
 
-pub const REMAP_PREFIX_DOC: &str =
-    "(remap-prefix PARENT OLD-KEY NEW-KEY): Move the named \
-     keymap reached through OLD-KEY to NEW-KEY in PARENT. \
-     PARENT is a named keymap, or nil for the global map. \
-     Commands and mode extensions follow the prefix. Other \
-     prefixes leading to the same map remain unchanged. \
-     A move fails if the destination is occupied, a global \
-     command blocks the new prefix, or expansion fails. \
-     On failure the previous configuration stays intact. Return t.\n\n\
+pub const REMAP_PREFIX_DOC: &str = "(remap-prefix PARENT OLD-KEY NEW-KEY): Move the named \
+     keymap reached through OLD-KEY to NEW-KEY in PARENT. PARENT is a named keymap, or nil for \
+     the global map. Commands and mode extensions follow the prefix. Other prefixes leading to \
+     the same map remain unchanged. A move fails if the destination is occupied, a global \
+     command blocks the new prefix, or expansion fails. On failure the previous configuration \
+     stays intact. Return t.\n\n\
      Example:\n\
-     make-keymap 'tools-map)\n\
+     (make-keymap 'tools-map)\n\
      (define-prefix nil \"<f8>\" 'tools-map)\n\
      (define-map-key 'tools-map \"b\" 'beginning-of-line)\n\
      (remap-prefix nil \"<f8>\" \"<f10>\")";
 
 primitive!(remap_prefix, args, _env, ctx, {
     exact_arity(args, 3)?;
-
-    let parent = if args[0].is_nil() {
-        None
-    } else {
-        Some(keymap_name(args.first())?)
-    };
-
+    let parent = optional_keymap_name(&args[0])?;
     let old = keymap_sequence(args.get(1))?;
-
     let new = keymap_sequence(args.get(2))?;
-
-    ctx.modes_mut(|modes| {
-        modes.remap_prefix(
-            parent.as_deref(),
-            &old,
-            new,
-        )
-    })
-        .map_err(|error| {
-        EvalError::RuntimeMessage(format!(
-            "remap-prefix: {error}"
-        ))
-    })?;
-
+    ctx.modes_mut(|modes| modes.remap_prefix(parent.as_deref(), &old, new))
+        .map_err(|error| keymap_error("remap-prefix", error))?;
     Ok(ELispExp::t())
 });
 
-pub const DEFINE_MAP_KEY_DOC: &str =
-    "(define-map-key MAP KEY COMMAND &optional MODE): Bind KEY \
-     relative to the named keymap MAP. COMMAND follows the same \
-     rules as in `define-key'. A nil COMMAND removes the binding. \
-     When MODE is given, the binding applies only in that mode. \
-     The binding follows every prefix leading to MAP. Return t.\n\n\
+pub const DEFINE_MAP_KEY_DOC: &str = "(define-map-key MAP KEY COMMAND &optional MODE): Bind KEY \
+     relative to the named keymap MAP. COMMAND follows the same rules as in `define-key'. A nil \
+     COMMAND removes the binding. When MODE is given, the binding applies only in that mode. The \
+     binding follows every prefix leading to MAP. Return t.\n\n\
      Example:\n\
      (define-map-key 'command-map \"c\" 'compile)\n\
      (define-map-key 'command-map \"b\" 'cargo-build 'rust-mode)";
@@ -327,57 +215,22 @@ primitive!(define_map_key, args, env, ctx, {
             got: args.len(),
         });
     }
-
     let name = keymap_name(args.first())?;
-
     let keys = keymap_sequence(args.get(1))?;
-
-    let mode = args::optional_name(
-        args.get(3),
-        "Mode name or nil",
-    )?;
-
-    let command = if args[2].is_nil() {
-        None
-    } else {
-        Some(command_ast(&args[2], &env))
-    };
-
-    let result = ctx.modes_mut(|modes| {
-        match mode.as_deref() {
-            Some(mode) => {
-                modes.set_mode_map_key(
-                    mode,
-                    &name,
-                    keys,
-                    command,
-                )
-            }
-
-            None => {
-                modes.set_named_map_key(
-                    &name,
-                    keys,
-                    command,
-                )
-                .map(|()| true)
-            }
-        }
-    });
-
-    let bound = result.map_err(|error| {
-        EvalError::RuntimeMessage(format!(
-            "define-map-key: {error}"
-        ))
-    })?;
-
+    let mode = args::optional_name(args.get(3), "Mode name or nil")?;
+    let command = (!args[2].is_nil()).then(|| command_ast(&args[2], &env));
+    let bound = ctx
+        .modes_mut(|modes| match mode.as_deref() {
+            Some(mode) => modes.set_mode_map_key(mode, &name, keys, command),
+            None => modes.set_named_map_key(&name, keys, command).map(|()| true),
+        })
+        .map_err(|error| keymap_error("define-map-key", error))?;
     if !bound {
         return Err(EvalError::RuntimeMessage(format!(
             "define-map-key: no mode named {}",
-            mode.as_deref().unwrap_or_default()
+            mode.unwrap_or_default()
         )));
     }
-
     Ok(ELispExp::t())
 });
 
@@ -560,29 +413,10 @@ primitive!(repeat, _args, env, ctx, {
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("define-key", define_key, DEFINE_KEY_DOC);
-    into.function(
-        "make-keymap",
-        make_keymap,
-        MAKE_KEYMAP_DOC,
-    );
-
-    into.function(
-        "define-prefix",
-        define_prefix,
-        DEFINE_PREFIX_DOC,
-    );
-
-    into.function(
-        "remap-prefix",
-        remap_prefix,
-        REMAP_PREFIX_DOC,
-    );
-
-    into.function(
-        "define-map-key",
-        define_map_key,
-        DEFINE_MAP_KEY_DOC,
-    );
+    into.function("make-keymap", make_keymap, MAKE_KEYMAP_DOC);
+    into.function("define-prefix", define_prefix, DEFINE_PREFIX_DOC);
+    into.function("remap-prefix", remap_prefix, REMAP_PREFIX_DOC);
+    into.function("define-map-key", define_map_key, DEFINE_MAP_KEY_DOC);
     into.function("set-local-keymap", set_local_keymap, SET_LOCAL_KEYMAP_DOC);
     // A keymap that is a question. Not commands: `M-x set-transient-keymap`
     // would put the editor into a state whose way out is in an argument the

@@ -319,40 +319,27 @@ its page shows on a line of its own: see `help--call'."
 
 (defun help--named-keymap-lines (prefix)
   "Describe the named keymaps reached through PREFIX."
-  (let ((maps (prefix-keymaps prefix))
-        (lines nil))
-    (mapc
-     (lambda (name)
-       (let ((paths (keymap-prefixes name)))
-         (setq lines
-               (append
-                lines
-                (list
-                 (concat "  Named keymap: "
-                         (help--name name))
-                 (concat "  Prefixes: "
-                         (string-join paths ", "))
-                 "")))))
-     maps)
-    lines))
+  (apply 'append
+         (mapcar (lambda (name)
+                   (list (concat "  Named keymap: " (help--name name))
+                         (concat "  Prefixes: "
+                                 (string-join (keymap-prefixes name) ", "))
+                         ""))
+                 (prefix-keymaps prefix))))
 
 (defun help--prefix-lines (prefix)
   "What PREFIX continues with and which named keymaps it reaches."
   (let ((onwards (keys-with-prefix prefix))
         (maps (help--named-keymap-lines prefix)))
     (if (null onwards)
-        (append
-         (list (concat prefix " leads nowhere."))
-         maps)
+        (cons (concat prefix " leads nowhere.") maps)
         (append
          (list (concat prefix " continues with:") "")
          maps
-         (mapcar
-          (lambda (binding)
-            (concat "  "
-                    (help--pad (nth 0 binding) 14)
-                    (help--name (nth 1 binding))))
-          onwards)))))
+         (mapcar (lambda (binding)
+                   (concat "  " (help--pad (nth 0 binding) 14)
+                           (help--name (nth 1 binding))))
+                 onwards)))))
 
 (defun help--minor-names (buffer)
   "The names of the minor modes on in BUFFER, each after a space."
