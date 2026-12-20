@@ -326,7 +326,8 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// Makes STYLE the one FACE ships with, which [`Self::reset_theme`] puts
-    /// back, and the one it is drawn with now.
+    /// back, and the one it is drawn with now, unless [`Self::set_face_style`]
+    /// styled FACE since the last reset: a theme's word, or the user's, holds.
     pub(crate) fn define_face_style(&self, face: Face, style: Style) {
         self.runtime_mut(|runtime| runtime.define_face_style(face, style));
     }

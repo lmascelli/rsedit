@@ -128,7 +128,10 @@ SETTING A FACE
     A module that names a face of its own gives it its style with
     `define-face', which takes what `set-face' takes. That style is the
     face's as the editor ships it: `reset-faces' puts it back, and a theme
-    that does not name the face leaves it.
+    that does not name the face leaves it. A module loaded after a theme,
+    as a language's is when its first file opens, does not undo the
+    theme: a face `set-face' has styled since the last `reset-faces', by
+    the theme in force or by init.lisp, keeps that style.
 
     A colour is "#rrggbb", "#rgb", or one of sixteen names, which
     `list-colors' gives: black, red, green, yellow, blue, magenta, cyan and

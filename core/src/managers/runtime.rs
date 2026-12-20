@@ -40,6 +40,11 @@ pub struct Runtime {
     /// `reset-faces` puts back, since the defaults alone would leave those
     /// faces plain.
     shipped: Arc<Theme>,
+    /// The faces `set-face` has styled since the last `reset-faces`: those
+    /// of the theme in force, and the user's. `define-face` changes how a
+    /// face ships, but how one of these is drawn stays theirs, so that a
+    /// module loaded after a theme does not undo what the theme says.
+    chosen: HashSet<Face>,
     /// The newest job Lisp started under each name, so that
     /// `running-workers` can tell Lisp's jobs from the editor's own in the
     /// WorkManager's list. Which job a queued callback speaks for is the
@@ -73,6 +78,7 @@ impl Runtime {
             call_stack: Vec::new(),
             theme: shipped.clone(),
             shipped,
+            chosen: HashSet::new(),
             lisp_jobs: HashMap::new(),
         }
     }
@@ -222,19 +228,26 @@ impl Runtime {
         self.theme.style(face)
     }
 
-    /// Draws FACE in STYLE from now on.
+    /// Draws FACE in STYLE from now on, until the next [`Self::reset_theme`]
+    /// whatever [`Self::define_face_style`] says of it.
     pub fn set_face_style(&mut self, face: Face, style: Style) {
         Arc::make_mut(&mut self.theme).set(face, style);
+        self.chosen.insert(face);
     }
 
-    /// Makes STYLE what FACE ships with, and draws FACE in it from now on.
+    /// Makes STYLE what FACE ships with, and draws FACE in it from now on,
+    /// unless [`Self::set_face_style`] styled FACE since the last
+    /// [`Self::reset_theme`]: a theme, or the user, chose how it looks.
     pub fn define_face_style(&mut self, face: Face, style: Style) {
         Arc::make_mut(&mut self.shipped).set(face, style);
-        Arc::make_mut(&mut self.theme).set(face, style);
+        if !self.chosen.contains(&face) {
+            Arc::make_mut(&mut self.theme).set(face, style);
+        }
     }
 
     /// Draws every face as the editor ships it again.
     pub fn reset_theme(&mut self) {
         self.theme = self.shipped.clone();
+        self.chosen.clear();
     }
 }

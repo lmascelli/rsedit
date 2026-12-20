@@ -125,8 +125,10 @@ primitive!(set_face, args, _env, ctx, {
 
 pub const DEFINE_FACE_DOC: &str = "(define-face FACE &optional FOREGROUND BACKGROUND ATTRIBUTES): \
          Give the face called FACE the style it ships with, and draw it so: what `reset-faces' \
-         puts back, and a theme that does not name FACE leaves. It takes what `set-face' takes, \
-         and is for a module that names a face of its own. Return nil.\n\n\
+         puts back, and a theme that does not name FACE leaves. A face `set-face' has styled \
+         since the last `reset-faces', as the theme in force and the user's own do, stays drawn \
+         as it was. It takes what `set-face' takes, and is for a module that names a face of \
+         its own. Return nil.\n\n\
          Example:\n\
          (define-face 'doc-comment \"bright-cyan\" nil '(\"italic\"))";
 

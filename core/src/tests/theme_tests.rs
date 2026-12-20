@@ -453,6 +453,37 @@ mod tests {
         );
     }
 
+    /// `set-face` is the theme's word, or the user's: `define-face` after it
+    /// changes what the face ships with, which `reset-faces` puts back, and
+    /// not how it is drawn now.
+    #[test]
+    fn define_face_leaves_a_face_set_since_the_last_reset() {
+        let (ctx, env) = editor();
+        eval_str(
+            r#"(set-face 'module-mark "red")
+               (define-face 'module-mark nil "bright-black" '("bold"))"#,
+            &env,
+            &ctx,
+        )
+        .expect("set-face, then define-face");
+        let face = Face::named("module-mark").expect("defined");
+        let mark = ctx.face_style(face);
+        assert_eq!(mark.fg, Some(Color::RED), "what set-face said holds");
+        assert!(!mark.bold);
+
+        eval_str("(reset-faces)", &env, &ctx).expect("reset-faces");
+        let mark = ctx.face_style(face);
+        assert_eq!(mark.bg, Some(Color::BRIGHT_BLACK), "the module's style");
+        assert!(mark.bold);
+
+        eval_str(r#"(define-face 'module-mark "green")"#, &env, &ctx).expect("define-face");
+        assert_eq!(
+            ctx.face_style(face).fg,
+            Some(Color::GREEN),
+            "a face no one set since the reset is drawn as the module says"
+        );
+    }
+
     #[test]
     fn faces_are_named_by_string_or_symbol_alike() {
         let (ctx, env) = editor();

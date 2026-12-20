@@ -227,6 +227,55 @@ mod tests {
         }
     }
 
+    /// A language's module is loaded when its first file opens, after the
+    /// theme: the faces it defines that the theme names stay the theme's,
+    /// and the others take the module's style. Taking the theme away gives
+    /// back the module's.
+    #[test]
+    fn a_module_loaded_after_a_theme_leaves_the_faces_the_theme_names() {
+        let (ctx, env) = editor();
+        define(
+            "toy",
+            r##"(doc-comment "#6a9955" nil nil) (keyword "red" nil nil)"##,
+            &env,
+            &ctx,
+        );
+        run("(select-theme 'toy)", &env, &ctx);
+        run(
+            r#"(define-face 'doc-comment "bright-cyan" nil '("italic"))
+               (define-face 'late-mark "bright-blue" nil '("bold"))"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            style("doc-comment", &env, &ctx),
+            (Some("#6a9955".to_string()), None, vec![]),
+            "the theme's word holds"
+        );
+        assert_eq!(
+            style("late-mark", &env, &ctx).2,
+            vec!["bold".to_string()],
+            "a face the theme does not name looks as the module says"
+        );
+
+        run("(reset-theme)", &env, &ctx);
+        assert_eq!(
+            style("doc-comment", &env, &ctx).2,
+            vec!["italic".to_string()],
+            "without the theme, the face as the module ships it"
+        );
+        run(
+            r#"(define-face 'doc-comment "bright-green" nil '("italic"))"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            style("doc-comment", &env, &ctx).0,
+            Some("#55ff55".to_string()),
+            "and a face no one chose follows the module again"
+        );
+    }
+
     /// And every other face a module styles: one styled with `set-face`
     /// rather than `define-face` loses its style when a theme is taken away.
     #[test]

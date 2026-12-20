@@ -4968,7 +4968,15 @@ predefinite, nell'ordine di `Face::BUILT_IN` (`default`, `region`, `mode-line`,
 stato (`mode-line-buffer`, `mode-line-mode`, `mode-line-position` e
 `mode-line-findings`) e `completion-match` per il completamento). Un modulo
 crea una faccia nuova semplicemente nominandola (`'doc-comment` in
-`rust-mode.lisp`) e le dà un aspetto con `set-face`. Il `Theme` in `Runtime`
+`rust-mode.lisp`) e le dà un aspetto con `define-face`. `Runtime` tiene due
+`Theme`: `shipped`, l'aspetto con cui l'editor è distribuito --- gli stili
+compilati e quelli che i moduli danno con `define-face` --- che
+`reset-faces` rimette, e `theme`, quello con cui si disegna. `set-face`
+scrive solo il secondo e ricorda la faccia in `chosen`, che `reset-faces`
+svuota; `define-face` scrive sempre il primo, e il secondo solo per una
+faccia che non sta in `chosen`. Così un modulo caricato dopo un tema, come
+quello di un linguaggio all'apertura del suo primo file, non disfa le facce
+che il tema nomina, né quelle che `init.lisp` ha scelto. Il `Theme`
 associa a ogni faccia uno `Style` (colori di primo piano e sfondo, grassetto,
 attenuato, corsivo, sottolineato --- con il suo stile, `UnderlineStyle`, e il
 suo colore ---, inverso, barrato, lampeggiante, invisibile), in un vettore
