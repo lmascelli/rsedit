@@ -84,6 +84,88 @@ mod tests {
     // ----------------------------------------------------------------
 
     #[test]
+    fn a_command_links_to_its_declaration_in_the_already_open_file() {
+        let (ctx, env) = editor();
+        let dir = demo_pages("source", &ctx, &env);
+        let path = dir.0.join("sorgente è.lisp");
+        // The character before the declaration takes two bytes. Count scalars.
+        let source = ";; test\n\"è\" (defcommand source-probe () nil \"A command.\" 42)\n";
+        std::fs::write(&path, source).unwrap();
+        env.set_variable(
+            "probe-file".into(),
+            LispExp::string(path.display().to_string()),
+        );
+        run(
+            "(eval-file probe-file) (find-file probe-file) (goto-char 0)",
+            &env,
+            &ctx,
+        );
+        let buffer = ctx.get_current_buffer_name();
+        press('h', true, &ctx, &env);
+        press('f', false, &ctx, &env);
+        run(
+            r#"(insert "source-probe") (minibuffer-confirm)"#,
+            &env,
+            &ctx,
+        );
+        assert_says(&page(&ctx), &format!("Defined in: {}:2:5", path.display()));
+        run("(goto-line 2)", &env, &ctx);
+        press('K', false, &ctx, &env);
+        assert_eq!(ctx.get_current_buffer_name(), buffer);
+        assert_eq!(
+            run("(point)", &env, &ctx),
+            LispExp::number(";; test\n\"è\" ".chars().count() as f64)
+        );
+    }
+
+    #[test]
+    fn a_macro_completes_and_return_opens_its_file_from_help_history() {
+        let (ctx, env) = editor();
+        let dir = demo_pages("macro-source", &ctx, &env);
+        let path = dir.0.join("macro.lisp");
+        std::fs::write(&path, ";; test\n  (defmacro probe-macro () 42)").unwrap();
+        ctx.eval_file(path.to_str().unwrap(), env.clone()).unwrap();
+        let candidates = run(r#"(help--function-candidates "probe-macro")"#, &env, &ctx);
+        assert!(names(&candidates).contains(&"probe-macro".to_string()));
+        run(
+            "(help-function 'probe-macro) (help-function 'car) (help-back)",
+            &env,
+            &ctx,
+        );
+        assert_says(&page(&ctx), &format!("Defined in: {}:2:3", path.display()));
+        run("(goto-line 2)", &env, &ctx);
+        ctx.handle_key_event(
+            KeyEvent {
+                code: KeyCode::Enter,
+                modifiers: KeyModifiers::default(),
+            },
+            &env,
+        );
+        assert_eq!(ctx.get_current_buffer_name(), "macro.lisp");
+        assert_eq!(run("(point)", &env, &ctx), LispExp::number(10.0));
+    }
+
+    #[test]
+    fn a_stale_source_link_does_not_open_an_empty_buffer_or_an_old_definition() {
+        let (ctx, env) = editor();
+        let dir = demo_pages("removed-source", &ctx, &env);
+        let path = dir.0.join("probe.lisp");
+        std::fs::write(&path, "(defun probe () 1)").unwrap();
+        ctx.eval_file(path.to_str().unwrap(), env.clone()).unwrap();
+        run("(help-function 'probe) (goto-line 2)", &env, &ctx);
+        assert_says(&page(&ctx), "Defined in: ");
+        std::fs::remove_file(&path).unwrap();
+        run("(help-follow)", &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), "*Help*");
+        assert!(run("(function-source 'probe)", &env, &ctx).is_nil());
+        std::fs::write(&path, "(defun probe () 1)").unwrap();
+        run("(defun probe () 2) (help-follow)", &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), "*Help*");
+        run("(help-function 'probe)", &env, &ctx);
+        assert!(!page(&ctx).contains("Defined in: "));
+    }
+
+    #[test]
     fn a_function_page_carries_its_signature_its_keys_and_its_documentation() {
         let (ctx, env) = editor();
         run(r#"(help-function "find-file")"#, &env, &ctx);

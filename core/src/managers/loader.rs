@@ -6,6 +6,9 @@
 //! Design: `doc/architettura-editor.typ, <moduli-lisp>`.
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Weak};
+
+use risp::{Lambda, LispContext, Location};
 
 /// How a feature's load went.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +67,11 @@ pub struct Loader<F> {
     /// The functions waiting for each feature, in the order they were added.
     after_load: HashMap<String, Vec<F>>,
     plugins: Vec<Plugin>,
+    // As in Risp's SourceMap, a weak reference prevents address reuse without
+    // keeping the closure, its body or its environment alive. The same name
+    // can denote different closures, even a function and a macro at once.
+    definitions: HashMap<usize, (Weak<dyn Send + Sync>, Location)>,
+    sweep_at: usize,
 }
 
 impl<F> Default for Loader<F> {
@@ -74,11 +82,39 @@ impl<F> Default for Loader<F> {
             files: Vec::new(),
             after_load: HashMap::new(),
             plugins: Vec::new(),
+            definitions: HashMap::new(),
+            sweep_at: 1024,
         }
     }
 }
 
 impl<F> Loader<F> {
+    /// Record a file definition once, when its top-level form has succeeded.
+    pub(crate) fn record_definition<T: LispContext>(
+        &mut self,
+        lambda: &Arc<Lambda<T>>,
+        at: Location,
+    ) {
+        if self.definitions.len() >= self.sweep_at {
+            self.definitions
+                .retain(|_, (weak, _)| weak.strong_count() != 0);
+            self.sweep_at = (2 * self.definitions.len()).max(1024);
+        }
+        let weak = Arc::downgrade(lambda);
+        self.definitions
+            .insert(Arc::as_ptr(lambda) as usize, (weak, at));
+    }
+
+    /// The caller holds the live allocation, so its address uniquely identifies it.
+    pub(crate) fn definition_source<T: LispContext>(
+        &self,
+        lambda: &Arc<Lambda<T>>,
+    ) -> Option<Location> {
+        self.definitions
+            .get(&(Arc::as_ptr(lambda) as usize))
+            .map(|(_, at)| at.clone())
+    }
+
     // ------------------------------------------------------------------
     // What is loaded
     // ------------------------------------------------------------------

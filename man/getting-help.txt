@@ -12,6 +12,7 @@ SYNOPSIS
     (help-for-help)
     (describe-prefix-keys PREFIX)
     (help-function NAME)
+    (function-source NAME)
     (help-display-lines LINES)
     (help-variable NAME)
     (help-apropos PATTERN)
@@ -68,11 +69,22 @@ DESCRIPTION
     functions are called with and which functions are on it, as `hooks'
     describes.
 
+    For a Lisp definition loaded from a file, C-h f shows a Defined in:
+    link. Press Return or K there, or double-click it, to visit the opening
+    parenthesis. The destination is the position at load time. Reload the
+    file if the definition has moved.
+
+    (function-source NAME) returns (FILE LINE COLUMN), counting lines and
+    characters from 1. It recognizes top-level defun, defmacro, defcommand,
+    define-minor-mode and define-globalized-minor-mode. A macro takes
+    precedence over a function of the same name. Built-ins, definitions
+    typed at M-: and unavailable files give nil. Asking never loads a module.
+
 THE HELP BUFFER
     Answers go in one buffer, *Help*, which remembers the pages you went
     through.
 
-        <ret>  K        describe the name under the cursor
+        <ret>  K        follow a link or describe the name under the cursor
         l               back to the page before
         n  p            down and up a line
         q               close it

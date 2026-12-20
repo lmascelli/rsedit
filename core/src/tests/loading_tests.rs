@@ -95,6 +95,85 @@ mod tests {
         ctx.get_logs().iter().any(|line| line.contains(part))
     }
 
+    #[test]
+    fn function_source_tracks_live_definitions_across_loads_and_errors() {
+        let (ctx, env) = editor();
+        let sandbox = Sandbox::new("source");
+        let dir = sandbox.file("first.lisp", "(defun probe () 1)\n(provide 'first)");
+        set_path("lisp-path", &[&dir], &env);
+        run("(require 'first)", &env, &ctx);
+        let source = || run("(function-source 'probe)", &env, &ctx);
+        let location = |file: &str, line: f64| {
+            LispExp::proper_list(vec![
+                LispExp::string(dir.join(file).display().to_string()),
+                LispExp::number(line),
+                LispExp::number(1.0),
+            ])
+        };
+        assert_eq!(source(), location("first.lisp", 1.0));
+        sandbox.file(
+            "skip.lisp",
+            "'(defun probe () 2)\n(when nil (defun probe () 3))",
+        );
+        run(r#"(eval-file "skip")"#, &env, &ctx);
+        assert_eq!(source(), location("first.lisp", 1.0));
+        sandbox.file("second.lisp", "\n(defun probe () 4)\n(defun probe 5 6)");
+        assert!(try_run(r#"(eval-file "second")"#, &env, &ctx).is_err());
+        assert_eq!(source(), location("second.lisp", 2.0));
+        assert_eq!(run("(probe)", &env, &ctx), LispExp::number(4.0));
+        run("(defun probe () 5)", &env, &ctx);
+        assert!(source().is_nil());
+        assert!(run("(function-source 'car)", &env, &ctx).is_nil());
+        assert!(run("(function-source 'absent)", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn a_source_entry_neither_retains_a_replaced_closure_nor_changes_call_fuel() {
+        let (ctx, env) = editor();
+        let sandbox = Sandbox::new("source-fuel");
+        let body = "(defun probe (n) (+ 1 n))";
+        let dir = sandbox.file("fuel.lisp", body);
+        set_path("lisp-path", &[&dir], &env);
+        run(r#"(eval-file "fuel")"#, &env, &ctx);
+        let old = match env.get_function("probe").unwrap() {
+            LispExp::Lambda(lambda) => Arc::downgrade(&lambda),
+            _ => panic!("expected the loaded function"),
+        };
+        let call = || risp::measure(&ctx.fuel_meter(), || run("(probe 41)", &env, &ctx));
+        let loaded = call();
+        assert_eq!(loaded.0, LispExp::number(42.0));
+        assert!(loaded.1 > 0);
+        run(body, &env, &ctx);
+        assert!(old.upgrade().is_none());
+        assert_eq!(loaded, call());
+    }
+
+    #[test]
+    fn function_source_follows_macro_precedence_and_mode_declarations() {
+        let (ctx, env) = editor();
+        let sandbox = Sandbox::new("source-macro");
+        let dir = sandbox.file(
+            "commands.lisp",
+            include_str!("../../lisp/base/commands.lisp"),
+        );
+        sandbox.file(
+            "forms.lisp",
+            "(defmacro probe () 1)\n(defun probe () 2)\n\
+            (define-minor-mode probe-mode \" Probe\" \"Test.\")\n\
+            (define-globalized-minor-mode global-probe-mode probe-mode nil \"Global test.\")",
+        );
+        set_path("lisp-path", &[&dir], &env);
+        run(r#"(require 'commands) (eval-file "forms")"#, &env, &ctx);
+        for (name, line) in [
+            ("probe", 1.0),
+            ("probe-mode", 3.0),
+            ("global-probe-mode", 4.0),
+        ] {
+            let at = run(&format!(r#"(function-source "{name}")"#), &env, &ctx);
+            assert_eq!(at.iter().nth(1), Some(LispExp::number(line)), "{name}");
+        }
+    }
+
     // -- once ----------------------------------------------------------------
 
     #[test]

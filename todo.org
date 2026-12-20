@@ -6,10 +6,6 @@
 --------------------------------------------------
 * Fixes todo
 - [ ] C-h f e C-h v prendono il simbolo sul punto come input iniziale
-- [ ] Quando viene letto da file un sorgente risp viene memorizzato il percorso del
-      file e quando viene interpretata una funzione viene salvato il punto del codice
-      se disponibile e questo percorso viene riportato come link nell'help di C-h f
-      come in emacs
 
 --------------------------------------------------
 * Macro todo

@@ -152,12 +152,22 @@ its page shows on a line of its own: see `help--call'."
   (let ((page (and (functionp 'manpage-home) (manpage-home name))))
     (if page (list "" (concat "Manual: " page)) nil)))
 
+(defun help--source-line (source)
+  "How a (FILE LINE COLUMN) source appears in a help page."
+  (format "Defined in: %s:%d:%d" (car source) (nth 1 source) (nth 2 source)))
+
+(defun help--function-heading (name)
+  "The heading for NAME, with a link when its definition has a source file."
+  (let ((source (function-source name)))
+    (if source
+        (list name (help--source-line source) "")
+        (list name ""))))
+
 (defun help--macro-lines (name found)
   "The page for the macro NAME, FOUND being what `help--macro-doc' says of it."
   (append
-   (list name
-         ""
-         (if (car found)
+   (help--function-heading name)
+   (list (if (car found)
              (concat "(" name " " (help--join-words (car found)) ")")
              (concat "(" name ")"))
          ""
@@ -179,7 +189,7 @@ its page shows on a line of its own: see `help--call'."
                          " a' searches every name there is.")))
           (t
            (append
-            (list name "")
+            (help--function-heading name)
             (let ((signature (help--signature name)))
               (if signature (list signature "") nil))
             (let ((keys (where-is symbol)))
@@ -535,8 +545,11 @@ its page shows on a line of its own: see `help--call'."
   (help--goto (list "where-is" (help--name name))))
 
 (defun help--function-candidates (input)
-  "Function names matching INPUT, best first."
-  (fuzzy-filter input (all-functions)))
+  "Function and macro names matching INPUT, best first."
+  (let ((names (all-functions)))
+    (dolist (name (all-macros))
+      (unless (functionp (intern name)) (setq names (cons name names))))
+    (fuzzy-filter input names)))
 
 (defun help--variable-candidates (input)
   "Variable and hook names matching INPUT, best first."
@@ -613,19 +626,34 @@ a prefix."
         nil
         (buffer-substring (nth 0 bounds) (nth 1 bounds)))))
 
+(defun help--follow-source (line)
+  "Visit the definition shown on LINE if it still belongs to the current page."
+  ;; Resolve the binding again. Never read a file name out of a docstring or
+  ;; split the printed path at colons (a drive letter can contain one).
+  (let* ((kind (car help--current))
+         (name (cond ((string= kind "function") (nth 1 help--current))
+                     ((string= kind "key") (nth 2 help--current))))
+         (source (and name (function-source name))))
+    (if (and source (string= line (help--source-line source))
+             (find-file (car source)))
+        (goto-char (line-column-to-position (nth 1 source) (- (nth 2 source) 1)))
+        (message "Definition source unavailable or changed"))))
+
 (defcommand help-follow () nil
-  "Describe the name under the cursor, as a function if it is one, as a
-variable or a hook if not; on the Manual: line, open that page."
+  "Follow a definition or manual link, or describe the name under the cursor."
   (let ((line (current-line))
         (prefix "Manual: "))
-    (if (and (functionp 'manpage-rsedit) (string-prefix-p prefix line))
-        (manpage-rsedit (substring line (length prefix)))
-        (let ((name (help--symbol-at-point)))
-          (cond ((null name) (message "Nothing under the cursor"))
-                ((functionp (intern name)) (help-function name))
-                ((or (boundp (intern name)) (variable-doc (intern name)) (hook-info name))
-                 (help-variable name))
-                (t (message "Nothing known about %s" name)))))))
+    (cond ((string-prefix-p "Defined in: " line) (help--follow-source line))
+          ((and (functionp 'manpage-rsedit) (string-prefix-p prefix line))
+           (manpage-rsedit (substring line (length prefix))))
+          (t
+           (let ((name (help--symbol-at-point)))
+             (cond ((null name) (message "Nothing under the cursor"))
+                   ((or (functionp (intern name)) (help--macro-doc name))
+                    (help-function name))
+                   ((or (boundp (intern name)) (variable-doc (intern name)) (hook-info name))
+                    (help-variable name))
+                   (t (message "Nothing known about %s" name))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Keys
@@ -691,6 +719,7 @@ those still bound under the key they were under before."
 (add-syntax-rule 'help-mode "^[A-Za-z][A-Za-z0-9 -]*$" 'keyword)
 (add-syntax-rule 'help-mode "`([^']+)'" 'type 1)
 (add-syntax-rule 'help-mode "^  ([^ ]+)" 'function 1)
+(add-syntax-rule 'help-mode "^Defined in: (.+)$" 'type 1)
 
 (log "End of the help.lisp")
 (provide 'help)

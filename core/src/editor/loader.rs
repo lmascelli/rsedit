@@ -24,6 +24,47 @@ fn is_bare(name: &str) -> bool {
     !name.contains(['/', '\\', '.'])
 }
 
+/// A top-level declaration, before the editor's defining macros expand.
+/// Do not descend into quoted data, conditional branches or macro templates.
+enum Declaration<'a, B: BufferTrait> {
+    Function(&'a str),
+    Macro(&'a str),
+    Command(&'a str, Option<ELispExp<B>>),
+}
+
+impl<'a, B: BufferTrait> Declaration<'a, B> {
+    fn read(items: &'a [ELispExp<B>], root: &Env<EditorState<B>>) -> Option<Self> {
+        let [ELispExp::Symbol(head), ELispExp::Symbol(name), ..] = items else {
+            return None;
+        };
+        match head.as_str() {
+            "defun" => Some(Self::Function(name)),
+            "defmacro" => Some(Self::Macro(name)),
+            "defcommand" | "define-minor-mode" | "define-globalized-minor-mode" => {
+                Some(Self::Command(name, root.get_function(name)))
+            }
+            _ => None,
+        }
+    }
+
+    /// The new binding, provided the declaration actually installed one.
+    fn binding(self, root: &Env<EditorState<B>>) -> Option<ELispExp<B>> {
+        match self {
+            Self::Function(name) => root.get_function(name),
+            Self::Macro(name) => root.get_macro(name),
+            Self::Command(name, old) => {
+                // A redefined command macro might leave an existing function alone.
+                let new = root.get_function(name)?;
+                if old.as_ref() == Some(&new) {
+                    None
+                } else {
+                    Some(new)
+                }
+            }
+        }
+    }
+}
+
 impl<B: BufferTrait> EditorState<B> {
     /// Returns the directories of `lisp-path`, read from ENV: none when it is
     /// unbound, and `None` when it is not a list. An element that is not a
@@ -160,7 +201,12 @@ impl<B: BufferTrait> EditorState<B> {
         env: &Arc<Env<Self>>,
     ) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
         let map = Arc::new(SourceMap::default());
-        let mut parser = Parser::with_source_map(content, map.clone(), &path.to_string_lossy(), 1);
+        // A relative lisp-path entry was read relative to the process, whereas
+        // find-file would resolve it relative to the help buffer.
+        let absolute = std::path::absolute(path).ok();
+        let file = absolute.as_deref().unwrap_or(path).to_string_lossy();
+        let mut parser = Parser::with_source_map(content, map.clone(), &file, 1);
+        let root = top_level(env);
         let mut last = ELispExp::nil();
         // The line the last form read ends on: where the next one begins,
         // near enough to find a missing or a stray parenthesis.
@@ -168,12 +214,19 @@ impl<B: BufferTrait> EditorState<B> {
         loop {
             match parser.next() {
                 Ok(form) => {
+                    let mut definition = None;
                     if let ELispExp::Form(items) = &form
                         && let Some(at) = map.locate(items)
                     {
                         read_to = at.end_line;
+                        definition = Declaration::read(items, &root).map(|decl| (decl, at));
                     }
-                    last = eval(&form, top_level(env), self)?;
+                    last = eval(&form, root.clone(), self)?;
+                    if let Some((decl, at)) = definition
+                        && let Some(ELispExp::Lambda(lambda)) = decl.binding(&root)
+                    {
+                        self.loader_mut(|loader| loader.record_definition(&lambda, at));
+                    }
                 }
                 // The end of the text, not an error.
                 Err(ParserError::VoidExp) => return Ok(last),

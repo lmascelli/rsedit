@@ -255,6 +255,35 @@ primitive!(read_key_sequence, args, env, _ctx, {
     Ok(ELispExp::t())
 });
 
+pub const FUNCTION_SOURCE_DOC: &str = "(function-source NAME): Return (FILE LINE COLUMN) for the \
+         current definition of NAME, a symbol or string. Both numbers start at 1 and columns \
+         count characters. As in describe-function, a macro takes precedence. Return nil when \
+         there is no known source file for this definition. Never loads a module.\n\n\
+         Example:\n\
+         (function-source 'describe-function)";
+
+primitive!(function_source, args, env, ctx, {
+    exact_arity(args, 1)?;
+    let name = args::name(args.first())?;
+    let Some(ELispExp::Lambda(lambda)) = env.get_macro(&name).or_else(|| env.get_function(&name))
+    else {
+        return Ok(ELispExp::nil());
+    };
+    let Some(at) = ctx.loader(|loader| loader.definition_source(&lambda)) else {
+        return Ok(ELispExp::nil());
+    };
+    // Only help and explicit queries touch the filesystem, outside the lock.
+    let path = std::path::Path::new(at.file.as_ref());
+    if !path.is_absolute() || !path.is_file() {
+        return Ok(ELispExp::nil());
+    }
+    Ok(ELispExp::proper_list(vec![
+        ELispExp::string(at.file.to_string()),
+        ELispExp::number(at.line.into()),
+        ELispExp::number(at.column.into()),
+    ]))
+});
+
 pub const HELP_MACRO_DOC_DOC: &str = "(help--macro-doc SYMBOL): Return (ARGLIST DOC) for the \
          macro SYMBOL names, its parameters as strings and its docstring or nil, or nil when it \
          names no macro.";
@@ -315,6 +344,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("keymap-bindings", keymap_bindings, KEYMAP_BINDINGS_DOC);
     into.function("where-is", where_is, WHERE_IS_DOC);
     into.function("command-specs", command_specs, COMMAND_SPECS_DOC);
+    into.function("function-source", function_source, FUNCTION_SOURCE_DOC);
     into.function("help--macro-doc", help_macro_doc, HELP_MACRO_DOC_DOC);
     into.function(
         "read-key-sequence",
