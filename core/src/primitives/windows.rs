@@ -559,20 +559,20 @@ primitive!(select_window, args, _env, ctx, {
 });
 
 pub const MAKE_FLOATING_WINDOW_DOC: &str = "(make-floating-window BUFFER-NAME X Y WIDTH HEIGHT \
-         &optional TITLE MODE &key :title :mode :role): Make a buffer called BUFFER-NAME in MODE, \
-         fundamental-mode by default, open it in a bordered window floating at column X and row \
-         Y, WIDTH by HEIGHT, with TITLE on its border, give it the focus, and return its id. \
-         TITLE and MODE go either in their place or after their keyword, not both. :role is \
+         &optional TITLE MODE &key :title :mode :role :border): Make a buffer called BUFFER-NAME \
+         in MODE, fundamental-mode by default, open it in a bordered window floating at column X \
+         and row Y, WIDTH by HEIGHT, with TITLE on its border, give it the focus, and return its \
+         id. TITLE and MODE go either in their place or after their keyword, not both. :role is \
          what the buffer is for, editing by default, as for `buffer-create'; a role no buffer \
-         has is an error, and opens nothing. Where the front end draws scaled text, a text \
-         scale on the buffer draws the window larger or smaller about its middle, within the \
-         frame, holding WIDTH by HEIGHT of its own cells.\n\n\
+         has is an error, and opens nothing. :border nil draws no border and no title. Where \
+         the front end draws scaled text, a text scale on the buffer draws the window larger or \
+         smaller about its middle, within the frame, holding WIDTH by HEIGHT of its own cells.\n\n\
          Example:\n\
          (make-floating-window \"*note*\" 2 1 40 6 \"Note\")\n\
          (make-floating-window \"*peek*\" 2 1 40 6 :title \"Peek\" :role 'view)";
 
 /// The keywords `make-floating-window` takes.
-const MAKE_FLOATING_WINDOW_KEYWORDS: &[&str] = &[":title", ":mode", ":role"];
+const MAKE_FLOATING_WINDOW_KEYWORDS: &[&str] = &[":title", ":mode", ":role", ":border"];
 
 primitive!(make_floating_window, args, env, ctx, {
     const NAME: &str = "make-floating-window";
@@ -616,6 +616,8 @@ primitive!(make_floating_window, args, env, ctx, {
             }
         });
     let role = args::optional_role(NAME, keywords.get(":role"), ctx)?.unwrap_or_default();
+    // Bordered unless told otherwise: only nil takes the border away.
+    let border = keywords.get(":border").is_none_or(|exp| !exp.is_nil());
 
     let id = ctx.open_floating_window(
         buf_name,
@@ -626,6 +628,7 @@ primitive!(make_floating_window, args, env, ctx, {
         title,
         mode,
         role,
+        border,
         &env,
     );
 

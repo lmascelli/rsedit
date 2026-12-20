@@ -5,7 +5,6 @@
 
 --------------------------------------------------
 * Fixes todo
-- [ ] C-h f e C-h v prendono il simbolo sul punto come input iniziale
 
 --------------------------------------------------
 * Macro todo

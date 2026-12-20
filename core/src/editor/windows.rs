@@ -197,7 +197,8 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// Makes a buffer BUF_NAME, in MODE or `fundamental-mode` and of ROLE,
-    /// shows it in a bordered floating window at (X, Y), WIDTH by HEIGHT and titled TITLE,
+    /// shows it in a floating window at (X, Y), WIDTH by HEIGHT and titled TITLE,
+    /// with a border when BORDER,
     /// gives that window focus, and returns its id. Closing the window gives
     /// focus back to the one that had it.
     ///
@@ -213,6 +214,7 @@ impl<B: BufferTrait> EditorState<B> {
         title: Option<String>,
         mode: Option<String>,
         role: BufferRole,
+        border: bool,
         env: &Arc<Env<EditorState<B>>>,
     ) -> WindowId {
         let previous_focused_window_id = self.get_focused_window_id();
@@ -230,7 +232,7 @@ impl<B: BufferTrait> EditorState<B> {
                     width,
                     height,
                 },
-                has_border: true,
+                has_border: border,
                 title,
                 previous_focused_window_id,
             });

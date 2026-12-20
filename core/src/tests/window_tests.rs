@@ -375,6 +375,38 @@ mod tests {
     }
 
     #[test]
+    fn a_float_can_go_without_its_border() {
+        // A module that draws a frame of its own asks for none: the window is
+        // then the cells it asked for, and nothing is drawn around it.
+        let (ctx, env) = editor();
+        eval_str(
+            r#"(make-floating-window "*Bare*" 4 2 30 5 :border nil :role 'view)
+               (make-floating-window "*Framed*" 40 2 20 5 :border t)
+               (make-floating-window "*Plain*" 40 10 20 5)"#,
+            &env,
+            &ctx,
+        )
+        .expect("three floats");
+        let frame = ctx.snapshot(&env, W, H);
+        let view = |name: &str| {
+            frame
+                .views
+                .iter()
+                .find(|view| view.buffer_name == name)
+                .unwrap_or_else(|| panic!("{name} is drawn"))
+        };
+        let bare = view("*Bare*");
+        assert!(!bare.has_border, "nil takes the border away");
+        assert_eq!(
+            (bare.rect.x, bare.rect.y, bare.rect.width, bare.rect.height),
+            (4, 2, 30, 5),
+            "and the window is where it was asked to be"
+        );
+        assert!(view("*Framed*").has_border, "anything else keeps it");
+        assert!(view("*Plain*").has_border, "as leaving it out does");
+    }
+
+    #[test]
     fn a_float_is_reached_after_the_tiled_windows() {
         // Order, not merely reachability: the floats come last and oldest
         // first, so the walk goes along the frame and then up the stack the

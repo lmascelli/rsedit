@@ -4352,7 +4352,9 @@ la keymap transitoria, i tasti di ripetizione e le regole dei modi minori. Gli
 hook globali valgono per ogni modo e si concatenano a quelli del modo. La lista
 `auto_modes` associa ogni espressione regolare di `add-auto-mode` al modo e alla
 feature facoltativa. La scelta è copiata fuori dal registro prima che il
-caricatore possa eseguire Lisp.
+caricatore possa eseguire Lisp. `auto-mode-for` restituisce la stessa scelta
+per un percorso, `(MODO FEATURE)`, senza aprire né caricare niente: serve a chi
+mostra il testo di un file in un buffer suo, come l'anteprima di un picker.
 
 `make-mode` registra un `MajorMode` nuovo sotto il nome dato. Se il nome
 esiste già (`EditorState::make_mode`), il modo resta con i suoi tasti, i suoi
@@ -4695,7 +4697,7 @@ comprese, prima di fare qualsiasi cosa.
   columns: (3.8cm, 1fr),
   header: ([Dove], [Come]),
   [`buffer-create`], [`:mode` e `:role`, `editing` per difetto. Un buffer che esiste è reso com'è, modo compreso, se `:role` manca o è il suo ruolo o uno da cui deriva (`BufferRole::derives_from`); altrimenti è un errore, perché il ruolo non può cambiare.],
-  [`make-floating-window`], [`:title`, `:mode` e `:role`, `editing` per difetto; `open_floating_window` prende il ruolo.],
+  [`make-floating-window`], [`:title`, `:mode`, `:role`, `editing` per difetto, e `:border`: solo `nil` toglie bordo e titolo (`FloatingWindow::has_border`), per un modulo che disegna una cornice sua; `open_floating_window` prende ruolo e bordo.],
   [`minibuffer-read`], [`:on-change`, `:on-cancel`, `:mode`, `:key` e `:role`, `prompt` per difetto, che deve essere `prompt` o derivarne (`prompt_role`). Il reader di `*minibuffer-read-function*` è chiamato per posizione, con almeno quattro argomenti; il ruolo gli arriva come settimo solo se il suo simbolo ha la proprietà `minibuffer-reader-role`, che i due reader distribuiti hanno. Un `:role` per un reader che non la ha è un errore, prima di chiamarlo.],
   [Rust], [`open_prompt_window` dà `prompt`; `prepare_results_buffer`, e quindi occur, grep, compilazione e output della shell con produttore, `view`, e riusa solo un buffer `view`; l'output della shell senza produttore è `view`; `term-start` dà `terminal`. File, `*scratch*` e `new_file_buffer` restano `editing`.],
   [Lisp distribuito], [`completion` per `*Completions*`, anche da `completion-at-point`; `document-view` per help e manpage; `view` per Dired, buffer-list, theme-list, findings-list, log e locations di LSP, `*Messages*` e `*Backtrace*`; `editing`, esplicito, per il REPL di Risp.],

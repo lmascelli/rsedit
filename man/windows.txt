@@ -182,8 +182,10 @@ FLOATING WINDOWS
     `close-floating-window' closes the newest one and gives the focus back
     to the window that had it. Its TITLE and MODE, optional, go in their
     places or after :title and :mode, and :role says what the buffer is
-    for, editing unless it is given, as for `buffer-create'. Floating
-    windows stack, and close in the reverse order they opened. C-x o
+    for, editing unless it is given, as for `buffer-create'. :border nil
+    draws neither the border nor the title, for a module that draws a
+    frame of its own: the window is then exactly the cells it asked for.
+    Floating windows stack, and close in the reverse order they opened. C-x o
     reaches them too, after the tiled ones; `count-windows' counts only
     the tiled ones. In the GUI, a buffer's text scale (see text-scale)
     draws its floating window larger or smaller about its middle.

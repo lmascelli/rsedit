@@ -221,6 +221,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_mode_a_file_would_open_in_is_known_without_opening_it() {
+        // What a preview needs: the mode and the feature that defines it,
+        // with nothing opened and nothing loaded.
+        let (ctx, env) = editor();
+        run(
+            r#"(make-mode 'toy-mode)
+               (add-auto-mode "\\.toy$" 'toy-mode)
+               (add-auto-mode "\\.lazy$" 'lazy-mode 'lazy-feature)"#,
+            &env,
+            &ctx,
+        );
+        let before = ctx.get_current_buffer_name();
+        assert_eq!(
+            run(r#"(auto-mode-for "a/b.toy")"#, &env, &ctx),
+            LispExp::proper_list(vec![
+                LispExp::symbol("toy-mode".to_string()),
+                LispExp::nil()
+            ])
+        );
+        assert_eq!(
+            run(r#"(auto-mode-for "c.lazy")"#, &env, &ctx),
+            LispExp::proper_list(vec![
+                LispExp::symbol("lazy-mode".to_string()),
+                LispExp::symbol("lazy-feature".to_string())
+            ]),
+            "the feature is named, not loaded"
+        );
+        assert_eq!(
+            run(r#"(auto-mode-for "c.unknown")"#, &env, &ctx),
+            LispExp::nil()
+        );
+        assert_eq!(ctx.get_current_buffer_name(), before, "nothing was opened");
+    }
+
     // ----------------------------------------------------------------
     // A directory
     // ----------------------------------------------------------------

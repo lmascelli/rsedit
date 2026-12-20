@@ -3,6 +3,7 @@ NAME
 
 SYNOPSIS
     (add-auto-mode PATTERN MODE &optional FEATURE)
+    (auto-mode-for PATH)
     (define-minor-mode NAME LIGHTER DOC &rest BODY)
     (define-globalized-minor-mode GLOBAL MODE TURN-ON DOC &optional ON)
     (make-minor-mode NAME &optional LIGHTER)
@@ -308,6 +309,14 @@ WHICH MODE A FILE GETS
     MODE before rsedit sets the mode and runs its hooks. If loading fails
     or the major mode is missing, the log says why. A new buffer starts
     in fundamental-mode and an existing buffer keeps its mode.
+
+    `auto-mode-for' says which rule a path would get, without opening
+    anything or loading anything: (MODE FEATURE), FEATURE nil for a rule
+    that loads none, or nil when no pattern claims the path. A module
+    that shows a file's text in a buffer of its own, as a preview does,
+    requires FEATURE and sets MODE there.
+
+        (auto-mode-for "src/main.rs")   ; => (rust-mode rust-mode)
 
     The mode is chosen when the file is opened, and again when C-x C-w
     writes the buffer under a name that another pattern claims. A name no

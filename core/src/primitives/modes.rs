@@ -146,6 +146,33 @@ primitive!(add_auto_mode, args, _env, ctx, {
     Ok(ELispExp::t())
 });
 
+pub const AUTO_MODE_FOR_DOC: &str = "(auto-mode-for PATH): Return the major mode a file at \
+         PATH would open in, as (MODE FEATURE): the mode of the first `add-auto-mode' pattern \
+         that matches the whole path, and the feature that rule loads, or nil when it loads \
+         none. Return nil when no pattern matches. Nothing is opened and nothing is loaded: \
+         a module that shows a file's text in a buffer of its own requires FEATURE and sets \
+         MODE there.\n\n\
+         Example:\n\
+         (auto-mode-for \"src/main.rs\")";
+
+primitive!(auto_mode_for, args, _env, ctx, {
+    let [ELispExp::String(path)] = args else {
+        return Err(EvalError::WrongArgumentType {
+            expected: "String".into(),
+            got: args.first().cloned().unwrap_or_else(ELispExp::nil),
+        });
+    };
+    Ok(match ctx.auto_mode_for(path) {
+        None => ELispExp::nil(),
+        Some(selection) => ELispExp::proper_list(vec![
+            ELispExp::symbol(selection.mode),
+            selection
+                .feature
+                .map_or_else(ELispExp::nil, ELispExp::symbol),
+        ]),
+    })
+});
+
 pub const MAKE_MINOR_MODE_DOC: &str = "(make-minor-mode NAME &optional LIGHTER): Make a minor \
          mode called NAME, a symbol, which the status line shows as LIGHTER, a string, while it \
          is on, nothing when LIGHTER is nil, and return t. Its keys are given with `define-key' \
@@ -513,6 +540,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("add-hook", add_hook, ADD_HOOK_DOC);
     into.function("remove-hook", remove_hook, REMOVE_HOOK_DOC);
     into.function("add-auto-mode", add_auto_mode, ADD_AUTO_MODE_DOC);
+    into.function("auto-mode-for", auto_mode_for, AUTO_MODE_FOR_DOC);
     into.function("make-minor-mode", make_minor_mode, MAKE_MINOR_MODE_DOC);
     into.function("minor-mode-on", minor_mode_on, MINOR_MODE_ON_DOC);
     into.function("minor-mode-off", minor_mode_off, MINOR_MODE_OFF_DOC);
