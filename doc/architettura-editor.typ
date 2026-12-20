@@ -4820,6 +4820,12 @@ triple virgolette di Python e non in una stringa grezza. Ogni cambiamento dà
 alla tabella un'edizione nuova (`SyntaxTable::edition`), con cui le fotografie
 dello scanner dicono con quale tabella sono state prese (@riprendere).
 
+Lo scanner chiede la classe di ogni carattere che attraversa, e se ci può
+cominciare un commento o una stringa. Per i caratteri ASCII risponde un array
+di 128 classi e due insiemi di 128 bit, senza hash; per gli altri una mappa e
+due insiemi. `set` tiene allineati l'array e la mappa: su 10 MB una scansione
+a freddo costa circa un quarto di prima.
+
 == Lo scanner delle espressioni <scanner>
 
 `modes/sexp.rs` risponde alle domande sulla struttura del testo: dove finisce
@@ -9399,7 +9405,8 @@ comando dentro non si raggiungerebbe.
 === Le ricerche nei buffer e nei file <ricerche>
 
 `occur--scan` cerca nel buffer corrente, subito, sul thread dei comandi, con
-`Pattern::scan`, e paga un'unità di carburante per carattere. `grep--scan`
+`Pattern::scan`, e paga un'unità di carburante ogni sedici caratteri, come
+`scan-buffer`. `grep--scan`
 cerca nei file sotto una directory su un thread dedicato (@comandi-shell), che
 scrive nella lista man mano che trova. Tutte e due prendono il buffer della lista
 con `prepare_results_buffer` (@risultati), vi scrivono un'intestazione, il
@@ -9615,10 +9622,19 @@ dell'utente li descrive.
   ogni risposta strutturata dell'editor; `KIND` distingue un buffer da un file,
   e `MATCH-START` e `MATCH-END` sono dentro `TEXT`, così una vista evidenzia
   senza cercare di nuovo.
-+ *`scan-buffer` paga carburante per carattere percorso.* Un megabyte per
-  un'unità permetterebbe a un ciclo un lavoro senza limite dentro un budget
-  fatto per limitarlo; è la regola di `directory-files-recursive`, che paga
-  un'unità per ogni percorso che restituisce.
++ *`scan-buffer` paga carburante per ciò che percorre e per ciò che
+  restituisce.* Un megabyte per un'unità permetterebbe a un ciclo un lavoro
+  senza limite dentro un budget fatto per limitarlo; è la regola di
+  `directory-files-recursive`, che paga un'unità per ogni percorso che
+  restituisce. Il prezzo è il costo misurato: un'unità di valutazione costa
+  circa 110 ns e la scansione circa 6 ms al megabyte, quindi un'unità ogni
+  sedici caratteri (`CHARS_PER_FUEL`); una voce, otto valori con il testo
+  della sua riga, costa circa 1,6 µs, quindi sedici unità. Un'unità per
+  carattere faceva costare a una scansione di 60 ms tutto il budget di un
+  comando, e un buffer di oltre dieci milioni di caratteri non si poteva
+  scandire; ora dieci megabyte ne prendono circa il 7%. `occur--scan` paga
+  il percorso allo stesso modo: le sue righe si fermano a diecimila e
+  scriverle costa meno che percorrere il testo.
 + *Un percorso è assoluto appena entra.* Un percorso relativo ha meno
   componenti di quanti sembri: l'elenco di `.` avrebbe l'intestazione `./`, e
   chiedere la directory sopra porterebbe alla radice, a un tasto da dove si era.
@@ -13587,6 +13603,17 @@ prima a `compile-run-functions` (@agganci-tab); l'esecuzione di prima è
   lavoro ed esegue `compilation-finish-functions` con l'uscita e lo stato.
   Prima la fine si cercava nell'ultima riga a ogni passo: un modulo non
   poteva sapere quando una build era finita.
++ *Le segnalazioni di un resoconto entrano nella mappa tutte insieme.* Le
+  mappe di risp non si modificano: `map-insert` ne restituisce una copia, e
+  inserire ogni posto in quella dell'uscita copiava tutti i file che la build
+  aveva già nominato. Con avvisi in migliaia di file il costo cresceva con il
+  loro quadrato, resoconto dopo resoconto: 5000 righe in file diversi
+  costavano 37 volte 500. Ora un resoconto raccoglie i suoi posti in una
+  mappa propria, al più grande quanto le righe che legge, e
+  `compilation--merged` ricostruisce quella dell'uscita una volta con
+  `make-map`; il rapporto scende a 13 volte, ed è ciò che misura
+  `reports_cost_in_proportion_to_their_lines_however_many_files`. I file da
+  ridire sono le chiavi di quella mappa, senza `member` su una lista.
 + *Il file come chiave.* I file si nominano da `expand-file-name`, nella
   directory del buffer d'uscita: `a.c` e `./a.c` sono un file solo, e due
   insiemi per lo stesso file si sostituirebbero a vicenda.
@@ -13767,6 +13794,11 @@ nomina; la cancellazione è un comando sui tasti di `delete-backward-char` e
 + *Lo stato prima del carattere scritto.* Al punto, descriverebbe la stringa o
   il commento che quel carattere ha appena aperto. In un commento nulla si
   accoppia.
++ *Lo stato solo per ciò che può accoppiarsi.* È una scansione dall'ultimo
+  checkpoint, che in un buffer grande appena aperto è l'inizio del file:
+  la pagano soltanto le virgolette, le aperture con un compagno e le
+  chiusure quando `electric-pair-skip-self` è vero. Una lettera non la
+  chiede: su 10 MB a freddo passa da circa 280 ms a 0,05 ms.
 + *Le virgolette prima della regola delle stringhe.* Davanti a una virgoletta
   di chiusura si è dentro la stringa che chiude: la regola le rifiuterebbe
   tutte. Una virgoletta apre o chiude secondo ciò che le sta accanto.

@@ -280,6 +280,24 @@ output it was asked for, or BUFFER."
       (setq all (append (reverse (map-elt found file)) all)))
     (finding-set 'compile file all)))
 
+(defun compilation--merged (found placed)
+  "FOUND, a map from a file to its findings, the newest first, with what the
+map PLACED holds in the same way in front. The map is built once: inserting
+in FOUND at each line would copy all the files it holds for each, and a
+build with warnings in thousands of files would pay for them in their
+square, report after report."
+  (if (= (map-length placed) 0)
+      found
+      (let ((args nil))
+        (dolist (pair (map-pairs found))
+          (setq args (cons (cdr pair) (cons (car pair) args))))
+        ;; A repeated key keeps its last value: the files placed again come
+        ;; after what they had.
+        (dolist (pair (map-pairs placed))
+          (setq args (cons (append (cdr pair) (map-elt found (car pair)))
+                           (cons (car pair) args))))
+        (apply 'make-map (reverse args)))))
+
 (defun compilation--report (buffer)
   "t when BUFFER's whole lines are all reported, after reporting some more."
   (with-current-buffer
@@ -297,7 +315,9 @@ output it was asked for, or BUFFER."
                        nil))
             ;; The text ends with a newline, so the last piece is empty.
             (left (min (- (length lines) 1) compilation--report-lines))
-            (touched nil))
+            ;; What this report places, by file: at most as many files as
+            ;; it reads lines, whatever the build has named so far.
+            (placed (make-map)))
        (goto-char here)
        (while (> left 0)
          (let* ((text (car lines))
@@ -312,18 +332,18 @@ output it was asked for, or BUFFER."
                ;; Named from the directory the build ran in: a.c and ./a.c
                ;; are one file, not two whose findings replace each other.
                (let ((file (expand-file-name (nth 0 location))))
-                 (setq found
-                       (map-insert found file
-                                   (cons (compilation--finding location text before)
-                                         (map-elt found file))))
-                 (if (not (member file touched))
-                     (setq touched (cons file touched)))
+                 (setq placed
+                       (map-insert placed file
+                                    (cons (compilation--finding location text before)
+                                          (map-elt placed file))))
                  (setq before nil))
                (setq before text))))
        (buffer-put 'compilation--read from)
        (buffer-put 'compilation--before before)
-       (setq compilation--found (map-insert compilation--found key found))
-       (dolist (file touched)
+       (setq compilation--found
+             (map-insert compilation--found key
+                         (compilation--merged found placed)))
+       (dolist (file (map-keys placed))
          (compilation--publish file))
        (>= from end)))))
 

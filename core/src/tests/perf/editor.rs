@@ -695,6 +695,9 @@ fn budget(report: &mut Report) {
         let result = eval(&runaway, env, &state);
         let elapsed = start.elapsed();
         assert_eq!(result, Err(EvalError::OutOfFuel), "runaway was not stopped");
+        // The runaway spent this thread's fuel, and the next sample builds
+        // its editor on this thread before any scope refills it.
+        risp::set_remaining(risp::DEFAULT_FUEL);
         elapsed
     });
     let ms = samples.median.as_secs_f64() * 1e3;

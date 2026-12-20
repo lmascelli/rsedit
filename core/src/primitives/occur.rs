@@ -375,7 +375,9 @@ primitive!(occur_scan, args, env, ctx, {
     // The part of a narrowed buffer, whole lines around it, and the lines
     // still numbered from the top of the buffer.
     let part = ctx.with_current_buffer(|buf| Part::of(&buf.text, buf.begv(), buf.zv()));
-    ctx.consume_fuel(u32::try_from(part.to - part.from).unwrap_or(u32::MAX))?;
+    // Priced as `scan-buffer` walks; the lines it lists stop at
+    // `DEFAULT_LIMIT`, and writing them costs less than the walk.
+    ctx.consume_fuel(walk_fuel(part.to - part.from))?;
 
     let Some(buffer) = open_results(
         ctx,

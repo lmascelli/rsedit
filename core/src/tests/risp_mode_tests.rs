@@ -76,6 +76,24 @@ mod tests {
     }
 
     #[test]
+    fn every_form_the_mode_lists_has_no_binding_and_the_new_ones_are_listed() {
+        // `function', which #' reads as, and `yield' are forms of the
+        // evaluator too, so they are coloured as keywords.
+        let (ctx, env) = editor();
+        let listed: Vec<String> = run("risp-special-forms", &env, &ctx)
+            .iter()
+            .map(|name| risp::lisp_display(&name))
+            .collect();
+        for name in ["function", "yield"] {
+            assert!(listed.iter().any(|n| n == name), "{name} is missing");
+        }
+        for name in &listed {
+            let looked_up = run(&format!("(functionp '{name})"), &env, &ctx);
+            assert!(looked_up.is_nil(), "{name} resolves as a function");
+        }
+    }
+
+    #[test]
     fn the_vocabulary_offered_for_completion_is_not_empty_and_has_the_forms() {
         let (ctx, env) = editor();
         let words: Vec<String> = run("(get 'risp-mode 'keywords)", &env, &ctx)

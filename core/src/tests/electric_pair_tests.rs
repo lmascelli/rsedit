@@ -80,6 +80,33 @@ mod tests {
     }
 
     #[test]
+    fn only_a_character_that_can_pair_asks_for_the_syntax_state() {
+        // The state is a scan from the last checkpoint: in a large buffer
+        // just opened, from its start. A letter cannot pair, so it does not
+        // pay for one; a bracket, a closer and a quote do.
+        let (ctx, env) = editor();
+        run(
+            "(setq ppss-calls 0)
+             (defun syntax-ppss (position)
+               (setq ppss-calls (+ ppss-calls 1))
+               (list 0 nil nil nil nil))",
+            &env,
+            &ctx,
+        );
+        for (typed, calls) in [("a", 0.0), (" ", 0.0), ("(", 1.0), (")", 2.0), ("\"", 3.0)] {
+            type_char(typed, &env, &ctx);
+            assert_eq!(
+                run("ppss-calls", &env, &ctx),
+                LispExp::number(calls),
+                "after typing {typed:?}"
+            );
+        }
+        // The pairing itself is unchanged: ( brought ), which ) stepped
+        // over, and the quote brought its partner.
+        assert_eq!(contents(&ctx), "a ()\"\"");
+    }
+
+    #[test]
     fn an_opening_bracket_brings_its_partner() {
         let (ctx, env) = editor();
         type_char("(", &env, &ctx);

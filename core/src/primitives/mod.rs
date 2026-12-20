@@ -94,6 +94,19 @@ mod visual_lines;
 mod windows;
 mod workers;
 
+/// How many characters a native scan walks for one unit of fuel. A unit of
+/// evaluation costs about 110 ns and a scan about 6 ms a megabyte, so sixteen
+/// characters cost about as much as one unit: a scan is priced at what it
+/// costs, and ten megabytes take some 650 thousand units of the ten million
+/// a command has.
+pub(crate) const CHARS_PER_FUEL: usize = 16;
+
+/// Returns the fuel for walking CHARS characters: a unit for each
+/// [`CHARS_PER_FUEL`] begun.
+pub(crate) fn walk_fuel(chars: usize) -> u32 {
+    u32::try_from(chars.div_ceil(CHARS_PER_FUEL)).unwrap_or(u32::MAX)
+}
+
 /// What a primitives module registers into: each module's `install` is
 /// handed one, and registers its own primitives with it.
 pub(crate) struct Registry<'a, B: BufferTrait> {

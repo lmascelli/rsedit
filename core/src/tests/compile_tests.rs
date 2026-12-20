@@ -1396,4 +1396,50 @@ mod tests {
             ]
         );
     }
+
+    /// The fuel the reports of LINES places, each in a file of its own,
+    /// cost, until they are all reported.
+    fn report_cost(lines: usize, dir: &str) -> u64 {
+        let (ctx, env) = editor();
+        let output: String = (0..lines)
+            .map(|n| format!("f{n}.c:{}:1: error: e{n}\n", n + 1))
+            .collect();
+        compilation_with(&format!("$ make\n{output}"), &env, &ctx);
+        run(
+            &format!(
+                r#"(set-buffer-directory "{dir}")
+                   (compilation--report-anew "*compile*")"#
+            ),
+            &env,
+            &ctx,
+        );
+        let mut spent = 0;
+        for _ in 0..=lines / 500 + 1 {
+            risp::set_remaining(risp::DEFAULT_FUEL);
+            let (done, cost) = risp::measure(&ctx.fuel_meter(), || {
+                eval_str(r#"(compilation--report "*compile*")"#, &env, &ctx)
+            });
+            spent += cost;
+            if done.expect("a report").is_truthy() {
+                assert_eq!(reported(&env, &ctx).len(), lines);
+                return spent;
+            }
+        }
+        panic!("{lines} lines should be reported a part at a time")
+    }
+
+    #[test]
+    fn reports_cost_in_proportion_to_their_lines_however_many_files() {
+        // Each place copied the map of every file the build had named so far,
+        // to put itself in: warnings in thousands of files were paid for in
+        // the square of them.
+        let sandbox = Sandbox::new("many-files");
+        let dir = sandbox.0.display().to_string();
+        let few = report_cost(500, &dir);
+        let many = report_cost(5_000, &dir);
+        assert!(
+            many < few * 14,
+            "ten times the lines should cost about ten times the fuel: {few} then {many}"
+        );
+    }
 }

@@ -452,4 +452,40 @@ mod tests {
             "ten times the text should cost about ten times the fuel: {cheap} then {dear}"
         );
     }
+
+    #[test]
+    fn ten_megabytes_are_scanned_inside_one_command_budget() {
+        // A unit for each character walked spent the whole budget of a
+        // command on one scan, though it takes some 60 ms: a buffer larger
+        // than ten million characters could not be scanned at all.
+        let (ctx, env) = editor(&"line of text\n".repeat(820_000));
+        let home = ctx.get_current_buffer_name();
+        for scan in [r#"(scan-buffer "needle")"#, r#"(occur--scan "needle")"#] {
+            run(&format!("(switch-to-buffer \"{home}\")"), &env, &ctx);
+            risp::set_remaining(risp::DEFAULT_FUEL);
+            let (answer, spent) = risp::measure(&ctx.fuel_meter(), || try_run(scan, &env, &ctx));
+            assert!(answer.is_ok(), "{scan} should finish: {answer:?}");
+            assert!(
+                spent < u64::from(risp::DEFAULT_FUEL) / 10,
+                "{scan} should take a small part of the budget: {spent}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_entry_answered_costs_fuel() {
+        // The walk is the same whether one entry is answered or a thousand,
+        // and building them is what LIMIT, the caller's, lets grow.
+        let (ctx, env) = editor(&"x\n".repeat(2_000));
+        let (_, one) = risp::measure(&ctx.fuel_meter(), || {
+            run(r#"(scan-buffer "x" nil 1)"#, &env, &ctx)
+        });
+        let (_, thousand) = risp::measure(&ctx.fuel_meter(), || {
+            run(r#"(scan-buffer "x" nil 1000)"#, &env, &ctx)
+        });
+        assert!(
+            thousand >= one + 999 * 10,
+            "a thousand entries should cost more than one: {one} then {thousand}"
+        );
+    }
 }

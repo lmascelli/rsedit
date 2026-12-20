@@ -83,6 +83,105 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[test]
+    fn the_table_answers_for_every_character_as_a_map_of_its_changes_would() {
+        // ASCII is answered from an array and two bitsets, the rest from a
+        // map and two sets: a model that keeps only a map must agree with it
+        // after every kind of change, ASCII and not, set and overwritten.
+        use crate::modes::StringStyle;
+        use std::collections::{HashMap, HashSet};
+        let mut table = SyntaxTable::default();
+        let mut model: HashMap<char, SyntaxClass> = HashMap::from([
+            ('(', SyntaxClass::Open(')')),
+            (')', SyntaxClass::Close('(')),
+            ('[', SyntaxClass::Open(']')),
+            (']', SyntaxClass::Close('[')),
+            ('{', SyntaxClass::Open('}')),
+            ('}', SyntaxClass::Close('{')),
+            ('"', SyntaxClass::StringQuote),
+            ('\\', SyntaxClass::Escape),
+        ]);
+        let unlisted = |c: char| {
+            if c.is_alphanumeric() || c == '_' {
+                SyntaxClass::Symbol
+            } else {
+                SyntaxClass::Punctuation
+            }
+        };
+        let probes: Vec<char> = (0..0x3000)
+            .chain([0x1f600, 0x10ffff])
+            .filter_map(char::from_u32)
+            .collect();
+        let check = |table: &SyntaxTable, model: &HashMap<char, SyntaxClass>, step: &str| {
+            for &c in &probes {
+                let expected = model.get(&c).copied().unwrap_or_else(|| unlisted(c));
+                assert_eq!(table.class_of(c), expected, "{c:?} after {step}");
+            }
+        };
+        check(&table, &model, "nothing");
+        table.set_pairs("<>\u{ab}\u{bb}");
+        model.extend([
+            ('<', SyntaxClass::Open('>')),
+            ('>', SyntaxClass::Close('<')),
+            ('\u{ab}', SyntaxClass::Open('\u{bb}')),
+            ('\u{bb}', SyntaxClass::Close('\u{ab}')),
+        ]);
+        check(&table, &model, "pairs");
+        for (c, class) in [
+            ('\'', SyntaxClass::Prefix),
+            ('a', SyntaxClass::Punctuation),
+            ('(', SyntaxClass::Symbol),
+            ('\u{e9}', SyntaxClass::Punctuation),
+            ('\u{7f}', SyntaxClass::Symbol),
+            ('\0', SyntaxClass::Escape),
+            ('\u{1f600}', SyntaxClass::StringQuote),
+        ] {
+            table.set_class(c, class);
+            model.insert(c, class);
+        }
+        check(&table, &model, "classes");
+        let comments = ["//", "#", "\u{2014}x", "\u{7f}"];
+        table.set_comments(
+            comments
+                .iter()
+                .map(|opener| CommentStyle::Line {
+                    opener: opener.to_string(),
+                })
+                .collect(),
+        );
+        let strings = ["r#\"", "\u{201c}", "'''"];
+        table.set_strings(
+            strings
+                .iter()
+                .map(|opener| StringStyle {
+                    opener: opener.to_string(),
+                    closer: opener.to_string(),
+                    escaped: false,
+                })
+                .collect(),
+        );
+        let firsts = |openers: &[&str]| -> HashSet<char> {
+            openers.iter().filter_map(|o| o.chars().next()).collect()
+        };
+        let (comment_firsts, string_firsts) = (firsts(&comments), firsts(&strings));
+        for &c in &probes {
+            assert_eq!(
+                table.may_start_comment(c),
+                comment_firsts.contains(&c),
+                "{c:?}"
+            );
+            assert_eq!(
+                table.could_begin_string(c),
+                string_firsts.contains(&c),
+                "{c:?}"
+            );
+        }
+        // Set again, the starts are replaced, not added to.
+        table.set_comments(vec![CommentStyle::Line { opener: ";".into() }]);
+        assert!(table.may_start_comment(';') && !table.may_start_comment('/'));
+        assert!(!table.may_start_comment('\u{2014}'));
+    }
+
+    #[test]
     fn an_atom_is_an_expression() {
         let table = lisp_table();
         assert_eq!(forward(&table, "foo bar", 0), 3);

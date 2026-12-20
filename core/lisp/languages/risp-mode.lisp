@@ -18,9 +18,9 @@
 ;; Kept in step with the evaluator by hand: these have no binding to report.
 (defconst risp-special-forms
   '("and" "backquote" "catch" "cond" "condition-case" "defconst" "defmacro" "defvar"
-    "defun" "dolist" "dotimes" "fiber" "if" "lambda" "let" "let*" "or" "prog1"
-    "prog2" "progn" "quote" "setq" "spawn" "unless" "unwind-protect" "when"
-    "while")
+    "defun" "dolist" "dotimes" "fiber" "function" "if" "lambda" "let" "let*" "or"
+    "prog1" "prog2" "progn" "quote" "setq" "spawn" "unless" "unwind-protect"
+    "when" "while" "yield")
   "The forms the evaluator handles itself, which risp-mode colours as
 keywords.")
 

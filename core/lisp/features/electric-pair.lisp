@@ -79,15 +79,21 @@ Run from `post-self-insert-hook' where `electric-pair-mode' is on."
              (electric-pair--split-pair-p))
         (electric-pair--open-newline)))
    (t
-      (let ((typed (electric-pair--char-before)))
-        (if typed
+      (let* ((typed (electric-pair--char-before))
+             (class (and typed (syntax-class typed)))
+             (partner (and typed (matching-delimiter typed))))
+        ;; Only a quote, an opener with a partner and a closer that may step
+        ;; can pair: for any other character the cond below gives nil. They
+        ;; alone pay for the state, a scan from the last checkpoint, which in
+        ;; a large buffer just opened is its start.
+        (if (or (eq class 'string)
+                (and (eq class 'open) partner)
+                (and (eq class 'close) electric-pair-skip-self))
             ;; The state before the typed character, which may have opened a
             ;; string or a comment.
             (let* ((state (syntax-ppss (- (point) 1)))
                    (in-string (nth 2 state))
                    (in-comment (nth 3 state))
-                   (class (syntax-class typed))
-                   (partner (matching-delimiter typed))
                    (next (electric-pair--char-after)))
               (cond
                ;; A comment is prose: nothing in it pairs.
