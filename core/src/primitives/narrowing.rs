@@ -5,6 +5,7 @@
 //! Design: `doc/architettura-editor.typ, <restrizione>`.
 use super::folds::{Block, Lines, Method, block_lines, indentation, tab_width};
 use super::*;
+use crate::jobs::prescan::scan_resume_catching_up;
 use crate::text::search::{Part, Pattern};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -329,7 +330,12 @@ fn comment_line<B: BufferTrait>(
     let text = lines.text(line);
     let indent = text.chars().take_while(|c| c.is_whitespace()).count();
     let at = lines.start(line) + indent;
-    let context = crate::modes::sexp::context_at(&buf.text, table, buf.scan_resume(at, table), at);
+    let context = crate::modes::sexp::context_at(
+        &buf.text,
+        table,
+        scan_resume_catching_up(buf, at, table).as_ref(),
+        at,
+    );
     if context.string_start.is_some() {
         return false;
     }

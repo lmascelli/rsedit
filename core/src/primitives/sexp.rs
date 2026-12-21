@@ -4,6 +4,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <espressioni-indentazione>`.
 use super::*;
+use crate::jobs::prescan::scan_resume_catching_up;
 use crate::modes::sexp;
 use crate::primitives::args::movement_count;
 use crate::primitives::killing::cut_out;
@@ -29,7 +30,7 @@ primitive!(forward_sexp, args, _env, ctx, {
             sexp::forward(
                 &buf.text,
                 &table,
-                buf.scan_resume(from, &table),
+                scan_resume_catching_up(buf, from, &table).as_ref(),
                 from,
                 count as usize,
             )
@@ -52,7 +53,7 @@ primitive!(backward_sexp, args, _env, ctx, {
             sexp::forward(
                 &buf.text,
                 &table,
-                buf.scan_resume(from, &table),
+                scan_resume_catching_up(buf, from, &table).as_ref(),
                 from,
                 count.unsigned_abs(),
             )
@@ -87,7 +88,7 @@ fn kill_sexps<B: BufferTrait>(
             let to = sexp::forward(
                 &buf.text,
                 &table,
-                buf.scan_resume(point, &table),
+                scan_resume_catching_up(buf, point, &table).as_ref(),
                 point,
                 reach,
             );
@@ -121,9 +122,12 @@ primitive!(up_list, _args, _env, ctx, {
     let table = ctx.current_syntax_table();
     ctx.with_current_buffer_mut(|buf| {
         let point = buf.text.cursor_pos_1d();
-        if let Some(found) =
-            sexp::enclosing(&buf.text, &table, buf.scan_resume(point, &table), point)
-        {
+        if let Some(found) = sexp::enclosing(
+            &buf.text,
+            &table,
+            scan_resume_catching_up(buf, point, &table).as_ref(),
+            point,
+        ) {
             goto_offset(&mut buf.text, found.end);
         }
         Ok(ELispExp::nil())
@@ -138,9 +142,12 @@ primitive!(backward_up_list, _args, _env, ctx, {
     let table = ctx.current_syntax_table();
     ctx.with_current_buffer_mut(|buf| {
         let point = buf.text.cursor_pos_1d();
-        if let Some(found) =
-            sexp::enclosing(&buf.text, &table, buf.scan_resume(point, &table), point)
-        {
+        if let Some(found) = sexp::enclosing(
+            &buf.text,
+            &table,
+            scan_resume_catching_up(buf, point, &table).as_ref(),
+            point,
+        ) {
             goto_offset(&mut buf.text, found.start);
         }
         Ok(ELispExp::nil())
@@ -155,7 +162,12 @@ primitive!(down_list, _args, _env, ctx, {
     let table = ctx.current_syntax_table();
     ctx.with_current_buffer_mut(|buf| {
         let point = buf.text.cursor_pos_1d();
-        if let Some(at) = sexp::down(&buf.text, &table, buf.scan_resume(point, &table), point) {
+        if let Some(at) = sexp::down(
+            &buf.text,
+            &table,
+            scan_resume_catching_up(buf, point, &table).as_ref(),
+            point,
+        ) {
             goto_offset(&mut buf.text, at);
         }
         Ok(ELispExp::nil())

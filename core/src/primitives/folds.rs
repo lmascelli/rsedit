@@ -6,6 +6,7 @@
 //! Design: `doc/architettura-editor.typ, <fold>`.
 use super::*;
 use crate::buffer::fold::DEFAULT_PLACEHOLDER;
+use crate::jobs::prescan::scan_resume_catching_up;
 use crate::modes::{SyntaxTable, sexp};
 use std::sync::Arc;
 
@@ -373,7 +374,13 @@ pub(super) fn block_lines<B: BufferTrait>(
     let mut found = Vec::new();
     match method {
         Method::Brackets => {
-            for (open, close) in sexp::lists(text, table, buf.scan_resume(from, table), from, to) {
+            for (open, close) in sexp::lists(
+                text,
+                table,
+                scan_resume_catching_up(buf, from, table).as_ref(),
+                from,
+                to,
+            ) {
                 let head = text.cursor_1d_to_2d(open).0;
                 let (last, column) = text.cursor_1d_to_2d(close);
                 // A closer that starts its line stays in sight, under the

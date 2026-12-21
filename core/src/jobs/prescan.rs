@@ -7,6 +7,7 @@
 //! Design: `doc/architettura-editor.typ, <riprendere>`.
 use crate::{
     BufferTrait, EditorState,
+    buffer::Buffer,
     buffer::scan::checkpoint_line,
     buffer::syntax::LINES_PER_TURN,
     editor::{BUFFER_CHANGED, SYNTAX_CHANGED},
@@ -73,19 +74,26 @@ pub(crate) struct PrescanTurn {
     pub(crate) last_line: usize,
 }
 
-/// Returns the checkpoints TURN asks for, by index, scanning TEXT as far as
-/// they need. A function of the text alone, so that the lock it is read under
-/// is taken where it can be seen, in `run_prescan`.
-pub(crate) fn checkpoints_of<B: BufferTrait>(turn: &PrescanTurn, text: &B) -> Vec<(usize, Resume)> {
+/// Returns the checkpoints from FIRST_INDEX on that enter a line before
+/// LAST_LINE, by index, scanning TEXT with TABLE from FROM, the checkpoint
+/// before FIRST_INDEX, or from the top. The prescanner's turn and a query
+/// catching up compute them here, so that the two write the same states.
+fn checkpoints_between<B: BufferTrait>(
+    text: &B,
+    table: &SyntaxTable,
+    first_index: usize,
+    from: Option<&Resume>,
+    last_line: usize,
+) -> Vec<(usize, Resume)> {
     // `usize::MAX` as the position this scan will be asked about: `Scan::begin`
     // refuses a snapshot from beyond the question, and this scan's question is
     // the whole rest of the file.
-    let mut scan = Scan::begin(text, &turn.table, usize::MAX, turn.from.as_ref(), 1);
+    let mut scan = Scan::begin(text, table, usize::MAX, from, 1);
     let mut out = Vec::new();
-    let mut index = turn.first_index;
+    let mut index = first_index;
     loop {
         let line = checkpoint_line(index);
-        if line >= turn.last_line {
+        if line >= last_line {
             break;
         }
         let target = text.cursor_2d_to_1d(line, 0);
@@ -99,6 +107,51 @@ pub(crate) fn checkpoints_of<B: BufferTrait>(turn: &PrescanTurn, text: &B) -> Ve
         index += 1;
     }
     out
+}
+
+/// Returns where a scan of BUF with TABLE, to be asked about POS, may carry
+/// on from, as [`Buffer::scan_resume`] does, after computing and keeping the
+/// checkpoints from the cache's frontier down to POS's line: the prescanner's
+/// work, done by a query that would scan that far anyway. Keeping what it
+/// passes lets the next query, and the prescanner, carry on from at most
+/// [`crate::buffer::scan::LINES_PER_CHECKPOINT`] lines above, rather than
+/// scan it all again at every key until the prescanner gets there.
+///
+/// The caller holds BUF's read lock, which keeps the text as it is while it
+/// is scanned; the cache's own lock is taken only to read the frontier and
+/// to store.
+pub(crate) fn scan_resume_catching_up<B: BufferTrait>(
+    buf: &Buffer<B>,
+    pos: usize,
+    table: &SyntaxTable,
+) -> Option<Resume> {
+    let line = buf.text.cursor_1d_to_2d(pos.min(buf.text.len())).0;
+    let edition = table.edition();
+    let (first_index, from) = {
+        let cache = buf.scan.lock();
+        let (index, from) = cache.frontier_for(&buf.current_mode, buf.version, edition);
+        (index, from.cloned())
+    };
+    if checkpoint_line(first_index) <= line {
+        let scanned = checkpoints_between(&buf.text, table, first_index, from.as_ref(), line + 1);
+        buf.scan
+            .lock()
+            .store(buf.version, &buf.current_mode, edition, scanned);
+    }
+    buf.scan_resume(pos, table)
+}
+
+/// Returns the checkpoints TURN asks for, by index, scanning TEXT as far as
+/// they need. A function of the text alone, so that the lock it is read under
+/// is taken where it can be seen, in `run_prescan`.
+pub(crate) fn checkpoints_of<B: BufferTrait>(turn: &PrescanTurn, text: &B) -> Vec<(usize, Resume)> {
+    checkpoints_between(
+        text,
+        &turn.table,
+        turn.first_index,
+        turn.from.as_ref(),
+        turn.last_line,
+    )
 }
 
 impl<B: BufferTrait> EditorState<B> {
@@ -129,30 +182,22 @@ impl<B: BufferTrait> EditorState<B> {
     /// Stores what TURN produced, if the buffer is still the text and mode the
     /// turn read. Apart from the scanning, so that a test can change the
     /// buffer between the two.
+    ///
+    /// Under the buffer's read lock, the cache having its own: a command
+    /// reading the text through a long scan does not hold the store up, nor
+    /// the store the command.
     pub(crate) fn store_prescan(&self, turn: &PrescanTurn, scanned: Vec<(usize, Resume)>) {
-        self.with_buffer_mut(&turn.buffer, |buf| {
+        self.with_buffer(&turn.buffer, |buf| {
             // Checked again: the lock was given back between the scanning and
             // this, and the text or the mode may have changed.
             if buf.version != turn.version || buf.current_mode != turn.mode {
                 return;
             }
-            let table = turn.table.edition();
-            if buf.scan.version() != turn.version
-                || buf.scan.mode() != turn.mode
-                || buf.scan.table() != table
-            {
-                // The cache describes something else. This turn started from
-                // index 0, as `frontier_for` says in that case, so clearing it
-                // makes the indices below mean what the turn meant.
-                buf.scan.reset(turn.version, &turn.mode, table);
-            }
-            for (index, resume) in scanned {
-                if buf.scan.record(index, resume).is_err() {
-                    // Something else advanced the cache past this checkpoint,
-                    // and what it wrote is at least as fresh, so it stands.
-                    break;
-                }
-            }
+            // A cache describing something else is cleared: this turn
+            // started from index 0, as `frontier_for` says in that case.
+            buf.scan
+                .lock()
+                .store(turn.version, &turn.mode, turn.table.edition(), scanned);
         });
     }
 
@@ -181,7 +226,8 @@ impl<B: BufferTrait> EditorState<B> {
                 return None;
             }
             let line_count = buf.text.line_count();
-            let (first_index, from) = buf.scan.frontier_for(&mode, buf.version, table.edition());
+            let cache = buf.scan.lock();
+            let (first_index, from) = cache.frontier_for(&mode, buf.version, table.edition());
             if checkpoint_line(first_index) >= line_count {
                 return None;
             }

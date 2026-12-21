@@ -9,7 +9,7 @@ use crate::{
     editor::{DirectoryScope, WorkerTurn, scoped_directory},
     work::{Exit, Job, JobError, Spec, Step, StepContext, WorkId},
 };
-use risp::{Env, EvalError, FuelMeter, call_callable, eval, set_remaining};
+use risp::{Env, EvalError, FuelMeter, LispContext, call_callable, eval, set_remaining};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -153,10 +153,15 @@ impl<B: BufferTrait> Job<EditorState<B>> for LispJob<B> {
         // found it.
         let restore = RestoreFuel(fuel_left());
         set_remaining(self.fuel);
+        // The frames an error leaves are for a backtrace nobody reads here --
+        // a job's error is said without one -- so they go, back to the depth
+        // the step found: a step taken by hand keeps its thread's stack.
+        let depth = state.call_frame_depth();
         let (result, finished) = {
             let _turn = WorkerTurn::begin();
             self.resume(state)
         };
+        state.truncate_call_frames(depth);
         let left = fuel_left();
         drop(restore);
         // Fuel is what a Lisp job's work is measured in: steps of the

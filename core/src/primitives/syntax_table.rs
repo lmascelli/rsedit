@@ -4,6 +4,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <lessici>`.
 use super::*;
+use crate::jobs::prescan::scan_resume_catching_up;
 use crate::modes::{StringStyle, sexp};
 use crate::primitives::args;
 
@@ -316,7 +317,12 @@ primitive!(syntax_ppss, args, _env, ctx, {
             }
             _ => buf.text.cursor_pos_1d(),
         };
-        sexp::context_at(&buf.text, &table, buf.scan_resume(pos, &table), pos)
+        sexp::context_at(
+            &buf.text,
+            &table,
+            scan_resume_catching_up(buf, pos, &table).as_ref(),
+            pos,
+        )
     });
     let offset = |at: Option<usize>| {
         at.map(|at| ELispExp::number(at as f64))
@@ -347,7 +353,12 @@ primitive!(balance_point, args, _env, ctx, {
             }
             _ => buf.text.cursor_pos_1d(),
         };
-        sexp::balance_point(&buf.text, &table, buf.scan_resume(pos, &table), pos)
+        sexp::balance_point(
+            &buf.text,
+            &table,
+            scan_resume_catching_up(buf, pos, &table).as_ref(),
+            pos,
+        )
     });
     Ok(match found {
         Some(at) => ELispExp::number(at as f64),
@@ -371,7 +382,12 @@ primitive!(bounds_of_enclosing_list, args, _env, ctx, {
             }
             _ => buf.text.cursor_pos_1d(),
         };
-        sexp::enclosing(&buf.text, &table, buf.scan_resume(pos, &table), pos)
+        sexp::enclosing(
+            &buf.text,
+            &table,
+            scan_resume_catching_up(buf, pos, &table).as_ref(),
+            pos,
+        )
     });
     Ok(match found {
         Some(found) => ELispExp::proper_list(vec![

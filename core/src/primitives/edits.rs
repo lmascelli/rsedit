@@ -171,7 +171,7 @@ pub(crate) fn changed<B: BufferTrait>(buf: &mut Buffer<B>, at: usize) {
     buf.syntax.truncate(buf.text.line_count());
     // The other lexer's cache, from the same line: two caches that disagreed
     // about where the edit was would each describe a different text.
-    buf.scan.invalidate_from(buf.version, line);
+    buf.scan.get_mut().invalidate_from(buf.version, line);
     buf.changed.emit();
 }
 

@@ -1,10 +1,13 @@
 //! The scan cache: checkpoints of the syntax-table scan, which `forward-sexp`,
 //! the indenter, `syntax-ppss` and electric-pair carry on from. One every
-//! [`LINES_PER_CHECKPOINT`] lines, written by the prescanner alone; an edit
-//! keeps the checkpoints above it.
+//! [`LINES_PER_CHECKPOINT`] lines, written by the prescanner and by the
+//! queries that scan past its frontier; an edit keeps the checkpoints above
+//! it. Behind a lock of its own, so that writing them needs only the read
+//! lock of the text.
 //!
 //! Design: `doc/architettura-editor.typ, <cache-testo>`.
 use crate::modes::sexp::Resume;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// How many lines apart the snapshots are.
 ///
@@ -20,6 +23,27 @@ pub const LINES_PER_CHECKPOINT: usize = 64;
 /// line 0 is the base state, which needs no remembering.
 pub fn checkpoint_line(index: usize) -> usize {
     (index + 1) * LINES_PER_CHECKPOINT
+}
+
+/// A buffer's [`ScanCache`], behind a lock of its own rather than the
+/// buffer's: the prescanner and the queries add checkpoints while others read
+/// the text, and the text is not changed by it. The lock is taken only for
+/// moments, never across a scan; it is always taken after the buffer's, since
+/// it is reached through the buffer.
+#[derive(Debug, Default)]
+pub struct SharedScan(Mutex<ScanCache>);
+
+impl SharedScan {
+    /// Returns the cache, locked.
+    pub fn lock(&self) -> MutexGuard<'_, ScanCache> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns the cache, to change without locking: the buffer's write lock
+    /// already shuts everyone else out.
+    pub fn get_mut(&mut self) -> &mut ScanCache {
+        self.0.get_mut().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// A buffer's scan checkpoints, as far as they have been computed.
@@ -128,6 +152,32 @@ impl ScanCache {
     /// Returns the major mode these were computed under.
     pub fn mode(&self) -> &str {
         &self.mode
+    }
+
+    /// Stores SCANNED, checkpoints by index computed for VERSION of the text
+    /// in MODE with edition TABLE of its table, carrying on from where the
+    /// cache stood: what [`Self::frontier_for`] answered. A cache describing
+    /// something else is cleared first, since the frontier was then index 0;
+    /// a checkpoint already there is left, since it was computed from the
+    /// same text, and one out of order stops the storing.
+    pub fn store(
+        &mut self,
+        version: u64,
+        mode: &str,
+        table: u64,
+        scanned: impl IntoIterator<Item = (usize, Resume)>,
+    ) {
+        if self.version != version || self.mode != mode || self.table != table {
+            self.reset(version, mode, table);
+        }
+        for (index, resume) in scanned {
+            if index < self.valid {
+                continue;
+            }
+            if self.record(index, resume).is_err() {
+                break;
+            }
+        }
     }
 
     /// Returns what the prescanner's next turn carries on from: the index to

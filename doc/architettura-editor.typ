@@ -1025,7 +1025,9 @@ che li condivide.
   [`visits`], [`RwLock<Visits>`], [File visitati, dal più recente, e dove era il punto in ognuno (@memoria).],
   [`findings`], [`RwLock<Findings>`], [Le segnalazioni dei produttori, per file e per produttore, e i loro marcatori (@segnalazioni).],
   [`log`], [`RwLock<Log>`], [Righe diagnostiche e file a cui sono copiate.],
-  [`runtime`], [`RwLock<Runtime>`], [Colonna obiettivo, isearch e sostituzione in corso, `FuelMeter`, pila delle chiamate per i backtrace, tema in uso e tema di fabbrica, i lavori avviati da Lisp per nome.],
+  [`runtime`], [`RwLock<Runtime>`], [Colonna obiettivo, isearch e sostituzione in corso, tema in uso e tema di fabbrica, i lavori avviati da Lisp per nome.],
+  [`fuel`], [`Arc<FuelMeter>`], [Il budget di esecuzione, chiesto a ogni passo dell'interprete senza lock.],
+  [`id`], [`u64`], [Quale editor è, lo stesso in ogni clone: di chi è la pila delle chiamate di un thread (`editor/call_stack.rs`).],
   [`echo_message`], [`RwLock<EchoMessage>`], [Testo dell'area messaggi con l'istante in cui è stato scritto.],
   [`pending_keys`], [`RwLock<Vec<KeyEvent>>`], [Tasti di una sequenza non ancora completa.],
   [`owed`], [`RwLock<Vec<`\ `OwedCallback>>`], [Callback chieste dai lavori di sfondo e non ancora eseguite (@callback-dovute).],
@@ -1229,11 +1231,11 @@ dalla tabella (@decisioni-stato).
 #ref-table(
   columns: (5.4cm, 1fr),
   header: ([Metodo del trait], [Implementazione]),
-  [`consume_fuel(n)`], [`FuelMeter` di `Runtime` (clonato fuori dal lock); `Exhausted` diventa `OutOfFuel`.],
+  [`consume_fuel(n)`], [Il `FuelMeter` del campo `fuel`, senza lock; `Exhausted` diventa `OutOfFuel`.],
   [`log_diagnostic(msg)`], [`Log::append`: la riga va nella lista; il file lo scrive il watchdog (`Log::flush`).],
   [`with_unwind(cleanup)`], [Esegue la pulizia di un `unwind-protect` con il carburante che resta e, finito quello, con una riserva di 100.000 passi, che non passa alla valutazione ordinaria e non si ricarica fino al prossimo scope esterno.],
   [`begin_thread_evaluation()`], [`arm_thread()`: il nuovo thread riceve il budget configurato.],
-  [`push_call_frame` / `pop_call_frame` / `call_frame_depth` / `truncate_call_frames`], [La pila `call_stack: Vec<String>` di `Runtime`, che `report_error` legge come backtrace.],
+  [`push_call_frame` / `pop_call_frame` / `call_frame_depth` / `truncate_call_frames`], [La pila delle chiamate del thread per questo editor (`editor/call_stack.rs`), senza lock, che `report_error` legge come backtrace.],
 )
 
 Lo scope di carburante dell'editor è `begin_command()`: lo aprono
@@ -1389,11 +1391,25 @@ budget pieno.
   indipendenti, e chi cerca lo stato dell'editor, distinto da quello di un
   documento, ha un posto solo. Il tema sta qui in mancanza di meglio: è
   dell'interfaccia, e si sposterà quando ci sarà un compartimento suo.
-+ *Il carburante non sta sotto il lock di `Runtime`.* `FuelMeter` si
-  sincronizza da sé: il budget vivo è una variabile del thread, e l'atomico
-  dietro si legge solo quando si apre uno scope. Si tiene come `Arc` e si dà
-  per clone, così chi apre uno scope, che dura un comando intero, non tiene il
-  lock attraverso l'interprete.
++ *Il carburante e la pila delle chiamate non stanno sotto il lock di
+  `Runtime`.* L'interprete li chiede a ogni passo e a ogni chiamata, e ogni
+  volta era un lock, in scrittura per la pila. `FuelMeter` si sincronizza da
+  sé: il budget vivo è una variabile del thread, e l'atomico dietro si legge
+  solo quando si apre uno scope; è un campo di `EditorState`, e nessuno
+  scope, che dura un comando intero, tiene un lock attraverso l'interprete.
+  La pila è del thread (`editor/call_stack.rs`), legata all'editor per un
+  `id` che ogni clone condivide: un passo di un lavoro, su un worker, o un
+  thread di `spawn` non mette i suoi frame nel backtrace del comando, né un
+  `condition-case` del comando taglia i loro. Un passo di un lavoro Lisp
+  riporta la pila del suo thread alla profondità che aveva trovato: l'errore
+  di un lavoro si dice senza backtrace, e un passo fatto a mano, nei test,
+  lascia la pila del thread com'era. Un thread tiene la pila di un editor
+  solo, l'ultimo che vi ha valutato; due editor che valutassero a turno sullo
+  stesso thread, cosa che nessun front end fa, perderebbero ciascuno il
+  backtrace dell'altro. I frame si riscrivono nelle stringhe già allocate, e
+  una pila vuotata ne tiene al più 256. Misurato in release, su un milione
+  di giri: un ciclo vuoto da 791 a 606 ns per giro, uno che chiama una
+  funzione da 1317 a 1046.
 + *Le finestre non leggono i buffer.* Una finestra nomina un buffer e non sa
   altro. Dove un'operazione ha bisogno di qualcosa del buffer --- lo
   scorrimento il numero di righe, `C-l` la riga del punto --- riceve il numero:
@@ -3053,7 +3069,7 @@ riconosce all'inizio, la cui profondità è la lunghezza della corrispondenza.
   columns: (2.6cm, 1fr, 1fr),
   header: ([Cache], [Che cosa conserva], [Chi la riempie]),
   [`SyntaxCache`], [Gli intervalli colorati di ogni riga e lo stato del lessico (la pila delle regioni aperte) all'inizio di ogni riga, per versione, modo ed edizione delle grammatiche.], [L'evidenziatore, `LINES_PER_TURN` (500) righe per passo, svegliato da `buffer-changed` e `syntax-changed`.],
-  [`ScanCache`], [Un punto di ripresa ogni 64 righe per la scansione delle espressioni bilanciate, per versione, modo ed edizione della tabella sintattica.], [Lo scanner preventivo, 500 righe per passo, svegliato dagli stessi argomenti. `forward-sexp`, l'indentazione e `syntax-ppss` la leggono e partono dal punto di ripresa più vicino invece che dall'inizio.],
+  [`ScanCache`], [Un punto di ripresa ogni 64 righe per la scansione delle espressioni bilanciate, per versione, modo ed edizione della tabella sintattica.], [Lo scanner preventivo, 500 righe per passo, svegliato dagli stessi argomenti, e le query che scandiscono oltre la sua frontiera. `forward-sexp`, l'indentazione e `syntax-ppss` la leggono e partono dal punto di ripresa più vicino invece che dall'inizio.],
 )
 
 Entrambe sono invalidate dalla riga modificata in giù, dalla stessa chiamata
@@ -3602,9 +3618,14 @@ della regione invece di quella del buffer.
 - #emph[Letterale]: prova ogni inizio da `from` a `limit - len` con
   `matches_at`, che legge i caratteri uno per uno con `BufferTrait::at`. Non
   alloca nulla: un passaggio, nessuna copia.
-- #emph[Espressione]: copia il buffer #emph[fino al limite] in una `String`
-  (il motore vuole una `&str`), converte `from` in byte e chiama
-  `captures_at`. Si usa `captures_at` e non una fetta che comincia in `from`
+- #emph[Espressione]: il motore vuole una `&str`, e la ricerca la prende da
+  `BufferTrait::utf8`, la copia UTF-8 del testo (`Utf8Text`), tagliata al
+  limite; converte `from` in byte e chiama `captures_at`. `GapBuffer` tiene la
+  copia finché il testo non cambia, quindi tutte le ricerche di uno stesso
+  testo --- ogni tasto di una ricerca incrementale, ogni `C-s` dopo --- ne
+  condividono una; `Utf8Text` segna il byte di ogni 256° carattere, e le
+  conversioni fra byte e caratteri contano al più 256 caratteri invece che
+  dall'inizio. Si usa `captures_at` e non una fetta che comincia in `from`
   perché la ricerca deve vedere ciò che precede il punto di partenza:
   altrimenti ogni ripresa sembrerebbe l'inizio di una riga per `^`. La fetta
   finisce invece al limite, come in Emacs una ricerca con BOUND: `a+` trova
@@ -3614,24 +3635,25 @@ della regione invece di quella del buffer.
 `search_backward(text, to, floor)` cerca l'ultima corrispondenza che finisce
 entro `to` e comincia da `floor` in poi. Per i letterali prova gli inizi
 all'indietro. Per le espressioni il motore sa cercare solo in avanti, quindi
-cammina tutte le corrispondenze da `floor` e tiene l'ultima, su una sola copia
-del testo fino a `to` e in un solo passaggio; gli offset di quella tenuta
+cammina tutte le corrispondenze da `floor` e tiene l'ultima, sulla copia del
+testo tagliata a `to` e in un solo passaggio; gli offset di quella tenuta
 diventano caratteri alla fine. Prima ogni passo era una `search_forward`, che
 ricopiava il buffer, e su 120 000 caratteri con 40 000 corrispondenze la
 ricerca chiedeva 123 secondi nella build di debug; ora 0,03.
 
 #estratto("text/search.rs")[
 ```rust
-let haystack = text.slice(0, to);
-let mut at = char_to_byte(&haystack, floor)?;
+let copy = text.utf8();
+let haystack = &copy.as_str()[..copy.byte_of(to)?];
+let mut at = copy.byte_of(floor)?;
 let mut best = None;
 while at <= haystack.len() {
-    let Some(captures) = regex.captures_at(&haystack, at) else { break };
+    let Some(captures) = regex.captures_at(haystack, at) else { break };
     let whole = captures.get(0).expect("a capture set has a group zero");
     at = if whole.is_empty() { /* un carattere dopo */ } else { whole.end() };
     best = Some(captures);
 }
-best.map(|captures| to_match(&haystack, &captures))
+best.map(|captures| to_match(&copy, &captures))
 ```
 ]
 
@@ -4260,13 +4282,20 @@ Le decisioni:
   diverse di che cosa sia una corrispondenza. Lo stesso vale per l'aritmetica
   di una sostituzione: da dove riparte, di quanto sposta ciò che segue,
   quando si ferma.
-+ *Un'espressione cerca su una copia del testo.* Il motore (`regex`) lavora su
-  una `&str`, quindi la ricerca con un'espressione copia il buffer a ogni
-  chiamata, mentre quella letterale non copia nulla. La ricerca incrementale
-  ricerca a ogni tasto, e su un buffer grande una ricerca con un'espressione
-  costa una copia per tasto. È la versione semplice; quella che scala darebbe
-  il testo a pezzi, senza copiarlo, alla ricerca a flusso di
-  `regex_automata`.
++ *Un'espressione cerca su una copia del testo, una per versione.* Il motore
+  (`regex`) lavora su una `&str`, e il testo è un `Vec<char>`: una copia
+  serve. Prima se ne faceva una a ogni ricerca, e un tasto di una ricerca
+  incrementale in un file di 10 MB costava 19--30 ms, `C-r` 10--14 ms anche
+  con la corrispondenza vicina. Ora `GapBuffer` tiene la copia finché il testo
+  non cambia: il primo tasto la paga, circa 19 ms, i successivi 0,5--1,7 ms, e
+  `C-r` vicino sotto 0,02 ms. Costa memoria, circa la dimensione del testo in
+  UTF-8 più i segni, finché il buffer non cambia o un'altra ricerca non la
+  rifà; una sostituzione, che cambia il testo a ogni risposta, ne rifà una
+  ogni volta, come prima. Scartate le finestre crescenti: un'espressione può
+  dipendere dal testo oltre la finestra, e `$` corrisponderebbe al suo bordo,
+  quindi la risposta non sarebbe sempre quella del testo intero. Quella che
+  scala senza copia darebbe il testo a pezzi alla ricerca a flusso di
+  `regex_automata`, una dipendenza nuova.
 + *Le espressioni di `string-match` si compilano una volta.* Compilarne una
   costa circa sette decimi di millisecondo: niente quando un modo dichiara la
   sua grammatica, un blocco quando succede in un ciclo. I moduli chiamano
@@ -4953,6 +4982,31 @@ altre; `record` accetta solo la fotografia successiva all'ultima valida.
 vicina sotto `pos`, se versione, modo ed edizione corrispondono. A differenza
 dell'evidenziatore, il `Prescanner` scandisce con il lock di lettura del buffer
 preso.
+
+Anche le query scrivono le fotografie. `syntax-ppss`, `balance-point`,
+`bounds-of-enclosing-list`, i movimenti per espressioni, `narrow-to-defun` e
+le pieghe per parentesi chiedono il punto di ripresa a
+`scan_resume_catching_up`, in `jobs/prescan.rs`: se la posizione è oltre la
+frontiera della cache, calcola prima le fotografie dalla frontiera alla riga
+della posizione, con la stessa `checkpoints_between` del `Prescanner`, e le
+salva con `ScanCache::store`. Prima la scansione di una query era buttata via,
+e su un file grande ogni tasto la rifaceva finché il `Prescanner` non arrivava
+lì, cosa che richiede secondi: in fondo a un file Rust di 10 MB appena aperto
+`syntax-ppss` costava 85--115 ms a ogni tasto e `(` con `electric-pair`
+180--330 ms; ora il primo tasto paga la scansione e i successivi ripartono da
+al più 64 righe sopra, sotto 0,1 ms. Il `Prescanner` riparte dalla nuova
+frontiera. Le fotografie sono le stesse che avrebbe preso lui,
+e `scan_cache_tests` lo prova confrontandole una per una.
+
+La `ScanCache` sta dietro un lock suo (`SharedScan`), dentro il buffer: per
+scriverla basta il lock di lettura del testo, che resta fermo. Prima il
+`Prescanner` salvava con il lock di scrittura, e aspettava ogni comando che
+leggesse il testo durante una scansione lunga, e il comando dopo aspettava
+lui. Il lock della cache si prende solo per leggere la frontiera o il punto di
+ripresa, che si copia, e per salvare, mai durante una scansione; e si prende
+sempre dopo quello del buffer, perché si raggiunge attraverso il buffer.
+Chi ha il lock di scrittura del buffer la cambia senza lock (`get_mut`), come
+`invalidate_from` dopo una modifica.
 
 Lo scanner è una funzione pura del testo, della tabella e di una posizione:
 `sexp_tests` lo prova con tabelle costruite in Rust, senza buffer né registro
@@ -9452,8 +9506,8 @@ toglie dalla pila delle chiamate le voci che un errore vi ha lasciato; è ciò c
 `M-:` usa, in `minibuffer.lisp`.
 
 `log` aggiunge una riga al log senza mostrarla, `all-logs` lo restituisce,
-`backtrace` dà la pila delle chiamate dell'ultimo errore, senza la propria
-voce, e `set-echo-message` scrive nell'area dei messaggi; `message`, in
+`backtrace` dà la pila delle chiamate dell'ultimo errore sul thread, senza
+la propria voce, e `set-echo-message` scrive nell'area dei messaggi; `message`, in
 `debug.lisp`, fa le due cose insieme. La pagina `diagnostics` del manuale
 dell'utente li descrive.
 

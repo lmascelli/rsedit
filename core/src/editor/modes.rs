@@ -71,7 +71,7 @@ impl<B: BufferTrait> EditorState<B> {
             buf.minor_modes
                 .retain(|on| on.name == crate::buffer::READ_ONLY_MODE);
             buf.syntax.invalidate_from(buf.version, 0);
-            buf.scan.invalidate_from(buf.version, 0);
+            buf.scan.get_mut().invalidate_from(buf.version, 0);
             // The text is the same, but what it means is not: everything
             // worked out about it is to be worked out again.
             buf.changed.emit();

@@ -54,6 +54,7 @@ use std::{
 mod background;
 pub(crate) mod boot;
 mod buffers;
+mod call_stack;
 mod change_signals;
 mod commands;
 mod connections;
@@ -370,9 +371,17 @@ pub struct EditorState<B: BufferTrait> {
     /// at a time.
     session_base: Arc<std::sync::Mutex<session::Session>>,
 
-    /// The execution budget, the call stack, the theme, the goal column, and
-    /// the search or replace in progress. See [`Runtime`].
+    /// The theme, the goal column, and the search or replace in progress.
+    /// See [`Runtime`].
     runtime: Arc<RwLock<Runtime>>,
+
+    /// The execution budget. It synchronises itself, and is asked at every
+    /// step of the evaluator: outside every compartment's lock.
+    fuel: Arc<FuelMeter>,
+
+    /// Which editor this is, the same in every clone: what this thread's call
+    /// stack belongs to. See [`call_stack`].
+    id: u64,
 
     /// The features loaded, the `require`s in progress, what waits for a
     /// feature, and the plugins. See [`Loader`].
@@ -387,9 +396,7 @@ impl<B: BufferTrait> LispContext for EditorState<B> {
     fn consume_fuel(&self, amount: u32) -> Result<(), EvalError<EditorState<B>>> {
         // The meter reports a host-agnostic `Exhausted`, and naming it as a
         // Lisp error is the host's part.
-        self.runtime(|runtime| runtime.fuel())
-            .consume(amount)
-            .map_err(|_| EvalError::OutOfFuel)
+        self.fuel.consume(amount).map_err(|_| EvalError::OutOfFuel)
     }
 
     fn log_diagnostic(&self, msg: &str) {
@@ -397,28 +404,28 @@ impl<B: BufferTrait> LispContext for EditorState<B> {
     }
 
     fn with_unwind<R>(&self, cleanup: impl FnOnce() -> R) -> R {
-        self.runtime(|runtime| runtime.fuel())
-            .with_unwind(100_000, cleanup)
+        self.fuel.with_unwind(100_000, cleanup)
     }
 
     fn begin_thread_evaluation(&self) {
-        self.runtime(|runtime| runtime.fuel()).arm_thread();
+        self.fuel.arm_thread();
     }
 
+    // On this thread's own stack: see [`call_stack`].
     fn push_call_frame(&self, frame: &str) {
-        self.runtime_mut(|runtime| runtime.push_call_frame(frame));
+        call_stack::push(self.id, frame);
     }
 
     fn pop_call_frame(&self) {
-        self.runtime_mut(|runtime| runtime.pop_call_frame());
+        call_stack::pop(self.id);
     }
 
     fn call_frame_depth(&self) -> usize {
-        self.runtime(|runtime| runtime.call_frame_depth())
+        call_stack::depth(self.id)
     }
 
     fn truncate_call_frames(&self, depth: usize) {
-        self.runtime_mut(|runtime| runtime.truncate_call_frames(depth));
+        call_stack::truncate(self.id, depth);
     }
 }
 

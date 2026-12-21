@@ -513,4 +513,56 @@ mod tests {
             format!("line {}", 50_000 + VIEWPORT - 1)
         );
     }
+
+    // ----------------------------------------------------------------
+    // The UTF-8 copy a search reads
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn the_utf8_copy_converts_offsets_as_counting_from_the_top_would() {
+        use crate::buffer::Utf8Text;
+        // Wider characters on both sides of the marks, so that a conversion
+        // that trusted a mark one character off would land inside one.
+        let text: String = (0..3 * Utf8Text::STRIDE + 17)
+            .map(|n| ['a', 'é', '\n', '€', '😀'][n % 5])
+            .collect();
+        let copy = Utf8Text::of(text.chars());
+        assert_eq!(copy.as_str(), text);
+        let count = text.chars().count();
+        for chars in 0..=count {
+            let byte = text
+                .char_indices()
+                .nth(chars)
+                .map_or(text.len(), |(byte, _)| byte);
+            assert_eq!(
+                copy.byte_of(chars),
+                Some(byte),
+                "the byte of character {chars}"
+            );
+            assert_eq!(copy.char_of(byte), chars, "the character of byte {byte}");
+        }
+        assert_eq!(copy.byte_of(count + 1), None);
+        let empty = Utf8Text::of("".chars());
+        assert_eq!((empty.byte_of(0), empty.char_of(0)), (Some(0), 0));
+    }
+
+    #[test]
+    fn the_utf8_copy_is_shared_until_the_text_changes() {
+        // Each key of an incremental search copied the whole text again.
+        let mut buf = GapBuffer::from("one\ntwo");
+        let first = buf.utf8();
+        assert!(std::sync::Arc::ptr_eq(&first, &buf.utf8()));
+        // Moving the gap changes no character.
+        buf.cursor_move(1, 1);
+        assert!(std::sync::Arc::ptr_eq(&first, &buf.utf8()));
+        assert!(std::sync::Arc::ptr_eq(&first, &buf.clone().utf8()));
+
+        buf.insert('X');
+        assert_eq!(buf.utf8().as_str(), "one\ntXwo");
+        buf.delete();
+        buf.delete();
+        assert_eq!(buf.utf8().as_str(), "one\nwo");
+        buf.clear();
+        assert_eq!(buf.utf8().as_str(), "");
+    }
 }

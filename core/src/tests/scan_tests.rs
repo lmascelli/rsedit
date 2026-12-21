@@ -488,4 +488,76 @@ mod tests {
             "a thousand entries should cost more than one: {one} then {thousand}"
         );
     }
+
+    /// The regexp search as it was, copying the text up to LIMIT at every
+    /// call: what the shared copy must answer exactly as.
+    fn copied_forward(
+        regex: &regex::Regex,
+        text: &str,
+        from: usize,
+        limit: usize,
+    ) -> Option<(usize, usize)> {
+        let haystack: String = text.chars().take(limit).collect();
+        let byte_from = haystack
+            .char_indices()
+            .nth(from)
+            .map(|(b, _)| b)
+            .or_else(|| (haystack.chars().count() == from).then_some(haystack.len()))?;
+        let found = regex.find_at(&haystack, byte_from)?;
+        Some((
+            haystack[..found.start()].chars().count(),
+            haystack[..found.end()].chars().count(),
+        ))
+    }
+
+    #[test]
+    fn a_regexp_search_on_the_shared_copy_answers_what_a_copy_per_search_did() {
+        let text = "fn naïve() {\n  let x = 1;\n\n  x + 2 // fin €\n}\nfn b() {}\n".repeat(30);
+        let buffer = GapBuffer::from(text.as_str());
+        let len = text.chars().count();
+        for source in [
+            r"\bx\b",
+            r"^fn",
+            r"$",
+            r"^$",
+            r"\d+",
+            r"x.*",
+            r"\Afn",
+            r"\}\n\z",
+            r"€|ï",
+            r"[a-z]+\(\)",
+        ] {
+            let pattern = Pattern::new(source, true, false).expect("a regexp");
+            let regex = regex::RegexBuilder::new(source)
+                .multi_line(true)
+                .build()
+                .expect("a regexp");
+            for from in (0..len).step_by(13) {
+                for limit in [from, from + 1, from + 40, len / 2, len] {
+                    let limit = limit.min(len);
+                    let found = pattern
+                        .search_forward(&buffer, from, limit)
+                        .map(|m| (m.start, m.end));
+                    assert_eq!(
+                        found,
+                        copied_forward(&regex, &text, from, limit),
+                        "{source} from {from} to {limit}"
+                    );
+                    let back = pattern
+                        .search_backward(&buffer, limit, from)
+                        .map(|m| (m.start, m.end));
+                    let mut last = None;
+                    let mut at = from;
+                    while let Some((start, end)) = copied_forward(&regex, &text, at, limit) {
+                        last = Some((start, end));
+                        at = if end == start { end + 1 } else { end };
+                        if at > limit {
+                            break;
+                        }
+                    }
+                    assert_eq!(back, last, "{source} back from {limit} to {from}");
+                }
+            }
+        }
+    }
 }

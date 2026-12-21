@@ -1,5 +1,4 @@
-//! What a running editor carries that belongs to no document: the execution
-//! budget, the call stack, the theme, where vertical movement is aiming, the
+//! What a running editor carries that belongs to no document: the theme, where vertical movement is aiming, the
 //! search and the replace in progress, and the jobs Lisp started. Grouped by
 //! lifetime, the session's, rather than by an invariant they share.
 //!
@@ -9,7 +8,6 @@ use crate::{
     ui::{Face, Style, Theme},
     work::WorkId,
 };
-use risp::FuelMeter;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -25,12 +23,6 @@ pub struct Runtime {
     isearch: Option<Isearch>,
     /// The replace in progress, between one answer and the next.
     replace: Option<Replace>,
-    /// The execution budget. It synchronises itself, so it is held by `Arc`
-    /// and handed out by clone rather than lent under this lock.
-    fuel: Arc<FuelMeter>,
-    /// Innermost call last. Frozen at the state of the most recent uncaught
-    /// error until something clears it.
-    call_stack: Vec<String>,
     /// How faces are drawn now.
     // TODO(improve): the theme is the UI's, and belongs in a UI compartment
     // when there is one.
@@ -52,6 +44,12 @@ pub struct Runtime {
     lisp_jobs: HashMap<String, WorkId>,
 }
 
+impl Default for Runtime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Runtime {
     /// Returns where a `recenter` that names no place puts point's line, and
     /// counts it: the middle when it BEGINS a run of them, then the top, the
@@ -65,17 +63,14 @@ impl Runtime {
         place
     }
 
-    /// Creates the runtime, metering with FUEL and drawing faces as the editor
-    /// ships them.
-    pub fn new(fuel: Arc<FuelMeter>) -> Self {
+    /// Creates the runtime, drawing faces as the editor ships them.
+    pub fn new() -> Self {
         let shipped = Arc::new(Theme::default());
         Self {
             goal_column: None,
             recenter_turn: 0,
             isearch: None,
             replace: None,
-            fuel,
-            call_stack: Vec::new(),
             theme: shipped.clone(),
             shipped,
             chosen: HashSet::new(),
@@ -104,16 +99,6 @@ impl Runtime {
             .filter(|(_, id)| running.contains(id))
             .map(|(name, _)| name.clone())
             .collect()
-    }
-
-    // ------------------------------------------------------------------
-    // The execution budget
-    // ------------------------------------------------------------------
-
-    /// Returns the meter, cloned out: a metered scope lasts a whole command,
-    /// and must not hold this lock across the interpreter.
-    pub fn fuel(&self) -> Arc<FuelMeter> {
-        self.fuel.clone()
     }
 
     // ------------------------------------------------------------------
@@ -176,42 +161,6 @@ impl Runtime {
     /// Takes the replace in progress out, leaving none.
     pub fn take_replace(&mut self) -> Option<Replace> {
         self.replace.take()
-    }
-
-    // ------------------------------------------------------------------
-    // The call stack
-    // ------------------------------------------------------------------
-
-    /// Pushes FRAME onto the call stack.
-    pub fn push_call_frame(&mut self, frame: &str) {
-        self.call_stack.push(frame.to_string());
-    }
-
-    /// Pops the innermost frame.
-    pub fn pop_call_frame(&mut self) {
-        self.call_stack.pop();
-    }
-
-    /// Returns how many frames the call stack holds.
-    pub fn call_frame_depth(&self) -> usize {
-        self.call_stack.len()
-    }
-
-    /// Drops the frames beyond the first DEPTH.
-    pub fn truncate_call_frames(&mut self, depth: usize) {
-        self.call_stack.truncate(depth);
-    }
-
-    /// Returns the captured stack, innermost first.
-    pub fn backtrace(&self) -> Vec<String> {
-        let mut frames = self.call_stack.clone();
-        frames.reverse();
-        frames
-    }
-
-    /// Empties the call stack.
-    pub fn clear_backtrace(&mut self) {
-        self.call_stack.clear();
     }
 
     // ------------------------------------------------------------------

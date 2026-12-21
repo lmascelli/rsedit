@@ -21,7 +21,7 @@ pub mod touched;
 pub mod undo;
 pub mod virtual_text;
 
-pub use buffer_trait::BufferTrait;
+pub use buffer_trait::{BufferTrait, Utf8Text};
 pub use coding::{Coding, Eol};
 pub use disk::{FileStamp, OnDisk};
 pub use fold::FoldTable;
@@ -98,7 +98,7 @@ pub struct Buffer<B: BufferTrait> {
     pub changed: Topic,
     /// What has been worked out about reading this buffer as balanced
     /// expressions. See [`crate::buffer::scan::ScanCache`].
-    pub scan: scan::ScanCache,
+    pub scan: scan::SharedScan,
     /// What has been worked out about colouring this buffer. See
     /// [`crate::buffer::syntax::SyntaxCache`].
     pub syntax: syntax::SyntaxCache,
@@ -254,7 +254,7 @@ impl<B: BufferTrait> Buffer<B> {
             markers: Markers::default(),
             touched: Watchers::default(),
             version: 0,
-            scan: scan::ScanCache::default(),
+            scan: scan::SharedScan::default(),
             syntax: syntax::SyntaxCache::default(),
             file_stamp: None,
             stale: false,
@@ -309,10 +309,12 @@ impl<B: BufferTrait> Buffer<B> {
         &self,
         pos: usize,
         table: &crate::modes::SyntaxTable,
-    ) -> Option<&crate::modes::sexp::Resume> {
+    ) -> Option<crate::modes::sexp::Resume> {
         let line = self.text.cursor_1d_to_2d(pos.min(self.text.len())).0;
         self.scan
+            .lock()
             .resume_for(&self.current_mode, self.version, table.edition(), line)
+            .cloned()
     }
 
     /// Replaces everything in this buffer with TEXT, as though it had just
@@ -334,7 +336,7 @@ impl<B: BufferTrait> Buffer<B> {
         self.version = self.version.wrapping_add(1);
         // From line zero: every line is new.
         self.syntax.invalidate_from(self.version, 0);
-        self.scan.invalidate_from(self.version, 0);
+        self.scan.get_mut().invalidate_from(self.version, 0);
         self.overlays = OverlayTable::default();
         self.virtual_text = VirtualTextTable::default();
         self.folds = FoldTable::default();
@@ -394,7 +396,7 @@ impl<B: BufferTrait> Buffer<B> {
             markers: Markers::default(),
             touched: Watchers::default(),
             version: 0,
-            scan: scan::ScanCache::default(),
+            scan: scan::SharedScan::default(),
             syntax: syntax::SyntaxCache::default(),
             file_stamp: None,
             stale: false,

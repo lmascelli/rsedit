@@ -5,7 +5,7 @@
 //! regexp engine's bytes are converted here, and nowhere else.
 //!
 //! Design: `doc/architettura-editor.typ, <ricerca>`.
-use crate::buffer::BufferTrait;
+use crate::buffer::{BufferTrait, Utf8Text};
 use regex::{Regex, RegexBuilder};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -107,15 +107,18 @@ impl Pattern {
                     .map(|start| Match::literal(start, start + chars.len()))
             }
             Pattern::Regex(regex) => {
-                // `regex` matches a `&str`: the text is copied, once per call,
-                // and only up to LIMIT.
-                let haystack = text.slice(0, limit);
+                // `regex` matches a `&str`: the text's UTF-8 copy, made once
+                // for every search of this text until it changes, cut at
+                // LIMIT. Copying it at each search cost a key of an
+                // incremental search the whole text up to LIMIT.
+                let copy = text.utf8();
+                let haystack = &copy.as_str()[..copy.byte_of(limit)?];
                 // `captures_at` rather than a slice from FROM: it starts at the
                 // given byte while still seeing what came before it, so `^`
                 // and a look-behind mean what they should.
-                let byte_from = char_to_byte(&haystack, from)?;
-                let captures = regex.captures_at(&haystack, byte_from)?;
-                Some(to_match(&haystack, &captures))
+                let byte_from = copy.byte_of(from)?;
+                let captures = regex.captures_at(haystack, byte_from)?;
+                Some(to_match(&copy, &captures))
             }
         }
     }
@@ -145,12 +148,15 @@ impl Pattern {
                 // found by walking every one and keeping the final one: over
                 // one copy of the text up to TO, in one pass, with the offsets
                 // of the one kept turned into characters at the end. A copy
-                // per step made the walk quadratic in the length of the text.
-                let haystack = text.slice(0, to);
-                let mut at = char_to_byte(&haystack, floor)?;
+                // per step made the walk quadratic in the length of the text;
+                // the copy is the text's, shared by every search until it
+                // changes.
+                let copy = text.utf8();
+                let haystack = &copy.as_str()[..copy.byte_of(to)?];
+                let mut at = copy.byte_of(floor)?;
                 let mut best = None;
                 while at <= haystack.len() {
-                    let Some(captures) = regex.captures_at(&haystack, at) else {
+                    let Some(captures) = regex.captures_at(haystack, at) else {
                         break;
                     };
                     let whole = captures.get(0).expect("a capture set has a group zero");
@@ -164,7 +170,7 @@ impl Pattern {
                     };
                     best = Some(captures);
                 }
-                best.map(|captures| to_match(&haystack, &captures))
+                best.map(|captures| to_match(&copy, &captures))
             }
         }
     }
@@ -612,20 +618,15 @@ fn char_to_byte(haystack: &str, chars: usize) -> Option<usize> {
         .or_else(|| (haystack.chars().count() == chars).then_some(haystack.len()))
 }
 
-/// Returns the character offset of a byte offset.
-fn byte_to_char(haystack: &str, byte: usize) -> usize {
-    haystack[..byte].chars().count()
-}
-
-/// Returns a regexp capture set as the character-offset [`Match`] the rest of
-/// the editor speaks.
-fn to_match(haystack: &str, captures: &regex::Captures<'_>) -> Match {
+/// Returns a regexp capture set, found in COPY, as the character-offset
+/// [`Match`] the rest of the editor speaks.
+fn to_match(copy: &Utf8Text, captures: &regex::Captures<'_>) -> Match {
     let whole = captures
         .get(0)
         .expect("a capture set always has a group zero");
     Match {
-        start: byte_to_char(haystack, whole.start()),
-        end: byte_to_char(haystack, whole.end()),
+        start: copy.char_of(whole.start()),
+        end: copy.char_of(whole.end()),
         groups: captures
             .iter()
             .map(|group| group.map(|m| m.as_str().to_string()))

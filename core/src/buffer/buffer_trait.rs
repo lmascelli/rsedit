@@ -2,6 +2,76 @@
 //! text.
 //!
 //! Design: `doc/architettura-editor.typ, <gap-buffer>`.
+use std::sync::Arc;
+
+/// A copy of a text in UTF-8, with the byte offset of every
+/// [`Utf8Text::STRIDE`]th character: what a regular expression is matched
+/// against, the engine reading `&str`, and how its byte offsets become the
+/// editor's character offsets without counting from the top.
+#[derive(Debug)]
+pub struct Utf8Text {
+    text: String,
+    /// `marks[i]` is the byte where character `i * STRIDE` begins.
+    marks: Vec<usize>,
+    /// How many characters `text` holds.
+    chars: usize,
+}
+
+impl Utf8Text {
+    /// How many characters apart the marks are: a conversion counts at most
+    /// this many, and the marks of ten megabytes take some 300 kilobytes.
+    pub const STRIDE: usize = 256;
+
+    /// Returns the copy of CHARS.
+    pub fn of(chars: impl Iterator<Item = char>) -> Self {
+        let mut text = String::new();
+        let mut marks = Vec::new();
+        let mut count = 0;
+        for c in chars {
+            if count % Self::STRIDE == 0 {
+                marks.push(text.len());
+            }
+            text.push(c);
+            count += 1;
+        }
+        Self {
+            text,
+            marks,
+            chars: count,
+        }
+    }
+
+    /// Returns the text.
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// Returns the byte offset of character CHARS, or the length of the
+    /// text when CHARS is exactly its count; `None` past that.
+    pub fn byte_of(&self, chars: usize) -> Option<usize> {
+        if chars >= self.chars {
+            return (chars == self.chars).then_some(self.text.len());
+        }
+        let mark = self.marks[chars / Self::STRIDE];
+        let rest = chars % Self::STRIDE;
+        self.text[mark..]
+            .char_indices()
+            .nth(rest)
+            .map(|(byte, _)| mark + byte)
+    }
+
+    /// Returns the character offset of BYTE, a boundary between characters.
+    pub fn char_of(&self, byte: usize) -> usize {
+        let index = self
+            .marks
+            .partition_point(|&mark| mark <= byte)
+            .saturating_sub(1);
+        let Some(&mark) = self.marks.get(index) else {
+            return 0;
+        };
+        index * Self::STRIDE + self.text[mark..byte].chars().count()
+    }
+}
 
 /// A buffer's text: characters by position, and a cursor where edits happen.
 ///
@@ -90,4 +160,13 @@ pub trait BufferTrait:
     /// Removes all the text, leaving the cursor at the start: in one step,
     /// not a character at a time.
     fn clear(&mut self);
+
+    /// Returns the text as UTF-8, for a regular expression to be matched
+    /// against. Copied at every call here; an implementation may keep the
+    /// copy until its text changes, as [`GapBuffer`](crate::GapBuffer) does,
+    /// so that the searches of one text -- each key of an incremental
+    /// search, each `C-s` after it -- share one copy.
+    fn utf8(&self) -> Arc<Utf8Text> {
+        Arc::new(Utf8Text::of(self.chars_from(0)))
+    }
 }

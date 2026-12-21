@@ -67,6 +67,7 @@ fn paren_spots<B: BufferTrait>(
     }
     let point = buf.text.cursor_pos_1d();
     let resume = buf.scan_resume(point, &parens.table);
+    let resume = resume.as_ref();
     let under = buf
         .data::<ELispExp<B>>(SHOW_PAREN_UNDER_CURSOR)
         .is_some_and(|value| !value.is_nil());

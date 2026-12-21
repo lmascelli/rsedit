@@ -274,38 +274,36 @@ impl<B: BufferTrait> EditorState<B> {
     /// its own budget on it. What counts as one entry is the editor's to say,
     /// which is why this is here and not in `FuelMeter`.
     pub(crate) fn begin_command(&self) -> FuelScope {
-        // The meter is cloned out and the lock given back: a scope lasts as
-        // long as the command, across the interpreter.
-        self.runtime(|runtime| runtime.fuel()).begin()
+        self.fuel.begin()
     }
 
     /// Returns the meter behind [`Self::begin_command`], for `risp::measure`,
     /// which holds a scope of its own while it measures.
     #[cfg(test)]
     pub(crate) fn fuel_meter(&self) -> Arc<FuelMeter> {
-        self.runtime(|runtime| runtime.fuel())
+        self.fuel.clone()
     }
 
     /// Sets how much fuel a command starts with, and tops this thread's up to
     /// it: for the tests that want a small budget.
     #[cfg(test)]
     pub(crate) fn set_fuel_budget(&self, budget: u32) {
-        self.runtime(|runtime| runtime.fuel()).set_budget(budget);
+        self.fuel.set_budget(budget);
     }
 
-    /// Returns the call stack captured when the last uncaught error happened,
-    /// innermost call first, or nothing when none has happened since
+    /// Returns this thread's call stack as the last uncaught error on it left
+    /// it, innermost call first, or nothing when none has happened since
     /// [`Self::clear_backtrace`]. How it is captured, and what a tail call
     /// leaves out of it, is `LispContext::push_call_frame`'s to say.
     pub fn backtrace(&self) -> Vec<String> {
-        self.runtime(|runtime| runtime.backtrace())
+        super::call_stack::backtrace(self.id)
     }
 
-    /// Forgets the captured backtrace, so that the next error starts from a
+    /// Forgets this thread's backtrace, so that the next error starts from a
     /// clean stack: what reports an error clears it once it has read it, as
     /// [`Self::report_error`] does.
     pub fn clear_backtrace(&self) {
-        self.runtime_mut(|runtime| runtime.clear_backtrace());
+        super::call_stack::clear(self.id);
     }
 
     // ------------------------------------------------------------------

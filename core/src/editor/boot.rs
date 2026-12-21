@@ -157,9 +157,9 @@ impl<B: BufferTrait> EditorState<B> {
             released: Arc::default(),
             kill_yank: Arc::new(RwLock::new(KillYank::default())),
             pending_keys: Arc::default(),
-            runtime: Arc::new(RwLock::new(Runtime::new(Arc::new(FuelMeter::new(
-                DEFAULT_FUEL,
-            ))))),
+            fuel: Arc::new(FuelMeter::new(DEFAULT_FUEL)),
+            id: super::call_stack::new_editor(),
+            runtime: Arc::new(RwLock::new(Runtime::new())),
             log,
             history: Arc::new(RwLock::new(History::default())),
             passwords: Arc::default(),

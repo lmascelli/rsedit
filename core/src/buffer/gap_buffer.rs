@@ -3,7 +3,26 @@
 //!
 //! Design: `doc/architettura-editor.typ, <gap-buffer>`.
 use crate::buffer::BufferTrait;
+use crate::buffer::buffer_trait::Utf8Text;
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// The UTF-8 copy of a [`GapBuffer`]'s text, once one is asked for, until the
+/// text changes. Behind a lock of its own: the text is read by several threads
+/// at once, under its buffer's read lock, and the first to search makes it.
+#[derive(Default)]
+struct Utf8Copy(Mutex<Option<Arc<Utf8Text>>>);
+
+impl Clone for Utf8Copy {
+    fn clone(&self) -> Self {
+        Self(Mutex::new(
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        ))
+    }
+}
 
 /// A text kept as one array of characters with a gap at the cursor: typing
 /// fills the gap, deleting widens it, and moving the cursor moves it. An index
@@ -38,6 +57,11 @@ pub struct GapBuffer {
     // front, which a Vec could only do by shifting the whole thing.
     newlines_before: Vec<usize>,
     newlines_after: VecDeque<usize>,
+
+    /// The text as UTF-8, kept from one search to the next: see
+    /// [`BufferTrait::utf8`]. Dropped by every change to the text; moving the
+    /// gap is not one.
+    utf8: Utf8Copy,
 }
 
 impl Default for GapBuffer {
@@ -48,6 +72,7 @@ impl Default for GapBuffer {
             gap_end: GapBuffer::GAPBUFFER_BASE_LEN,
             newlines_before: Vec::new(),
             newlines_after: VecDeque::new(),
+            utf8: Utf8Copy::default(),
         }
     }
 }
@@ -198,6 +223,7 @@ impl BufferTrait for GapBuffer {
     }
 
     fn insert(&mut self, c: char) {
+        self.forget_utf8();
         if self.gap_start == self.gap_end {
             self.gap_grow();
         }
@@ -213,6 +239,7 @@ impl BufferTrait for GapBuffer {
     }
 
     fn delete(&mut self) {
+        self.forget_utf8();
         if self.gap_start > 0 {
             self.gap_start -= 1;
             // The character just swallowed by the gap sat at `gap_start`; if
@@ -232,6 +259,17 @@ impl BufferTrait for GapBuffer {
 
     fn line_count(&self) -> usize {
         self.newline_count() + 1
+    }
+
+    fn utf8(&self) -> Arc<Utf8Text> {
+        if let Some(copy) = &*self.utf8.0.lock().unwrap_or_else(PoisonError::into_inner) {
+            return copy.clone();
+        }
+        // Made without the lock: two threads searching at once may each make
+        // one, and either is the text.
+        let copy = Arc::new(Utf8Text::of(self.chars_from(0)));
+        *self.utf8.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(copy.clone());
+        copy
     }
 
     fn get_lines(&self, start_line: usize, end_line: usize) -> Vec<String> {
@@ -369,6 +407,15 @@ impl GapBuffer {
 
     /// Moves the gap, and with it the cursor, to NEW_CURSOR_POS. A position
     /// past the end of the text is ignored.
+    /// Drops the UTF-8 copy, which no longer is the text.
+    fn forget_utf8(&mut self) {
+        *self
+            .utf8
+            .0
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
     pub fn move_gap(&mut self, new_cursor_pos: usize) {
         if new_cursor_pos > self.data.len() - self.gap_end + self.gap_start {
             return;

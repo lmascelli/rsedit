@@ -114,6 +114,7 @@ mod tests {
             // not all at the same place in a line or a construct.
             for pos in (0..buf.text.len()).step_by(37) {
                 let shortcut = buf.scan_resume(pos, &table);
+                let shortcut = shortcut.as_ref();
                 if shortcut.is_some() {
                     resumed += 1;
                 }
@@ -159,8 +160,12 @@ mod tests {
         let table = ctx.syntax_table("rust-mode");
         ctx.with_buffer("str", |buf| {
             let inside = buf.text.cursor_2d_to_1d(LINES_PER_CHECKPOINT + 3, 2);
-            let found =
-                sexp::context_at(&buf.text, &table, buf.scan_resume(inside, &table), inside);
+            let found = sexp::context_at(
+                &buf.text,
+                &table,
+                buf.scan_resume(inside, &table).as_ref(),
+                inside,
+            );
             assert!(
                 found.string_start.is_some(),
                 "a position deep inside the string is inside the string"
@@ -174,7 +179,7 @@ mod tests {
                 sexp::context_at(
                     &buf.text,
                     &table,
-                    buf.scan_resume(buf.text.len(), &table),
+                    buf.scan_resume(buf.text.len(), &table).as_ref(),
                     buf.text.len()
                 ),
                 sexp::context_at(&buf.text, &table, None, buf.text.len()),
@@ -222,7 +227,7 @@ mod tests {
         warm(&ctx, "edited");
 
         let before = ctx
-            .with_buffer("edited", |b| b.scan.checkpoints())
+            .with_buffer("edited", |b| b.scan.lock().checkpoints())
             .expect("the buffer is there");
         assert!(
             before >= 3,
@@ -238,7 +243,7 @@ mod tests {
         run(&format!("(goto-char {at}) (self-insert \"x\")"), &env, &ctx);
 
         let after = ctx
-            .with_buffer("edited", |buf| buf.scan.checkpoints())
+            .with_buffer("edited", |buf| buf.scan.lock().checkpoints())
             .expect("the buffer is there");
         assert_eq!(
             after, 3,
@@ -260,7 +265,13 @@ mod tests {
         let depth_before = ctx
             .with_buffer("stale", |buf| {
                 let end = buf.text.len();
-                sexp::context_at(&buf.text, &table, buf.scan_resume(end, &table), end).depth
+                sexp::context_at(
+                    &buf.text,
+                    &table,
+                    buf.scan_resume(end, &table).as_ref(),
+                    end,
+                )
+                .depth
             })
             .expect("the buffer is there");
         assert_eq!(depth_before, 0, "the fixture balances to begin with");
@@ -274,7 +285,13 @@ mod tests {
         let depth = ctx
             .with_buffer("stale", |buf| {
                 let end = buf.text.len();
-                sexp::context_at(&buf.text, &table, buf.scan_resume(end, &table), end).depth
+                sexp::context_at(
+                    &buf.text,
+                    &table,
+                    buf.scan_resume(end, &table).as_ref(),
+                    end,
+                )
+                .depth
             })
             .expect("the buffer is there");
         assert_eq!(
@@ -293,7 +310,13 @@ mod tests {
         let depth_at_end = |ctx: &Ctx| {
             ctx.with_buffer("undone", |buf| {
                 let end = buf.text.len();
-                sexp::context_at(&buf.text, &table, buf.scan_resume(end, &table), end).depth
+                sexp::context_at(
+                    &buf.text,
+                    &table,
+                    buf.scan_resume(end, &table).as_ref(),
+                    end,
+                )
+                .depth
             })
             .expect("the buffer is there")
         };
@@ -334,7 +357,7 @@ mod tests {
         ctx.store_prescan(&turn, scanned);
 
         assert_eq!(
-            ctx.with_buffer("moved-on", |b| b.scan.checkpoints()),
+            ctx.with_buffer("moved-on", |b| b.scan.lock().checkpoints()),
             Some(0),
             "nothing computed from the old text was kept"
         );
@@ -368,7 +391,7 @@ mod tests {
         ctx.store_prescan(&turn, scanned);
 
         assert_eq!(
-            ctx.with_buffer("remoded", |b| b.scan.checkpoints()),
+            ctx.with_buffer("remoded", |b| b.scan.lock().checkpoints()),
             Some(0),
             "nothing computed under the old table was kept"
         );
@@ -471,6 +494,7 @@ mod tests {
         ctx.with_buffer("retabled", |buf| {
             let end = buf.text.len();
             let shortcut = buf.scan_resume(end, &new);
+            let shortcut = shortcut.as_ref();
             assert!(
                 shortcut.is_some(),
                 "the new table has checkpoints of its own"
@@ -527,13 +551,13 @@ mod tests {
         warm(&ctx, "exact");
         let at = ctx
             .with_buffer("exact", |buf| {
-                assert!(buf.scan.checkpoints() >= 2);
+                assert!(buf.scan.lock().checkpoints() >= 2);
                 buf.text.cursor_2d_to_1d(checkpoint_line(1), 0)
             })
             .expect("the buffer is there");
         run(&format!("(goto-char {at}) (self-insert \"x\")"), &env, &ctx);
         assert_eq!(
-            ctx.with_buffer("exact", |b| b.scan.checkpoints()),
+            ctx.with_buffer("exact", |b| b.scan.lock().checkpoints()),
             Some(2),
             "the checkpoint entering the edited line is one of the survivors"
         );
@@ -603,5 +627,137 @@ mod tests {
             0,
             "a snapshot from beyond the question is refused, and the scan starts at the top"
         );
+    }
+
+    // ----------------------------------------------------------------
+    // The queries keep the checkpoints they pass
+    // ----------------------------------------------------------------
+
+    /// The checkpoints NAME's cache holds, as text: a `Resume` has no `==`.
+    fn kept(ctx: &Ctx, name: &str) -> Vec<String> {
+        let table = ctx.syntax_table("rust-mode");
+        ctx.with_buffer(name, |buf| {
+            let cache = buf.scan.lock();
+            (0..cache.checkpoints())
+                .map(|index| {
+                    let at = cache.resume_for(
+                        &buf.current_mode,
+                        buf.version,
+                        table.edition(),
+                        checkpoint_line(index),
+                    );
+                    format!("{at:?}")
+                })
+                .collect()
+        })
+        .expect("the buffer")
+    }
+
+    #[test]
+    fn a_query_past_the_frontier_keeps_what_the_prescanner_would_have() {
+        // Before, the scan a query made from the frontier to its position was
+        // thrown away, and the next key made it again, until the prescanner
+        // got there: on a large file, seconds of keys.
+        let (ctx, env) = editor();
+        let text = source().repeat(4);
+        rust_buffer("prescanned", &text, &env, &ctx);
+        warm(&ctx, "prescanned");
+        rust_buffer("queried", &text, &env, &ctx);
+        assert_eq!(kept(&ctx, "queried").len(), 0);
+
+        let end = text.len();
+        run(&format!("(syntax-ppss {end})"), &env, &ctx);
+        let queried = kept(&ctx, "queried");
+        assert!(queried.len() >= 4, "only {} kept", queried.len());
+        assert_eq!(queried, kept(&ctx, "prescanned"));
+        assert!(
+            ctx.prescan_turn_for("queried").is_none(),
+            "the prescanner has nothing left to do"
+        );
+    }
+
+    #[test]
+    fn a_query_inside_the_frontier_keeps_nothing_more_and_the_prescanner_carries_on() {
+        let (ctx, env) = editor();
+        let text = source().repeat(4);
+        rust_buffer("half", &text, &env, &ctx);
+        let middle = ctx
+            .with_buffer("half", |buf| {
+                buf.text.cursor_2d_to_1d(3 * LINES_PER_CHECKPOINT, 0)
+            })
+            .expect("the buffer");
+        run(&format!("(syntax-ppss {middle})"), &env, &ctx);
+        assert_eq!(kept(&ctx, "half").len(), 3);
+        run("(syntax-ppss 10)", &env, &ctx);
+        assert_eq!(kept(&ctx, "half").len(), 3);
+        let turn = ctx.prescan_turn_for("half").expect("more to scan");
+        assert_eq!(turn.first_index, 3);
+        assert_eq!(turn.first_line, checkpoint_line(2));
+    }
+
+    #[test]
+    fn queries_that_build_the_cache_answer_what_a_scan_from_the_top_answers() {
+        let (ctx, env) = editor();
+        let text = source().repeat(3);
+        rust_buffer("scattered", &text, &env, &ctx);
+        let table = ctx.syntax_table("rust-mode");
+        ctx.with_buffer("scattered", |buf| {
+            let len = buf.text.len();
+            // Back and forth, so that a query comes both past the frontier and
+            // inside it.
+            for n in 0..300 {
+                let pos = (n * 7919) % len;
+                let resume = crate::jobs::prescan::scan_resume_catching_up(buf, pos, &table);
+                let resume = resume.as_ref();
+                assert_eq!(
+                    sexp::context_at(&buf.text, &table, resume, pos),
+                    sexp::context_at(&buf.text, &table, None, pos),
+                    "the context at {pos}"
+                );
+                assert_eq!(
+                    sexp::enclosing(&buf.text, &table, resume, pos),
+                    sexp::enclosing(&buf.text, &table, None, pos),
+                    "the enclosing list at {pos}"
+                );
+                assert_eq!(
+                    sexp::forward(&buf.text, &table, resume, pos, 1),
+                    sexp::forward(&buf.text, &table, None, pos, 1),
+                    "forward-sexp from {pos}"
+                );
+            }
+            assert!(buf.scan.lock().checkpoints() > 0);
+        });
+    }
+
+    #[test]
+    fn the_prescanner_stores_while_a_command_reads_the_text() {
+        // Storing took the buffer's write lock, so the prescanner waited for
+        // any command reading the text -- a long scan at a key -- and the
+        // command after it for the prescanner.
+        let (ctx, env) = editor();
+        rust_buffer("held", &source(), &env, &ctx);
+        let (holding, held) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (stored, done) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let ctx = &ctx;
+            scope.spawn(move || {
+                ctx.with_buffer("held", |_| {
+                    holding.send(()).expect("the test waits");
+                    let _ = released.recv_timeout(Duration::from_secs(10));
+                });
+            });
+            held.recv().expect("the reader started");
+            scope.spawn(move || {
+                let _ = stored.send(ctx.prescan_one_turn());
+            });
+            let turn = done.recv_timeout(Duration::from_secs(5));
+            release.send(()).expect("the reader waits");
+            assert!(
+                turn.is_ok(),
+                "a turn should be stored while the text is being read"
+            );
+        });
+        assert!(!kept(&ctx, "held").is_empty());
     }
 }
