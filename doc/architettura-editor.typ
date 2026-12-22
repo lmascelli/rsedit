@@ -847,7 +847,10 @@ capacità, dà le dimensioni iniziali con `first_size`, per `Local`
 (`Wakeup`): gli eventi del terminale, che un thread lettore («terminal input»,
 avviato da `read_terminal`) legge con `read()` e manda nel canale, e la notizia
 che un lavoro di sfondo ha cambiato qualcosa, che l'editor dà alla callback
-registrata con `on_background_change`.
+registrata con `on_background_change`. Un `C-g` il lettore lo chiede prima
+al `QuitHandle` del `Backend`: se un comando gira, lo ferma e non lo manda
+(@interruzione); `Remote` non ne ha, e il `C-g` va alla sessione, il cui
+lettore fa lo stesso.
 
 #canvas(height: 9.6cm)[
   #node(4.2cm, 0.45cm, 7.6cm, 0.7cm, [cattura del mouse = `mouse_mode()`?])
@@ -1027,6 +1030,7 @@ che li condivide.
   [`log`], [`RwLock<Log>`], [Righe diagnostiche e file a cui sono copiate.],
   [`runtime`], [`RwLock<Runtime>`], [Colonna obiettivo, isearch e sostituzione in corso, tema in uso e tema di fabbrica, i lavori avviati da Lisp per nome.],
   [`fuel`], [`Arc<FuelMeter>`], [Il budget di esecuzione, chiesto a ogni passo dell'interprete senza lock.],
+  [`interrupt`], [`Arc<Interrupt>`], [Se un comando gira e se `C-g` gli ha chiesto di fermarsi: ciò che chiede il lettore dei tasti del front-end, dal suo thread (@interruzione).],
   [`id`], [`u64`], [Quale editor è, lo stesso in ogni clone: di chi è la pila delle chiamate di un thread (`editor/call_stack.rs`).],
   [`echo_message`], [`RwLock<EchoMessage>`], [Testo dell'area messaggi con l'istante in cui è stato scritto.],
   [`pending_keys`], [`RwLock<Vec<KeyEvent>>`], [Tasti di una sequenza non ancora completa.],
@@ -1231,9 +1235,9 @@ dalla tabella (@decisioni-stato).
 #ref-table(
   columns: (5.4cm, 1fr),
   header: ([Metodo del trait], [Implementazione]),
-  [`consume_fuel(n)`], [Il `FuelMeter` del campo `fuel`, senza lock; `Exhausted` diventa `OutOfFuel`.],
+  [`consume_fuel(n)`], [Prima `C-g`: se il thread è dentro un comando a cui è stato chiesto di fermarsi, l'errore `quit` (@interruzione). Poi il `FuelMeter` del campo `fuel`, senza lock; `Exhausted` diventa `OutOfFuel`.],
   [`log_diagnostic(msg)`], [`Log::append`: la riga va nella lista; il file lo scrive il watchdog (`Log::flush`).],
-  [`with_unwind(cleanup)`], [Esegue la pulizia di un `unwind-protect` con il carburante che resta e, finito quello, con una riserva di 100.000 passi, che non passa alla valutazione ordinaria e non si ricarica fino al prossimo scope esterno.],
+  [`with_unwind(cleanup)`], [Esegue la pulizia di un `unwind-protect` con il carburante che resta e, finito quello, con una riserva di 100.000 passi, che non passa alla valutazione ordinaria e non si ricarica fino al prossimo scope esterno. `C-g` non la ferma.],
   [`begin_thread_evaluation()`], [`arm_thread()`: il nuovo thread riceve il budget configurato.],
   [`push_call_frame` / `pop_call_frame` / `call_frame_depth` / `truncate_call_frames`], [La pila delle chiamate del thread per questo editor (`editor/call_stack.rs`), senza lock, che `report_error` legge come backtrace.],
 )
@@ -1242,11 +1246,50 @@ Lo scope di carburante dell'editor è `begin_command()`: lo aprono
 `run_command_form`, ogni funzione di un hook (anche di
 `window-size-change-functions`), `report_error`, ogni callback dovuta ed
 `eval_file`. Solo l'apertura più esterna
-ricarica il budget (10.000.000 di passi), quindi un `eval-file` dentro un
+ricarica il budget (`command-fuel`, 10.000.000 di passi se non è un numero da 1
+in su), quindi un `eval-file` dentro un
 comando consuma il budget del comando, e così `pre-command-hook`, che gira
 dentro lo scope del comando. `post-self-insert-hook` e `post-command-hook`,
 invece, girano dopo che lo scope si è chiuso: ogni loro funzione riparte con il
-budget pieno.
+budget pieno. `command-fuel` lo legge `run_command_form` prima di aprire lo
+scope, e lo dà al `FuelMeter` solo fuori da ogni scope e solo quando è cambiato
+(`command_fuel` ricorda l'ultimo), perché darlo riempie anche il carburante del
+thread, che uno scope di `risp::measure` sta contando: un comando che lo cambia vale per il comando dopo, e un
+comando che una macro riproduce spende quello della macro. Hook, timer e
+callback, che non passano da `run_command_form`, aprono il budget dell'ultimo
+comando.
+
+== C-g mentre un comando gira <interruzione>
+
+I tasti li gestisce il thread dei comandi, tra un comando e l'altro: un `C-g`
+gestito lì arriva dopo il comando che doveva fermare. Lo vede prima il thread
+che legge i tasti del front-end --- «terminal input» della TUI
+(`read_terminal`), «session client N reader» di una sessione (`read_client`)
+---, che lo consegna a `QuitHandle::quit` invece che al ciclo. `Interrupt`
+(`editor/interrupt.rs`) è un `AtomicU8` per editor, condiviso dai cloni e dai
+lettori, con tre stati: nessun comando (`IDLE`), un comando (`BUSY`), un comando
+a cui è stato chiesto di fermarsi (`QUIT`). Lo scope più esterno di
+`begin_command` sul thread porta lo stato a `BUSY` e, chiudendosi, a `IDLE`;
+`quit` passa da `BUSY` a `QUIT` con un `compare_exchange`, e risponde se un
+comando gira: allora il tasto è speso, e non arriva alle keymap; altrimenti è un
+`C-g` come gli altri, che va a `keyboard-quit`.
+
+`consume_fuel` guarda lo stato a ogni passo, con un `load` rilassato, prima del
+carburante: con `QUIT`, e solo su un thread dentro uno scope, l'errore è il
+segnale `quit`, che `report_error` dice «Quit» come Emacs. Un passo di un
+lavoro su un worker valuta per lo stesso editor e va avanti: il conto degli
+scope è del thread. Il quit resta fino alla chiusura dello scope più esterno:
+qui `error` e `t` prendono ogni condizione, e un `condition-case` che lo
+prendesse potrebbe portare avanti il comando; il suo gestore riceve il controllo,
+ma al primo passo dopo si ferma anche lui. Le pulizie di `unwind-protect`
+(`with_unwind`) e la chiamata di `report-error` girano fino in fondo
+(`interrupt::cleaning`): rimettono a posto ciò che il comando ha cambiato, e
+dicono perché si è fermato. Una macro si ferma al primo comando, che fallisce
+come per ogni errore.
+
+La finestra grafica legge i tasti in `update`, sul thread dell'editor: lì `C-g`
+aspetta la fine del comando, e il budget resta il solo limite. Portare l'editor
+fuori dal thread dell'interfaccia è il prezzo, che qui non si paga.
 
 == Le decisioni <decisioni-stato>
 
@@ -3074,7 +3117,9 @@ riconosce all'inizio, la cui profondità è la lunghezza della corrispondenza.
 
 Entrambe sono invalidate dalla riga modificata in giù, dalla stessa chiamata
 (`changed`); la colorazione vecchia resta disegnata finché la nuova non la
-sostituisce. Una cache che non corrisponde a versione, modo ed edizione
+sostituisce. Oltre `valid_to` la `SyntaxCache` tiene anche una colorazione
+provvisoria della finestra con il focus, per una versione sola, che
+`drawn_spans` preferisce a quella vecchia (@colore-provvisorio). Una cache che non corrisponde a versione, modo ed edizione
 correnti non viene usata: il caso peggiore è una scansione dall'inizio, la
 stessa che si farebbe senza cache.
 
@@ -3501,7 +3546,7 @@ mark, undo, lock o finestre.
 #ref-table(
   columns: (3.4cm, 1fr, 4.2cm),
   header: ([File], [Che cosa contiene], [Chi lo guida]),
-  [`search.rs`], [`Pattern` (che cosa cercare) con `search_forward`, `search_backward` e `scan`; le espressioni compilate di `string-match` (`compiled`).], [`feature/isearch.rs`, `editor/replace.rs`, `primitives/isearch.rs`, `primitives/occur.rs`, `primitives/scan.rs`, `primitives/match_data.rs`],
+  [`search.rs`], [`Pattern` (che cosa cercare) con `search_forward`, `search_backward` e `scan`; le espressioni compilate di `string-match` (`compiled`); `BufferRegexp`, le ricerche nel buffer del Lisp alla Emacs (@intorno-punto).], [`feature/isearch.rs`, `editor/replace.rs`, `primitives/isearch.rs`, `primitives/occur.rs`, `primitives/scan.rs`, `primitives/match_data.rs`, `primitives/around_point.rs`],
   [`isearch.rs`], [La sessione di ricerca incrementale: `Isearch` e `Direction`.], [`feature/isearch.rs`, `primitives/isearch.rs`],
   [`replace.rs`], [La sessione di sostituzione, `Replace`, con `Casing` ed `expand_replacement`.], [`editor/replace.rs`],
   [`kill_ring.rs`], [`KillRing`: un anello di stringhe con la regola di rotazione e di accodamento.], [`managers/kill_yank.rs` (`KillYank`)],
@@ -5811,7 +5856,7 @@ altre a chi scrive in Lisp.
 #ref-table(
   columns: (2.8cm, 1.8cm, 4.4cm, 1fr),
   header: ([Lavoro], [Classe, unità], [Quando gira], [Che cosa fa a ogni passo]),
-  [`highlighter`], [alta, righe], [a `buffer-changed` e `syntax-changed`: `Continue` finché un buffer è indietro, poi `Wait`], [colora fino a 500 righe del primo buffer indietro, partendo da quello con il focus],
+  [`highlighter`], [alta, righe], [a `buffer-changed` e `syntax-changed`: `Continue` finché un buffer è indietro, poi `Wait`], [colora la finestra con il focus, se è lontana dalla colorazione (@colore-provvisorio); altrimenti fino a 500 righe del primo buffer indietro, partendo da quello con il focus],
   [`prescanner`], [alta, righe], [come l'evidenziatore], [porta avanti di fino a 500 righe la `ScanCache` di un buffer, con una fotografia ogni 64 (@modi)],
   [`file-watcher`], [normale, buffer], [`watch-file-interval` (3 s) dopo l'avvio e dopo ogni passo], [confronta con il disco al più 8 buffer, un file remoto con l'ultimo `Event` della sua `Watch`; ricarica o segna],
   [`auto-saver`], [normale, file], [`auto-save-interval` (30 s) dopo l'avvio e dopo ogni passo], [scrive la copia di al più 4 buffer modificati],
@@ -5865,6 +5910,29 @@ il lock di lettura perché la scansione è veloce (@riprendere), il controllo de
 file e il salvataggio automatico. Una riga non si divide tra due turni, ma il
 suo costo cresce linearmente con la sua lunghezza (@grammatica): anche quella
 di un file minificato occupa l'esecutore per un tempo breve.
+
+==== Prima la finestra <colore-provvisorio>
+
+La colorazione va dall'alto in basso, perché ogni riga comincia nello stato in
+cui finisce la precedente: in un file grande appena aperto, una finestra
+portata in fondo restava senza colore finché il passaggio completo non ci
+arrivava, 500 righe a turno. `provisional_turn` la colora prima: quando la
+finestra con il focus comincia più di un turno sotto `valid_to`, il primo turno
+lessica le sue righe a partire da `PROVISIONAL_CONTEXT` (200) righe sopra, nello
+stato vuoto, e `store_turn` le tiene a parte (`set_provisional`), con la
+versione, il modo e l'edizione delle grammatiche. `drawn_spans`, che la
+composizione legge, le preferisce oltre `valid_to` quando sono della versione
+che disegna; i turni dopo sono quelli del passaggio completo, che le sostituisce
+arrivando: raggiunta la fine della parte provvisoria, `record` la lascia
+andare. Una modifica cambia la versione e la mette da parte; un turno dopo la
+rifà per il testo nuovo, una volta per testo e posizione della finestra,
+perché `provisional_covers` dice quando c'è già.
+
+Il prezzo è che è provvisoria: una regione aperta più di 200 righe sopra la
+finestra --- un commento, una stringa lunga --- non c'è nello stato vuoto, e
+la finestra è colorata come se ne fosse fuori finché il passaggio completo non
+arriva. Si è scelto un colore forse sbagliato per qualche secondo invece di
+nessun colore per qualche secondo. Misurato in release, con la finestra in fondo a un buffer di 10 MB (178.000 righe) e una grammatica di quattro regole: prima il colore arrivava dopo 358 turni, 208--273 ms di soli turni uno dopo l'altro, che l'esecutore alterna agli altri lavori e ai frame; ora dopo il primo, 0,3--0,4 ms.
 
 Il controllo dei file confronta il timbro del file su disco (`FileStamp`,
 l'istante della modifica e la lunghezza) con quello registrato quando l'editor
@@ -7625,7 +7693,9 @@ chiede il prossimo aggiornamento solo quando `next_redraw_in` o
 sveglia il ciclo della TUI: la callback registrata con `on_background_change`,
 il `waker` di `WindowFront` che `FrontEnd::start` consegna (@front-end),
 chiama `request_repaint` sul contesto di egui. Ferma, la finestra non si
-aggiorna: prima lo faceva ogni 250 ms anche quando nulla cambiava.
+aggiorna: prima lo faceva ogni 250 ms anche quando nulla cambiava. I tasti
+arrivano in `update`, sul thread che esegue i comandi: un `C-g` premuto
+durante un comando lungo aspetta che finisca (@interruzione).
 Chiudere la finestra chiama `close`: `Local` chiede all'editor di uscire come
 `C-x C-c`, con le domande sui buffer modificati, e la finestra resta per
 loro; `Remote` lascia la sessione, che continua, e la finestra si chiude.
@@ -8288,9 +8358,10 @@ l'ultima delle primitive.
   a cui restituirlo ---: `report_error` incrementa `command_errors`, che la
   riproduzione confronta prima e dopo ogni tasto. Un conteggio, che nessuno
   deve azzerare.
-+ *Nessun tasto interrompe una riproduzione.* Il ciclo non legge tasti: è
-  dentro un comando, e il thread che consegnerebbe `C-g` è quello che lo
-  esegue. Una macro che richiama sé stessa la ferma il tetto di profondità,
++ *Solo `C-g` interrompe una riproduzione.* Il ciclo non legge tasti: è
+  dentro un comando; `C-g` lo ferma dal thread lettore del front-end, come
+  ferma ogni comando (@interruzione), e la riproduzione si ferma al comando
+  che ne fallisce. Una macro che richiama sé stessa la ferma il tetto di profondità,
   non il budget: ogni livello è una vera chiamata attraverso il gestore dei
   tasti, e lo stack finirebbe molto prima, interrompendo il processo. Per lo
   stesso motivo una riproduzione disegna un frame solo, quando il comando
@@ -8348,6 +8419,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`workers`], [9], [`define-worker`, `background-call`, `stop-worker`, `running-workers`, `emit-event`, le opzioni dello scheduler, `work-list`.],
   [`files`], [8], [Aprire, salvare, rileggere e recuperare un file; `write-file`.],
   [`match_data`], [8], [`string-match`, i dati della corrispondenza, `regexp-opt`.],
+  [`around_point`], [9], [Le ricerche nel buffer del Lisp di Emacs, `char-after`, `char-before`, i bordi della riga, `skip-chars-forward` e `-backward` (@intorno-punto).],
   [`completion`], [7], [`completion-at-point`, le sue fonti, `buffer-words`, `bounds-of-thing-at-point`.],
   [`edits`], [7], [Le due porte; `self-insert`, `insert`, l'incolla, `insert-newline`, `delete-region`, `delete-char`, `delete-backward-char`.],
   [`file_names`], [15], [Percorsi resi assoluti e smontati, `list-dir`, `match-list`, il completamento dei nomi dei file.],
@@ -8405,6 +8477,7 @@ riferisce dopo (@ordine-lock).
   [`macros.rs`], [Registrare e riprodurre i tasti, e il contatore (@macro).],
   [`match_data.rs`], [`string-match` e i dati della corrispondenza.],
   [`scan.rs`], [`scan-buffer`.],
+  [`around_point.rs`], [Ciò che il Lisp di Emacs legge e percorre intorno al punto (@intorno-punto).],
 )
 
 I conteggi si leggono con `movement_count`, in `args.rs`: un numero con il
@@ -8639,8 +8712,8 @@ un errore, «The mark is not set now, so there is no region».
 `exchange-point-and-mark` funziona anche con un mark non più attivo, e limita
 la sua posizione alla lunghezza del testo: un mark inattivo non segue le
 modifiche, e può indicare oltre la fine. `keyboard-quit` abbandona una
-sequenza di tasti o un argomento prefisso a metà e disattiva il mark; non
-ferma un comando che gira.
+sequenza di tasti o un argomento prefisso a metà e disattiva il mark; un
+comando che gira lo ferma `C-g` prima che sia un tasto (@interruzione).
 
 === Più modifiche in un comando <modifiche-multiple>
 
@@ -8725,6 +8798,60 @@ un passaggio, per occur, grep o un linter che legge il proprio output. Risponde
 (@risultati), `(KIND SOURCE LINE COLUMN OFFSET TEXT MATCH-START MATCH-END)`,
 costruite dalle stesse due funzioni, `Entry::new` ed `entry_form`. Si ferma a
 `LIMIT` corrispondenze, 10 000 se nessuno lo dice, e allora TRUNCATED è `t`.
+
+=== Intorno al punto <intorno-punto>
+
+Il codice Lisp scritto per Emacs cerca e legge il buffer con poche funzioni,
+e i moduli se ne scrivevano di private (`electric-pair--char-after`). Sono in
+`primitives/around_point.rs`, e rispondono come quelle di Emacs, con le
+posizioni dell'editor, contate da 0, e la sintassi delle sue espressioni:
+
+- `re-search-forward` e `re-search-backward` (REGEXP, BOUND, NOERROR,
+  COUNT) cercano dal punto, lo spostano alla fine o all'inizio della
+  corrispondenza e lasciano i gruppi nei dati della corrispondenza
+  (@dati-corrispondenza), in posizioni del buffer, che `match-string` senza
+  stringa rilegge dal buffer. Senza risultato, NOERROR nil segnala
+  `search-failed`, `t` risponde nil, altro sposta il punto al limite;
+  `looking-at` dice se il testo dal punto corrisponde, senza muoverlo. `^` e
+  `$` valgono a ogni riga e il maiuscolo segue `case-fold-search`, come nei
+  comandi di ricerca;
+- `char-after` e `char-before` danno il codice del carattere, o nil ai bordi;
+  `line-beginning-position` e `line-end-position`, con N, il bordo della riga
+  N - 1 righe più in là; `skip-chars-forward` e `-backward` passano un insieme
+  scritto come in Emacs (`a-z`, `[:alpha:]`, `^` in testa per il complemento,
+  `\` per citare) e rispondono la distanza.
+
+Tutte restano nella parte che la restrizione lascia (@restrizione).
+
+La ricerca all'indietro trova ciò che trova Emacs, che prova ogni posizione
+indietro dal punto: la corrispondenza che comincia per ultima e finisce entro
+il punto. Non l'ultima delle corrispondenze di una passata in avanti: in `aaa`,
+con `a+`, quella è una sola, da 0, ed Emacs risponde 2. `BufferRegexp`, in
+`text/search.rs`, non prova ogni posizione: cammina in avanti a finestre
+indietro dal punto, di 4 KiB e poi doppie, e la risposta sta dentro l'ultima
+corrispondenza che la prima finestra con risultati trova, perché da dopo la
+sua fine la passata non ha trovato altro. Solo quelle posizioni si provano,
+con una forma ancorata dell'espressione. Il costo segue la distanza dalla
+corrispondenza, non il testo prima.
+
+Le forme ancorate sono due, compilate con l'espressione e tenute con lei in
+una cache del thread come quella di `string-match`: `\A(?:R)` per la
+posizione 0 e `\A(?s:.)(?:R)` per le altre, provata dal carattere prima della
+posizione, così che `^` e `\b` vedano ciò che la precede; l'`\A` del
+motore su una fetta che cominciasse alla posizione vedrebbe l'inizio del
+testo. `looking-at` usa le stesse. Il motore guarda indietro al più un
+carattere, e nessuna forma della sintassi va più lontano.
+
+Le ricerche leggono la copia UTF-8 del testo, una per versione (@ricerca): un
+ciclo che modifica il buffer dopo ogni corrispondenza la rifà ogni volta, e
+paga il testo intero a ogni giro. Il rimedio vero è un buffer che sia già
+UTF-8 (ED-11). Misurato in release su un buffer di 10 MB: `re-search-forward`
+fino a quasi la fine 39 ms la prima volta, con la copia, e 17 ms dopo;
+`re-search-backward` fino alla riga prima 0,3 ms, e 8,6 ms per non trovare
+nulla in tutto il testo; un ciclo `while` di `re-search-forward` su 1 MB,
+34 483 corrispondenze, 53 ms, 1,5 µs a giro; `looking-at` e
+`skip-chars-forward` su una riga circa 2 µs a chiamata, il ciclo Lisp
+compreso.
 
 == File, buffer, finestre e domande <primitive-interfaccia>
 
@@ -11743,7 +11870,7 @@ client:
   columns: (4.6cm, 1fr),
   header: ([Thread], [Che cosa fa]),
   [`session clients`], [Accetta le connessioni. Per ognuna avvia uno scrittore e un lettore, e la consegna al ciclo prima che il lettore cominci, così il ciclo la conosce prima di ciò che manda.],
-  [`session client N reader`], [Legge il saluto del client, chiude chi parla un altro protocollo, e passa al ciclo le cornici nell'ordine in cui arrivano. Risponde da sé a `Request::Status`, con i contatori atomici che il ciclo aggiorna: `--sessions` ha una risposta anche mentre l'editor esegue un comando. Quando il flusso finisce dice `Gone`.],
+  [`session client N reader`], [Legge il saluto del client, chiude chi parla un altro protocollo, e passa al ciclo le cornici nell'ordine in cui arrivano. Risponde da sé a `Request::Status`, con i contatori atomici che il ciclo aggiorna: `--sessions` ha una risposta anche mentre l'editor esegue un comando. Un `C-g` mentre un comando gira lo ferma, e non va al ciclo (@interruzione). Quando il flusso finisce dice `Gone`.],
   [`session client N writer`], [Scrive il saluto del server, poi ciò che il ciclo gli manda già codificato. Una scrittura che si blocca ferma lui, non l'editor; una che fallisce chiude la connessione.],
 )
 

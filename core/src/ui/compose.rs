@@ -1339,8 +1339,8 @@ pub fn compose_layout<B: BufferTrait>(
 }
 
 /// Returns the colouring of WIN's buffer on the lines WIN shows in RECT, in
-/// buffer columns. Read from the cache: a line not coloured yet has none, and
-/// composing never colours.
+/// buffer columns. Read from the cache, provisional spans included: a line
+/// not coloured yet has none, and composing never colours.
 pub fn syntax_highlights<B: BufferTrait>(
     win: &Window,
     rect: &Rect,
@@ -1355,7 +1355,7 @@ pub fn syntax_highlights<B: BufferTrait>(
 
     let mut highlights = Vec::new();
     for line in DrawnLines::of(&buf, win.scroll_y, rect.height).lines() {
-        for span in buf.syntax.spans(line) {
+        for span in buf.syntax.drawn_spans(line, buf.version) {
             highlights.push(BufferHighlight {
                 line,
                 start: span.start,

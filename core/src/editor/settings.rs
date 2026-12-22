@@ -470,6 +470,15 @@ pub const SETTINGS: &[Setting] = &[
               leaves each kind to the editor.",
     },
     Setting {
+        name: COMMAND_FUEL,
+        doc: "How much Lisp one command may evaluate before it is stopped, as running too \
+              long: a loop that never ends is stopped by it if C-g does not stop it first. It \
+              is read as each command starts, and hooks and timers keep the value the last \
+              command read; anything but a number from 1 up counts as 10000000.\n\n\
+              Example:\n\
+              \x20 (setq command-fuel 50000000)",
+    },
+    Setting {
         name: WORKER_FUEL,
         doc: "How much Lisp one step of background work may evaluate, apart from what commands \
               are given: a step of a `define-worker' worker or of a `background-call' job that \
@@ -791,6 +800,8 @@ pub const DEFAULT_COMPLETION_AT_POINT_WAIT: f64 = 30.0;
 /// The name of the Lisp variable holding how much one step of background work
 /// may evaluate.
 pub const WORKER_FUEL: &str = "worker-fuel";
+/// How much Lisp one command may evaluate.
+pub const COMMAND_FUEL: &str = "command-fuel";
 
 /// The name of the Lisp variable naming the function M-x completes with.
 pub const COMMAND_COMPLETION_FUNCTION: &str = "*command-completion-function*";

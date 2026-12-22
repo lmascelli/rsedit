@@ -46,7 +46,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, RwLock,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -67,6 +67,7 @@ pub(crate) mod findings;
 mod frame;
 mod hooks;
 mod idle;
+pub(crate) mod interrupt;
 mod keys;
 mod kill_yank;
 mod loader;
@@ -100,6 +101,7 @@ pub(crate) use frame::{TERMINAL_INTERVAL, TURN_INTERVAL};
 #[cfg(test)]
 pub(crate) use hooks::HOOKS;
 pub(crate) use hooks::misnamed as misnamed_hook;
+pub use interrupt::QuitHandle;
 pub use keys::KEY_CAPTURE_FUNCTION;
 pub(crate) use loader::MODULE_KINDS;
 pub(crate) use modes::HookRun;
@@ -379,6 +381,15 @@ pub struct EditorState<B: BufferTrait> {
     /// step of the evaluator: outside every compartment's lock.
     fuel: Arc<FuelMeter>,
 
+    /// The budget `command-fuel` last gave the meter: given again only when
+    /// it changes, since giving it refills this thread's fuel, and a
+    /// measurement's scope (`risp::measure`) holds the thread's fuel too.
+    command_fuel: Arc<AtomicU32>,
+
+    /// Whether a command runs, and whether C-g asked it to stop: what the
+    /// front end's key reader asks, from its own thread. See [`interrupt`].
+    interrupt: Arc<interrupt::Interrupt>,
+
     /// Which editor this is, the same in every clone: what this thread's call
     /// stack belongs to. See [`call_stack`].
     id: u64,
@@ -394,6 +405,13 @@ pub struct EditorState<B: BufferTrait> {
 
 impl<B: BufferTrait> LispContext for EditorState<B> {
     fn consume_fuel(&self, amount: u32) -> Result<(), EvalError<EditorState<B>>> {
+        // C-g, asked from the key reader's thread: one load when nobody did.
+        if self.interrupt.stops_here() {
+            return Err(EvalError::Signal {
+                symbol: ELispExp::symbol("quit".into()),
+                data: ELispExp::nil(),
+            });
+        }
         // The meter reports a host-agnostic `Exhausted`, and naming it as a
         // Lisp error is the host's part.
         self.fuel.consume(amount).map_err(|_| EvalError::OutOfFuel)
@@ -404,7 +422,9 @@ impl<B: BufferTrait> LispContext for EditorState<B> {
     }
 
     fn with_unwind<R>(&self, cleanup: impl FnOnce() -> R) -> R {
-        self.fuel.with_unwind(100_000, cleanup)
+        // To its end, whatever a C-g asks: it puts back what the command
+        // changed.
+        interrupt::cleaning(|| self.fuel.with_unwind(100_000, cleanup))
     }
 
     fn begin_thread_evaluation(&self) {

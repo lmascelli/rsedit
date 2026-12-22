@@ -5,7 +5,7 @@
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
 use rsedit_core::{
     BufferTrait, Capabilities, ELispExp, EditorState, Env, FrameSnapshot, KeyEvent, LispContext,
-    Menu, MenuItemId, MouseEvent, TabBarAction, eval, menu_bar_mode, mouse_mode,
+    Menu, MenuItemId, MouseEvent, QuitHandle, TabBarAction, eval, menu_bar_mode, mouse_mode,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -70,6 +70,12 @@ pub trait Backend {
     fn vim_state(&self) -> String;
     /// The window is being closed: returns whether it may close now.
     fn close(&self) -> bool;
+    /// Returns what the front end's reader asks on C-g, from its own thread,
+    /// to stop the command that runs; `None` when the keys go to an editor
+    /// elsewhere, whose own reader asks.
+    fn quit_handle(&self) -> Option<QuitHandle> {
+        None
+    }
 }
 
 /// The editor STATE in this process, with ENV: what the loops reached
@@ -116,6 +122,10 @@ impl<B: BufferTrait> Backend for Local<'_, B> {
 
     fn is_running(&self) -> bool {
         self.state.is_running()
+    }
+
+    fn quit_handle(&self) -> Option<QuitHandle> {
+        Some(self.state.quit_handle())
     }
 
     fn snapshot(&self, width: usize, height: usize) -> FrameSnapshot {

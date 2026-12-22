@@ -633,3 +633,247 @@ fn to_match(copy: &Utf8Text, captures: &regex::Captures<'_>) -> Match {
             .collect(),
     }
 }
+
+// ---------------------------------------------------------------------------
+// The searches Emacs Lisp writes
+// ---------------------------------------------------------------------------
+//
+// `re-search-forward`, `re-search-backward` and `looking-at` answer as Emacs
+// does: a backward search finds the match that starts last before the origin,
+// trying each position back from it, not the last of the matches a forward
+// walk would find, which in "aaa" are one. A match that has to begin at a
+// position is tried with an anchored form of the expression, matched from the
+// character before the position, so that `^` and `\b` still see what precedes
+// it; the engine's own `\A` would see the start of the text there.
+
+/// Where each group of a match began and ended, in characters, group 0 being
+/// the whole match; `None` for a group that took no part.
+pub type Spans = Vec<Option<(usize, usize)>>;
+
+/// A regular expression as the buffer searches of Emacs Lisp use it: `^` and
+/// `$` at every line, as [`Pattern::new`] compiles one, and the two anchored
+/// forms a match at a given position is tried with.
+#[derive(Debug)]
+pub struct BufferRegexp {
+    /// The expression, to search forward with.
+    search: Regex,
+    /// The expression anchored at the start of the text, for a match that
+    /// begins at the first position.
+    at_start: Regex,
+    /// The expression anchored one character in, for a match that begins at
+    /// any other: matched from the character before it.
+    after_one: Regex,
+}
+
+/// How many bytes before the origin a backward search walks first. Each
+/// further window is twice as wide, so that a search costs what the distance
+/// to its match costs, and not what the text before it does.
+const BACKWARD_WINDOW: usize = 4096;
+
+/// Compiles SOURCE with `^` and `$` at every line, folding case when FOLD.
+fn buffer_regex(source: &str, fold: bool) -> Result<Regex, String> {
+    RegexBuilder::new(source)
+        .case_insensitive(fold)
+        .multi_line(true)
+        .build()
+        .map_err(|why| why.to_string())
+}
+
+impl BufferRegexp {
+    /// Compiles SOURCE, folding case when FOLD, and its anchored forms.
+    pub fn new(source: &str, fold: bool) -> Result<Self, String> {
+        let search = buffer_regex(source, fold)?;
+        // In groups that capture nothing, so that SOURCE's groups keep their
+        // numbers.
+        let anchored = |prefix: &str| {
+            buffer_regex(&format!("{prefix}(?:{source})"), fold)
+                .map_err(|why| format!("{source} cannot be anchored: {why}"))
+        };
+        Ok(Self {
+            search,
+            at_start: anchored(r"\A")?,
+            after_one: anchored(r"\A(?s:.)")?,
+        })
+    }
+
+    /// Returns the first match in COPY that starts at or after FROM and ends
+    /// at or before BOUND: the text is cut at BOUND, as Emacs cuts it at a
+    /// search's bound.
+    pub fn forward(&self, copy: &Utf8Text, from: usize, bound: usize) -> Option<Spans> {
+        if from > bound {
+            return None;
+        }
+        let haystack = &copy.as_str()[..copy.byte_of(bound)?];
+        let captures = self.search.captures_at(haystack, copy.byte_of(from)?)?;
+        Some(spans(copy, &captures, 0, None))
+    }
+
+    /// Returns the match in COPY that starts last at or after FLOOR and ends
+    /// at or before ORIGIN: the one Emacs finds, trying each position back
+    /// from ORIGIN.
+    ///
+    /// Not by trying each position: in windows back from ORIGIN, each walked
+    /// forwards from its start. The match wanted starts inside the last one
+    /// the walk of the first window that has any finds: none starts where
+    /// the walk went on searching, past that one's end. Only that match's
+    /// positions are tried, anchored.
+    pub fn backward(&self, copy: &Utf8Text, origin: usize, floor: usize) -> Option<Spans> {
+        if floor > origin {
+            return None;
+        }
+        let haystack = &copy.as_str()[..copy.byte_of(origin)?];
+        let floor = copy.byte_of(floor)?;
+        // Matches starting in [low, high); the first window takes in an empty
+        // match at the origin itself.
+        let mut high = haystack.len() + 1;
+        let mut width = BACKWARD_WINDOW;
+        loop {
+            let mut low = high.saturating_sub(width).max(floor);
+            while !haystack.is_char_boundary(low) {
+                low -= 1;
+            }
+            if let Some((start, end)) = self.last_walked(haystack, low, high) {
+                let top = end.min(high).min(haystack.len());
+                let later = haystack[start..top]
+                    .char_indices()
+                    .rev()
+                    .map(|(offset, _)| start + offset)
+                    .take_while(|&at| at > start)
+                    .find(|&at| self.begins_at(haystack, at));
+                return match later {
+                    Some(at) => self.anchored_spans(copy, haystack, at),
+                    // The walk's own match: found again from its start, which
+                    // gives the match an anchored search there would.
+                    None => {
+                        let captures = self.search.captures_at(haystack, start)?;
+                        Some(spans(copy, &captures, 0, None))
+                    }
+                };
+            }
+            if low == floor {
+                return None;
+            }
+            high = low;
+            width = width.saturating_mul(2);
+        }
+    }
+
+    /// Returns the match in COPY that begins at POS and ends at or before
+    /// LIMIT, if there is one.
+    pub fn at(&self, copy: &Utf8Text, pos: usize, limit: usize) -> Option<Spans> {
+        if pos > limit {
+            return None;
+        }
+        let haystack = &copy.as_str()[..copy.byte_of(limit)?];
+        self.anchored_spans(copy, haystack, copy.byte_of(pos)?)
+    }
+
+    /// Returns the start and end, in bytes, of the last match a walk forward
+    /// from LOW finds that starts before HIGH: each match searched for from
+    /// the end of the one before, or a character past it when it was empty.
+    fn last_walked(&self, haystack: &str, low: usize, high: usize) -> Option<(usize, usize)> {
+        let mut at = low;
+        let mut last = None;
+        while at <= haystack.len() {
+            let Some(found) = self.search.find_at(haystack, at) else {
+                break;
+            };
+            if found.start() >= high {
+                break;
+            }
+            last = Some((found.start(), found.end()));
+            at = if found.is_empty() {
+                haystack[found.end()..]
+                    .chars()
+                    .next()
+                    .map_or(haystack.len() + 1, |c| found.end() + c.len_utf8())
+            } else {
+                found.end()
+            };
+        }
+        last
+    }
+
+    /// Returns the anchored form for a match that begins at byte AT, which is
+    /// matched from [`before`] it.
+    fn anchored(&self, at: usize) -> &Regex {
+        if at == 0 {
+            &self.at_start
+        } else {
+            &self.after_one
+        }
+    }
+
+    /// Returns whether a match of HAYSTACK begins at byte AT.
+    fn begins_at(&self, haystack: &str, at: usize) -> bool {
+        self.anchored(at)
+            .is_match(&haystack[before(haystack, at)..])
+    }
+
+    /// Returns the match that begins at byte AT of HAYSTACK, found in COPY,
+    /// if there is one.
+    fn anchored_spans(&self, copy: &Utf8Text, haystack: &str, at: usize) -> Option<Spans> {
+        let from = before(haystack, at);
+        let captures = self.anchored(at).captures(&haystack[from..])?;
+        Some(spans(copy, &captures, from, Some(at)))
+    }
+}
+
+/// Returns where an anchored form is matched from, for a match that begins at
+/// byte AT: the character before it, or AT itself at the start.
+fn before(haystack: &str, at: usize) -> usize {
+    haystack[..at]
+        .chars()
+        .next_back()
+        .map_or(at, |c| at - c.len_utf8())
+}
+
+/// Returns CAPTURES, of a haystack that begins at byte OFFSET of COPY, as
+/// character spans; group 0 begins at START when given, past the character
+/// an anchored form matched before it.
+fn spans(
+    copy: &Utf8Text,
+    captures: &regex::Captures<'_>,
+    offset: usize,
+    start: Option<usize>,
+) -> Spans {
+    captures
+        .iter()
+        .enumerate()
+        .map(|(group, found)| {
+            found.map(|m| {
+                let begin = match (group, start) {
+                    (0, Some(start)) => start,
+                    _ => offset + m.start(),
+                };
+                (copy.char_of(begin), copy.char_of(offset + m.end()))
+            })
+        })
+        .collect()
+}
+
+/// Returns SOURCE compiled for the buffer searches of Emacs Lisp, folding
+/// case when FOLD: once per pattern and per thread, as [`compiled`] keeps the
+/// patterns of `string-match`, since a module calls these in a loop.
+pub fn buffer_regexp(source: &str, fold: bool) -> Result<Arc<BufferRegexp>, String> {
+    BUFFER_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let kept = &mut cache[usize::from(fold)];
+        if let Some(found) = kept.get(source) {
+            return Ok(found.clone());
+        }
+        let compiled = Arc::new(BufferRegexp::new(source, fold)?);
+        if kept.len() >= CACHE_LIMIT {
+            kept.clear();
+        }
+        kept.insert(source.to_string(), compiled.clone());
+        Ok(compiled)
+    })
+}
+
+thread_local! {
+    /// This thread's buffer patterns, by source: those matched exactly, then
+    /// those that fold case.
+    static BUFFER_CACHE: RefCell<[HashMap<String, Arc<BufferRegexp>>; 2]> =
+        RefCell::new([HashMap::new(), HashMap::new()]);
+}

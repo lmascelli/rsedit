@@ -103,6 +103,7 @@ SYNOPSIS
     (undo-join)
     (set-undo-limit N)
     (keyboard-quit)
+    command-fuel
 
     (track-changes-begin &optional KEY SIGNAL)
     (track-changes-end &optional KEY)
@@ -541,8 +542,17 @@ UNDOING
     Code that makes several edits can split them into steps with
     `undo-boundary'.
 
-    C-g abandons a key sequence typed halfway, a count, and the region. It
-    does not stop a command that is already running.
+    C-g abandons a key sequence typed halfway, a count, and the region.
+    Pressed while a command is running, in the terminal or in a client of
+    a session, it stops the command instead, at once, and the echo area
+    says "Quit"; the cleanups of an unwind-protect still run, and a
+    condition-case that catches the error cannot carry the command on.
+    In the graphical window the keys are read between commands, and C-g
+    waits for the command to end.
+
+    A command that runs on and on is stopped anyway once it has evaluated
+    command-fuel steps of Lisp, 10000000 unless set, with "The command ran
+    too long, and was stopped". It is read as each command starts.
 
 SEVERAL REPLACEMENTS AT ONCE
     `replace-regions' takes a list of (START END TEXT) and puts each TEXT

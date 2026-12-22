@@ -272,9 +272,35 @@ impl<B: BufferTrait> EditorState<B> {
     ///
     /// Only the outermost scope refills, so a command that loads a file spends
     /// its own budget on it. What counts as one entry is the editor's to say,
-    /// which is why this is here and not in `FuelMeter`.
-    pub(crate) fn begin_command(&self) -> FuelScope {
-        self.fuel.begin()
+    /// which is why this is here and not in `FuelMeter`. The outermost is
+    /// also what C-g stops, until it closes (@interruzione).
+    pub(crate) fn begin_command(&self) -> CommandScope {
+        CommandScope {
+            _fuel: self.fuel.begin(),
+            _entry: self.interrupt.enter(),
+        }
+    }
+
+    /// Returns what a front end's key reader holds to stop, from its own
+    /// thread, the command that runs: C-g while a command runs.
+    pub fn quit_handle(&self) -> QuitHandle {
+        QuitHandle(self.interrupt.clone())
+    }
+
+    /// Sets how much fuel the commands that open from now on start with, from
+    /// `command-fuel`: read as each command opens, and kept for the hooks and
+    /// timers that open after it. Given to the meter only when it changes,
+    /// and never inside an entry, since giving it refills the thread's fuel.
+    pub(super) fn apply_command_fuel(&self, env: &Arc<Env<EditorState<B>>>) {
+        if super::interrupt::Interrupt::in_entry() {
+            return;
+        }
+        let budget = env
+            .number_at_least(COMMAND_FUEL, 1.0)
+            .map_or(DEFAULT_FUEL, |fuel| fuel.min(f64::from(u32::MAX)) as u32);
+        if self.command_fuel.swap(budget, Ordering::Relaxed) != budget {
+            self.fuel.set_budget(budget);
+        }
     }
 
     /// Returns the meter behind [`Self::begin_command`], for `risp::measure`,
@@ -339,4 +365,11 @@ impl<B: BufferTrait> EditorState<B> {
     pub(crate) fn theme(&self) -> Arc<Theme> {
         self.runtime(|runtime| runtime.theme())
     }
+}
+
+/// An entry into the interpreter: its budget, and what C-g stops. See
+/// [`EditorState::begin_command`].
+pub(crate) struct CommandScope {
+    _fuel: FuelScope,
+    _entry: super::interrupt::Entry,
 }

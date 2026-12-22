@@ -3,7 +3,8 @@
 //! size of the last that wrote, composed for what both can draw; a client
 //! that does not confirm skips to the latest, its events kept; a session
 //! outlives its clients and ends with `quit`, its socket gone; `--sessions`
-//! lists it; the runtime directory is the user's alone.
+//! lists it; the runtime directory is the user's alone; a client's C-g stops
+//! the command the session is running.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
 use crate::server::{Answer, Found, Listening, list_sessions};
@@ -186,6 +187,34 @@ fn a_key_gives_a_snapshot() {
     assert!(number > first);
     assert!(shows(&frame, "Q"), "the key's snapshot shows it");
     assert!(client.state.is_some(), "the front end's state came first");
+    client.send(FromClient::Ack(number));
+    quit(&mut client, &ended);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_clients_c_g_stops_the_command_the_session_runs() {
+    // A loop that a budget of u32::MAX would let run for minutes: only C-g,
+    // read by the connection's reader while the loop runs, stops it in time.
+    let dir = socket_dir("quit-key");
+    let (path, ended) = start_with(
+        &dir,
+        "quit-key",
+        r#"(progn (setq command-fuel 1e10) (define-key nil "C-c s" '(while t nil)))"#,
+    );
+    let mut client = TestClient::attach(&path, 80, 24);
+    client.until(|_| true);
+    client.key(KeyCode::Char('c'), true);
+    client.key(KeyCode::Char('s'), false);
+    // Pressed again until one finds the loop running: one that arrives before
+    // it is an ordinary C-g, which waits behind the loop.
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(50));
+        client.key(KeyCode::Char('g'), true);
+    }
+    client.type_text("Q");
+    let (number, frame) = client.until(|frame| shows(frame, "Q"));
+    assert!(shows(&frame, "Q"), "the key after the loop was handled");
     client.send(FromClient::Ack(number));
     quit(&mut client, &ended);
     let _ = std::fs::remove_dir_all(&dir);

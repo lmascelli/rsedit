@@ -104,7 +104,8 @@ ASKING THE EDITOR
     running rather than about the editor somebody wrote about.
 
 WHEN SOMETHING GOES WRONG
-    C-g. It cancels a search, a half-typed key sequence and a selection.
+    C-g. It cancels a search, a half-typed key sequence and a selection,
+    and stops a command that is taking too long.
     A prompt closes with Escape instead, and a question answered with one
     key waits for that key: y or n.
 

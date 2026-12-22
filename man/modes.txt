@@ -392,6 +392,13 @@ THE LANGUAGES
     Each language mode has an indentation rule described in
     `indentation'.
 
+    A file is coloured from the top down, in the background, since each
+    line is coloured in what the lines above it opened. In a large file
+    the part a window shows far below is coloured first, at once, from a
+    little above it: a comment or a string opened long before the window
+    can be missing from that colour for the few seconds until the rest
+    gets there.
+
     Their words are lists you can read: `rust-keywords', `rust-constants'
     and `rust-types'; `c-keywords', `c-constants' and `c-types';
     `cpp-keywords', `cpp-constants' and `cpp-types'; `python-keywords',

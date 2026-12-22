@@ -78,9 +78,11 @@ WHEN IT STOPS
     playings left are abandoned, and the echo area says so: every key
     after a failure would be pressed in a state the recording never saw.
 
-    Nothing else stops one, C-g included: a macro plays to its end or to a
-    failure. A macro that plays itself stops sixteen levels deep, with
-    "Keyboard macro is nested too deeply".
+    C-g stops one too, in the terminal and in a client of a session: the
+    command playing it is stopped, and the playings left with it. Nothing
+    else does: a macro plays to its end or to a failure. A macro that plays
+    itself stops sixteen levels deep, with "Keyboard macro is nested too
+    deeply".
 
 EXAMPLES
     Keep a macro, on a key of its own:

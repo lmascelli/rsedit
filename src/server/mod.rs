@@ -8,9 +8,9 @@
 use crate::backend::{Backend, Local, VERSION};
 use rsedit_core::{
     AppDir, BufferTrait, Capabilities, DirError, DirOptions, ELispExp, EditorState, Env,
-    FrameSnapshot, FromClient, FromServer, FrontEndState, Input, LispContext, MenuRequest, Request,
-    SCREEN_PROTOCOL, ScreenHello, SessionStatus, WireError, app_dir, eval, menu_bar_mode,
-    mouse_mode, write_snapshot_to,
+    FrameSnapshot, FromClient, FromServer, FrontEndState, Input, LispContext, MenuRequest,
+    QuitHandle, Request, SCREEN_PROTOCOL, ScreenHello, SessionStatus, WireError, app_dir, eval,
+    menu_bar_mode, mouse_mode, write_snapshot_to,
 };
 use std::collections::HashMap;
 use std::io::{ErrorKind, Write};
@@ -49,12 +49,12 @@ enum Wakeup {
 }
 
 /// How the session is, for a connection's reader to answer `--sessions` with
-/// while the editor runs a command.
-#[derive(Default)]
+/// while the editor runs a command, and what it asks on a client's C-g.
 struct Shared {
     clients: AtomicUsize,
     width: AtomicUsize,
     height: AtomicUsize,
+    quit: QuitHandle,
 }
 
 impl Shared {
@@ -197,7 +197,12 @@ impl Listening {
         state: &EditorState<B>,
         env: Arc<Env<EditorState<B>>>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            clients: AtomicUsize::new(0),
+            width: AtomicUsize::new(0),
+            height: AtomicUsize::new(0),
+            quit: state.quit_handle(),
+        });
         let (wakeups, inbox) = mpsc::channel();
         accept_clients(self.listener.try_clone()?, wakeups.clone(), shared.clone())?;
         state.on_background_change(move || {
@@ -532,7 +537,8 @@ fn write_client(mut stream: UnixStream, outbox: Receiver<Vec<u8>>, hello: Vec<u8
 /// Reads what the connection ID sends on STREAM and hands it to the loop
 /// through SINK, after a hello of this protocol: a client of another is not
 /// understood, and is closed. `--sessions` is answered here, through OUT,
-/// while the editor may be running a command.
+/// while the editor may be running a command; and a C-g stops the command
+/// that runs, if one does, and is spent on it.
 fn read_client(
     mut stream: UnixStream,
     id: usize,
@@ -555,6 +561,7 @@ fn read_client(
                     let _ = out.send(bytes);
                 }
             }
+            Ok(Some(FromClient::Input(Input::Key(key)))) if key.is_quit() && shared.quit.quit() => {}
             Ok(Some(message)) => {
                 if sink.send(Wakeup::From(id, message)).is_err() {
                     break;

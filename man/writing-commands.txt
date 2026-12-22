@@ -5,6 +5,12 @@ SYNOPSIS
     (defcommand NAME PARAMS SPECS &rest BODY)
     (string-prefix-p PREFIX S)
     (string-suffix-p SUFFIX S)
+    (char-after &optional POS)
+    (char-before &optional POS)
+    (line-beginning-position &optional N)
+    (line-end-position &optional N)
+    (skip-chars-forward STRING &optional LIM)
+    (skip-chars-backward STRING &optional LIM)
     this-command
 
 DESCRIPTION
@@ -71,6 +77,7 @@ WHAT A COMMAND WORKS WITH
     them:
 
         (point)  (goto-char POS)  (goto-line N)          editing
+        (re-search-forward RE)  (looking-at RE)          regexps
         (insert TEXT)  (delete-region FROM TO)           editing
         (buffer-string)  (buffer-substring FROM TO)      buffers
         (current-buffer)  (switch-to-buffer NAME)        buffers
@@ -84,6 +91,18 @@ WHAT A COMMAND WORKS WITH
         (string-suffix-p ".rs" (buffer-file-name))
 
     is t in a buffer visiting a Rust file, and nil in one visiting none.
+
+    Around point, as Emacs Lisp reads it: `char-after' and `char-before'
+    answer the character after or before a position, point by default, as
+    its code, or nil at the ends; `line-beginning-position' and
+    `line-end-position' where point's line, or the line N - 1 lines away,
+    begins and ends, without moving point; `skip-chars-forward' and
+    `skip-chars-backward' move over a set of characters, written as
+    " \t", "a-z", "[:alnum:]_" or "^\n" for all but a newline, and answer
+    how far they went. All of them stay in a narrowed buffer's part.
+
+        (buffer-substring (point) (line-end-position))
+        (skip-chars-forward " \t")
 
 ASKING SOMETHING ELSE
     A question that is not one of the arguments is asked with

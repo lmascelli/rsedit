@@ -155,8 +155,8 @@ primitive!(mark_whole_buffer, _args, _env, ctx, {
 });
 
 pub const KEYBOARD_QUIT_DOC: &str = "(keyboard-quit): Abandon a key sequence or a prefix argument \
-         typed halfway, end the region, and say \"Quit\". Return nil. It does not stop a command \
-         that is running.";
+         typed halfway, end the region, and say \"Quit\". Return nil. A command that is running is \
+         stopped by C-g before the key gets here.";
 
 primitive!(keyboard_quit, _args, _env, ctx, {
     ctx.abandon_pending_input();

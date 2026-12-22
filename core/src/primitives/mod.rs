@@ -28,6 +28,7 @@ macro_rules! primitive {
 }
 
 pub(crate) mod args;
+mod around_point;
 pub(crate) mod ask;
 mod buffers;
 mod characters;
@@ -162,6 +163,7 @@ pub fn install_primitives<B: BufferTrait>(
     env: &std::sync::Arc<Env<EditorState<B>>>,
 ) {
     let into = Registry { state, env };
+    around_point::install(&into);
     ask::install(&into);
     buffers::install(&into);
     characters::install(&into);

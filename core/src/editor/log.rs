@@ -178,7 +178,12 @@ impl<B: BufferTrait> EditorState<B> {
                 call.push(ELispExp::string(detail));
             }
             let _command = self.begin_command();
-            if let Err(e) = eval(&ELispExp::form(call), env.clone(), self) {
+            // To its end, as a cleanup, whatever a C-g asks: a command a
+            // macro plays fails inside the macro's, which the quit still
+            // holds, and it is to say why.
+            let reported =
+                super::interrupt::cleaning(|| eval(&ELispExp::form(call), env.clone(), self));
+            if let Err(e) = reported {
                 self.log_diagnostic(&format!("[ERROR] report-error hook itself failed: {:?}", e));
             }
         }
@@ -217,6 +222,8 @@ pub(crate) fn error_text<B: BufferTrait>(error: &EvalError<EditorState<B>>) -> S
                 [ELispExp::String(text), ..] if risp::lisp_display(symbol) == "error" => {
                     text.to_string()
                 }
+                // C-g, as Emacs says it.
+                [] if risp::lisp_display(symbol) == "quit" => "Quit".to_string(),
                 [] => risp::lisp_display(symbol),
                 items => format!(
                     "{}: {}",

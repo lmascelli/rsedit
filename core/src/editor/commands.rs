@@ -98,6 +98,7 @@ impl<B: BufferTrait> EditorState<B> {
                 .is_some_and(|mark| mark.active && mark.shift)
                 .then(|| (buf.name.clone(), buf.text.cursor_pos_1d()))
         });
+        self.apply_command_fuel(env);
         let outcome = {
             let _command = self.begin_command();
             let mode = self.with_current_buffer(|buf| buf.current_mode.clone());

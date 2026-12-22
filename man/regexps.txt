@@ -6,10 +6,13 @@ SYNOPSIS
     (string-match-p REGEXP STRING &optional START)
     (match-beginning N)
     (match-end N)
-    (match-string N STRING)
+    (match-string N &optional STRING)
     (match-data)
     (set-match-data LIST)
     (save-match-data BODY...)
+    (re-search-forward REGEXP &optional BOUND NOERROR COUNT)
+    (re-search-backward REGEXP &optional BOUND NOERROR COUNT)
+    (looking-at REGEXP &optional INHIBIT-MODIFY)
     (scan-buffer PATTERN &optional REGEXP LIMIT BUFFER)
     (regexp-opt WORDS)
 
@@ -59,9 +62,10 @@ MATCHING FROM LISP
         (when (string-match "([a-z.]+):([0-9]+)" "see main.rs:42")
           (match-string 2 "see main.rs:42"))          ; "42"
 
-    `match-string' wants the matched string back, unlike in Emacs: the
-    match data holds positions, not text. Positions count characters, not
-    bytes. `string-match' matches case exactly, whatever
+    After a string match, `match-string' wants the matched string back:
+    the match data holds positions, not text. Without it, it reads the
+    current buffer, as after the searches of the next section. Positions
+    count characters, not bytes. `string-match' matches case exactly, whatever
     `case-fold-search' says; (?i) at the start of the pattern ignores it.
     In a Lisp string a \ is written twice: "\\d+" is the pattern \d+.
 
@@ -79,6 +83,32 @@ MATCHING FROM LISP
     `invalid-regexp', rather than a failed match. The match data belongs to
     the thread: a background worker matching strings of its own does not
     disturb the command in front.
+
+SEARCHING A BUFFER FROM LISP
+    `re-search-forward' searches the current buffer from point and moves
+    point to the end of the match; `re-search-backward' moves it to the
+    start of the match that starts last before point. Both answer the new
+    point, and record the match in the match data, in positions of the
+    buffer, which `match-string' without a string reads back:
+
+        (while (re-search-forward "TODO: (.*)$" nil t)
+          (message (match-string 1)))
+
+    BOUND limits the search: the match must end by it going forward, and
+    start at or after it going back. With nothing found, a nil NOERROR is
+    an error, `search-failed'; t answers nil and leaves point where it
+    was; anything else answers nil and moves point to BOUND. COUNT looks
+    for the COUNTth match, and a negative COUNT searches the other way.
+    `looking-at' says whether the text after point matches, from point,
+    without moving.
+
+    They follow `case-fold-search', as the search commands do, and treat
+    ^ and $ as the ends of lines; ^ and \b see the character before point.
+    They answer as Emacs's do, with this editor's positions, counted from
+    0, and its syntax of patterns. A narrowed buffer is searched in its
+    part. The search reads one copy of the text in UTF-8 for each version
+    of it, shared until the text changes: a loop that edits after every
+    match copies it again each time.
 
 EVERY MATCH IN A BUFFER
     `scan-buffer' finds every match of a pattern in a buffer, in one pass,
@@ -117,6 +147,13 @@ EXAMPLES
     How many lines of this buffer begin with TODO:
 
         (length (car (cdr (scan-buffer "^TODO" t))))
+
+    The name of the function point is in, if a line above starts one:
+
+        (save-excursion
+          (end-of-line)
+          (when (re-search-backward "^fn ([a-z_]+)" nil t)
+            (match-string 1)))
 
 SEE ALSO
     searching, compile, modes, writing-commands

@@ -1,7 +1,9 @@
 //! `string-match` and the match data, as Emacs has them: the match answers
 //! where it starts, and `match-beginning`, `match-end` and `match-string` read
-//! its groups afterwards, in characters. The data is per thread. And
-//! `regexp-opt`, which makes one pattern of a list of words.
+//! its groups afterwards, in characters. The data is per thread, and the
+//! searches of a buffer (`around_point.rs`) record theirs here too, in
+//! positions of the buffer. And `regexp-opt`, which makes one pattern of a
+//! list of words.
 //!
 //! Design: `doc/architettura-editor.typ, <dati-corrispondenza>`.
 use super::*;
@@ -10,12 +12,17 @@ use std::cell::RefCell;
 
 /// Where each group of the last match began and ended, in characters.
 /// Group 0 is the whole match; a group that did not take part is `None`.
-type Groups = Vec<Option<(usize, usize)>>;
+pub(super) type Groups = Vec<Option<(usize, usize)>>;
 
 thread_local! {
     /// The groups of the last match on this thread: a Lisp job's step, on the
     /// executor's thread, cannot change what a command reads.
     static MATCH_DATA: RefCell<Groups> = const { RefCell::new(Vec::new()) };
+}
+
+/// Makes GROUPS the match data of this thread.
+pub(super) fn record(groups: Groups) {
+    MATCH_DATA.with(|data| *data.borrow_mut() = groups);
 }
 
 /// Returns the error for an argument that is not EXPECTED: GOT, or nil when
@@ -173,19 +180,35 @@ primitive!(match_end, args, _env, _ctx, {
     })
 });
 
-pub const MATCH_STRING_DOC: &str = "(match-string N STRING): Return the text group N of the last \
-         match covered in STRING, which has to be the string matched, or nil if the group took no \
+pub const MATCH_STRING_DOC: &str = "(match-string N &optional STRING): Return the text group N \
+         of the last match covered in STRING, which has to be the string matched, or in the \
+         current buffer when STRING is nil, after a search of the buffer; nil if the group took no \
          part.\n\n\
          Example:\n\
          (string-match \"([a-z.]+):([0-9]+)\" \"main.rs:42\")\n\
          (match-string 2 \"main.rs:42\") => \"42\"";
 
-primitive!(match_string, args, _env, _ctx, {
-    exact_arity(args, 2)?;
-    let subject = args::text(args.get(1))?;
+primitive!(match_string, args, _env, ctx, {
+    if !(1..=2).contains(&args.len()) {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 2,
+            got: args.len(),
+        });
+    }
     let Some((start, end)) = group(args)? else {
         return Ok(ELispExp::nil());
     };
+    if args.get(1).is_none_or(|arg| arg.is_nil()) {
+        // The buffer as it is now: an edit since the search moves the text
+        // under the positions, as it does in Emacs.
+        return ctx.with_current_buffer(|buf| {
+            if start > end || end > buf.text.len() {
+                return Err(out_of_range(&args[..1]));
+            }
+            Ok(ELispExp::string(buf.text.slice(start, end)))
+        });
+    }
+    let subject = args::text(args.get(1))?;
     // Checked rather than trusted: a string that is not the one matched may
     // be shorter than the positions recorded against the other.
     let (Some(from), Some(to)) = (byte_of(&subject, start), byte_of(&subject, end)) else {

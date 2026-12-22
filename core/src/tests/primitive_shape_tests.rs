@@ -409,6 +409,7 @@ mod registration_tests {
         let installed = env.function_names();
 
         for (module, primitive) in [
+            ("around_point", "re-search-forward"),
             ("ask", "y-or-n"),
             ("buffers", "buffer-put"),
             ("commands", "register-command"),

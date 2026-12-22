@@ -118,6 +118,17 @@ impl KeyEvent {
             modifiers: KeyModifiers::default(),
         }
     }
+
+    /// Returns whether this is C-g, which a front end's reader hands to the
+    /// editor's [`crate::QuitHandle`] before it is a key.
+    pub fn is_quit(&self) -> bool {
+        self.code == KeyCode::Char('g')
+            && self.modifiers
+                == KeyModifiers {
+                    ctrl: true,
+                    ..KeyModifiers::default()
+                }
+    }
 }
 
 /// Returns KEYS as a binding writes them and the echo area shows them:

@@ -1,6 +1,8 @@
 //! The colouring cache: per line, the spans to draw and the lexer state
 //! entering the line, filled by the highlighter [`LINES_PER_TURN`] lines at a
 //! time. After an edit the old spans are drawn until new ones replace them.
+//! Past where the colouring has reached, a window can be given provisional
+//! spans, lexed from a little above it, which the full pass replaces.
 //!
 //! Design: `doc/architettura-editor.typ, <cache-testo>`.
 use crate::modes::{SyntaxSpan, SyntaxState};
@@ -35,6 +37,32 @@ pub struct SyntaxCache {
     /// entered in the empty state, and a state stored per line would make the
     /// cache grow with the file.
     table: Vec<SyntaxState>,
+    /// What the focused window was coloured with ahead of the full pass,
+    /// when it showed lines far past `valid_to`. See [`Self::drawn_spans`].
+    provisional: Provisional,
+}
+
+/// Spans lexed for some lines past where the colouring has reached, from a
+/// little above them in the empty state: the lexer may be inside a comment
+/// or a string it does not know of, and the full pass, which knows, replaces
+/// them as it gets there.
+#[derive(Clone, Debug, Default)]
+struct Provisional {
+    /// The buffer version, the mode and the edition of the grammars they were
+    /// lexed for: spans of an older text would be drawn at moved columns.
+    version: u64,
+    mode: String,
+    grammar: u64,
+    /// The line the first of `spans` is.
+    first_line: usize,
+    spans: Vec<Vec<SyntaxSpan>>,
+}
+
+impl Provisional {
+    /// Returns the line after the last one held.
+    fn end(&self) -> usize {
+        self.first_line + self.spans.len()
+    }
 }
 
 impl SyntaxCache {
@@ -44,6 +72,58 @@ impl SyntaxCache {
     /// is drawn until something better arrives.
     pub fn spans(&self, line: usize) -> &[SyntaxSpan] {
         self.spans.get(line).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Returns the spans to draw on LINE of the text at VERSION: what has been
+    /// computed, as [`Self::spans`], but past where the colouring is current
+    /// the provisional spans, when there are some for this text.
+    pub fn drawn_spans(&self, line: usize, version: u64) -> &[SyntaxSpan] {
+        let provisional = &self.provisional;
+        if line >= self.valid_to
+            && provisional.version == version
+            && line >= provisional.first_line
+            && let Some(spans) = provisional.spans.get(line - provisional.first_line)
+        {
+            return spans;
+        }
+        self.spans(line)
+    }
+
+    /// Returns whether the lines from FIRST to END, excluded, have provisional
+    /// spans for the text at VERSION, in MODE under GRAMMAR.
+    pub fn provisional_covers(
+        &self,
+        version: u64,
+        mode: &str,
+        grammar: u64,
+        first: usize,
+        end: usize,
+    ) -> bool {
+        let provisional = &self.provisional;
+        provisional.version == version
+            && provisional.grammar == grammar
+            && provisional.mode == mode
+            && first >= provisional.first_line
+            && end <= provisional.end()
+    }
+
+    /// Keeps SPANS, from FIRST_LINE on, as the provisional colouring of the
+    /// text at VERSION in MODE under GRAMMAR, in place of any before.
+    pub fn set_provisional(
+        &mut self,
+        version: u64,
+        mode: &str,
+        grammar: u64,
+        first_line: usize,
+        spans: Vec<Vec<SyntaxSpan>>,
+    ) {
+        self.provisional = Provisional {
+            version,
+            mode: mode.to_string(),
+            grammar,
+            first_line,
+            spans,
+        };
     }
 
     /// Returns how far the colouring is known to be current.
@@ -107,6 +187,7 @@ impl SyntaxCache {
         self.table.clear();
         self.valid_to = 0;
         self.frontier.clear();
+        self.provisional = Provisional::default();
     }
 
     /// Stops trusting anything from LINE on, where an edit landed.
@@ -151,6 +232,10 @@ impl SyntaxCache {
         self.spans[line] = spans;
         self.valid_to = line + 1;
         leaving.clone_into(&mut self.frontier);
+        // The full pass has got past what was coloured ahead of it.
+        if !self.provisional.spans.is_empty() && self.valid_to >= self.provisional.end() {
+            self.provisional = Provisional::default();
+        }
         Ok(())
     }
 

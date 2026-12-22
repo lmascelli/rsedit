@@ -176,8 +176,8 @@ pub use crate::{
     agent::{print_env, serve_agent},
     buffer::{BufferTrait, gap_buffer::GapBuffer},
     editor::{
-        EditorState, MENU_BAR_MODE, MOUSE_MODE, create_global_env, isolate_config_for_tests,
-        menu_bar_mode, mouse_mode,
+        EditorState, MENU_BAR_MODE, MOUSE_MODE, QuitHandle, create_global_env,
+        isolate_config_for_tests, menu_bar_mode, mouse_mode,
     },
     host::process::in_own_session,
     host::remote::askpass::{ASKPASS, askpass_helper},

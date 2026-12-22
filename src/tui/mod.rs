@@ -23,7 +23,7 @@ use crossterm::event::{
 use crate::backend::Backend;
 use crate::front_end::FrontEnd;
 use crossterm::{cursor, execute, terminal};
-use rsedit_core::{FrameSnapshot, KeyCode, KeyEvent, MenuKind, MenuRequest};
+use rsedit_core::{FrameSnapshot, KeyCode, KeyEvent, MenuKind, MenuRequest, QuitHandle};
 use std::{
     io::stdout,
     sync::{
@@ -66,13 +66,23 @@ impl FrontEnd for TerminalFront {
 /// SINK, so that the loop waits on one channel for the terminal and the
 /// background work. The only reader of crossterm's events; never joined, it
 /// ends at its first error or its first event after the loop has gone.
-fn read_terminal(sink: Sender<Wakeup>) -> std::io::Result<()> {
+///
+/// A C-g is asked of QUIT first, here, while the loop may be running a
+/// command: if one runs, it stops, and the key is spent on it.
+fn read_terminal(sink: Sender<Wakeup>, quit: Option<QuitHandle>) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("terminal input".into())
         .spawn(move || {
             loop {
                 let event = read();
                 let failed = event.is_err();
+                if let (Ok(Event::Key(key)), Some(quit)) = (&event, &quit)
+                    && key.kind == KeyEventKind::Press
+                    && translate_key(*key).is_some_and(|key| key.is_quit())
+                    && quit.quit()
+                {
+                    continue;
+                }
                 if sink.send(Wakeup::Terminal(event)).is_err() || failed {
                     break;
                 }
@@ -236,7 +246,7 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
     // turn of the loop.
     let mut capturing = false;
 
-    read_terminal(wakeups)?;
+    read_terminal(wakeups, editor.quit_handle())?;
 
     // Whether something happened that the screen may not show: an event that
     // changed nothing, as most mouse motion, composes no frame.

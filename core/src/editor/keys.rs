@@ -240,9 +240,10 @@ impl<B: BufferTrait> EditorState<B> {
 
     /// Abandons what is half-typed: a key sequence, a prefix argument.
     ///
-    /// What `keyboard-quit` does to the keys. A command already running is not
-    /// stopped by it: keys are read on the thread that runs commands, between
-    /// one command and the next.
+    /// What `keyboard-quit` does to the keys. A command already running is
+    /// stopped by C-g before it is a key: keys are handled on the thread that
+    /// runs commands, between one command and the next, and the front end's
+    /// reader asks its [`crate::QuitHandle`] first (@interruzione).
     pub(crate) fn abandon_pending_input(&self) {
         self.pending_keys
             .write()

@@ -38,6 +38,7 @@ overlay
 prefix
 punctuation
 reindent
+search-failed
 shift
 symbol
 underline

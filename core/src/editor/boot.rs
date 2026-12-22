@@ -158,6 +158,8 @@ impl<B: BufferTrait> EditorState<B> {
             kill_yank: Arc::new(RwLock::new(KillYank::default())),
             pending_keys: Arc::default(),
             fuel: Arc::new(FuelMeter::new(DEFAULT_FUEL)),
+            command_fuel: Arc::new(AtomicU32::new(DEFAULT_FUEL)),
+            interrupt: Arc::default(),
             id: super::call_stack::new_editor(),
             runtime: Arc::new(RwLock::new(Runtime::new())),
             log,
@@ -619,6 +621,9 @@ pub fn create_global_env<B: BufferTrait>()
         COMPLETION_AT_POINT_WAIT.into(),
         ELispExp::number(DEFAULT_COMPLETION_AT_POINT_WAIT),
     );
+
+    // How much one command may evaluate.
+    env.set_variable(COMMAND_FUEL.into(), ELispExp::number(DEFAULT_FUEL as f64));
 
     // How much one step of background work may evaluate.
     env.set_variable(

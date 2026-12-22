@@ -2,12 +2,13 @@
 //! step, from the line its colouring has reached, while one is behind, and
 //! asleep until a buffer or a grammar changes. It lexes with no lock held,
 //! and stores a turn only if the buffer is still the text, mode and grammar
-//! it read.
+//! it read. A focused window far past where the colouring has reached is
+//! coloured first, provisionally, from a little above it.
 //!
 //! Design: `doc/architettura-editor.typ, <lavori-editor>`.
 use crate::{
     BufferTrait, EditorState,
-    buffer::syntax::LINES_PER_TURN,
+    buffer::syntax::{LINES_PER_TURN, SyntaxCache},
     editor::{BUFFER_CHANGED, SYNTAX_CHANGED},
     modes::{Grammar, SyntaxSpan, SyntaxState, highlight_line},
     work::{Class, Exit, Job, JobError, Spec, Step, StepContext},
@@ -16,6 +17,11 @@ use crate::{
 /// Colours whichever buffer most needs it, a chunk at a time, for as long as
 /// one is behind -- then waits for the next change.
 pub struct Highlighter;
+
+/// How many lines above a window a provisional colouring starts lexing: enough
+/// for most of what a window opens inside -- a comment, a string, a block --
+/// to open in what is lexed, and few enough to lex in one step.
+pub(crate) const PROVISIONAL_CONTEXT: usize = 200;
 
 impl Highlighter {
     /// Returns how it is scheduled: in the high class, since colour is what
@@ -64,6 +70,9 @@ pub(crate) struct Turn {
     pub lines: Vec<String>,
     pub entering: SyntaxState,
     pub grammar: Grammar,
+    /// Whether this colours a window ahead of the full pass, from the empty
+    /// state, rather than carrying the colouring on.
+    pub provisional: bool,
 }
 
 /// One line as a turn coloured it, with the states either side of it: the one
@@ -117,6 +126,17 @@ impl<B: BufferTrait> EditorState<B> {
             if buf.version != turn.version || buf.current_mode != turn.mode {
                 return;
             }
+            if turn.provisional {
+                let spans = coloured.into_iter().map(|line| line.spans).collect();
+                buf.syntax.set_provisional(
+                    turn.version,
+                    &turn.mode,
+                    turn.grammar_epoch,
+                    turn.first_line,
+                    spans,
+                );
+                return;
+            }
             if !buf.syntax.describes(&turn.mode, turn.grammar_epoch) {
                 // The cache was computed in another mode, or under a grammar
                 // that has changed since. `turn_for` started this turn from the
@@ -145,6 +165,10 @@ impl<B: BufferTrait> EditorState<B> {
     /// Returns the next chunk of work, or `None` when every buffer is up to
     /// date.
     fn next_highlight_turn(&self) -> Option<Turn> {
+        // What the focused window shows, when the colouring is far from it.
+        if let Some(turn) = self.provisional_turn() {
+            return Some(turn);
+        }
         // The focused buffer first, then the rest in the order they are held:
         // what is being looked at is not last.
         for name in self.buffer_names_focused_first() {
@@ -197,11 +221,59 @@ impl<B: BufferTrait> EditorState<B> {
             .any(|name| self.colouring_behind(name))
     }
 
-    /// Returns NAME's next chunk of work, if it has one.
-    pub(crate) fn turn_for(&self, name: &str) -> Option<Turn> {
-        if !self.colouring_behind(name) {
+    /// Returns a turn that colours what the focused window shows ahead of the
+    /// full pass, when the window starts more than a turn below where the
+    /// colouring has reached and has no provisional colouring for this text:
+    /// from [`PROVISIONAL_CONTEXT`] lines above it, in the empty state. Once
+    /// for each text and place of the window, since the next asks find it
+    /// covered.
+    pub(crate) fn provisional_turn(&self) -> Option<Turn> {
+        let (name, top, rows) = self.windows(|windows| {
+            let window = windows
+                .root()
+                .window(windows.focused())
+                .filter(|window| !window.is_prompt())?;
+            Some((
+                window.buffer_name.clone(),
+                window.scroll_y,
+                window.text_height,
+            ))
+        })?;
+        if rows == 0 || !self.colouring_behind(&name) {
             return None;
         }
+        let (mode, grammar, grammar_epoch) = self.grammar_of(&name)?;
+        self.with_buffer(&name, |buf| {
+            if buf.current_mode != mode {
+                return None;
+            }
+            let end = top.saturating_add(rows).min(buf.text.line_count());
+            if top >= end
+                || top < reached(&buf.syntax, &mode, grammar_epoch) + LINES_PER_TURN
+                || buf
+                    .syntax
+                    .provisional_covers(buf.version, &mode, grammar_epoch, top, end)
+            {
+                return None;
+            }
+            let first_line = top.saturating_sub(PROVISIONAL_CONTEXT);
+            Some(Turn {
+                buffer: name.clone(),
+                version: buf.version,
+                mode,
+                grammar_epoch,
+                first_line,
+                lines: buf.text.get_lines(first_line, end),
+                entering: SyntaxState::new(),
+                grammar,
+                provisional: true,
+            })
+        })?
+    }
+
+    /// Returns NAME's mode, its grammar and the edition of the grammars it was
+    /// read at; `None` when NAME is not a buffer or its mode is unknown.
+    fn grammar_of(&self, name: &str) -> Option<(String, Grammar, u64)> {
         // The grammar is read from the mode registry, another lock, so the
         // buffer's is given back first; it is cloned, since the lexing holds
         // neither. The edition is read under the registry's lock, which every
@@ -213,6 +285,15 @@ impl<B: BufferTrait> EditorState<B> {
                 .get(&mode)
                 .map(|found| (found.grammar.clone(), self.grammar_epoch()))
         })?;
+        Some((mode, grammar, grammar_epoch))
+    }
+
+    /// Returns NAME's next chunk of work, if it has one.
+    pub(crate) fn turn_for(&self, name: &str) -> Option<Turn> {
+        if !self.colouring_behind(name) {
+            return None;
+        }
+        let (mode, grammar, grammar_epoch) = self.grammar_of(name)?;
 
         self.with_buffer(name, |buf| {
             // Read again: the lock was given back in between, and the buffer
@@ -245,7 +326,19 @@ impl<B: BufferTrait> EditorState<B> {
                 lines: buf.text.get_lines(first_line, last_line),
                 entering,
                 grammar,
+                provisional: false,
             })
         })?
+    }
+}
+
+/// Returns the line the full pass carries on from in a buffer whose colouring
+/// is CACHE: what the cache has reached, when it was computed in MODE under
+/// GRAMMAR, and otherwise the top.
+fn reached(cache: &SyntaxCache, mode: &str, grammar: u64) -> usize {
+    if cache.describes(mode, grammar) {
+        cache.valid_to()
+    } else {
+        0
     }
 }
