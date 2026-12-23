@@ -120,6 +120,7 @@ fn default_view<B: BufferTrait>(ctx: &EditorState<B>) {
             ctx.replace_count()
         ),
         owner: Some(REPLACE_QUESTION),
+        dialog: None,
     });
     ctx.replace_asked_by_question();
 }

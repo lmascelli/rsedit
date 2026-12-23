@@ -350,6 +350,28 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_cannot_open_a_question_with_buttons() {
+        // The same refusal, for a window that would take the keys and the
+        // clicks meant for something else.
+        let (ctx, env) = editor();
+        run(
+            r#"(setq mouse-mode t)
+               (define-worker 'asker
+                 (fiber (progn (yes-or-no "Well?" 'ignore) (yield))))"#,
+            &env,
+            &ctx,
+        );
+        steps_due(&ctx);
+        assert!(!ctx.dialog_is_open());
+        assert!(running(&ctx, &env).is_nil());
+        assert!(
+            logged(&ctx, "cannot open a question"),
+            "and says why: {:?}",
+            ctx.get_logs()
+        );
+    }
+
+    #[test]
     fn a_worker_cannot_open_a_prompt() {
         // A minibuffer put up by a worker is a window nobody is typing into,
         // over a command nobody started. Refused where it can still be

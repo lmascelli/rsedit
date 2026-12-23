@@ -596,6 +596,12 @@ impl Windows {
         }
     }
 
+    /// Forgets the last click, so that the next is the first of a pair
+    /// wherever it lands: what was under the last is gone.
+    pub fn forget_click(&mut self) {
+        self.last_click = None;
+    }
+
     // ------------------------------------------------------------------
     // Asking
     // ------------------------------------------------------------------

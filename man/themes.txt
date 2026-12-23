@@ -98,6 +98,9 @@ THE FACES
         results-target       the line that entry is about, in its file
         manpage-bold         bold, in a page of the system's manual
         manpage-underline    underlining, in one
+        dialog-button  dialog-button-selected
+                             a button of a question, and the one Return
+                             presses (see mouse)
         menu  menu-selected  menu-disabled
                              the menu bar and the menus in the terminal,
                              the entry the keys are on, one greyed out

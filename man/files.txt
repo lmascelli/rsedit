@@ -29,7 +29,10 @@ SYNOPSIS
     (quit-without-saving)
     (y-or-n PROMPT ON-YES &optional ON-NO)
     (yes-or-no PROMPT ON-YES &optional ON-NO)
+    (ask-confirm PROMPT ON-OK &optional ON-CANCEL)
+    (ask-buttons PROMPT BUTTONS &optional ON-CANCEL)
     use-short-answers
+    use-dialog-box
     confirm-kill-processes
     auto-save
     auto-save-interval
@@ -413,6 +416,45 @@ QUESTIONS
     or no typed are answered with one key as well: y or n, and C-g or
     Escape for no. It is nil unless you set it.
 
+    While the editor reads the mouse (see mouse), both kinds are asked in
+    a window in the middle of the screen, with a button for each answer:
+
+        ┌────────────────────────────────┐
+        │ a.txt is unsaved. Quit anyway? │
+        │                                │
+        │        [ Yes ]  [ No ]         │
+        └────────────────────────────────┘
+
+    A click on a button gives its answer, and a click anywhere else does
+    nothing. Tab and the left and right arrows select another button, and
+    Return presses the one selected: No, to begin with, so that a Return
+    typed before the question was read changes nothing. y and n answer the
+    first kind at once, as they do with no window, and Space presses as
+    Return does. The second kind wants yes or no in full and Return there
+    too: the word selects its button once it is whole, and Return after
+    anything else asks for it again. C-g and Escape are a no. Each file to
+    save on the way out has five buttons, and Cancel is what C-g does. A
+    frame too small for the window asks in the echo area, and the keys are
+    the same.
+
+    One question at a time: a command that asks while another question has
+    its window up gets an error, and the first stays. So does a background
+    job that asks one.
+
+    `use-dialog-box' set to nil, it is t unless you set it, keeps the
+    questions in the echo area and in the minibuffer, mouse or not.
+
+    Two more functions ask for a command of your own, and call a function
+    with the answer as the others do. `ask-confirm' has the buttons OK,
+    which Return presses, and Cancel: for something worth a pause, and not
+    for what cannot be undone. `ask-buttons' has the buttons you give it,
+    each a label, a function and, if you want to choose it, a key. A
+    button with no key of its own has the first letter of its label that
+    is free: the question can be answered with a key as well, and with the
+    mouse off it is asked in the echo area, with the key of each answer.
+    In a quoted list a function is given by name; a lambda is not evaluated
+    there, and wants the list made with `list'.
+
 CODINGS
     A file is read in UTF-8 when it is UTF-8, and in windows-1252 when it
     is not: the coding of older files written on Windows in a western
@@ -699,6 +741,24 @@ EXAMPLES
 
         (setq use-short-answers t)
 
+    Ask in the echo area and the minibuffer, with the mouse on too:
+
+        (setq use-dialog-box nil)
+
+    A question of your own, with three buttons:
+
+        (defun my-reload-or-keep ()
+          (ask-buttons "The file changed on disk."
+                       '(("Reload" revert-buffer)
+                         ("Save mine" save-buffer "s")
+                         ("Later" nil))))
+
+    The same with a lambda, in a list made with `list':
+
+        (ask-buttons "Which greeting?"
+                     (list (list "Hello" (lambda () (message "Hello")))
+                           (list "None" nil)))
+
     Keep the auto-save copies out of your project directories:
 
         (setq auto-save-directory "~/.cache/rsedit")
@@ -843,4 +903,5 @@ KEYS
     C-x C-c                 quit
 
 SEE ALSO
-    buffers, dired, windows, completion, configuration, session, remote
+    buffers, dired, windows, completion, configuration, mouse, session,
+    remote

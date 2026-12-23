@@ -281,6 +281,7 @@ mod tests {
     const UI: &[(&str, &str)] = &[
         ("ui/mod.rs", include_str!("../ui/mod.rs")),
         ("ui/compose.rs", include_str!("../ui/compose.rs")),
+        ("ui/dialog.rs", include_str!("../ui/dialog.rs")),
         ("ui/echo_area.rs", include_str!("../ui/echo_area.rs")),
         ("ui/faces.rs", include_str!("../ui/faces.rs")),
         ("ui/findings.rs", include_str!("../ui/findings.rs")),

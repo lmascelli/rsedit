@@ -10,12 +10,13 @@ use super::minor_policies::{
 use crate::{
     ELispExp,
     buffer::{BufferRole, BufferTrait},
-    input::{KeyEvent, Keymap, OnUnbound, TransientKeymap, describe_keys},
+    input::{Dialog, KeyEvent, Keymap, OnUnbound, TransientKeymap, describe_keys},
     keymap::{
         BindingDefinition, CompiledKeymap, KeymapCompileError, KeymapDefinition, KeymapPaths,
         KeymapRegistry, MAX_EXPANSIONS,
     },
     modes::{MajorMode, SyntaxTable},
+    ui::DialogLayout,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -145,6 +146,10 @@ pub struct Modes<B: BufferTrait> {
     /// A keymap consulted before every other, for as long as it is
     /// installed: see [`TransientKeymap`].
     transient: Option<TransientKeymap<B>>,
+    /// Where the last frame drew the buttons of the transient keymap, for the
+    /// mouse to find: `None` until a frame has, so that no click presses a
+    /// button nobody has seen.
+    dialog_drawn: Option<DialogLayout>,
     /// Which commands offer to repeat, and with which key.
     repeat_keys: HashMap<String, KeyEvent>,
     /// Hooks that run in every major mode, by hook name: the global half of
@@ -180,6 +185,7 @@ impl<B: BufferTrait> Modes<B> {
             completion_priorities: Vec::new(),
             auto_modes: Vec::new(),
             transient: None,
+            dialog_drawn: None,
             repeat_keys: HashMap::new(),
             global_hooks: HashMap::new(),
             declared_hooks: BTreeMap::new(),
@@ -819,11 +825,13 @@ impl<B: BufferTrait> Modes<B> {
     /// newer is what was asked for last.
     pub fn set_transient(&mut self, map: TransientKeymap<B>) {
         self.transient = Some(map);
+        self.dialog_drawn = None;
     }
 
     /// Takes the map down, if one is installed.
     pub fn clear_transient(&mut self) {
         self.transient = None;
+        self.dialog_drawn = None;
     }
 
     /// Returns whether a map is installed: a one-key question is up.
@@ -842,6 +850,27 @@ impl<B: BufferTrait> Modes<B> {
             .as_ref()
             .map(|map| map.message.clone())
             .unwrap_or_default()
+    }
+
+    /// Returns the question of the installed map whose answers are buttons, if
+    /// it is one.
+    pub fn dialog(&self) -> Option<&Dialog<B>> {
+        self.transient.as_ref()?.dialog.as_ref()
+    }
+
+    /// Returns the same question, to select a button of it.
+    pub fn dialog_mut(&mut self) -> Option<&mut Dialog<B>> {
+        self.transient.as_mut()?.dialog.as_mut()
+    }
+
+    /// Keeps where a frame drew the buttons, `None` when it had no room.
+    pub fn set_dialog_drawn(&mut self, layout: Option<DialogLayout>) {
+        self.dialog_drawn = layout;
+    }
+
+    /// Returns where the last frame drew the buttons of the question up.
+    pub fn dialog_drawn(&self) -> Option<&DialogLayout> {
+        self.dialog_drawn.as_ref()
     }
 
     /// Returns the installed map, if any.

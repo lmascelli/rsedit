@@ -153,6 +153,15 @@ pub const SETTINGS: &[Setting] = &[
               \x20 (setq use-short-answers t)",
     },
     Setting {
+        name: crate::primitives::ask::USE_DIALOG_BOX,
+        doc: "Whether a question is asked in a window of its own, with a button to press for \
+              each answer, while `mouse-mode' is on; the keys that answer it are the same. nil \
+              asks in the echo area and in the minibuffer, as with no mouse. t unless you set \
+              it, as in Emacs.\n\n\
+              Example:\n\
+              \x20 (setq use-dialog-box nil)",
+    },
+    Setting {
         name: THIS_COMMAND,
         doc: "The command being run, as a symbol, while it runs and while the hooks after it \
               do, `post-self-insert-hook' and `post-command-hook' among them; nil before the \

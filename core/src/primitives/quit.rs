@@ -6,6 +6,7 @@
 use super::*;
 use crate::primitives::files::write_buffer;
 use crate::primitives::{args, ask};
+use ask::Answer;
 use risp::{call_callable, eval};
 
 /// Answers whether closing the buffer called NAME would lose something: it is
@@ -24,7 +25,9 @@ pub const SAVE_SOME_BUFFERS_DOC: &str = "(save-some-buffers &optional AFTER): Of
          buffer with unsaved changes that is visiting a file, one at a time, then call AFTER with \
          no arguments, however the questions ended but by C-g. y saves the buffer, n leaves it, ! \
          saves it and every one left, and q stops asking; C-g or Escape stops everything, AFTER \
-         included, and says \"Quit\". No other key answers.\n\n\
+         included, and says \"Quit\". No other key answers. While the editor reads the mouse \
+         each question has a window of its own, with a button for each of the five: see \
+         `use-dialog-box'.\n\n\
          Example:\n\
          (save-some-buffers (lambda () (message \"done\")))";
 
@@ -80,17 +83,28 @@ fn ask_about_impl<B: BufferTrait>(
         .with_buffer(name, |buf| buf.file_path.clone())
         .flatten()
         .unwrap_or_else(|| name.clone());
-    ask::ask_with_keys(
+    let answer = |action| answer_form(action, name, rest, after, asynchronous);
+    ask::ask(
         ctx,
-        format!("Save {path}? (y, n, ! = all, q = stop)"),
-        vec![
-            ("y", answer_form("save", name, rest, after, asynchronous)),
-            ("n", answer_form("skip", name, rest, after, asynchronous)),
-            ("!", answer_form("all", name, rest, after, asynchronous)),
-            ("q", answer_form("stop", name, rest, after, asynchronous)),
-        ],
-        answer_form("quit", name, rest, after, asynchronous),
-    );
+        &env,
+        ask::Question {
+            prompt: format!("Save {path}?"),
+            keys: "y, n, ! = all, q = stop".into(),
+            answers: vec![
+                Answer::new("Save", &["y"], answer("save")),
+                Answer::new("Don't save", &["n"], answer("skip")),
+                Answer::new("Save all", &["!"], answer("all")),
+                Answer::new("Skip the rest", &["q"], answer("stop")),
+                // C-g as a button, for a hand on the mouse: the four others
+                // all go on, to a quit among other things.
+                Answer::new("Cancel", &[], answer("quit")),
+            ],
+            cancel: answer("quit"),
+            // Saving loses nothing.
+            selected: 0,
+            in_full: false,
+        },
+    )?;
     Ok(ELispExp::t())
 }
 

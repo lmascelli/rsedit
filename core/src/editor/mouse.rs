@@ -205,6 +205,54 @@ impl<B: BufferTrait> EditorState<B> {
         true
     }
 
+    /// Takes an event of KIND at (X, Y) while a question whose answers are
+    /// buttons is up, and returns whether it did anything; `None` when the
+    /// event is not the question's.
+    ///
+    /// A left click on a button answers, as its key does. Every other click is
+    /// swallowed: the answer is about the buffer the question was asked in,
+    /// and a click behind it would leave that buffer. The wheel goes on
+    /// scrolling the windows, to look at what the question is about.
+    fn mouse_on_dialog(
+        &self,
+        kind: MouseKind,
+        x: isize,
+        y: isize,
+        env: &Arc<Env<EditorState<B>>>,
+    ) -> Option<bool> {
+        let (over, button) = self.modes(|modes| {
+            let dialog = modes.dialog()?;
+            let drawn = modes.dialog_drawn();
+            Some((
+                drawn.is_some_and(|drawn| drawn.contains(x, y)),
+                drawn
+                    .and_then(|drawn| drawn.button_at(x, y))
+                    .and_then(|index| dialog.buttons.get(index))
+                    .map(|(_, form)| form.clone()),
+            ))
+        })?;
+        match kind {
+            MouseKind::ScrollUp | MouseKind::ScrollDown if !over => None,
+            MouseKind::Down(MouseButton::Left) => {
+                // The second click of a pair answers nothing: one question
+                // often follows another, drawn in the same place, and a
+                // double click would answer both, the second unread.
+                let single = self.register_click(x, y) == ClickCount::Single;
+                let Some(form) = button.filter(|_| single) else {
+                    return Some(false);
+                };
+                self.run_command_form(form, env);
+                // With no other question in its place, the next click is on
+                // what was under this one, and no half of a double click.
+                if !self.dialog_is_open() {
+                    self.forget_click();
+                }
+                Some(true)
+            }
+            _ => Some(false),
+        }
+    }
+
     /// Acts on a mouse event from the host, and returns whether it did
     /// anything: a terminal reporting the mouse sends motion by the dozen a
     /// second, and the host redraws only for an event that changed something.
@@ -232,6 +280,10 @@ impl<B: BufferTrait> EditorState<B> {
                 return false;
             }
             _ => (),
+        }
+
+        if let Some(acted) = self.mouse_on_dialog(event.kind, x, y, env) {
+            return acted;
         }
 
         let Some(hit) = self.hit_test(x, y) else {

@@ -622,6 +622,42 @@ fn a_right_click_in_the_grid_asks_the_editor_for_its_context_menu() {
 }
 
 #[test]
+fn a_click_on_a_button_of_a_question_answers_it() {
+    let mut app = app();
+    expression(
+        &app.core,
+        r#"(progn (setq mouse-mode t)
+                  (setq answered nil)
+                  (y-or-n "Well?" (lambda () (setq answered 'yes))))"#,
+    );
+    let shown = frame(&app.core);
+    let view = shown.views.last().expect("the question's window");
+    let row = view.lines.len() - 1;
+    let column = view.lines[row].find("Yes").expect("the button Yes");
+    let (x, y) = (view.rect.x as usize + column, view.rect.y as usize + row);
+    // A file dropped on the window, or a menu, waits for the answer.
+    assert!(app.core.prompt_open());
+    assert!(app.core.open(std::path::Path::new("/tmp/dropped")).is_err());
+    // The middle of a cell of the grid the tests' events are read on.
+    let button = |pressed| egui::Event::PointerButton {
+        pos: Pos2::new(x as f32 * 8. + 4., y as f32 * 20. + 10.),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    input(
+        &mut app,
+        vec![button(true), button(false)],
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        expression(&app.core, "answered"),
+        ELispExp::symbol("yes".into())
+    );
+    assert!(!app.core.prompt_open());
+}
+
+#[test]
 fn a_menu_of_the_bar_the_keys_open_shows_under_its_label() {
     let mut app = app();
     expression(

@@ -16,7 +16,8 @@ use super::{RenderableWindowView, Separator, TabBar, Theme, WindowId};
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FrameSnapshot {
     /// The tiled windows, in layout order, then the floating ones in the
-    /// order they are drawn: later entries paint over earlier ones.
+    /// order they are drawn, then the question whose answers are buttons, if
+    /// one is up: later entries paint over earlier ones.
     pub views: Vec<RenderableWindowView>,
 
     /// The rules between windows side by side, in the order they are drawn.
@@ -31,12 +32,13 @@ pub struct FrameSnapshot {
 
     /// What a transient keymap is offering or asking, or empty when none is
     /// installed. Shown in place of [`Self::echo_message`]: they share the
-    /// echo area, and this is what the editor is waiting on.
+    /// echo area, and this is what the editor is waiting on. A question drawn
+    /// as the last of [`Self::views`] leaves the echo area to the message.
     pub prompt: String,
 
     /// The rows of the echo area, top to bottom, as the front end draws them
     /// at the bottom of the frame: the lines of [`Self::prompt`] when there
-    /// is one, else those of what `prefix-hint-function` said of the keys
+    /// is one with no window of its own, else those of what `prefix-hint-function` said of the keys
     /// being typed, else those of [`Self::echo_message`], as many as
     /// `max-echo-area-height` lets them take, cut by
     /// `echo_rows`. The windows were composed in the rows

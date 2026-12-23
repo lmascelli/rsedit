@@ -15,6 +15,10 @@
        (menu-selected         "#091629" "#b9d8ff" ("bold"))
        (menu-disabled         "#adb4c6" "#2e3648" ("italic"))
 
+       ;; The buttons of a question, in the colours of the menus.
+       (dialog-button "#eceff6" "#2e3648" nil)
+       (dialog-button-selected "#091629" "#b9d8ff" ("bold"))
+
        (keyword               "#eba6ff" nil       ("bold"))
        (type                  "#79e0f6" nil       nil)
        (function              "#96bdff" nil       nil)

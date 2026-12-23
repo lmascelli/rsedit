@@ -49,7 +49,8 @@ pub struct FrontEndState {
     pub tab_bar: bool,
     /// `mouse-mode`: the mouse is the editor's.
     pub mouse_mode: bool,
-    /// A prompt is open, which a menu or a command would be refused by.
+    /// A prompt is open, or a question with buttons, which a menu or a
+    /// command would be refused by.
     pub prompt_open: bool,
     /// The current buffer's Vim state, empty when it has none.
     pub vim_state: String,

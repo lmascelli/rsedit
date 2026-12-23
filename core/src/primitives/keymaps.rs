@@ -340,6 +340,7 @@ primitive!(set_transient_keymap, args, env, ctx, {
         on_unbound,
         message,
         owner: None,
+        dialog: None,
     });
     Ok(ELispExp::t())
 });

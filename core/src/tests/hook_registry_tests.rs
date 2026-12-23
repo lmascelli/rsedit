@@ -311,6 +311,9 @@ mod tests {
     fn the_query_of_the_hooks_page_asks_and_closes_on_yes() {
         let (ctx, env) = editor();
         load_default_modules(&env, &ctx);
+        // Asked in the minibuffer, which is answered below: the modules turn
+        // the mouse on, and the question would have buttons.
+        run("(setq use-dialog-box nil)", &env, &ctx);
         let query = example("as M-x eshell does when a buffer whose shell still");
         assert!(query.contains("close-buffer-query-functions"), "{query}");
         run("(make-mode 'my-mode)", &env, &ctx);

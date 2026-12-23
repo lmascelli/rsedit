@@ -31,6 +31,10 @@
        (menu-selected    "#ffffff" "#555555" ("bold"))
        (menu-disabled    "#888888" "#333333" nil)
 
+       ;; The buttons of a question, in the colours of the menus.
+       (dialog-button "#ffffff" "#333333" nil)
+       (dialog-button-selected "#ffffff" "#555555" ("bold"))
+
        ;; Module & tool marks
        (manpage-bold     "#ffffff" nil       ("bold"))
        (manpage-underline "#cccccc" nil       ("underline"))

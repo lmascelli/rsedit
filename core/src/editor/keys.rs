@@ -396,7 +396,7 @@ impl<B: BufferTrait> EditorState<B> {
             // A transient keymap comes before every other, for as long as it is
             // installed. See `TransientKeymap`.
             if let Some(map) = modes.transient() {
-                let hit = map.keymap.get(pending.keys()).cloned();
+                let hit = map.keymap.binding(pending.keys());
                 let prefix = map.keymap.is_prefix(pending.keys());
                 match (hit, prefix, map.on_unbound) {
                     (Some(ast), _, _) => return Bound::Command(ast),
@@ -732,12 +732,16 @@ impl<B: BufferTrait> EditorState<B> {
     /// The terminal says a paste is a paste, and typed key by key it would be
     /// undone a character at a time, and paired bracket by bracket. At a
     /// password prompt TEXT goes into the password instead, without its line
-    /// breaks.
+    /// breaks; while a question has its buttons up it goes nowhere, as a key
+    /// that is no answer does not.
     pub fn handle_paste(&self, text: String, env: &Arc<Env<EditorState<B>>>) {
         if text.is_empty() {
             return;
         }
         self.note_input_activity();
+        if self.dialog_is_open() {
+            return;
+        }
         // Into the password, at a password prompt, and not as a command: a
         // command's form, with the text in it, is kept as the last one run.
         if crate::feature::password::is_password_prompt(self) {

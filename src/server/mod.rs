@@ -439,7 +439,8 @@ fn count_attached(clients: &HashMap<usize, Client>, shared: &Shared) {
 }
 
 /// Returns what a front end reads besides the snapshot, as the window reads
-/// it: two settings, whether the tab bar is shown, and two answers of Lisp.
+/// it: two settings, whether the tab bar is shown, whether a prompt is open,
+/// and an answer of Lisp.
 fn front_end_state<B: BufferTrait>(
     state: &EditorState<B>,
     env: &Arc<Env<EditorState<B>>>,
@@ -452,8 +453,6 @@ fn front_end_state<B: BufferTrait>(
         )
         .map_err(|_| state.take_backtrace_suffix())
     };
-    let prompt_open = value("major-mode", ELispExp::string("*Minibuffer*".into()))
-        .is_ok_and(|mode| !mode.is_nil());
     let quoted = ELispExp::form(vec![
         ELispExp::symbol("quote".into()),
         ELispExp::symbol("vim-state".into()),
@@ -466,7 +465,7 @@ fn front_end_state<B: BufferTrait>(
         menu_bar_mode: menu_bar_mode(env),
         tab_bar: state.tab_bar_shown(env),
         mouse_mode: mouse_mode(env),
-        prompt_open,
+        prompt_open: state.prompt_open(),
         vim_state,
     }
 }

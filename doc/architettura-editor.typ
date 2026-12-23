@@ -190,7 +190,7 @@ lì e nella mappa di `lib.rs`.
   [`feature/`], [Le due funzionalità che non possono dipendere da un file Lisp: il minibuffer e la ricerca incrementale (@minibuffer).],
   [`wire/`], [Le cornici (`frame.rs`) e i campi scritti a mano, `Writer` e `Reader` (`fields.rs`); i tipi, le operazioni, il saluto e `Install` dell'agente, lo stato di un percorso, `Status` (`agent.rs`) (@remoto-protocollo).],
   [`work/`], [Il WorkManager: il nucleo dello scheduler, l'esecutore, il registro, i thread dedicati, il watchdog, gli argomenti e le opzioni (@sfondo).],
-  [`ui/`], [La descrizione dello schermo: l'albero delle finestre e le flottanti (`windows.rs`), il numero di una tab, `TabId`, e la barra delle tab (`tab_bar.rs`, @le-tab), la composizione di una finestra (`compose.rs`), le righe e le loro colonne (`layout.rs`), il margine dei numeri (`gutter.rs`), le segnalazioni sullo schermo (`findings.rs`), la riga di stato (`mode_line.rs`), facce e temi (`faces.rs`), `FrameSnapshot` (`frame.rs`), ciò che un front-end sa disegnare, `Capabilities` (`front_end.rs`, @capacita), quante celle del frame prende il testo di un buffer in scala (`text_scale.rs`, @zoom) (@frame).],
+  [`ui/`], [La descrizione dello schermo: l'albero delle finestre e le flottanti (`windows.rs`), il numero di una tab, `TabId`, e la barra delle tab (`tab_bar.rs`, @le-tab), la composizione di una finestra (`compose.rs`), la finestra di una domanda con i pulsanti (`dialog.rs`, @domande), le righe e le loro colonne (`layout.rs`), il margine dei numeri (`gutter.rs`), le segnalazioni sullo schermo (`findings.rs`), la riga di stato (`mode_line.rs`), facce e temi (`faces.rs`), `FrameSnapshot` (`frame.rs`), ciò che un front-end sa disegnare, `Capabilities` (`front_end.rs`, @capacita), quante celle del frame prende il testo di un buffer in scala (`text_scale.rs`, @zoom) (@frame).],
   [`screen/`], [La fotografia sul filo, intera o per righe, con il tema solo quando cambia (`snapshot.rs`); gli eventi del front-end, `Input` (`events.rs`); i tipi dei messaggi e il saluto dello schermo (`mod.rs`) (@remoto-protocollo).],
   [`tests/`], [Circa cento file di test dell'editor, più `perf/` (@test).],
   [`../lisp/`], [I moduli Lisp distribuiti con l'editor, in tre cartelle: `base/`, `features/`, `languages/` (@moduli-lisp).],
@@ -1637,9 +1637,10 @@ modificatori il `character_handler`, se c'è, viene prima. Lo installa
 
 Le keymap stanno nel compartimento `Modes`: la globale, quella di ogni modo e
 la #emph[transitoria], consultata prima delle altre finché resta installata.
-Una `TransientKeymap` è una `Keymap`, il messaggio da mostrare mentre è attiva
-e che cosa fare di un tasto che non lega (`OnUnbound`, nella tabella della
-risoluzione). La installano le domande a un tasto (`y-or-n`,
+Una `TransientKeymap` è una `Keymap`, il messaggio da mostrare mentre è attiva,
+che cosa fare di un tasto che non lega (`OnUnbound`, nella tabella della
+risoluzione) e, per una domanda con i pulsanti, i pulsanti (`Dialog`,
+@domande). La installano le domande a un tasto (`y-or-n`,
 `save-some-buffers`), la vista predefinita di `query-replace`, la striscia dei
 completamenti e la ripetizione: `TransientKeymap::repeating` costruisce la
 mappa `[o]`, che `install_repeat_keymap` rimette dopo ogni comando con un tasto
@@ -1944,7 +1945,7 @@ meccanismo di ripetizione e dice che cosa fare di un tasto che non conosce:
 #ref-table(
   columns: (2.4cm, 1fr, 1fr),
   header: ([`OnUnbound`], [Comportamento], [Uso tipico]),
-  [`Refuse`], [Il tasto è rifiutato in silenzio; la mappa resta. Il messaggio della mappa occupa la riga dei messaggi.], [Una domanda (`y-or-n`, `save-some-buffers`): si risponde solo con i suoi tasti.],
+  [`Refuse`], [Il tasto è rifiutato in silenzio; la mappa resta. Il messaggio della mappa occupa la riga dei messaggi, o la domanda ha una finestra sua (@domande).], [Una domanda (`y-or-n`, `save-some-buffers`): si risponde solo con i suoi tasti.],
   [`Pass`], [Il tasto prosegue verso le altre keymap; la mappa resta.], [La striscia dei completamenti: si può continuare a scrivere.],
   [`Release`], [Il tasto prosegue; la mappa viene tolta.], [La ripetizione (`C-x o o o`): un'offerta che si può ignorare. Anche la vista predefinita di `query-replace`, la cui sessione si chiude con lei.],
 )
@@ -5158,7 +5159,7 @@ con `electric-pair`, e `scan_cache_tests` prova le fotografie.
 
 == Facce e temi <facce>
 
-Una faccia è un `Face(u32)`: un indice in un registro globale. Le prime 38 sono
+Una faccia è un `Face(u32)`: un indice in un registro globale. Le prime 42 sono
 predefinite, nell'ordine di `Face::BUILT_IN` (`default`, `region`, `mode-line`,
 `mode-line-inactive`, `window-separator`, `keyword`, `type`, `string`,
 `comment`, `function`, `builtin`, `line-number`, `line-number-current`,
@@ -5168,7 +5169,9 @@ predefinite, nell'ordine di `Face::BUILT_IN` (`default`, `region`, `mode-line`,
 `finding-hint-sign`, `truncation-indicator`, le tre della barra delle tab,
 `tab-bar`, `tab-bar-tab` e `tab-bar-tab-inactive`, le quattro della riga di
 stato (`mode-line-buffer`, `mode-line-mode`, `mode-line-position` e
-`mode-line-findings`) e `completion-match` per il completamento). Un modulo
+`mode-line-findings`), `completion-match` per il completamento,
+`mode-line-project`, `isearch-current` e le due dei pulsanti di una domanda,
+`dialog-button` e `dialog-button-selected`). Un modulo
 crea una faccia nuova semplicemente nominandola (`'doc-comment` in
 `rust-mode.lisp`) e le dà un aspetto con `define-face`. `Runtime` tiene due
 `Theme`: `shipped`, l'aspetto con cui l'editor è distribuito --- gli stili
@@ -7189,12 +7192,14 @@ lock in un ordine fisso e non fa I/O; il disegno avviene dopo, senza lock.
   coppia di parentesi della finestra con il focus e, se l'area messaggi è
   vuota, vi mette il messaggio della segnalazione al punto della finestra
   con il focus. Poi taglia in righe ciò che l'area messaggi mostra --- il
-  messaggio della keymap transitoria, se c'è, altrimenti il messaggio ---
+  messaggio della keymap transitoria, se c'è e se la domanda non ha una
+  finestra sua, altrimenti il messaggio ---
   con `echo_rows` (`ui/echo_area.rs`), fino a quante ne concede
   `max-echo-area-height` (@area-messaggi); compone la barra delle tab, con
   la tab in vista e il buffer di ogni tab; compone ogni foglia dell'albero
   nel rettangolo del frame meno quelle righe, raccogliendo i separatori, e
-  poi le flottanti.
+  poi le flottanti. Una domanda con i pulsanti si aggiunge per ultima, con il
+  focus (@domande).
 + Consuma il testo destinato agli appunti (`take_pending_clipboard`).
 
 Ogni foglia si compone come dice @composizione. Le finestre flottanti si
@@ -7228,9 +7233,9 @@ segnalazione (@segnalazioni-schermo), e quindi non allarga mai l'area.
 #ref-table(
   columns: (4.4cm, 1fr),
   header: ([Campo di `FrameSnapshot`], [Contenuto]),
-  [`views`], [Un `RenderableWindowView` per finestra: rettangolo, nome del buffer, titolo, focus, cursore relativo, righe di testo, evidenziazioni (riga, colonne, faccia), riga di stato, bordo, margine e sua larghezza, e la scala (`scale`): quante celle del frame è grande una cella del testo e del margine (@zoom). Rettangolo, larghezza del margine e riga di stato sono in celle del frame; righe, evidenziazioni, cursore e celle del margine in quelle della finestra, di cui `text_size` dice quante stanno nel rettangolo.],
+  [`views`], [Un `RenderableWindowView` per finestra, e uno, l'ultimo, per la domanda con i pulsanti, che non è una finestra: rettangolo, nome del buffer, titolo, focus, cursore relativo, righe di testo, evidenziazioni (riga, colonne, faccia), riga di stato, bordo, margine e sua larghezza, e la scala (`scale`): quante celle del frame è grande una cella del testo e del margine (@zoom). Rettangolo, larghezza del margine e riga di stato sono in celle del frame; righe, evidenziazioni, cursore e celle del margine in quelle della finestra, di cui `text_size` dice quante stanno nel rettangolo.],
   [`separators`], [Rettangoli e carattere delle linee tra finestre affiancate.],
-  [`echo_message`, `prompt`], [Il messaggio, o quello della segnalazione al punto quando non ce n'è, e l'eventuale offerta della keymap transitoria, che lo sostituisce.],
+  [`echo_message`, `prompt`], [Il messaggio, o quello della segnalazione al punto quando non ce n'è, e l'eventuale offerta o domanda della keymap transitoria, che lo sostituisce nell'area messaggi se non ha una finestra sua.],
   [`echo_area`], [Le righe dell'area messaggi, dall'alto, come il front-end le disegna in fondo al frame: le linee dell'offerta o del messaggio, al più `max-echo-area-height`; una riga vuota se non c'è nulla da dire. `echo_height()` ne conta almeno una, `echo_top()` dà la riga da cui partono.],
   [`pending_input`], [`C-u 4 C-x-`: ciò che l'editor sta leggendo.],
   [`theme`], [Gli stili delle facce (`Arc<Theme>`).],
@@ -8141,6 +8146,8 @@ del server che la scala segue i client attaccati.
 == Il mouse <mouse>
 
 Con `mouse-mode` attivo la TUI chiede al terminale di riportare il mouse.
+Mentre una domanda ha i suoi pulsanti sullo schermo il mouse è suo
+(`mouse_on_dialog`, @domande). Altrimenti
 `handle_mouse_event` traduce l'evento in un `Hit` (testo di una finestra, riga
 di stato, separatore, flottante, niente), e da lì in un
 comando: clic per
@@ -8608,7 +8615,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`overlays`], [5], [Overlay: farli, cercarli, toglierli.],
   [`quit`], [5], [`quit`, `save-some-buffers` e le loro risposte.],
   [`undo`], [5], [`undo`, `redo`, `undo-boundary`, `undo-join`, `set-undo-limit`.],
-  [`ask`], [4], [Domande sì/no con keymap transitoria.],
+  [`ask`], [9], [Domande con keymap transitoria, sì/no o con i pulsanti dati.],
   [`diagnostics`], [4], [`log`, `all-logs`, `backtrace`, `set-echo-message`.],
   [`environment`], [4], [`getenv`, `setenv`, `path-separator`, `data-directory`.],
   [`modes`], [4], [`make-mode`, `add-hook`, `remove-hook`, `add-auto-mode`.],
@@ -9160,7 +9167,7 @@ e i lavori Lisp sono nel capitolo sul lavoro in background (@comandi-shell,
   [`windows.rs`], [Dividere, chiudere, scegliere e scorrere le finestre, `recenter`, le finestre flottanti.],
   [`tabs.rs`], [Le tab: elencarle, crearle, sceglierle, rinominarle, spostarle e chiuderle, e i loro dati, `tab-put` e `tab-get` (@le-tab).],
   [`mouse.rs`], [I comandi di un clic, di un trascinamento e della rotella (@mouse).],
-  [`ask.rs`], [Le domande: `y-or-n`, `yes-or-no`, e `ask_with_keys` per chi ne fa di sue.],
+  [`ask.rs`], [Le domande: `y-or-n`, `yes-or-no`, `ask-confirm`, `ask-buttons`, e `ask` per chi ne fa di sue in Rust.],
   [`args.rs`], [I lettori degli argomenti, che usano tutti gli altri file.],
   [`shell.rs`], [I comandi di shell (@comandi-shell).],
   [`processes.rs`], [I processi dialoganti (@processi-dialoganti). Ciò che ogni processo avviato ha in comune --- l'avvio, il gruppo, l'arresto, i segnali --- è in `host/` (@processi-figli).],
@@ -9645,8 +9652,70 @@ cui rispondono solo `y` e `n` (`OnUnbound::Refuse`: un altro tasto non fa nulla
 e non dice nulla); ogni tasto chiama `ask--answer`, che toglie la keymap prima
 di chiamare la callback. `yes-or-no` apre il minibuffer e passa ciò che viene
 scritto a `ask--typed`, che chiede di nuovo se non è né `yes` né `no`;
-chiudere la domanda vale `no`. `ask_with_keys` è la stessa cosa con i tasti
-scelti da chi chiama: la usa `save-some-buffers`.
+chiudere la domanda vale `no`. Ogni domanda con una keymap passa da `ask`, che
+prende una `Question`: il testo, le risposte (`Answer`: etichetta, tasti,
+forma da eseguire), ciò che esegue `C-g`, quale risposta è scelta all'inizio.
+`save-some-buffers` ne fa una con cinque risposte; `ask-confirm` e
+`ask-buttons` la danno al Lisp.
+
+Con `mouse-mode` acceso, e `use-dialog-box` non `nil`, `ask` mette nella
+keymap anche i pulsanti (`Dialog`), e lega i tasti che li percorrono
+(`ask--move`) e che premono quello scelto (`ask--press`). Allora anche
+`yes-or-no` è una domanda di questo genere, e non un prompt: le lettere, che
+la keymap prende con il gestore dei caratteri, scrivono la risposta
+(`ask--type`), e quando è intera ne scelgono il pulsante.
+
+#canvas(height: 4.9cm)[
+  #node(3.0cm, 0.5cm, 5.2cm, 0.8cm, [`ask`: `TransientKeymap`\ con `Dialog`, in `Modes`])
+  #carrow((5.6cm, 0.5cm), (8.4cm, 0.5cm), label: [`snapshot`], dy: -8pt)
+  #node(11.2cm, 0.5cm, 5.6cm, 0.8cm, [`DialogLayout::new`: righe,\ posto e celle dei pulsanti], fill: accent.lighten(85%))
+  #carrow((11.2cm, 0.9cm), (11.2cm, 1.8cm))
+  #node(11.2cm, 2.3cm, 5.6cm, 0.9cm, [`view`: l'ultima di `views`, che il\ front-end disegna come le altre])
+  #carrow((8.4cm, 0.8cm), (5.6cm, 2.1cm), label: [`set_dialog_drawn`], dy: 8pt)
+  #node(3.0cm, 2.3cm, 5.2cm, 0.9cm, [`dialog_drawn`: dove l'ultimo\ frame ha messo i pulsanti])
+  #carrow((3.0cm, 2.75cm), (3.0cm, 3.7cm), label: [`button_at`], dx: 28pt)
+  #node(3.0cm, 4.2cm, 5.2cm, 0.9cm, [`mouse_on_dialog`: il clic\ esegue la forma del pulsante], fill: paper)
+]
+
+`DialogLayout` (`ui/dialog.rs`) spezza la domanda tra le parole, mette i
+pulsanti sotto, su più righe se servono, e centra il tutto sopra l'area
+messaggi, a ogni frame. Se una domanda è troppo lunga ne perde la fine, mai un
+pulsante; se non c'è posto neanche per una riga, la domanda si fa nell'area
+messaggi con gli stessi tasti. Mentre è aperta un clic fuori dai pulsanti non
+fa nulla, e aspettano anche i menu, la barra delle tab e un file trascinato
+sulla finestra grafica (`prompt_open`); la rotella fuori dalla domanda scorre
+le finestre sotto.
+
++ *I pulsanti stanno nella keymap transitoria.* La finestra di una domanda
+  vive quanto la domanda: chi la toglie, la sostituisce o la annulla toglie
+  una cosa sola. Scartata: una finestra flottante con un suo buffer, che
+  avrebbe spostato il focus --- e la risposta agisce sul buffer in cui si è
+  chiesto ---, eseguito gli hook dei buffer e lasciato qualcosa da chiudere a
+  ogni via d'uscita.
++ *Un clic preme ciò che è stato disegnato.* Il posto dei pulsanti lo tiene
+  l'ultimo frame, come il rettangolo di una finestra, e cade con la keymap: un
+  clic arrivato prima che una domanda nuova sia sullo schermo non le risponde,
+  anche se il pulsante di prima era lì.
++ *Il secondo clic di un doppio clic non risponde.* Le domande di
+  `save-some-buffers` si seguono con i pulsanti nello stesso posto: un doppio
+  clic risponderebbe anche a quella che nessuno ha letto.
++ *All'inizio è scelto No.* Un `<ret>` battuto prima di leggere vale come
+  chiudere la domanda. Fanno eccezione `ask-confirm`, che esiste per
+  confermare con `<ret>`, e `save-some-buffers`, dove salvare non perde nulla.
++ *In `yes-or-no` la parola si scrive intera.* Una domanda può comparire da
+  sola --- un file salvato in background che è cambiato sul disco --- mentre
+  si sta scrivendo. Scartato: `y` che sceglie Yes e `<ret>` che preme, perché
+  una parola che finisce per y e un a capo avrebbero risposto sì. `<ret>` dopo
+  qualcosa che non è una risposta la fa riscrivere, e lo spazio non preme.
++ *Una domanda non ne scalza un'altra.* Con una finestra già aperta `ask` dà
+  errore, come un secondo prompt: la prima sparirebbe senza che chi l'ha fatta
+  abbia una risposta. Lo dà anche a un lavoro in background, come
+  `minibuffer-read`. Un testo incollato mentre si chiede non va da nessuna
+  parte.
++ *Con il mouse sempre, non solo dopo un clic.* Emacs usa la finestra di
+  dialogo quando il comando è partito dal mouse. Qui basta che il mouse sia
+  dell'editor: la stessa domanda ha sempre lo stesso aspetto, e i tasti
+  rispondono in ogni caso.
 
 === I buffer <primitive-buffer>
 
@@ -12190,7 +12259,8 @@ successiva: quando non ne ha in volo e non ha l'ultima, gli manda l'ultima,
 preceduta da `State` se `FrontEndState` è cambiato da quello che gli ha
 detto. `FrontEndState` porta ciò che un front-end legge oggi dall'ambiente o
 valutando Lisp --- `menu-bar-mode`, se la barra delle tab si vede,
-`mouse-mode`, se un prompt è aperto, lo stato di vim --- calcolato a ogni composizione come lo calcola la finestra
+`mouse-mode`, se un prompt o una domanda con i pulsanti aspetta la risposta
+(`EditorState::prompt_open`), lo stato di vim --- calcolato a ogni composizione come lo calcola la finestra
 (`Core::prompt_open`, `Core::vim_state`). Più client vedono la stessa
 fotografia, con lo stesso numero.
 
@@ -16401,6 +16471,7 @@ Le variabili che l'editor legge da Lisp:
   [`display-line-numbers-type`], [`t`], [I numeri di `display-line-numbers-mode`: `'relative` per la distanza dal punto, ogni altro valore per il numero della riga (@margine).],
   [`display-line-numbers-width`], [3], [Cifre minime del margine.],
   [`mouse-mode`], [`nil` (`t` in `init.lisp`)], [Il mouse all'editor invece che al terminale.],
+  [`use-dialog-box`], [`t`], [Con `mouse-mode`, le domande in una finestra con i pulsanti; `nil` per l'area messaggi e il minibuffer (@domande).],
   [`frame-width`, `frame-height`], [---], [Dimensioni correnti, scritte dal front-end.],
   [`lisp-path`], [vedi @percorsi-moduli], [Dove `require` ed `eval-file` cercano i moduli.],
   [`theme-path`], [vedi @percorsi-moduli], [Dove si cercano i temi.],

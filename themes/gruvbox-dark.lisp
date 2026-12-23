@@ -31,6 +31,10 @@
        (menu-selected       "#282828" "#83a598" ("bold"))
        (menu-disabled       "#928374" "#3c3836" nil)
 
+       ;; The buttons of a question, in the colours of the menus.
+       (dialog-button "#ebdbb2" "#3c3836" nil)
+       (dialog-button-selected "#282828" "#83a598" ("bold"))
+
        ;; The grammar
        (keyword             "#fb4934" nil       ("bold"))
        (type                "#fabd2f" nil       nil)

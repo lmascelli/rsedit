@@ -13,7 +13,7 @@ use crate::ui::{Menu, MenuItem, MenuItemId, MenuKind, MenuRequest};
 use std::collections::HashMap;
 
 /// What the echo area says to a menu while a prompt is open.
-const PROMPT_OPEN: &str = "Finish the current prompt, or cancel it with C-g";
+pub(super) const PROMPT_OPEN: &str = "Finish the current prompt, or cancel it with C-g";
 
 /// Returns EXP as the form a menu runs: a command's name as it is, which
 /// `run_command_form` calls as `M-x` would, a function as a call to it with
@@ -381,7 +381,7 @@ impl<B: BufferTrait> EditorState<B> {
         at: Option<(usize, usize)>,
         env: &Arc<Env<EditorState<B>>>,
     ) -> bool {
-        if self.minibuffer_is_open() {
+        if self.prompt_open() {
             self.set_echo_message(PROMPT_OPEN);
             return false;
         }
@@ -410,8 +410,9 @@ impl<B: BufferTrait> EditorState<B> {
     /// command hooks, `last-command` -- and returns whether it ran.
     ///
     /// Refused, with a message, when the menu has been resolved again since,
-    /// when the entry was greyed out, or while a prompt is open, which a
-    /// command asking a question of its own would stack another prompt on.
+    /// when the entry was greyed out, or while a prompt is open or a question
+    /// has its buttons up, which a command asking a question of its own would
+    /// stack another on, or take down unanswered.
     pub fn run_menu_item(&self, id: MenuItemId, env: &Arc<Env<EditorState<B>>>) -> bool {
         self.note_input_activity();
         let Some((command, enabled)) = self.menus(|menus| menus.action(id.generation, id.index))
@@ -423,7 +424,7 @@ impl<B: BufferTrait> EditorState<B> {
             self.set_echo_message("That menu entry cannot be chosen now");
             return false;
         }
-        if self.minibuffer_is_open() {
+        if self.prompt_open() {
             self.set_echo_message(PROMPT_OPEN);
             return false;
         }

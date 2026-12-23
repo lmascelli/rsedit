@@ -638,6 +638,9 @@ pub fn create_global_env<B: BufferTrait>()
         ELispExp::nil(),
     );
 
+    // A question is a window with buttons while the mouse is the editor's.
+    env.set_variable(crate::primitives::ask::USE_DIALOG_BOX.into(), ELispExp::t());
+
     // Leaving asks about the processes still running, as in Emacs.
     env.set_variable(
         crate::primitives::quit::CONFIRM_KILL_PROCESSES.into(),

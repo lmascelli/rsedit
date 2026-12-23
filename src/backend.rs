@@ -64,7 +64,7 @@ pub trait Backend {
     fn tab_bar_shown(&self) -> bool;
     /// `mouse-mode`: the mouse is the editor's.
     fn mouse_mode(&self) -> bool;
-    /// Returns whether a prompt is open.
+    /// Returns whether a prompt is open, or a question with buttons.
     fn prompt_open(&self) -> bool;
     /// Returns the current buffer's Vim state, or empty when it has none.
     fn vim_state(&self) -> String;
@@ -227,8 +227,7 @@ impl<B: BufferTrait> Backend for Local<'_, B> {
     }
 
     fn prompt_open(&self) -> bool {
-        self.value("major-mode", vec![ELispExp::string("*Minibuffer*".into())])
-            .is_ok_and(|mode| !mode.is_nil())
+        self.state.prompt_open()
     }
 
     fn vim_state(&self) -> String {

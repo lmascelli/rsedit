@@ -32,6 +32,7 @@ WHAT THE MOUSE DOES
         click the bar   open a menu of the menu bar
         click a tab     select it, on the tab bar; on its x, close it
         click the +     make a tab, after the selected one
+        click a button  answer the question it is in
         middle button   close the tab under the pointer
         wheel on tabs   go to the next tab, or to the one before
 
@@ -53,6 +54,18 @@ WHAT THE MOUSE DOES
     Each of these runs one of the commands in the SYNOPSIS, as a key runs
     its command: a click is one step to undo, like a key.
 
+QUESTIONS
+    While the editor reads the mouse, a question is asked in a window in
+    the middle of the screen, with a button for each answer: Yes and No,
+    OK and Cancel, or those a command gives it. Until it is answered a
+    click anywhere else does nothing, the menus and the tabs included; the
+    wheel still scrolls the windows behind it, to look before answering.
+    The second click of a double click answers nothing, so that it does
+    not answer the next question by mistake. Text pasted meanwhile goes
+    nowhere. The keys answer as well, and
+    `use-dialog-box' set to nil goes back to the questions with no window:
+    the `files' page has both, under QUESTIONS.
+
 THE DOUBLE CLICK IN A LIST
     The first click of a double click puts the cursor on a line; in a
     buffer whose mode names a command for the second, that command runs
@@ -67,8 +80,9 @@ THE DOUBLE CLICK IN A LIST
     buffer is asked before its major mode, the last turned on first.
 
 LIMITS
-    A click in a floating window does nothing, nor does the middle button
-    off the tab bar, nor a click past the tab bar's labels.
+    A click in a floating window does nothing, but on a button of a
+    question; nor does the middle button off the tab bar, nor a click past
+    the tab bar's labels.
     What each of the above does cannot be changed from Lisp, but for the
     double click in a list: the editor calls these commands by name, and a
     definition of your own under the same name does not replace them.
@@ -90,4 +104,5 @@ EXAMPLES
         (put 'todo-list-mode 'double-click-command 'todo-list-open)
 
 SEE ALSO
-    menus, windows, tabs, killing, text-scale, first-steps, configuration
+    menus, windows, tabs, files, killing, text-scale, first-steps,
+    configuration

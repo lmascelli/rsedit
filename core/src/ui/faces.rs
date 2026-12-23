@@ -145,11 +145,16 @@ impl Face {
     /// Additional emphasis on the current match, above the region.
     pub const ISEARCH_CURRENT: Face = Face(39);
 
+    /// A button of a question asked in a window of its own.
+    pub const DIALOG_BUTTON: Face = Face(40);
+    /// The button Return presses.
+    pub const DIALOG_BUTTON_SELECTED: Face = Face(41);
+
     /// The faces the editor names itself, with their ids: the first entries
     /// of the registry, so that Rust names them as constants. The order and
     /// the constants above agree, as
     /// `built_in_faces_are_interned_at_their_own_ids` checks.
-    pub const BUILT_IN: [(Face, &'static str); 40] = [
+    pub const BUILT_IN: [(Face, &'static str); 42] = [
         (Face::DEFAULT, "default"),
         (Face::REGION, "region"),
         (Face::MODE_LINE, "mode-line"),
@@ -190,6 +195,8 @@ impl Face {
         (Face::COMPLETION_MATCH, "completion-match"),
         (Face::MODE_LINE_PROJECT, "mode-line-project"),
         (Face::ISEARCH_CURRENT, "isearch-current"),
+        (Face::DIALOG_BUTTON, "dialog-button"),
+        (Face::DIALOG_BUTTON_SELECTED, "dialog-button-selected"),
     ];
 
     /// Returns the face called NAME, defining it if nothing has named it yet.
@@ -584,6 +591,14 @@ impl Default for Theme {
             Face::ISEARCH_CURRENT,
             Style {
                 underline: true,
+                bold: true,
+                ..Style::plain()
+            },
+        );
+        theme.set(
+            Face::DIALOG_BUTTON_SELECTED,
+            Style {
+                reverse: true,
                 bold: true,
                 ..Style::plain()
             },

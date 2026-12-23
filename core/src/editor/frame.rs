@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::modes::sexp;
-use crate::ui::{float_rect, scaled_cells, window_scale};
+use crate::ui::{DialogLayout, float_rect, scaled_cells, window_scale};
 
 /// The name of the minor mode that pairs the delimiter at point, in the
 /// buffers where it is on.
@@ -145,6 +145,18 @@ impl<B: BufferTrait> EditorState<B> {
         let theme = self.theme();
         let pending_input = self.pending_input();
         let prompt = self.transient_message();
+        // The question whose answers are buttons, copied out: the modes are
+        // not taken under the windows.
+        let dialog = self.modes(|modes| {
+            modes.dialog().map(|dialog| {
+                let labels: Vec<String> = dialog
+                    .buttons
+                    .iter()
+                    .map(|(label, _)| label.clone())
+                    .collect();
+                (dialog.question.clone(), labels, dialog.selected)
+            })
+        });
         let hint = self.prefix_hint();
         let mode_line_format = mode_line_format(env);
         let mode_line_directory = crate::ui::ModeLineDirectory {
@@ -192,8 +204,8 @@ impl<B: BufferTrait> EditorState<B> {
 
         // The tiled tree, the floats and the focus in one acquisition, with
         // the buffers they show.
-        let (views, separators, focused_window_id, echo_message, echo_area, tab_bar) = self
-            .windows_mut_with_buffers(|windows, buffers| {
+        let (mut views, separators, focused_window_id, echo_message, echo_area, tab_bar, drawn) =
+            self.windows_mut_with_buffers(|windows, buffers| {
                 let focused_window_id = windows.focused();
                 // The bar under the windows' lock, so that the tab it shows
                 // selected is the one whose windows are composed below.
@@ -281,15 +293,8 @@ impl<B: BufferTrait> EditorState<B> {
                 } else {
                     stored_message
                 };
-                // A question first, then what the keys being typed go on
-                // with, then the message: each is about something more
-                // recent than the next.
-                let said = [&prompt, &hint]
-                    .into_iter()
-                    .find(|text| !text.is_empty())
-                    .unwrap_or(&echo_message);
-                let echo_area = crate::ui::echo_rows(said, echo_limit, screen_width);
-                let tiled = Rect {
+                let echo_rows = |said: &str| crate::ui::echo_rows(said, echo_limit, screen_width);
+                let above = |echo_area: &[String]| Rect {
                     x: 0,
                     y: 0,
                     width: screen_width,
@@ -298,6 +303,26 @@ impl<B: BufferTrait> EditorState<B> {
                     // status line there would share a row with a message.
                     height: screen_height.saturating_sub(echo_area.len().max(1)),
                 };
+                // A question first, then what the keys being typed go on
+                // with, then the message: each is about something more
+                // recent than the next. A question with a window of its own
+                // is not said twice; one whose window has no room is asked
+                // here, as though it had none.
+                let under = if hint.is_empty() {
+                    &echo_message
+                } else {
+                    &hint
+                };
+                let drawn = dialog.as_ref().and_then(|(question, labels, _)| {
+                    DialogLayout::new(question, labels, above(&echo_rows(under)))
+                });
+                let said = if prompt.is_empty() || drawn.is_some() {
+                    under
+                } else {
+                    &prompt
+                };
+                let echo_area = echo_rows(said);
+                let tiled = above(&echo_area);
                 windows.root_mut().compute_tiled_views(
                     tiled,
                     focus,
@@ -406,8 +431,20 @@ impl<B: BufferTrait> EditorState<B> {
                     echo_message,
                     echo_area,
                     tab_bar,
+                    drawn,
                 )
             });
+        if let Some((_, _, selected)) = dialog {
+            // Over everything, and with the cursor, which one view has.
+            if let Some(drawn) = &drawn {
+                for view in &mut views {
+                    view.is_focused = false;
+                }
+                views.push(drawn.view(selected));
+            }
+            // Where the mouse finds it, until the next frame.
+            self.modes_mut(|modes| modes.set_dialog_drawn(drawn));
+        }
         // Each terminal the size of its window, now that the locks are given
         // back: its pty is told, and the next frame shows it.
         self.follow_terminal_windows(&terminals);

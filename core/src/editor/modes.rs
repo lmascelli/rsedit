@@ -657,6 +657,20 @@ impl<B: BufferTrait> EditorState<B> {
         self.modes(|modes| modes.transient_active())
     }
 
+    /// Returns whether a question whose answers are buttons is up: until it is
+    /// answered the mouse is its own.
+    pub(crate) fn dialog_is_open(&self) -> bool {
+        self.modes(|modes| modes.dialog().is_some())
+    }
+
+    /// Returns whether something with a window of its own waits for an answer,
+    /// the minibuffer or a question with buttons: a menu, a tab or a file
+    /// from the front end waits with it, since the answer is about the buffer
+    /// it was asked in.
+    pub fn prompt_open(&self) -> bool {
+        self.minibuffer_is_open() || self.dialog_is_open()
+    }
+
     /// Lets COMMAND be repeated by pressing KEY alone after it.
     pub(crate) fn set_repeat_key(&self, command: &str, key: KeyEvent) {
         self.modes_mut(|modes| modes.set_repeat_key(command, key));

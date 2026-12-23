@@ -5,7 +5,7 @@
 
 --------------------------------------------------
 * Fixes todo
-- [ ] a float window for getting answer with mouse with button like element in mouse mode
+- [X] a float window for getting answer with mouse with button like element in mouse mode
 
 --------------------------------------------------
 * Macro todo

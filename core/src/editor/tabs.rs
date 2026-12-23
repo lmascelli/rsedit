@@ -18,9 +18,14 @@ impl<B: BufferTrait> EditorState<B> {
     /// the command of its name with the tab's number, `(tab-select N)`,
     /// `(tab-close N)` or `(tab-new)`, with the command hooks and an undo
     /// group, as a menu entry does: a tab no longer there, or the
-    /// minibuffer's prompt open, changes nothing, as for the command typed.
+    /// minibuffer's prompt open, changes nothing, as for the command typed,
+    /// nor does it while a question has its buttons up.
     pub fn tab_bar_action(&self, action: TabBarAction, env: &Arc<Env<EditorState<B>>>) {
         self.note_input_activity();
+        if self.dialog_is_open() {
+            self.set_echo_message(super::menus::PROMPT_OPEN);
+            return;
+        }
         let (name, tab) = match action {
             TabBarAction::Select(tab) => ("tab-select", Some(tab)),
             TabBarAction::Close(tab) => ("tab-close", Some(tab)),

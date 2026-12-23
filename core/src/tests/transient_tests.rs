@@ -97,6 +97,7 @@ mod tests {
             on_unbound,
             message: "[k]".into(),
             owner: None,
+            dialog: None,
         }
     }
 

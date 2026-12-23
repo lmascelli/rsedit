@@ -543,6 +543,76 @@ pub struct TransientKeymap<B: BufferTrait> {
     /// What the map is the question of, when something stays open behind it
     /// and has to end with it; `None` for a map that leaves nothing behind.
     pub owner: Option<&'static str>,
+    /// The buttons the answers are shown as, in a window of their own; `None`
+    /// for a map whose message goes to the echo area.
+    pub dialog: Option<Dialog<B>>,
+}
+
+/// A question whose answers are buttons, to press with the mouse or with the
+/// keys of the map it belongs to: it lives as long as the map does, so that a
+/// question answered, replaced or taken down leaves no window behind.
+#[derive(Clone, Debug)]
+pub struct Dialog<B: BufferTrait> {
+    pub question: String,
+    /// Each button's label, and what pressing it runs.
+    pub buttons: Vec<(String, ELispExp<B>)>,
+    /// Which of them Return presses.
+    pub selected: usize,
+    /// Which of them was selected to begin with.
+    first: usize,
+    /// The answer being typed out, where one letter is not enough to give it.
+    typed: String,
+}
+
+impl<B: BufferTrait> Dialog<B> {
+    /// Returns QUESTION with BUTTONS, the one at SELECTED selected.
+    pub fn new(question: String, buttons: Vec<(String, ELispExp<B>)>, selected: usize) -> Self {
+        Self {
+            question,
+            buttons,
+            selected,
+            first: selected,
+            typed: String::new(),
+        }
+    }
+
+    /// Selects the button COUNT after the one selected, round the ends, and
+    /// forgets what was being typed.
+    pub fn select_next(&mut self, count: isize) {
+        let buttons = self.buttons.len().max(1) as isize;
+        self.selected = (self.selected as isize + count % buttons).rem_euclid(buttons) as usize;
+        self.typed.clear();
+    }
+
+    /// Takes one more letter of an answer typed out, or takes the last one
+    /// back with `None`: the button whose label has been typed whole is
+    /// selected, and until one is, the first selected.
+    pub fn type_letter(&mut self, letter: Option<char>) {
+        match letter {
+            Some(letter) => self.typed.extend(letter.to_lowercase()),
+            None => drop(self.typed.pop()),
+        }
+        self.selected = self.typed_button().unwrap_or(self.first);
+    }
+
+    /// Returns the button whose label is what has been typed.
+    fn typed_button(&self) -> Option<usize> {
+        self.buttons
+            .iter()
+            .position(|(label, _)| label.to_lowercase() == self.typed)
+    }
+
+    /// Returns what pressing the selected button runs, or `None` when what
+    /// has been typed is no answer: it is forgotten, to be typed again.
+    pub fn press(&mut self) -> Option<ELispExp<B>> {
+        if !self.typed.is_empty() && self.typed_button().is_none() {
+            self.typed.clear();
+            return None;
+        }
+        self.buttons
+            .get(self.selected)
+            .map(|(_, form)| form.clone())
+    }
 }
 
 impl<B: BufferTrait> TransientKeymap<B> {
@@ -557,6 +627,7 @@ impl<B: BufferTrait> TransientKeymap<B> {
             on_unbound: OnUnbound::Release,
             message: format!("[{}]", describe_keys(&[key])),
             owner: None,
+            dialog: None,
         }
     }
 }

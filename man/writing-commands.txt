@@ -194,10 +194,12 @@ THE TIME OF DAY
 
 ASKING SOMETHING ELSE
     A question that is not one of the arguments is asked with
-    `minibuffer-read', or with `y-or-n' and `yes-or-no' for a yes or a no:
-    the `minibuffer' and `files' pages have them. They return before the
-    answer comes, and give it to a function of yours, because a prompt
-    does not stop the editor: it goes on drawing while you type.
+    `minibuffer-read', with `y-or-n' and `yes-or-no' for a yes or a no,
+    with `ask-confirm' for an OK, or with `ask-buttons' for one of a few
+    answers of your own: the `minibuffer' and `files' pages have them.
+    They return before the answer comes, and give it to a function of
+    yours, because a prompt does not stop the editor: it goes on drawing
+    while you type.
 
 MARKING TEXT
     A command that has found something shows where with an overlay, a

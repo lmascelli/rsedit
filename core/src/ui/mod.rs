@@ -6,6 +6,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <frame>`.
 mod compose;
+mod dialog;
 mod echo_area;
 mod faces;
 pub(crate) mod fill_column;
@@ -31,6 +32,7 @@ pub use compose::{
     Separator, SpotMarks, compose_layout, window_highlights,
 };
 pub(crate) use compose::{hl_line_highlights, window_scale};
+pub use dialog::DialogLayout;
 pub use echo_area::echo_rows;
 pub use faces::{Color, Face, NAMED_COLORS, Style, Theme, UnderlineStyle, XTERM_COLORS};
 pub use fill_column::FillColumnGuide;

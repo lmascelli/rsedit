@@ -394,6 +394,11 @@ impl<B: BufferTrait> EditorState<B> {
         self.windows_mut(|windows| windows.register_click(x, y))
     }
 
+    /// Forgets the last click: see [`Windows::forget_click`].
+    pub(super) fn forget_click(&self) {
+        self.windows_mut(|windows| windows.forget_click());
+    }
+
     /// Ends the drag in progress, and returns it.
     pub(super) fn take_mouse_drag(&self) -> Option<MouseDrag> {
         self.windows_mut(|windows| windows.take_drag())
