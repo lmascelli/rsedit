@@ -144,19 +144,15 @@ primitive!(define_kbd_macro, args, env, ctx, {
     ]);
     env.set_function(
         name.clone(),
-        ELispExp::lambda(risp::Lambda {
-            params: Vec::new(),
-            optionals: Vec::new(),
-            rest: None,
-            body: vec![body],
-            env: env.clone(),
-            // The keys, said in the definition: `describe-function` on a macro
-            // should show what it presses, which is the only thing there is to
-            // know about it.
-            doc: Some(std::sync::Arc::new(format!(
-                "Keyboard macro: press {spelling}.\n\nMade with `define-kbd-macro'."
-            ))),
-        }),
+        ELispExp::lambda(
+            risp::Lambda::new(Vec::new(), vec![body], env.clone())
+                // The keys, said in the definition: `describe-function` on a macro
+                // should show what it presses, which is the only thing there is to
+                // know about it.
+                .with_doc(std::sync::Arc::new(format!(
+                    "Keyboard macro: press {spelling}.\n\nMade with `define-kbd-macro'."
+                ))),
+        ),
     );
     ctx.register_command(&name, Vec::new());
     Ok(ELispExp::symbol(name.as_str().into()))

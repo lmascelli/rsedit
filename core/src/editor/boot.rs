@@ -214,7 +214,7 @@ pub(crate) fn top_level<B: BufferTrait>(
     env: &Arc<Env<EditorState<B>>>,
 ) -> Arc<Env<EditorState<B>>> {
     let mut env = env.clone();
-    while let Some(parent) = env.parent.clone() {
+    while let Some(parent) = env.parent().cloned() {
         env = parent;
     }
     env

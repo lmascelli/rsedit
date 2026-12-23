@@ -316,17 +316,14 @@ primitive!(close_buffer, args, env, ctx, {
         // buffer was being asked about kept somewhere: two questions open at
         // once would be two lambdas, where a slot would be one of them
         // overwriting the other.
-        let kill = ELispExp::lambda(Lambda {
-            params: Vec::new(),
-            optionals: Vec::new(),
-            rest: None,
-            body: vec![ELispExp::form(vec![
+        let kill = ELispExp::lambda(Lambda::new(
+            Vec::new(),
+            vec![ELispExp::form(vec![
                 ELispExp::symbol("close-buffer--confirmed".into()),
                 ELispExp::string(target.clone()),
             ])],
-            env: env.clone(),
-            doc: None,
-        });
+            env.clone(),
+        ));
         eval(
             &ELispExp::form(vec![
                 ELispExp::symbol("yes-or-no".into()),

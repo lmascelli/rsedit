@@ -1237,6 +1237,7 @@ dalla tabella (@decisioni-stato).
   header: ([Metodo del trait], [Implementazione]),
   [`consume_fuel(n)`], [Prima `C-g`: se il thread è dentro un comando a cui è stato chiesto di fermarsi, l'errore `quit` (@interruzione). Poi il `FuelMeter` del campo `fuel`, senza lock; `Exhausted` diventa `OutOfFuel`.],
   [`log_diagnostic(msg)`], [`Log::append`: la riga va nella lista; il file lo scrive il watchdog (`Log::flush`).],
+  [`cache_macro_expansions()`], [`true`: ogni punto di chiamata di una macro la espande una volta e poi valuta la stessa espansione, finché il nome resta legato alla stessa macro; come Emacs, che espande le macro di un file mentre lo carica. Le macro dell'editor dipendono solo dai loro argomenti; una macro di configurazione che legge stato globale nell'espansione non la rifà quando quello cambia.],
   [`with_unwind(cleanup)`], [Esegue la pulizia di un `unwind-protect` con il carburante che resta e, finito quello, con una riserva di 100.000 passi, che non passa alla valutazione ordinaria e non si ricarica fino al prossimo scope esterno. `C-g` non la ferma.],
   [`begin_thread_evaluation()`], [`arm_thread()`: il nuovo thread riceve il budget configurato.],
   [`push_call_frame` / `pop_call_frame` / `call_frame_depth` / `truncate_call_frames`], [La pila delle chiamate del thread per questo editor (`editor/call_stack.rs`), senza lock, che `report_error` legge come backtrace.],

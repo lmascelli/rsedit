@@ -421,6 +421,13 @@ impl<B: BufferTrait> LispContext for EditorState<B> {
         Log::append(&self.log, msg);
     }
 
+    // Each call site of a macro expands once, as in Emacs, which expands the
+    // macros of a file as it loads it; a macro defined again expands again.
+    // The editor's own macros depend only on their arguments.
+    fn cache_macro_expansions(&self) -> bool {
+        true
+    }
+
     fn with_unwind<R>(&self, cleanup: impl FnOnce() -> R) -> R {
         // To its end, whatever a C-g asks: it puts back what the command
         // changed.

@@ -339,7 +339,7 @@ primitive!(help_macro_doc, args, env, _ctx, {
     let mut arglist: Vec<ELispExp<B>> = lambda
         .params
         .iter()
-        .map(|param| ELispExp::string(param.clone()))
+        .map(|param| ELispExp::string(param.to_string()))
         .collect();
     if !lambda.optionals.is_empty() {
         arglist.push(ELispExp::string("&optional".into()));
@@ -347,12 +347,12 @@ primitive!(help_macro_doc, args, env, _ctx, {
             lambda
                 .optionals
                 .iter()
-                .map(|param| ELispExp::string(param.clone())),
+                .map(|param| ELispExp::string(param.to_string())),
         );
     }
     if let Some(rest) = &lambda.rest {
         arglist.push(ELispExp::string("&rest".into()));
-        arglist.push(ELispExp::string(rest.clone()));
+        arglist.push(ELispExp::string(rest.to_string()));
     }
     // `defmacro' leaves the docstring as the first form of the body, where
     // `defun' keeps it apart; a string followed by more body is one.

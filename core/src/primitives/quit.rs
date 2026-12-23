@@ -344,13 +344,9 @@ fn continue_async<B: BufferTrait>(
     if !has_unsaved_work(ctx, name) {
         return continue_async(ctx, env, rest, after, all);
     }
-    let callback = ELispExp::lambda(risp::Lambda {
-        params: vec!["ok".into()],
-        optionals: Vec::new(),
-        rest: None,
-        env: env.clone(),
-        doc: None,
-        body: vec![ELispExp::form(vec![
+    let callback = ELispExp::lambda(risp::Lambda::new(
+        vec!["ok".into()],
+        vec![ELispExp::form(vec![
             ELispExp::symbol("if".into()),
             ELispExp::symbol("ok".into()),
             ELispExp::form(vec![
@@ -364,7 +360,8 @@ fn continue_async<B: BufferTrait>(
                 ELispExp::string("Save sequence stopped; unsaved buffers preserved".into()),
             ]),
         ])],
-    });
+        env.clone(),
+    ));
     super::file_io::save_named(ctx, &env, name, None, callback)
 }
 
@@ -407,13 +404,9 @@ primitive!(save_some_async_answer, args, env, ctx, {
             continue_async(ctx, env, &names, &after, true)
         }
         "save" => {
-            let callback = ELispExp::lambda(risp::Lambda {
-                params: vec!["ok".into()],
-                optionals: Vec::new(),
-                rest: None,
-                env: env.clone(),
-                doc: None,
-                body: vec![ELispExp::form(vec![
+            let callback = ELispExp::lambda(risp::Lambda::new(
+                vec!["ok".into()],
+                vec![ELispExp::form(vec![
                     ELispExp::symbol("if".into()),
                     ELispExp::symbol("ok".into()),
                     ELispExp::form(vec![
@@ -427,7 +420,8 @@ primitive!(save_some_async_answer, args, env, ctx, {
                         ELispExp::string("Save sequence stopped; unsaved buffers preserved".into()),
                     ]),
                 ])],
-            });
+                env.clone(),
+            ));
             super::file_io::save_named(ctx, &env, name, None, callback)
         }
         _ => Ok(ELispExp::nil()),

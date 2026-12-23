@@ -873,14 +873,11 @@ pub(super) fn ask_confirmation<B: BufferTrait>(
     let answer = |function: &str, message: Option<&str>| {
         let mut call = vec![ELispExp::symbol(function.into()), ELispExp::number(id as f64)];
         call.extend(message.map(|message| ELispExp::string(message.to_string())));
-        ELispExp::lambda(risp::Lambda {
-            params: Vec::new(),
-            optionals: Vec::new(),
-            rest: None,
-            env: env.clone(),
-            doc: None,
-            body: vec![ELispExp::form(call)],
-        })
+        ELispExp::lambda(risp::Lambda::new(
+            Vec::new(),
+            vec![ELispExp::form(call)],
+            env.clone(),
+        ))
     };
     super::ask::yes_or_no(
         &[

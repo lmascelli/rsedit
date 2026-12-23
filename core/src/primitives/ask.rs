@@ -109,20 +109,17 @@ primitive!(yes_or_no, args, env, ctx, {
     // A one-argument lambda rather than a form, because the minibuffer calls
     // its confirm callback *with* what was typed -- so this has to be
     // something callable, and a form is not.
-    let confirm = ELispExp::lambda(Lambda {
-        params: vec!["answer".to_string()],
-        optionals: Vec::new(),
-        rest: None,
-        body: vec![ELispExp::form(vec![
+    let confirm = ELispExp::lambda(Lambda::new(
+        vec!["answer".to_string()],
+        vec![ELispExp::form(vec![
             ELispExp::symbol("ask--typed".into()),
             ELispExp::symbol("answer".into()),
             args::quoted(ELispExp::string(prompt.clone())),
             args::quoted(on_yes.clone()),
             args::quoted(on_no.clone()),
         ])],
-        env: env.clone(),
-        doc: None,
-    });
+        env.clone(),
+    ));
 
     let read = ELispExp::form(vec![
         ELispExp::symbol("minibuffer-read".into()),
