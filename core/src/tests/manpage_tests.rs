@@ -341,19 +341,22 @@ mod tests {
     #[test]
     fn manpath_is_built_from_the_variable_with_the_platforms_separator() {
         let (ctx, env) = editor();
-        let joined = text_of(&run(
-            r#"(manpage--join '("/one" "/two") (path-separator))"#,
-            &env,
-            &ctx,
-        ));
-        assert_eq!(
-            joined,
-            if cfg!(windows) {
-                "/one;/two"
-            } else {
-                "/one:/two"
-            }
-        );
+        let separator = if cfg!(windows) { ";" } else { ":" };
+        // An empty directory in front stands for the system's own places, as
+        // in MANPATH=:/one, and has to reach `man` like the others.
+        for (path, expected) in [
+            (r#"'("/one" "/two")"#, format!("/one{separator}/two")),
+            (r#"'("" "/one")"#, format!("{separator}/one")),
+        ] {
+            run(&format!("(setq manpage-path {path})"), &env, &ctx);
+            run(
+                r#"(manpage--system-page "rsedit-no-such-page")"#,
+                &env,
+                &ctx,
+            );
+            let given = text_of(&run(r#"(getenv "MANPATH")"#, &env, &ctx));
+            assert_eq!(given, expected, "for {path}");
+        }
     }
 
     // ----------------------------------------------------------------

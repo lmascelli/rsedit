@@ -62,17 +62,6 @@ puts text in it or reads it, which gives it the latest kill; nil, nothing.")
 ;; Shells
 ;; ---------------------------------------------------------------------------
 
-(defun term--property (plist key)
-  "The value under KEY in the property list PLIST, or nil."
-  (let ((rest plist)
-        (found nil))
-    (while rest
-      (if (eq (car rest) key)
-          (progn (setq found (car (cdr rest)))
-                 (setq rest nil))
-          (setq rest (cdr (cdr rest)))))
-    found))
-
 (defun term--shells ()
   "The entries of `term-shells' for the machine of the working directory."
   (cdr (or (assq (host-system-type) term-shells) (assq t term-shells))))
@@ -99,7 +88,7 @@ Example:
         shells
         (progn
           (dolist (shell shells)
-            (when (term--installed-p (term--property (cdr shell) :program) programs)
+            (when (term--installed-p (plist-get (cdr shell) :program) programs)
               (setq found (cons shell found))))
           (reverse found)))))
 
@@ -110,7 +99,7 @@ Example:
     (if (and login (> (length login) 0))
         (let ((name (intern (file-name-nondirectory login))))
           (list name :program login
-                :args (term--property (cdr (assq name shells)) :args)))
+                :args (plist-get (cdr (assq name shells)) :args)))
         (or (car (term-installed-shells shells)) (car shells)))))
 
 (defun term--shell-candidates (input)
@@ -150,8 +139,8 @@ or nil."
   (term--pass-exceptions)
   (let ((name (term--free-name))
         (remote (file-remote-p (working-directory))))
-    (when (term-start name (term--property (cdr shell) :program)
-                      (term--property (cdr shell) :args) 'term--event)
+    (when (term-start name (plist-get (cdr shell) :program)
+                      (plist-get (cdr shell) :args) 'term--event)
       (with-current-buffer
        name
        (lambda ()

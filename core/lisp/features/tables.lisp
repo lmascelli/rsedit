@@ -1124,10 +1124,6 @@ off a group with rows both above and below it; nil when there is none."
 ;; the references are read once for each formula, and the value of a cell is kept
 ;; beside it until the cell is filled.
 
-(defun tables--fail (text &rest arguments)
-  "Signal the error TEXT, a format for ARGUMENTS."
-  (signal 'error (list (apply 'format (cons text arguments)))))
-
 (defun tables--why (error)
   "What ERROR, one that a handler caught, says."
   (cond ((and (consp error) (eq (car error) 'error) (stringp (nth 1 error)))
@@ -1226,7 +1222,7 @@ COOKIES the row of cookies, or nil, and VALUES a vector like CELLS, for
   (if (and (>= row 1) (<= row (tables--sheet-rows sheet))
            (>= column 1) (<= column (nth 1 sheet)))
       (aref (aref (nth 0 sheet) (- row 1)) (- column 1))
-      (tables--fail "no cell @%d$%d" row column)))
+      (error "no cell @%d$%d" row column)))
 
 (defun tables--set-cell (sheet row column text)
   "Make TEXT that of the cell at ROW and COLUMN of SHEET."
@@ -1240,7 +1236,7 @@ symbol empty."
          (kept (aref (aref (nth 7 sheet) (- row 1)) (- column 1))))
     (or (deref kept)
         (let ((text (deref cell)))
-          (when (string= text "#ERROR") (tables--fail "@%d$%d holds an error" row column))
+          (when (string= text "#ERROR") (error "@%d$%d holds an error" row column))
           (reset kept (cond ((string= text "") 'empty)
                             ((tables--number-p text) (tables--number text))
                             (t text)))))))
@@ -1268,7 +1264,7 @@ non-nil, for the end of a range."
 with -1 or +1 after it for a row further up or down."
   (save-match-data
     (unless (string-match "^([-+]?)(I+)([-+][0-9]+)?$" spec)
-      (tables--fail "no row @%s" spec))
+      (error "no row @%s" spec))
     (let ((from (match-string 1 spec))
           (count (length (match-string 2 spec)))
           (offset (match-string 3 spec))
@@ -1281,7 +1277,7 @@ with -1 or +1 after it for a row further up or down."
             (when (< rule row) (setq over (+ over 1))))
           (setq count (if (string= from "-") (- (+ over 1) count) (+ over count)))))
       (let ((above (if (>= count 1) (nth (- count 1) rules) nil)))
-        (cond ((null above) (tables--fail "no separator @%s" spec))
+        (cond ((null above) (error "no separator @%s" spec))
               ((null offset) (if last above (+ above 1)))
               ((string-prefix-p "-" offset) (+ above 1 (tables--offset offset)))
               (t (+ above (tables--offset offset))))))))
@@ -1307,7 +1303,7 @@ from COLUMN; nil is COLUMN."
       (dolist (name (nth 4 sheet))
         (setq at (+ at 1))
         (when (and (null found) (string= name wanted)) (setq found at)))
-      (or found (tables--fail "no column $%s" spec))))))
+      (or found (error "no column $%s" spec))))))
 
 (defun tables--split-reference (text)
   "(ROW COLUMN) of TEXT, @ROW$COLUMN: the texts after the @ and the $, nil for
@@ -1443,7 +1439,7 @@ digits after the point, or as many as it has when nil, and nothing for nil."
         (t
          (let ((text (string-join (split-string (format "%s" value)) " ")))
            (when (string-match-p "[|]" text)
-             (tables--fail "a cell cannot hold a |"))
+             (error "a cell cannot hold a |"))
            text))))
 
 ;; ---------------------------------------------------------------------------
@@ -1483,7 +1479,7 @@ digits after the point, or as many as it has when nil, and nothing for nil."
                                          (string-trim (match-string 2 formula)))
                                    split)))
                 ((not (string= (string-trim formula) ""))
-                 (tables--fail "no formula: %s" (string-trim formula)))))
+                 (error "no formula: %s" (string-trim formula)))))
         split))))
 
 (defun tables--formula-lines (last)
@@ -1507,7 +1503,7 @@ digits after the point, or as many as it has when nil, and nothing for nil."
 column, $N, and a number for a cell, @N$N."
   (let ((reference (tables--split-reference target)))
     (unless (nth 1 reference)
-      (tables--fail "%s is neither a column, $N, nor a cell, @N$N" target))
+      (error "%s is neither a column, $N, nor a cell, @N$N" target))
     (let ((row (if (car reference) (tables--row-number sheet (car reference) 0 nil) nil))
           (column (tables--column-number sheet (nth 1 reference) 0)))
       ;; That there is one.
@@ -1541,7 +1537,7 @@ cannot be read."
             (if (car cells)
                 (setq single (cons ready single))
                 (setq whole (cons ready whole))))
-        (error (tables--fail "Formula %s: %s" (car formula) (tables--why error)))))
+        (error (error "Formula %s: %s" (car formula) (tables--why error)))))
     (append (reverse whole) (reverse single))))
 
 (defun tables--plan (sheet formulas only)
@@ -1775,7 +1771,7 @@ fill those only."
                                         (tables--prepare sheet (apply 'append lines))
                                         cells))))
          (unless (and (equal buffer (current-buffer)) (= tick (buffer-modified-tick)))
-           (tables--fail "A formula changed the buffer: the table is left as it was"))
+           (error "A formula changed the buffer: the table is left as it was"))
          (list kind (tables--sheet-items sheet items) place))))
     (save-excursion
       (tables--write-formulas (nth 1 (tables--bounds)) old lines indentation))
@@ -1853,7 +1849,7 @@ one to sort by, counted from 0."
         (lambda (index) (funcall criterion (or (nth column (nth index items)) "")))
         (progn
           (unless (string-match-p "^[ \t]*['(@$]" criterion)
-            (tables--fail "No criterion %s" criterion))
+            (error "No criterion %s" criterion))
           (let ((sheet (tables--sheet kind items))
                 (form (car (tables--read-formula criterion)))
                 (references nil)
@@ -2134,7 +2130,7 @@ cell when SINGLE is non-nil: SOURCE is its formula, \"\" when it has none."
          (index 0)
          (cells nil)
          (source ""))
-    (when (null (nth 1 place)) (tables--fail "Not in a cell"))
+    (when (null (nth 1 place)) (error "Not in a cell"))
     (dolist (item items)
       (when (and (<= index (car place)) (not (symbolp item))) (setq row (+ row 1)))
       (setq index (+ index 1)))

@@ -268,10 +268,6 @@ line names none."
           compilation-severity-patterns)
     found))
 
-(defun compilation--trim (text)
-  "TEXT without the blanks around it."
-  (if (string-match "^[ \t]*(.*?)[ \t\r]*$" text) (match-string 1 text) text))
-
 (defun compilation--finding (location text before)
   "The finding the line TEXT naming LOCATION makes, BEFORE the line above."
   (let ((said (or (compilation--severity text)
@@ -280,7 +276,7 @@ line names none."
         (column (if (nth 2 location) (string-to-number (nth 2 location)) 1)))
     (list :start (cons (max 1 line) (max 0 (- column 1)))
           :severity (if said (nth 0 said) compilation-default-severity)
-          :message (or (nth 1 said) (compilation--trim text))
+          :message (or (nth 1 said) (string-trim text))
           :code (nth 2 said))))
 
 (defun compilation--key (buffer)

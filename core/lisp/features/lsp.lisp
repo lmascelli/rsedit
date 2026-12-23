@@ -96,15 +96,6 @@ one that no longer reads, and stopped.")
 ;; Small helpers
 ;; ---------------------------------------------------------------------------
 
-(defun lsp--prop (plist key)
-  "The value after KEY in the property list PLIST, or nil."
-  (let ((found nil))
-    (while (and plist (not found))
-      (if (eq (car plist) key)
-          (setq found (cdr plist))
-          (setq plist (cdr (cdr plist)))))
-    (car found)))
-
 (defun lsp--true-p (value)
   "t when the JSON VALUE is neither absent, false nor null."
   (and value (not (eq value 'false)) (not (eq value 'null))))
@@ -117,20 +108,13 @@ one that no longer reads, and stopped.")
       (setq items (cons (aref vector i) items)))
     items))
 
-(defun lsp--without (item list)
-  "LIST without the elements `equal' to ITEM."
-  (let ((kept nil))
-    (dolist (each list)
-      (unless (equal each item) (setq kept (cons each kept))))
-    (reverse kept)))
-
 (defun lsp--label (server)
   "The name SERVER's entry gives it, for messages."
   (nth 1 (get server 'entry)))
 
 (defun lsp--option (server key)
   "The value of the property KEY in SERVER's entry of `lsp-servers'."
-  (lsp--prop (nthcdr 3 (get server 'entry)) key))
+  (plist-get (nthcdr 3 (get server 'entry)) key))
 
 (defun lsp--entry (mode)
   "The first server entry for MODE, its mode default, or nil."
@@ -156,7 +140,7 @@ Example:
 
 (defun lsp--language (entry)
   "The language ENTRY names for its mode's files."
-  (or (lsp--prop (nthcdr 3 entry) :language)
+  (or (plist-get (nthcdr 3 entry) :language)
       (let ((mode (symbol-name (car entry))))
         (if (string-suffix-p "-mode" mode)
             (substring mode 0 (- (length mode) 5))
@@ -314,27 +298,27 @@ the request is still current, in place of the usual error message."
   ;; Every request leaves from here, so every answer is about the text of now.
   (lsp--flush server)
   (let ((id (+ 1 (or (get server 'last-id) 0)))
-        (buffer (lsp--prop options :buffer)))
-    (when (lsp--prop options :replace)
+        (buffer (plist-get options :buffer)))
+    (when (plist-get options :replace)
       (lsp--cancel-requests server buffer (list method)))
     (put server 'last-id id)
     (put server 'requests
          (cons (list id method callback buffer
                      (and buffer (buffer-get 'lsp-version buffer))
-                     (and (lsp--prop options :timed) lsp--now)
+                     (and (plist-get options :timed) lsp--now)
                      (and buffer (buffer-modified-tick buffer))
                      (and buffer (buffer-get 'lsp-uri buffer))
-                     (lsp--prop options :on-error))
+                     (plist-get options :on-error))
                (get server 'requests)))
     (let ((message (make-map "jsonrpc" "2.0" "id" id "method" method)))
       (lsp--send server (if params (map-insert message "params" params) message)))
-    (if (lsp--prop options :timed) (lsp--clock-start))
+    (if (plist-get options :timed) (lsp--clock-start))
     id))
 
 (defun lsp--drop-request (server id)
   "The request ID of SERVER, after taking it from those waiting; nil if none."
   (let ((request (assoc id (get server 'requests))))
-    (if request (put server 'requests (lsp--without request (get server 'requests))))
+    (if request (put server 'requests (remove request (get server 'requests))))
     request))
 
 (defun lsp--cancel-requests (server buffer methods)
@@ -731,7 +715,7 @@ notification."
           ((equal kind "report")
            (if (stringp text) (lsp--log server text)))
           ((equal kind "end")
-           (put server 'progress (lsp--without known (get server 'progress)))
+           (put server 'progress (remove known (get server 'progress)))
            (lsp--say server (format "%s done" (if known (cdr known) "work"))))))
   nil)
 
@@ -975,7 +959,7 @@ changed for `lsp-send-delay'."
 (defun lsp--server-for (file entry)
   "The server for FILE under ENTRY, made and started if need be; timeout when
 its root is not known yet."
-  (let* ((function (lsp--prop (nthcdr 3 entry) :root))
+  (let* ((function (plist-get (nthcdr 3 entry) :root))
          (override (if function
                        (funcall function file)
                        (run-hook-with-args-until-success "lsp-root-functions" file)))
@@ -1036,7 +1020,7 @@ turning lsp-mode off where it cannot be one."
 
 (defun lsp--close (server document)
   "nil, after taking DOCUMENT from SERVER's, and telling SERVER when it has it."
-  (put server 'documents (lsp--without document (get server 'documents)))
+  (put server 'documents (remove document (get server 'documents)))
   (if (eq (get server 'state) 'ready)
       (lsp--notify server "textDocument/didClose"
                    (make-map "textDocument" (make-map "uri" (nth 1 document)))))
@@ -1044,7 +1028,7 @@ turning lsp-mode off where it cannot be one."
 
 (defun lsp--detach (buffer)
   "nil, after BUFFER is no longer a document, nor waiting to be one."
-  (setq lsp--waiting (lsp--without buffer lsp--waiting))
+  (setq lsp--waiting (remove buffer lsp--waiting))
   (let* ((server (buffer-get 'lsp-server buffer))
          (document (and server (assoc buffer (get server 'documents)))))
     (when server
@@ -1106,7 +1090,7 @@ saved, when the server wants to know."
 
 (defun lsp--closed ()
   "nil, after closing the document of the buffer `closed-buffer-name'."
-  (setq lsp--waiting (lsp--without closed-buffer-name lsp--waiting))
+  (setq lsp--waiting (remove closed-buffer-name lsp--waiting))
   (dolist (server lsp--servers)
     (dolist (document (get server 'documents))
       (if (equal (car document) closed-buffer-name)
@@ -1120,7 +1104,7 @@ lsp-mode with its major mode closed, servers left with no documents stopped."
   (dolist (buffer lsp--waiting)
     (if (member buffer (all-buffer-names))
         (with-current-buffer buffer (lambda () (lsp--attach)))
-        (setq lsp--waiting (lsp--without buffer lsp--waiting))))
+        (setq lsp--waiting (remove buffer lsp--waiting))))
   (dolist (server lsp--servers)
     (dolist (document (get server 'documents))
       (if (minor-mode-p 'lsp-mode (car document))
@@ -1280,12 +1264,12 @@ as they came, whose findings now touch RANGE, (START . END)."
     ;; The store keeps a producer's findings in the order they came: the
     ;; place of one among the server's is the place of its diagnostic.
     (dolist (finding (findings-for-file file))
-      (when (equal (symbol-name (lsp--prop finding :producer)) server)
-        (let ((unit (lsp--prop finding :unit))
+      (when (equal (symbol-name (plist-get finding :producer)) server)
+        (let ((unit (plist-get finding :unit))
               (diagnostic (nth at raw)))
           (if (and diagnostic
-                   (<= (lsp--offset (lsp--prop finding :start) unit) (cdr range))
-                   (>= (lsp--offset (lsp--prop finding :end) unit) (car range)))
+                   (<= (lsp--offset (plist-get finding :start) unit) (cdr range))
+                   (>= (lsp--offset (plist-get finding :end) unit) (car range)))
               (setq chosen (cons diagnostic chosen))))
         (setq at (+ at 1))))
     (apply 'vector (reverse chosen))))

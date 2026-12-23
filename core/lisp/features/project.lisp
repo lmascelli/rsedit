@@ -220,24 +220,16 @@ Example:
 ;; The projects known
 ;; ---------------------------------------------------------------------------
 
-(defun project--without (item list)
-  "LIST without the elements equal to ITEM."
-  (let ((kept nil))
-    (dolist (element list)
-      (unless (equal element item)
-        (setq kept (cons element kept))))
-    (reverse kept)))
-
 (defun project--drop (root name)
   "Take ROOT out of the list the session keeps under NAME."
-  (set-session-value name (project--without root (session-value name))))
+  (set-session-value name (remove root (session-value name))))
 
 (defun project--remember (root)
   "Put ROOT at the front of the projects known, and return it."
   (let ((known (session-value 'project-known)))
     (unless (equal root (car known))
       (set-session-value 'project-known
-                         (cons root (project--without root known)))))
+                         (cons root (remove root known)))))
   root)
 
 (defun project-known-projects ()
@@ -544,7 +536,7 @@ when the disk has not answered."
             (unless (member buffer project--waiting)
               (setq project--waiting (cons buffer project--waiting)))
             (progn
-              (setq project--waiting (project--without buffer project--waiting))
+              (setq project--waiting (remove buffer project--waiting))
               (with-current-buffer buffer
                                    (lambda ()
                                      (run-hook-with-args "project-file-functions" root))))))))
@@ -578,14 +570,14 @@ disk had not said. On `post-command-hook'."
   (dolist (buffer project--waiting)
     (if (member buffer (all-buffer-names))
         (project--announce buffer)
-        (setq project--waiting (project--without buffer project--waiting))))
+        (setq project--waiting (remove buffer project--waiting))))
   (if project--shown-waiting (project--follow))
   nil)
 
 (defun project--closed ()
   "nil, after forgetting the buffer `closed-buffer-name' if it was waiting. On
 `after-close-hook'."
-  (setq project--waiting (project--without closed-buffer-name project--waiting))
+  (setq project--waiting (remove closed-buffer-name project--waiting))
   nil)
 
 (defun project--tab-origin ()

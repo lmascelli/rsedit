@@ -210,17 +210,6 @@ with a colon, after a word for password.")
 ;; Profiles
 ;; ---------------------------------------------------------------------------
 
-(defun eshell--property (profile key)
-  "The value under KEY in the property list PROFILE, or nil."
-  (let ((rest profile)
-        (found nil))
-    (while rest
-      (if (eq (car rest) key)
-          (progn (setq found (car (cdr rest)))
-                 (setq rest nil))
-          (setq rest (cdr (cdr rest)))))
-    found))
-
 (defun eshell--get (key buffer)
   "The value kept under KEY with BUFFER, or with the current buffer when nil."
   (if buffer (buffer-get key buffer) (buffer-get key)))
@@ -245,18 +234,11 @@ no profile for it, as for zsh, the login shell of macOS."
 
 (defun eshell--newline (profile)
   "What ends a line sent to the shell PROFILE describes."
-  (or (eshell--property profile :newline) "\n"))
+  (or (plist-get profile :newline) "\n"))
 
 ;; ---------------------------------------------------------------------------
 ;; Text
 ;; ---------------------------------------------------------------------------
-
-(defun eshell--join (parts separator)
-  "PARTS, a list of strings, joined with SEPARATOR between them."
-  (let ((joined (car parts)))
-    (dolist (part (cdr parts))
-      (setq joined (concat joined separator part)))
-    (or joined "")))
 
 (defun eshell--blank-p (text)
   "Non-nil when TEXT has nothing but blanks."
@@ -336,7 +318,7 @@ buffer, as `eshell--insert' does, with its colours, and over the line after a
                     (substring joined 0 (- (length joined) 1))
                     joined)))
       (buffer-put 'eshell--pending nil)
-      (eshell--render (eshell--unecho (eshell--join (split-string body "\r\n") "\n")))
+      (eshell--render (eshell--unecho (string-join (split-string body "\r\n") "\n")))
       (unless (string= held "")
         (buffer-put 'eshell--pending (concat (or (buffer-get 'eshell--pending) "") held)))))
   (eshell--password-prompt))
@@ -488,20 +470,20 @@ the buffer's own: the handle, or nil."
   (buffer-put 'eshell--pending nil)
   (buffer-put 'eshell--walk nil)
   (let ((handle (process-start (current-buffer)
-                               (eshell--property profile :program)
-                               (eshell--property profile :args)
+                               (plist-get profile :program)
+                               (plist-get profile :args)
                                'eshell--receive 'chunks
                                :errors 'merged
                                :environment
-                               (append (eshell--property profile :environment)
+                               (append (plist-get profile :environment)
                                        (if eshell-colors
-                                           (eshell--property profile :color-environment)
+                                           (plist-get profile :color-environment)
                                            nil)))))
     (when handle
       (buffer-put 'eshell--process handle)
-      (dolist (line (eshell--property profile :init))
+      (dolist (line (plist-get profile :init))
         (process-send handle (concat line (eshell--newline profile))))
-      (let ((prompt (eshell--property profile :prompt)))
+      (let ((prompt (plist-get profile :prompt)))
         (when prompt
           (process-send handle (concat prompt (eshell--newline profile))))))
     handle))
@@ -664,23 +646,6 @@ one that answers non-nil has opened the shell where it wants."
   (when eshell-history-save
     (set-session-value 'eshell-history eshell--history)))
 
-(defun eshell--first (count items)
-  "The first COUNT of ITEMS."
-  (let ((kept nil))
-    (while (and items (> count 0))
-      (setq kept (cons (car items) kept))
-      (setq items (cdr items))
-      (setq count (- count 1)))
-    (reverse kept)))
-
-(defun eshell--without (item items)
-  "ITEMS without any copy of ITEM."
-  (let ((kept nil))
-    (dolist (each items)
-      (unless (equal each item)
-        (setq kept (cons each kept))))
-    (reverse kept)))
-
 (defun eshell--remember (line)
   "Add LINE to the history, as the history settings say."
   (eshell--load-history)
@@ -689,9 +654,9 @@ one that answers non-nil has opened the shell where it wants."
               (and (memq eshell-history-duplicates '(consecutive erase))
                    (equal line (car eshell--history))))
     (when (eq eshell-history-duplicates 'erase)
-      (setq eshell--history (eshell--without line eshell--history)))
+      (setq eshell--history (remove line eshell--history)))
     (setq eshell--history
-          (eshell--first eshell-history-size (cons line eshell--history)))
+          (take eshell-history-size (cons line eshell--history)))
     (eshell--save-history)))
 
 (defun eshell-history ()
@@ -775,10 +740,10 @@ the newest copy of each, and say how many went."
   "Send LINE to the shell HANDLE, as its profile says lines are sent."
   (let ((profile (eshell--profile)))
     (let ((newline (eshell--newline profile))
-          (prompt (eshell--property profile :prompt)))
-      (when (eshell--property profile :echoes)
+          (prompt (plist-get profile :prompt)))
+      (when (plist-get profile :echoes)
         (buffer-put 'eshell--echo (concat line "\n")))
-      (if (process-send handle (concat (eshell--join (split-string line "\n") newline) newline))
+      (if (process-send handle (concat (string-join (split-string line "\n") newline) newline))
           (when prompt
             (process-send handle (concat prompt newline)))
           (message "The shell is not reading: the line did not go")))))
@@ -792,11 +757,11 @@ the newest copy of each, and say how many went."
   "Run LINE in a terminal, with the program of the shell HANDLE, which is
 sent an empty line for its prompt; show the terminal."
   (let ((profile (eshell--profile)))
-    (let ((syntax (eshell--property profile :syntax)))
+    (let ((syntax (plist-get profile :syntax)))
       (eshell--send handle "")
       (term--open
        (list 'visual
-             :program (eshell--property profile :program)
+             :program (plist-get profile :program)
              :args (cond ((eq syntax 'cmd) (list "/C" line))
                          ((eq syntax 'powershell) (list "-NoLogo" "-NoProfile" "-Command" line))
                          (t (list "-c" line))))))))
@@ -804,7 +769,7 @@ sent an empty line for its prompt; show the terminal."
 (defun eshell--copy-old-input ()
   "Put the line point is on, without its prompt, after the last prompt."
   (let ((line (current-line))
-        (regexp (or (eshell--property (eshell--profile) :prompt-regexp)
+        (regexp (or (plist-get (eshell--profile) :prompt-regexp)
                     "^[^#$%>\\n]*[#$%>] *")))
     (eshell--replace-input
      (if (string-match regexp line) (substring line (match-end 0)) line))))
@@ -984,18 +949,8 @@ the shell wants them.")
 
 (defun eshell--syntax ()
   "The syntax of the shell of this buffer, from its :syntax, posix unless given."
-  (or (assq (or (eshell--property (eshell--profile) :syntax) 'posix) eshell--syntaxes)
+  (or (assq (or (plist-get (eshell--profile) :syntax) 'posix) eshell--syntaxes)
       (assq 'posix eshell--syntaxes)))
-
-(defun eshell--one-of (character characters)
-  "Non-nil when CHARACTER, a string of one, is one of CHARACTERS."
-  (let ((found nil)
-        (at 0))
-    (while (and (not found) (< at (length characters)))
-      (when (string= character (substring characters at (+ at 1)))
-        (setq found t))
-      (setq at (+ at 1)))
-    found))
 
 (defun eshell--words (line syntax)
   "The words of the last command of LINE, read as SYNTAX reads them, each as
@@ -1023,18 +978,18 @@ The last is the word LINE ends in, empty when it ends between two."
          ((string= c escape)
           (unless start (setq start at))
           (setq escaped t))
-         ((eshell--one-of c quotes)
+         ((string-search c quotes)
           (unless start
             (setq start at)
             (setq lead c))
           (setq quote c))
-         ((or (eshell--one-of c eshell--word-breaks) (eshell--one-of c separators))
+         ((or (string-search c eshell--word-breaks) (string-search c separators))
           (when start
             (setq words (cons (list start text nil) words)))
           (setq start nil)
           (setq text "")
           (setq lead nil)
-          (when (eshell--one-of c separators)
+          (when (string-search c separators)
             (setq words nil)))
          (t
           (unless start (setq start at))
@@ -1058,7 +1013,7 @@ characters each after a backslash, the others' as they are."
         (while (< at (length text))
           (let ((c (substring text at (+ at 1))))
             (setq escaped (concat escaped
-                                  (if (eshell--one-of c " \t\n'\"\\$`&|;()<>*?[]{}!") "\\" "")
+                                  (if (string-search c " \t\n'\"\\$`&|;()<>*?[]{}!") "\\" "")
                                   c)))
           (setq at (+ at 1)))
         escaped)))
@@ -1107,7 +1062,7 @@ machine: `host-executables'."
   "What WORD, in the place of a command, can be completed to."
   (if (or (string-match-p "[/\\\\]" word) (string-prefix-p "." word) (string-prefix-p "~" word))
       (eshell-complete-files word)
-      (append (eshell--described (eshell--property (eshell--profile) :commands) "builtin")
+      (append (eshell--described (plist-get (eshell--profile) :commands) "builtin")
               (eshell--described (eshell--path-commands) "command"))))
 
 (defun eshell--variables (raw syntax)

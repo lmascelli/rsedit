@@ -82,28 +82,18 @@ of the first that fails, after which none is evaluated."
       (setq forms (if (car outcome) (cdr forms) nil)))
     outcome))
 
-(defun risp-repl--join (parts separator)
-  "PARTS, a list of strings, joined into one with SEPARATOR between them."
-  (let ((joined (car parts)))
-    (dolist (part (cdr parts))
-      (setq joined (concat joined separator part)))
-    (or joined "")))
-
 (defun risp-repl--print (value)
   "VALUE written as the reader reads it back: a string in quotes."
   (if (stringp value)
       (concat "\""
-              (risp-repl--join
-               (split-string (risp-repl--join (split-string value "\\") "\\\\")
-                             "\"")
-               "\\\"")
+              (string-replace "\"" "\\\"" (string-replace "\\" "\\\\" value))
               "\"")
       (format "%s" value)))
 
 (defun risp-repl--result-line (outcome)
   "The comment that shows OUTCOME, one line of it for each line of the value."
   (concat (if (car outcome) ";; => " ";; !! ")
-          (risp-repl--join
+          (string-join
            (split-string (if (car outcome)
                              (risp-repl--print (nth 1 outcome))
                              (nth 1 outcome))

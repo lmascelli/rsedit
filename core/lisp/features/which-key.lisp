@@ -64,9 +64,8 @@ longer."
   (let ((help (split-string (if (boundp 'help-key) help-key "C-h") " ")))
     (if (functionp 'describe-prefix-keys)
         ;; The last key of the help key: what the editor reads after a prefix.
-        ;; TODO(improve): (car (last help)) once risp has `last'.
         (format "… and %s more: %s %s lists them all" left keys
-                (nth (- (length help) 1) help))
+                (car (last help)))
         (format "… and %s more" left))))
 
 (defun which-key--columns (entries down)

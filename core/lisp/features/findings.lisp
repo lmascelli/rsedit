@@ -35,10 +35,6 @@ unless turned off." t)
 ;; A finding as a line of the list
 ;; ---------------------------------------------------------------------------
 
-(defun findings--get (finding key)
-  "The property KEY of FINDING."
-  (nth 1 (memq key finding)))
-
 (defun findings--name (file base)
   "FILE as the list names it: from BASE, the directory the list was made in,
 or in full, as `results-path-style' says."
@@ -47,17 +43,17 @@ or in full, as `results-path-style' says."
 (defun findings--line (finding base &optional grouped)
   "FINDING as a line of the list, its file named from BASE as `findings--name'
 names it."
-  (let ((start (findings--get finding :start))
-        (code (findings--get finding :code)))
-    (concat (if grouped "  " (concat (findings--name (findings--get finding :file) base) ":"))
+  (let ((start (plist-get finding :start))
+        (code (plist-get finding :code)))
+    (concat (if grouped "  " (concat (findings--name (plist-get finding :file) base) ":"))
             (number-to-string (car start))
             ;; From 1, as a compiler writes it and `compile' reads it.
             ":" (number-to-string (+ (cdr start) 1))
-            ": " (symbol-name (findings--get finding :severity))
-            ": " (or (car (split-string (findings--get finding :message) "\n")) "")
+            ": " (symbol-name (plist-get finding :severity))
+            ": " (or (car (split-string (plist-get finding :message) "\n")) "")
             (if code (concat " [" code "]") "")
-            " (" (symbol-name (findings--get finding :producer)) ")"
-            (if (findings--get finding :stale) " (stale)" ""))))
+            " (" (symbol-name (plist-get finding :producer)) ")"
+            (if (plist-get finding :stale) " (stale)" ""))))
 
 ;; ---------------------------------------------------------------------------
 ;; The list
@@ -65,16 +61,16 @@ names it."
 
 (defun findings--key (finding)
   "Identify a finding across redraws independently of its stale flag."
-  (mapcar (lambda (key) (findings--get finding key))
+  (mapcar (lambda (key) (plist-get finding key))
           '(:file :producer :start :end :severity :code :message)))
 
 (defun findings--visible (found severity producer fresh)
   "Keep matching findings in store order."
   (let ((out nil))
     (dolist (item found)
-      (when (and (or (not severity) (eq severity (findings--get item :severity)))
-                 (or (not producer) (eq producer (findings--get item :producer)))
-                 (not (and fresh (findings--get item :stale))))
+      (when (and (or (not severity) (eq severity (plist-get item :severity)))
+                 (or (not producer) (eq producer (plist-get item :producer)))
+                 (not (and fresh (plist-get item :stale))))
         (setq out (cons item out))))
     (reverse out)))
 
@@ -110,8 +106,8 @@ names it."
                (if fresh "  fresh" "") (if grouped "  grouped" "")
                (if file-p " about " " under ") path " ---\n")
        (dolist (finding found)
-         (let ((start (findings--get finding :start))
-               (file (findings--get finding :file))
+         (let ((start (plist-get finding :start))
+               (file (plist-get finding :file))
                (key (findings--key finding)))
            (when (and grouped (not (equal file last)))
              (insert "▾ " (findings--name file base) "\n")

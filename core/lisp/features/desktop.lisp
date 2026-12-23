@@ -133,10 +133,7 @@ Never save their text or launch a process.")
 
 (defun desktop--unprotect (name)
   "Permit saving NAME at exit."
-  (let ((kept nil))
-    (dolist (item desktop--protected)
-      (unless (equal item name) (setq kept (cons item kept))))
-    (setq desktop--protected kept)))
+  (setq desktop--protected (remove name desktop--protected)))
 
 (defcommand desktop-save (&optional name) ("P")
   "Write the current desktop to NAME, defaulting to default.

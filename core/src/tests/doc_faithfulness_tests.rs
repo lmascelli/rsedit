@@ -70,8 +70,8 @@ mod tests {
 
     /// The functions bound after everything is loaded, split by what they are.
     ///
-    /// Told apart here: `function-arglist` answers nil both for a primitive
-    /// and for a Lisp function of no arguments.
+    /// Told apart here: `function-arglist` answers for both, for a primitive
+    /// out of its documentation.
     fn primitives_and_lambdas(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> (Vec<String>, Vec<String>) {
         let mut primitives = Vec::new();
         let mut lambdas = Vec::new();

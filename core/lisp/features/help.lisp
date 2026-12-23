@@ -51,14 +51,6 @@ it again: (KIND ARGUMENTS...).")
       ""
       (car (help--lines text))))
 
-(defun help--join (lines)
-  "LINES as one string, one per line."
-  (let ((out ""))
-    (mapc (lambda (line)
-            (setq out (if (string= out "") line (concat out "\n" line))))
-          lines)
-    out))
-
 (defun help--last-key (sequence)
   "The last key of SEQUENCE."
   ;; The key that asks a prefix where it goes, as the editor reads `help-key'.
@@ -85,11 +77,11 @@ it again: (KIND ARGUMENTS...).")
 
 (defun help--signature (name)
   "How NAME is called, as a line, or nil."
-  ;; A primitive has no parameter list to read; the first line of its
-  ;; documentation is its call.
+  ;; nil for a function of no arguments too: a primitive's documentation still
+  ;; begins with its call.
   (let ((arglist (function-arglist (help--symbol name))))
     (if arglist
-        (concat "(" name " " (help--join-words arglist) ")")
+        (concat "(" name " " (string-join arglist " ") ")")
         (help--call name (function-doc (help--symbol name))))))
 
 (defun help--call (name doc)
@@ -131,22 +123,6 @@ its page shows on a line of its own: see `help--call'."
       (substring text 0 (match-beginning 0))
       text))
 
-(defun help--join-list (items)
-  "ITEMS joined with commas."
-  (let ((out ""))
-    (mapc (lambda (item)
-            (setq out (if (string= out "") item (concat out ", " item))))
-          items)
-    out))
-
-(defun help--join-words (words)
-  "WORDS joined with single spaces."
-  (let ((out ""))
-    (mapc (lambda (word)
-            (setq out (if (string= out "") word (concat out " " word))))
-          words)
-    out))
-
 (defun help--manual-lines (name)
   "The lines naming the manual page of NAME, or nil."
   (let ((page (and (functionp 'manpage-home) (manpage-home name))))
@@ -168,7 +144,7 @@ its page shows on a line of its own: see `help--call'."
   (append
    (help--function-heading name)
    (list (if (car found)
-             (concat "(" name " " (help--join-words (car found)) ")")
+             (concat "(" name " " (string-join (car found) " ") ")")
              (concat "(" name ")"))
          ""
          "A macro: its arguments are not evaluated before it runs."
@@ -194,14 +170,14 @@ its page shows on a line of its own: see `help--call'."
               (if signature (list signature "") nil))
             (let ((keys (where-is symbol)))
               (if keys
-                  (list (concat "Bound to: " (help--join-words keys)) "")
+                  (list (concat "Bound to: " (string-join keys " ")) "")
                   nil))
             (if (commandp symbol)
                 (let ((arguments (command-args symbol)))
                   (list (if arguments
                             (concat "A command. Its arguments: "
-                                    (help--join-list
-                                     (mapcar 'help--argument arguments))
+                                    (string-join
+                                     (mapcar 'help--argument arguments) ", ")
                                     ".")
                             "A command. It takes no arguments.")
                         ""))
@@ -218,7 +194,7 @@ its page shows on a line of its own: see `help--call'."
            ""
            (if arguments
                (concat "A hook. Its functions are called with "
-                       (help--join-words (mapcar 'help--name arguments)) ".")
+                       (string-join (mapcar 'help--name arguments) " ") ".")
                "A hook. Its functions are called with no arguments.")
            (if (eq (nth 2 declared) 'global)
                "It runs only the functions added for every mode, with nil."
@@ -232,8 +208,8 @@ its page shows on a line of its own: see `help--call'."
                                                        (help--name (car entry))
                                                        "every mode")
                                                    24)
-                                   (help--join-words
-                                    (mapcar 'help--name (cdr entry)))))
+                                   (string-join
+                                    (mapcar 'help--name (cdr entry)) " ")))
                          on))
          (list "" "Nothing is on it."))
      ;; A hook is in no SYNOPSIS: its page is the one of the hooks.
@@ -426,7 +402,7 @@ its page shows on a line of its own: see `help--call'."
         (list (concat name " has no binding.")
               ""
               (concat "Run it by name with `M-x " name "'."))
-        (list (concat name " is on " (help--join-words keys))))))
+        (list (concat name " is on " (string-join keys " "))))))
 
 (defun help--for-help-lines ()
   "The help keys, read off `help-key' so they cannot go stale."
@@ -483,7 +459,7 @@ its page shows on a line of its own: see `help--call'."
     (when fresh (minor-mode-on 'visual-line-mode))
     (set-buffer-read-only nil)
     (clear-buffer)
-    (insert (help--join lines))
+    (insert (string-join lines "\n"))
     ;; Written by the editor, not by you: nothing to save.
     (set-buffer-modified-p nil)
     (set-buffer-read-only t)
@@ -496,19 +472,8 @@ its page shows on a line of its own: see `help--call'."
     (setq help--history (cons help--current help--history))
     ;; Trimmed here, so that the stack does not grow for a whole session.
     (when (> (length help--history) help-history-length)
-      (setq help--history (help--take help--history help-history-length))))
+      (setq help--history (take help-history-length help--history))))
   (help--draw page))
-
-(defun help--take (items count)
-  "The first COUNT of ITEMS."
-  (let ((out nil)
-        (left count))
-    (mapc (lambda (item)
-            (when (> left 0)
-              (setq out (append out (list item)))
-              (setq left (- left 1))))
-          items)
-    out))
 
 (defcommand help-back () nil
   "Go back to the page before this one. Bound to `l' in a help buffer."

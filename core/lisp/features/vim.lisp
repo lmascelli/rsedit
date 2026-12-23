@@ -57,12 +57,6 @@ automatic Vim, or nil for every buffer. At first `vim-default-buffer-p'.")
 ;; Reading the text
 ;; ---------------------------------------------------------------------------
 
-(defun vim--min (a b)
-  "The smaller of A and B."
-  (if (< a b) a b))
-(defun vim--max (a b)
-  "The larger of A and B."
-  (if (> a b) a b))
 (defun vim--state ()
   "This buffer's Vim state: normal, insert, replace, visual, visual-line or
 visual-block, or nil when Vim is off."
@@ -96,7 +90,7 @@ visual-block, or nil when Vim is off."
     (let ((answer (point))) (goto-char saved) answer)))
 (defun vim--line-end (at)
   "Where the line holding AT ends, after its newline."
-  (vim--min (point-max) (+ (vim--eol at) 1)))
+  (min (point-max) (+ (vim--eol at) 1)))
 (defun vim--line-number (at)
   "The number of the line holding AT, from 1."
   (let ((saved (point)))
@@ -311,7 +305,7 @@ a command half typed."
 (defun vim--word-backward (at count big)
   "Where the word COUNT words before AT begins; with BIG, the WORD."
   (dotimes (i count)
-    (setq at (vim--max 0 (- at 1)))
+    (setq at (max 0 (- at 1)))
     (while (and (> at 0) (= (vim--class at big) 0)) (setq at (- at 1)))
     (let ((class (vim--class at big)))
       (while (and (> at 0) (= (vim--class (- at 1) big) class))
@@ -320,12 +314,12 @@ a command half typed."
 (defun vim--word-end (at count big)
   "Where the word COUNT words from AT ends; with BIG, the WORD."
   (dotimes (i count)
-    (setq at (vim--min (point-max) (+ at 1)))
+    (setq at (min (point-max) (+ at 1)))
     (while (and (< at (point-max)) (= (vim--class at big) 0)) (setq at (+ at 1)))
     (let ((class (vim--class at big)))
       (while (and (< (+ at 1) (point-max)) (= (vim--class (+ at 1) big) class))
         (setq at (+ at 1)))))
-  (vim--min at (vim--max 0 (- (point-max) 1))))
+  (min at (max 0 (- (point-max) 1))))
 (defun vim--find (key c count)
   "The motion of f, F, t or T, KEY, to the COUNTth C on this line, or nil."
   (let ((at (point)) (step (if (member key '("f" "t")) 1 -1))
@@ -361,9 +355,9 @@ or nil; ARGUMENT is the character of f, F, t and T."
     (setq answer
       (cond
         ((member key '("h" "<left>" "<backspace>"))
-         (list (vim--max (vim--bol at) (- at count)) nil nil))
+         (list (max (vim--bol at) (- at count)) nil nil))
         ((member key '("l" "<right>" "<space>"))
-         (list (vim--min (vim--eol at) (+ at count)) nil nil))
+         (list (min (vim--eol at) (+ at count)) nil nil))
         ((member key '("j" "k" "<down>" "<up>" "+" "-" "<ret>"))
          (let ((column (or (buffer-get 'vim-goal-column) (- at (vim--bol at)))))
            (buffer-put 'vim-goal-column column)
@@ -372,15 +366,15 @@ or nil; ARGUMENT is the character of f, F, t and T."
            (setq answer (point))
            (setq answer (if (member key '("+" "-" "<ret>"))
                             (vim--first answer)
-                            (+ answer (vim--min column (- (vim--eol answer) answer)))))
+                            (+ answer (min column (- (vim--eol answer) answer)))))
            (list answer nil t)))
         ((string= key "0") (list (vim--bol at) nil nil))
         ((member key '("^" "_")) (list (vim--first at) nil nil))
         ((string= key "$")
          (goto-char (vim--bol at)) (next-line (- count 1))
-         (list (vim--max (vim--bol (point)) (- (vim--eol (point)) 1))
+         (list (max (vim--bol (point)) (- (vim--eol (point)) 1))
                (> (vim--eol (point)) (vim--bol (point))) nil))
-        ((string= key "|") (list (+ (vim--bol at) (vim--min (- count 1) (- (vim--eol at) (vim--bol at)))) nil nil))
+        ((string= key "|") (list (+ (vim--bol at) (min (- count 1) (- (vim--eol at) (vim--bol at)))) nil nil))
         ((member key '("w" "W")) (list (vim--word-forward at count (string= key "W")) nil nil))
         ((member key '("b" "B")) (list (vim--word-backward at count (string= key "B")) nil nil))
         ((member key '("e" "E")) (list (vim--word-end at count (string= key "E")) t nil))
@@ -390,7 +384,7 @@ or nil; ARGUMENT is the character of f, F, t and T."
          (let ((target at))
            (dotimes (i count)
              (let ((class (vim--class target nil)))
-               (setq target (vim--max 0 (- target 1)))
+               (setq target (max 0 (- target 1)))
                (when (> class 0)
                  (while (and (> target 0) (= (vim--class target nil) class))
                    (setq target (- target 1))))
@@ -399,7 +393,7 @@ or nil; ARGUMENT is the character of f, F, t and T."
            (list target t nil)))
         ((member key '("gg" "G"))
          (goto-line (if (string= key "gg") count
-                       (if (or (buffer-get 'vim-count) (> count 1)) count (vim--line-number (vim--max 0 (- (point-max) 1))))))
+                       (if (or (buffer-get 'vim-count) (> count 1)) count (vim--line-number (max 0 (- (point-max) 1))))))
          (list (vim--first (point)) nil t))
         ((member key '("n" "N"))
          (when (vim--search-next (* vim-search-direction (if (string= key "n") 1 -1)) count)
@@ -469,19 +463,19 @@ Vim saves it in: the one named, the unnamed one, and 0, 1 to 9 or -."
       (kill-new text))))
 (defun vim--line-range (from to)
   "The whole lines from FROM to TO, as (START END line)."
-  (list (vim--bol (vim--min from to)) (vim--line-end (vim--max from to)) 'line))
+  (list (vim--bol (min from to)) (vim--line-end (max from to)) 'line))
 (defun vim--range (from motion)
   "What an operator acts on from FROM to where MOTION goes, as (START END
 TYPE)."
   (let ((to (car motion)))
     (if (nth 2 motion) (vim--line-range from to)
-        (list (vim--min from to)
-              (vim--min (point-max) (+ (vim--max from to) (if (nth 1 motion) 1 0))) 'char))))
+        (list (min from to)
+              (min (point-max) (+ (max from to) (if (nth 1 motion) 1 0))) 'char))))
 (defun vim--visual-range ()
   "The Visual selection, as (START END TYPE)."
   (let ((anchor (buffer-get 'vim-anchor)))
     (if (eq (vim--state) 'visual-line) (vim--line-range anchor (point))
-        (list (vim--min anchor (point)) (vim--min (point-max) (+ (vim--max anchor (point)) 1)) 'char))))
+        (list (min anchor (point)) (min (point-max) (+ (max anchor (point)) 1)) 'char))))
 (defun vim--show-visual ()
   "Draw the Visual selection: the region, a rectangle, or an overlay on its
 lines."
@@ -549,7 +543,7 @@ nil; AROUND for a, not i."
          (setq start at end at)
          (while (and (> start 0) (= (vim--class (- start 1) big) class)) (setq start (- start 1)))
          (while (and (< end (point-max)) (= (vim--class end big) class)) (setq end (+ end 1)))
-         (when (> count 1) (setq end (+ (vim--word-end (vim--max start (- end 1)) (- count 1) big) 1)))
+         (when (> count 1) (setq end (+ (vim--word-end (max start (- end 1)) (- count 1) big) 1)))
          (when around
            (let ((old-end end))
              (while (and (< end (point-max)) (member (vim--char end) '(" " "\t"))) (setq end (+ end 1)))
@@ -647,7 +641,7 @@ record what changed for ."
   "Run i, a, I, A, o or O, KEY, COUNT times: move, open a line, and enter
 Insert state."
   (when (not (buffer-read-only-p))
-    (cond ((string= key "a") (goto-char (vim--min (vim--eol (point)) (+ (point) 1))))
+    (cond ((string= key "a") (goto-char (min (vim--eol (point)) (+ (point) 1))))
           ((string= key "I") (goto-char (vim--first (point))))
           ((string= key "A") (goto-char (vim--eol (point))))
           ((member key '("o" "O"))
@@ -678,14 +672,14 @@ for ."
                (insert "\n") (goto-char start)))
            (when (< start end) (vim--remember action))))
         ((member operation '(">" "<" "="))
-         (let ((last (vim--bol (vim--max start (- end 1)))) (at (vim--bol start)))
+         (let ((last (vim--bol (max start (- end 1)))) (at (vim--bol start)))
            (goto-char last)
            (while (>= (point) at)
              (let ((line-start (point)))
                (cond ((string= operation "=")
                       (when (functionp 'indent-line) (indent-line)))
                      (t (indent-line-to
-                          (vim--max 0 (+ (current-indentation)
+                          (max 0 (+ (current-indentation)
                                          (* vim-shift-width (if (string= operation ">") 1 -1)))))))
                (if (= line-start at) (goto-char 0)
                    (goto-char (vim--bol (- line-start 1))))
@@ -750,12 +744,12 @@ operator's own key again means whole lines."
 (defun vim--block-spans ()
   "The span on each line of the block selection, as (START END), top first."
   (let* ((at (point)) (anchor (buffer-get 'vim-anchor))
-         (left (vim--min (- at (vim--bol at)) (- anchor (vim--bol anchor))))
-         (right (+ 1 (vim--max (- at (vim--bol at)) (- anchor (vim--bol anchor)))))
-         (start (vim--bol (vim--min at anchor))) (end (vim--bol (vim--max at anchor))) (spans nil))
+         (left (min (- at (vim--bol at)) (- anchor (vim--bol anchor))))
+         (right (+ 1 (max (- at (vim--bol at)) (- anchor (vim--bol anchor)))))
+         (start (vim--bol (min at anchor))) (end (vim--bol (max at anchor))) (spans nil))
     (while (<= start end)
-      (setq spans (cons (list (vim--min (+ start left) (vim--eol start))
-                             (vim--min (+ start right) (vim--eol start))) spans))
+      (setq spans (cons (list (min (+ start left) (vim--eol start))
+                             (min (+ start right) (vim--eol start))) spans))
       (setq start (+ (vim--eol start) 1)))
     (reverse spans)))
 (defun vim--block-sized-spans (width height)
@@ -765,8 +759,8 @@ operation."
          (start (vim--bol saved)) (spans nil))
     (dotimes (i height)
       (when (<= start (point-max))
-        (setq spans (cons (list (vim--min (+ start column) (vim--eol start))
-                               (vim--min (+ start column width) (vim--eol start))) spans))
+        (setq spans (cons (list (min (+ start column) (vim--eol start))
+                               (min (+ start column width) (vim--eol start))) spans))
         (setq start (+ (vim--eol start) 1))))
     (reverse spans)))
 (defun vim--replicate-block-insert (inserted)
@@ -801,13 +795,6 @@ operation."
               (buffer-put 'vim-insert-join t)
               (buffer-put 'vim-block-insert (list (length spans) (- (point) (vim--bol (point))) (line-number-at-point))))
             (vim--clamp))))))
-(defun vim--split-lines (text)
-  "TEXT split into its lines, without their newlines."
-  (let ((start 0) (rows nil))
-    (dotimes (i (length text))
-      (when (string= (substring text i (+ i 1)) "\n")
-        (setq rows (cons (substring text start i) rows) start (+ i 1))))
-    (reverse (cons (substring text start) rows))))
 (defun vim--paste (key count)
   "Put the register's text COUNT times, after point for p and before it for
 P, KEY, in its shape."
@@ -822,7 +809,7 @@ P, KEY, in its shape."
         (cond
           ((eq type 'block)
            (let ((column (+ (- (point) (vim--bol (point))) (if (string= key "p") 1 0)))
-                 (rows (vim--split-lines text)) (line (line-number-at-point)))
+                 (rows (split-string text "\n")) (line (line-number-at-point)))
              (setq start (+ (vim--bol (point)) column))
              (dolist (row rows)
                (goto-line line) (end-of-line)
@@ -845,10 +832,10 @@ P, KEY, in its shape."
              (when (and (> (length text) 0) (not (string= (substring text -1) "\n"))) (insert "\n")))
            (goto-char (vim--first start)))
           (t
-           (when (string= key "p") (goto-char (vim--min (vim--eol (point)) (+ (point) 1))))
+           (when (string= key "p") (goto-char (min (vim--eol (point)) (+ (point) 1))))
            (setq start (point))
            (dotimes (i count) (insert text))
-           (goto-char (vim--max start (- (point) 1)))))
+           (goto-char (max start (- (point) 1)))))
         (vim--remember (list 'paste key count name))
         (vim--clamp)))))
 
@@ -916,7 +903,7 @@ do with their answer."
   "Join COUNT lines, two at least, dropping the indentation of each joined
 one."
   (when (not (buffer-read-only-p))
-    (dotimes (i (vim--max 1 (- count 1)))
+    (dotimes (i (max 1 (- count 1)))
       (let ((end (vim--eol (point))))
         (when (< end (point-max))
           (let ((next (vim--first (+ end 1))))
@@ -930,7 +917,7 @@ one."
     (when (and (not (buffer-read-only-p)) (<= (+ at count) (vim--eol at)))
       (delete-region at (+ at count)) (goto-char at)
       (dotimes (i count) (insert (if (string= c "<ret>") "\n" c)))
-      (goto-char (vim--max at (- (point) 1)))
+      (goto-char (max at (- (point) 1)))
       (vim--remember (list 'replace c count)))))
 (defun vim--repeat (count explicit)
   "Repeat the last edit, for .; EXPLICIT when COUNT was typed."
@@ -949,7 +936,7 @@ one."
          (vim--apply-range (nth 1 action)
                            (if (eq (nth 3 action) 'line)
                                (vim--line-range (point) (point))
-                               (list (point) (vim--min (point-max) (+ (point) (nth 2 action))) 'char)) action))
+                               (list (point) (min (point-max) (+ (point) (nth 2 action))) 'char)) action))
         ((eq kind 'block)
          (vim--block-operation (nth 1 action) (vim--block-sized-spans (nth 2 action) (nth 3 action))))
         ((eq kind 'replace-mode) (vim--replace-mode (nth 1 action)))
@@ -968,8 +955,8 @@ one."
              (let ((to (point))) (goto-char from)
                (vim--apply-range (nth 1 action) (vim--range from (list to nil nil)) action))))))
       (when (and diff (member (vim--state) '(insert replace)))
-        (let ((at (vim--max 0 (+ (point) (car diff)))))
-          (delete-region at (vim--min (point-max) (+ at (nth 1 diff))))
+        (let ((at (max 0 (+ (point) (car diff)))))
+          (delete-region at (min (point-max) (+ at (nth 1 diff))))
           (goto-char at) (insert (nth 2 diff))
           (when (member kind '(insert open))
             (dotimes (i (- (if explicit count (nth 2 action)) 1))
@@ -1464,7 +1451,7 @@ says; :tabnext with a number goes to the tab of that number, as in Vim."
                (vim--apply-range operation range (list 'object operation key (string= pending "a") count))
                (progn
                  (buffer-put 'vim-anchor (car range))
-                 (goto-char (vim--max (car range) (- (nth 1 range) 1)))
+                 (goto-char (max (car range) (- (nth 1 range) 1)))
                  (vim--show-visual)))))
        (vim--reset))
       ((string= pending "g")
@@ -1544,8 +1531,8 @@ area."
                                 (goto-char (vim--bol at)) (next-line (- count 1))
                                 (let ((to (point))) (goto-char at) (vim--line-range at to)))
                                ((member key '("D" "C")) (list at (vim--eol at) 'char))
-                               ((string= key "X") (list (vim--max (vim--bol at) (- at count)) at 'char))
-                               (t (list at (vim--min (vim--eol at) (+ at count)) 'char)))))
+                               ((string= key "X") (list (max (vim--bol at) (- at count)) at 'char))
+                               (t (list at (min (vim--eol at) (+ at count)) 'char)))))
              (vim--apply-range operation range (if (vim--visual-p)
                                    (list 'range operation (- (nth 1 range) (car range)) (nth 2 range))
                                    (list 'shortcut key count))))
@@ -1559,7 +1546,7 @@ area."
           ((string= key "J") (vim--join count) (vim--reset))
           ((string= key "~")
            (let ((range (if (vim--visual-p) (vim--visual-range)
-                           (list (point) (vim--min (vim--eol (point)) (+ (point) count)) 'char))))
+                           (list (point) (min (vim--eol (point)) (+ (point) count)) 'char))))
              (vim--apply-range "~" range (list 'range "~" (- (nth 1 range) (car range)) 'char)))
            (vim--reset))
           ((member key '("n" "N"))
@@ -1571,8 +1558,8 @@ area."
            (if vim-recording-register (vim--macro-stop) (buffer-put 'vim-pending "q")))
           ((member key '("C-d" "C-u" "C-f" "C-b"))
            (next-line (* count (if (member key '("C-u" "C-b")) -1 1)
-                         (if (member key '("C-f" "C-b")) (vim--max 1 (- frame-height 2))
-                             (vim--max 1 (floor (/ frame-height 2))))))
+                         (if (member key '("C-f" "C-b")) (max 1 (- frame-height 2))
+                             (max 1 (floor (/ frame-height 2))))))
            (vim--clamp) (vim--reset))
           ((string= key "C-e") (scroll-up-command count) (vim--reset))
           ((string= key "C-y") (scroll-down-command count) (vim--reset))

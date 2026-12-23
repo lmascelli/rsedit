@@ -65,14 +65,6 @@ Interactively read a name or hex code. The prefix gives the repeat count."
           ((> n 0) (insert (make-string n text))))))
 (put 'insert-char 'interactive-function 'characters--insert)
 
-(defun characters--hex (number width)
-  "Write NUMBER in uppercase hexadecimal with at least WIDTH digits."
-  (let ((result ""))
-    (while (or (> number 0) (< (length result) width))
-      (setq result (concat (elt "0123456789ABCDEF" (mod number 16)) result))
-      (setq number (floor (/ number 16))))
-    result))
-
 (defun characters--describe (full)
   "Describe the scalar at point, in the help buffer when FULL is non-nil."
   (if (>= (point) (point-max))
@@ -80,7 +72,7 @@ Interactively read a name or hex code. The prefix gives the repeat count."
       (let* ((text (buffer-substring (point) (+ (point) 1)))
              (code (string-to-char text))
              (name (or (char-to-name code) "unnamed"))
-             (hex (concat "U+" (characters--hex code 4)))
+             (hex (format "U+%04X" code))
              (shown (if (or (< code 32) (and (>= code 127) (< code 160))) hex text)))
         (if full
             (progn
@@ -91,7 +83,7 @@ Interactively read a name or hex code. The prefix gives the repeat count."
                       (concat "Code point: " hex)
                       (format "Decimal:    %d" code)
                       (concat "UTF-8:      "
-                        (string-join (mapcar (lambda (b) (characters--hex b 2))
+                        (string-join (mapcar (lambda (b) (format "%02X" b))
                                              (utf8-bytes text)) " "))
                       (format "Position:   %d" (point)))))
             (message "Char: %s (%d, %s) %s  point=%d" shown code hex name (point))))))

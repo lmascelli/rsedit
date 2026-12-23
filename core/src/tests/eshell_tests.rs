@@ -1415,7 +1415,7 @@ mod tests {
                                    (cons (cons 'over-there
                                                (append (list :environment
                                                              (cons {home}
-                                                                   (eshell--property profile :environment)))
+                                                                   (plist-get profile :environment)))
                                                        profile))
                                          eshell-shells)))
                            (with-directory {directory}

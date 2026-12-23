@@ -274,9 +274,9 @@ mod tests {
 
     #[test]
     fn a_primitives_signature_comes_from_the_first_line_of_its_documentation() {
-        // A primitive is a Rust function with no parameter list to read, and
-        // `function-arglist` says so by answering nil. The call is written in
-        // the docstring for exactly this reason.
+        // A primitive is a Rust function with no parameter list to read:
+        // `function-arglist` reads its parameters in the call its docstring
+        // begins with, which is written there for exactly this reason.
         let (ctx, env) = editor();
         run(r#"(help-function "goto-char")"#, &env, &ctx);
         assert_says(&page(&ctx), "(goto-char POSITION)");

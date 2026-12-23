@@ -166,15 +166,6 @@ START."
           (setq kept (cons entry kept)))))
     (reverse kept)))
 
-(defun folding--first (count items)
-  "Return the first COUNT of ITEMS."
-  (let ((kept nil))
-    (while (and items (> count 0))
-      (setq kept (cons (car items) kept))
-      (setq items (cdr items))
-      (setq count (- count 1)))
-    (reverse kept)))
-
 (defun folding--entry ()
   "Return the folds the commands made in the current buffer, as the session
 keeps them for its file: (FILE SIZE FOLD...); nil when it visits no file or
@@ -198,8 +189,8 @@ those kept for it when it has none now. On before-close-hook."
       (let ((entry (folding--entry))
             (others (folding--without file (session-value 'folding-files))))
         (set-session-value 'folding-files
-                           (folding--first folding--files-limit
-                                           (if entry (cons entry others) others)))))))
+                           (take folding--files-limit
+                                 (if entry (cons entry others) others)))))))
 
 (defun folding--keep-all ()
   "Keep the folds of every buffer visiting a file in the session. On

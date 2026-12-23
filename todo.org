@@ -5,9 +5,7 @@
 
 --------------------------------------------------
 * Fixes todo
-- [X] colori in eshell
-- [X] fix /r in linux eshell-shells commands in windows builds
-- [X] make lsp-location-results use result-mode
+- [ ] a float window for getting answer with mouse with button like element in mouse mode
 
 --------------------------------------------------
 * Macro todo

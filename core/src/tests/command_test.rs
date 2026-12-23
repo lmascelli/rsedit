@@ -895,6 +895,24 @@ mod tests {
         }
     }
 
+    /// The manual's own example, `(string-suffix-p ".rs" (buffer-file-name))`,
+    /// is nil in a buffer visiting no file. The primitives of the same names
+    /// in risp signal an error there, which is why these are not left to them.
+    #[test]
+    fn a_nil_string_begins_and_ends_with_nothing() {
+        let (ctx, env) = setup();
+        for src in [
+            r#"(string-prefix-p "/" nil)"#,
+            r#"(string-suffix-p ".rs" nil)"#,
+        ] {
+            assert_eq!(
+                eval_str(src, &env, &ctx).unwrap_or_else(|e| panic!("{src}: {e:?}")),
+                LispExp::nil(),
+                "{src}"
+            );
+        }
+    }
+
     // ---------------- kill-buffer, and the bindings that went ----------------
 
     #[test]

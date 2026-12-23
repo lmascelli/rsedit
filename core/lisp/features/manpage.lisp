@@ -31,14 +31,6 @@ places when there is none.")
 ;; Finding a page
 ;; ---------------------------------------------------------------------------
 
-(defun manpage--join (parts separator)
-  "PARTS joined with SEPARATOR."
-  (let ((out ""))
-    (mapc (lambda (part)
-            (setq out (if (string= out "") part (concat out separator part))))
-          parts)
-    out))
-
 (defun manpage--rsedit-directory ()
   "Where this editor's own pages were installed, or nil."
   (data-directory "man"))
@@ -104,7 +96,7 @@ word, so that a space, a `;' or a `*' in it reaches man and not the shell."
   "The text of the system's page NAME, formatted by man, or nil. The system is
 this machine, even from a buffer on another: man runs in the data directory,
 or the home when there is none."
-  (setenv "MANPATH" (manpage--join manpage-path (path-separator)))
+  (setenv "MANPATH" (string-join manpage-path (path-separator)))
   (with-directory (or (data-directory) "~")
     (lambda ()
       ;; `man -w' first: `man' alone prints "No manual entry" on stdout on
@@ -125,21 +117,9 @@ or the home when there is none."
   ;; The shape, not the exit status: a system without manuals may have a man
   ;; that apologises and exits 0.
   (and located
-       (let ((trimmed (manpage--trim located)))
+       (let ((trimmed (string-trim located)))
          (and (not (string= trimmed ""))
               (string= "/" (substring trimmed 0 1))))))
-
-(defun manpage--trim (text)
-  "TEXT without leading or trailing whitespace."
-  (let ((start 0)
-        (end (length text)))
-    (while (and (< start end)
-                (member (substring text start (+ start 1)) '(" " "\t" "\n" "\r")))
-      (setq start (+ start 1)))
-    (while (and (< start end)
-                (member (substring text (- end 1) end) '(" " "\t" "\n" "\r")))
-      (setq end (- end 1)))
-    (substring text start end)))
 
 ;; ---------------------------------------------------------------------------
 ;; Showing it

@@ -144,6 +144,10 @@ Example:
        ,(if on (list 'if global (list apply-all)))
        (register-command ,(symbol-name global) (list "P")))))
 
+;; risp has these two as well, but its own signal an error for an S that is
+;; nil, as (buffer-file-name) is in a buffer visiting no file. Here the answer
+;; is nil, as the `writing-commands' page says.
+
 (defun string-prefix-p (prefix s)
   "t if S begins with PREFIX, nil if it does not.
 
