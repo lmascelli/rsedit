@@ -21,6 +21,9 @@ struct Marker {
     at: usize,
     /// Text inserted exactly at it goes before it, rather than after.
     advances: bool,
+    /// It is the point of a window, which goes with what a program writes
+    /// where the person types: see [`Markers::windows_at`].
+    window: bool,
 }
 
 /// The markers of one buffer, by id.
@@ -39,9 +42,36 @@ impl Markers {
     /// Adds a marker at offset AT, and returns its id. Text inserted exactly
     /// at it goes before it when ADVANCES is set, after it when it is not.
     pub fn add_kind(&mut self, at: usize, advances: bool) -> u64 {
+        self.put(Marker {
+            at,
+            advances,
+            window: false,
+        })
+    }
+
+    /// Adds the point of a window, a marker at offset AT, and returns its id.
+    /// Text inserted at it from another window goes after it, as in Emacs.
+    pub fn add_window(&mut self, at: usize) -> u64 {
+        self.put(Marker {
+            at,
+            advances: false,
+            window: true,
+        })
+    }
+
+    fn put(&mut self, marker: Marker) -> u64 {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        self.at.insert(id, Marker { at, advances });
+        self.at.insert(id, marker);
         id
+    }
+
+    /// Returns the ids of the windows' points exactly at AT.
+    pub fn windows_at(&self, at: usize) -> Vec<u64> {
+        self.at
+            .iter()
+            .filter(|(_, marker)| marker.window && marker.at == at)
+            .map(|(&id, _)| id)
+            .collect()
     }
 
     /// Returns where marker ID is now, or `None` when this buffer has none.

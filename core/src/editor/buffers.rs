@@ -307,7 +307,8 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// Appends TEXT to the buffer NAME, read-only or not; false when there is
-    /// no such buffer, or the write was refused.
+    /// no such buffer, or the write was refused. Point stays at the end when
+    /// it is there, and otherwise where it is.
     ///
     /// A transcript is read-only so that nobody types into it. It is made
     /// writable and read-only again inside one write lock, so that it is
@@ -697,12 +698,12 @@ impl<B: BufferTrait> EditorState<B> {
 /// before, so that an output buffer is never shown as one that needs saving.
 fn append<B: BufferTrait>(buf: &mut Buffer<B>, text: &str) -> bool {
     let was_modified = buf.is_modified;
-    // `insert_text` refuses only a read-only buffer, and this one is writable
+    // `insert_output` refuses only a read-only buffer, and this one is writable
     // under this same lock. Checked all the same: a new reason to refuse is
     // reported rather than the text going missing.
     let written = buf.writable(|buf| {
         let at = buf.text.len();
-        crate::primitives::edits::insert_text(buf, at, text)
+        crate::primitives::shell::insert_output(buf, at, text).is_some()
     });
     buf.is_modified = was_modified;
     written

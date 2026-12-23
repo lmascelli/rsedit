@@ -190,7 +190,7 @@ impl<B: BufferTrait> EditorState<B> {
             let at = buf.text.cursor_pos_1d();
             match marker {
                 Some(marker) if buf.markers.set(marker, at) => marker,
-                _ => buf.markers.add_kind(at, false),
+                _ => buf.markers.add_window(at),
             }
         });
         if let Some(kept) = kept.filter(|kept| marker != Some(*kept)) {

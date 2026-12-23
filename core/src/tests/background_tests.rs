@@ -810,6 +810,83 @@ mod tests {
         assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok(true));
     }
 
+    /// Writes each of PIECES at the end of NAME as the thread of a command does,
+    /// its output rendered, and waits for it.
+    fn write_as_a_command(ctx: &Ctx, name: &str, pieces: &'static [&'static str]) {
+        let (tell, told) = std::sync::mpsc::channel();
+        let buffer = name.to_string();
+        ctx.spawn_writer(name, move |state, _stop, me| {
+            let mut lines = crate::term::lines::Lines::default();
+            let written = pieces
+                .iter()
+                .all(|piece| state.render_as_writer(&buffer, me, &lines.feed(piece.as_bytes())));
+            let _ = tell.send(written);
+        })
+        .expect("the thread started");
+        assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok(true));
+    }
+
+    #[test]
+    fn output_moves_point_only_when_it_is_at_the_end() {
+        let (ctx, env) = editor();
+        run(
+            r#"(switch-to-buffer (buffer-create "*writer*"))"#,
+            &env,
+            &ctx,
+        );
+        let point = |ctx: &Ctx| number("(point)", &env, ctx);
+        let end = |ctx: &Ctx| number("(point-max)", &env, ctx);
+
+        // An output starts empty, with point at its end: it is followed.
+        assert!(ctx.append_to_buffer("*writer*", "$ make\n"));
+        assert_eq!(point(&ctx), end(&ctx));
+        write_as_a_command(&ctx, "*writer*", &["one\n", "two\n"]);
+        assert_eq!(point(&ctx), end(&ctx));
+
+        // Point taken up to read stays there, whichever way more is written.
+        run("(goto-char 3)", &env, &ctx);
+        write_as_a_command(&ctx, "*writer*", &["three\n", "10%"]);
+        assert_eq!(point(&ctx), 3.0);
+        assert!(ctx.append_to_buffer("*writer*", "\n"));
+        assert_eq!(point(&ctx), 3.0);
+
+        // Back at the end, the output is followed again.
+        run("(goto-char (point-max))", &env, &ctx);
+        write_as_a_command(&ctx, "*writer*", &["four\n"]);
+        assert_eq!(point(&ctx), end(&ctx));
+    }
+
+    #[test]
+    fn point_on_a_line_the_output_writes_over_is_at_its_start() {
+        let (ctx, env) = editor();
+        run(
+            r#"(switch-to-buffer (buffer-create "*writer*"))"#,
+            &env,
+            &ctx,
+        );
+        assert!(ctx.append_to_buffer("*writer*", "$ make\n"));
+        let (tell, told) = std::sync::mpsc::channel();
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        ctx.spawn_writer("*writer*", move |state, _stop, me| {
+            let mut lines = crate::term::lines::Lines::default();
+            let mut write =
+                |piece: &str| state.render_as_writer("*writer*", me, &lines.feed(piece.as_bytes()));
+            let _ = tell.send(write("10% done"));
+            let _ = gone.recv_timeout(Duration::from_secs(10));
+            let _ = tell.send(write("\r90% done"));
+        })
+        .expect("the thread started");
+        assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok(true));
+        run("(goto-char 10)", &env, &ctx);
+        go.send(()).expect("the writer waits");
+        assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok(true));
+        assert_eq!(
+            ctx.with_buffer("*writer*", |buf| buf.text.to_string()),
+            Some("$ make\n90% done".to_string())
+        );
+        assert_eq!(number("(point)", &env, &ctx), 7.0);
+    }
+
     #[test]
     fn closing_a_buffer_stops_what_writes_into_it() {
         let (ctx, env) = editor();

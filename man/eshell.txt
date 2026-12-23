@@ -75,8 +75,9 @@ TYPING A COMMAND
     You can type before the prompt has come: while a command is still
     running, what you type waits after its output, and what it goes on
     printing goes in front of it, never into it. Point stays where you
-    were typing. Up in what was printed, point stays where it is, and
-    you read in peace while the output grows below.
+    were typing, and is still there when you come back from another
+    window. Up in what was printed, point stays where it is, and you read
+    in peace while the output grows below.
 
     Return on a line above, one typed or printed long ago, copies that
     line after the last prompt, without its prompt, for you to change

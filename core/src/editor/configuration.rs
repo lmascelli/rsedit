@@ -318,7 +318,7 @@ impl Layout {
                     .write()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let at = w.followed.unwrap_or(0).min(buf.text.len());
-                w.point = Some(buf.markers.add_kind(at, false));
+                w.point = Some(buf.markers.add_window(at));
                 w.followed = Some(at);
             }
         });

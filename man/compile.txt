@@ -48,6 +48,9 @@ RUNNING A BUILD
         C-c C-k         stop it
         q               close the output's window
 
+    The cursor stays where you put it there while more comes, and goes on
+    with the output from the end of the buffer.
+
     C-c C-k, and killing the output buffer, ask the command and everything
     it started to stop, and stop them outright two seconds later.
 

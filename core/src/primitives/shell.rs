@@ -683,10 +683,69 @@ pub(crate) fn cannot_start_thread<B: BufferTrait>(ctx: &EditorState<B>, what: &s
     }
 }
 
+/// Puts point back in BUF, where it was at POINT before a program's output,
+/// which ended at AT, was written from FROM to END: on what it was on. From AT
+/// on it goes with the text, and in what was written over, to where that
+/// starts.
+///
+/// An insertion leaves point after it, which the person reading an output
+/// higher up would be taken from at every piece.
+fn keep_point<B: BufferTrait>(
+    buf: &mut Buffer<B>,
+    point: usize,
+    at: usize,
+    from: usize,
+    end: usize,
+) {
+    let point = if point >= at {
+        point - at + end
+    } else {
+        point.min(from)
+    };
+    if buf.text.cursor_pos_1d() != point {
+        super::movement::goto_offset(&mut buf.text, point);
+    }
+}
+
+/// Puts TEXT, a program's output, into BUF as it is, where the output ends,
+/// at AT; point stays on what it was on. Returns where the output ends then,
+/// or `None` when the buffer refused.
+pub(crate) fn insert_output<B: BufferTrait>(
+    buf: &mut Buffer<B>,
+    at: usize,
+    text: &str,
+) -> Option<usize> {
+    let at = at.min(buf.text.len());
+    let point = buf.text.cursor_pos_1d();
+    if !super::edits::insert_text(buf, at, text) {
+        return None;
+    }
+    let end = at + text.chars().count();
+    keep_point(buf, point, at, at, end);
+    Some(end)
+}
+
+/// Writes output where the person types into BUF, at AT, with WRITE, which
+/// returns where the output ends then, or `None` when the buffer refused;
+/// returns the same. The point of a window without focus goes there from AT,
+/// or what is typed once it has the focus again would go into the output.
+fn write_before_input<B: BufferTrait>(
+    buf: &mut Buffer<B>,
+    at: usize,
+    write: impl FnOnce(&mut Buffer<B>) -> Option<usize>,
+) -> Option<usize> {
+    let windows = buf.markers.windows_at(at);
+    let end = write(buf)?;
+    for window in windows {
+        buf.markers.set(window, end);
+    }
+    Some(end)
+}
+
 /// Puts RENDERED, what a line reader made of a read, into BUF where the
 /// output ends, at AT: what it wrote over goes, its text comes in its place,
-/// and its styles are overlays. Returns where the output ends then, or
-/// `None` when the buffer refused.
+/// and its styles are overlays; point stays on what it was on. Returns where
+/// the output ends then, or `None` when the buffer refused.
 pub(crate) fn render_lines<B: BufferTrait>(
     buf: &mut Buffer<B>,
     at: usize,
@@ -694,6 +753,7 @@ pub(crate) fn render_lines<B: BufferTrait>(
 ) -> Option<usize> {
     let at = at.min(buf.text.len());
     let from = at.saturating_sub(rendered.delete);
+    let point = buf.text.cursor_pos_1d();
     if !super::edits::delete_range(buf, from, at)
         || !super::edits::insert_text(buf, from, &rendered.text)
     {
@@ -704,15 +764,46 @@ pub(crate) fn render_lines<B: BufferTrait>(
         buf.overlays
             .add_styled(from + start, from + end, cell_style(style), 0, category.clone());
     }
-    Some(from + rendered.text.chars().count())
+    let end = from + rendered.text.chars().count();
+    keep_point(buf, point, at, from, end);
+    Some(end)
 }
+
+pub const INSERT_OUTPUT_DOC: &str = "(insert-output TEXT POSITION): Insert TEXT in the current \
+         buffer as it is, where a program's output ends, at POSITION, and return where it ends \
+         now, or nil when the buffer refuses it. Point, and the point of every window showing the \
+         buffer, goes with the text from POSITION on, so that what is being typed there stays \
+         after the output, and stays where it is before it. `make-line-reader' does the same with \
+         the colours.\n\n\
+         Example:\n\
+         (insert-output \"done\\n\" (point-max))";
+
+primitive!(insert_output_at, args, _env, ctx, {
+    exact_arity(args, 2)?;
+    let (Some(ELispExp::String(text)), Some(ELispExp::Number(at))) = (args.first(), args.get(1))
+    else {
+        return Err(EvalError::WrongArgumentType {
+            expected: "String and the Number of a position".into(),
+            got: ELispExp::proper_list(args.to_vec()),
+        });
+    };
+    let end = ctx.with_current_buffer_mut(|buf| {
+        let at = (at.max(0.0) as usize).min(buf.text.len());
+        write_before_input(buf, at, |buf| insert_output(buf, at, text))
+    });
+    Ok(match end {
+        Some(end) => ELispExp::number(end as f64),
+        None => super::edits::edited(ctx, false),
+    })
+});
 
 pub const MAKE_LINE_READER_DOC: &str = "(make-line-reader): Return a function that shows a \
          program's output in the current buffer. Called with TEXT, what the program wrote, and \
          POSITION, where its output ends, it puts TEXT there with its colours as overlays, writes \
          over the line after a \\r or a \\b, erases it at ESC [ K, takes every other sequence \
          out, and returns (END DIRECTORY...): where the output ends now, and what each OSC 7 named. \
-         Point stays on what it was on.\n\n\
+         Point, and the point of every window, stay on what they were on, as with \
+         `insert-output'.\n\n\
          Example:\n\
          (funcall (make-line-reader) \"\\e[31mred\\e[0m\\n\" (point-max))";
 
@@ -732,19 +823,10 @@ primitive!(make_line_reader, args, _env, _ctx, {
             let at = at.max(0.0) as usize;
             let done = ctx.with_current_buffer_mut(|buf| {
                 let at = at.min(buf.text.len());
-                let point = buf.text.cursor_pos_1d();
                 let mut lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
                 lines.follow(buf.text.cursor_1d_to_2d(at).1);
                 let rendered = lines.feed(text.as_bytes());
-                let end = render_lines(buf, at, &rendered)?;
-                // After the output point moves with it; in what was written
-                // over, to where that starts.
-                let point = if point >= at {
-                    point - at + end
-                } else {
-                    point.min(at - rendered.delete)
-                };
-                super::movement::goto_offset(&mut buf.text, point);
+                let end = write_before_input(buf, at, |buf| render_lines(buf, at, &rendered))?;
                 Some((end, rendered.directories))
             });
             Ok(match done {
@@ -778,6 +860,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     );
     into.function("parse-overstrike", parse_overstrike, PARSE_OVERSTRIKE_DOC);
     into.function("make-line-reader", make_line_reader, MAKE_LINE_READER_DOC);
+    into.function("insert-output", insert_output_at, INSERT_OUTPUT_DOC);
     into.function(
         "shell-quote-argument",
         shell_quote_argument,

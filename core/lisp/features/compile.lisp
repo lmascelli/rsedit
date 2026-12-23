@@ -97,6 +97,27 @@ each tab a build of its own does. A call with BUFFER does not ask them."
 ;; ---------------------------------------------------------------------------
 ;; Reading a line as a location
 ;; ---------------------------------------------------------------------------
+;;
+;; The thread of a running command writes its output between any two calls made
+;; here, and point goes on with the output only from its end. So the lines are
+;; read by their number, never by going to them: point put back where it was,
+;; the end until more came, would be left behind.
+
+(defun compilation--line (number)
+  "The text of line NUMBER of this buffer."
+  (buffer-substring (line-column-to-position number 0)
+                    ;; A column past the end of its line is the line's end.
+                    (line-column-to-position number 1000000000)))
+
+(defun compilation--last-line ()
+  "The number of this buffer's last line."
+  (car (position-to-line-column (point-max))))
+
+(defun compilation--command-in (line)
+  "The command that LINE, the first of an output, says made it, or nil."
+  (if (and (> (length line) 2) (string= "$ " (substring line 0 2)))
+      (substring line 2)
+      nil))
 
 (defun compilation--group (line index)
   "Group INDEX of the last match against LINE, or nil."
@@ -116,12 +137,13 @@ each tab a build of its own does. A call with BUFFER does not ask them."
           compilation-patterns)
     found))
 
-(defun compilation--location-here ()
-  "The place the cursor's line names, or nil; the command on the first line
-names none."
-  (if (and (= (line-number-at-point) 1) (compilation--command-here))
-      nil
-      (compilation--parse (current-line))))
+(defun compilation--location (number)
+  "The place line NUMBER of this buffer names, or nil; the command on the first
+line names none."
+  (let ((line (compilation--line number)))
+    (if (and (= number 1) (compilation--command-in line))
+        nil
+        (compilation--parse line))))
 
 ;; ---------------------------------------------------------------------------
 ;; Going there
@@ -129,17 +151,16 @@ names none."
 
 (defun compilation--index-here ()
   "Which of this buffer's places the cursor's line names, from 0, or nil."
-  (if (null (compilation--location-here))
-      nil
-      (let ((here (line-number-at-point))
-            (line 1)
-            (count 0))
-        (while (< line here)
-          (goto-line line)
-          (if (compilation--location-here) (setq count (+ count 1)))
-          (setq line (+ line 1)))
-        (goto-line here)
-        count)))
+  (let ((here (line-number-at-point))
+        (line 1)
+        (count 0))
+    (if (null (compilation--location here))
+        nil
+        (progn
+          (while (< line here)
+            (if (compilation--location line) (setq count (+ count 1)))
+            (setq line (+ line 1)))
+          count))))
 
 (defun compilation--visit (preview)
   "Visit the location on this line, keeping focus here when PREVIEW is true."
@@ -165,17 +186,14 @@ names none."
 
 (defun compilation--step (direction)
   "t after moving to the next line naming a place, DIRECTION 1 or -1, else nil."
-  (let ((start (line-number-at-point))
-        (limit (progn (end-of-buffer) (line-number-at-point)))
+  (let ((line (+ (line-number-at-point) direction))
+        (limit (compilation--last-line))
         (found nil))
-    (goto-line start)
-    (let ((line (+ start direction)))
-      (while (and (null found) (>= line 1) (<= line limit))
-        (goto-line line)
-        (if (compilation--location-here)
-            (setq found t)
-            (setq line (+ line direction)))))
-    (if (null found) (goto-line start))
+    (while (and (null found) (>= line 1) (<= line limit))
+      (if (compilation--location line)
+          (setq found t)
+          (setq line (+ line direction))))
+    (when found (goto-line line))
     found))
 
 (defcommand compilation-next () nil
@@ -198,11 +216,10 @@ names none."
   ;; Offset, text and match left empty; the ninth element is the output's line,
   ;; for the walk's mark.
   (let ((line 1)
-        (last (progn (end-of-buffer) (line-number-at-point)))
+        (last (compilation--last-line))
         (entries nil))
     (while (<= line last)
-      (goto-line line)
-      (let ((location (compilation--location-here)))
+      (let ((location (compilation--location line)))
         (if location
             (setq entries
                   (cons (list "file"
@@ -224,12 +241,10 @@ names none."
   (with-current-buffer
    buffer
    (lambda ()
-     (let ((here (point)))
-       (results-put (or (compilation--command-here) "compilation")
-                    buffer
-                    (compilation--entries)
-                    buffer)
-       (goto-char here)))))
+     (results-put (or (compilation--command-here) "compilation")
+                  buffer
+                  (compilation--entries)
+                  buffer))))
 
 ;; ---------------------------------------------------------------------------
 ;; Reporting the places as findings
@@ -303,8 +318,7 @@ square, report after report."
   (with-current-buffer
    buffer
    (lambda ()
-     (let* ((here (point))
-            (end (progn (goto-char (point-max)) (beginning-of-line) (point)))
+     (let* ((end (line-column-to-position (compilation--last-line) 0))
             (from (or (buffer-get 'compilation--read) (point-min)))
             (before (buffer-get 'compilation--before))
             (key (compilation--key buffer))
@@ -318,10 +332,9 @@ square, report after report."
             ;; What this report places, by file: at most as many files as
             ;; it reads lines, whatever the build has named so far.
             (placed (make-map)))
-       (goto-char here)
        (while (> left 0)
          (let* ((text (car lines))
-                (location (if (and first (compilation--command-here))
+                (location (if (and first (compilation--command-in text))
                               nil
                               (compilation--parse text))))
            (setq lines (cdr lines))
@@ -403,7 +416,8 @@ the one following an earlier build asked for the same output."
   (compilation--report-anew buffer)
   (buffer-put 'compilation--ended nil buffer)
   ;; The job only keeps time; the work is in its ON-PROGRESS, between commands,
-  ;; where reading a buffer cannot move the point of a command running.
+  ;; where the output can be the current buffer without taking the place of
+  ;; that of a command running.
   (background-call (compilation--job buffer)
                    (fiber (while t (yield '(sleep 250))))
                    (lambda (job) (compilation--follow job buffer))))
@@ -414,13 +428,7 @@ the one following an earlier build asked for the same output."
 
 (defun compilation--command-here ()
   "The command this buffer's output came from, read off its first line, or nil."
-  (let ((here (point)))
-    (goto-line 1)
-    (let ((line (current-line)))
-      (goto-char here)
-      (if (and (> (length line) 2) (string= "$ " (substring line 0 2)))
-          (substring line 2)
-          nil))))
+  (compilation--command-in (compilation--line 1)))
 
 (defun compilation--show (name)
   "Show NAME using the shared results policy, preserving focus."

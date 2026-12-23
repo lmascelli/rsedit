@@ -238,7 +238,7 @@ impl<B: BufferTrait> EditorState<B> {
                         let at = view.point.min(buf.text.len());
                         w.show(name);
                         w.forget_buffer(&placeholder);
-                        w.point = Some(buf.markers.add_kind(at, false));
+                        w.point = Some(buf.markers.add_window(at));
                         w.followed = Some(at);
                         w.scroll_x = view.x;
                         w.scroll_y = view.y;

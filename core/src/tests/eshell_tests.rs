@@ -280,6 +280,61 @@ mod tests {
         assert_eq!(run("(point)", &env, &ctx), LispExp::number(2.0));
     }
 
+    /// Leaves the window with focus for the other one, with a frame drawn
+    /// before and after, as between two commands.
+    fn other_window(env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        let _ = ctx.snapshot(env, 80, 24);
+        run("(other-window)", env, ctx);
+        let _ = ctx.snapshot(env, 80, 24);
+    }
+
+    #[test]
+    fn point_comes_back_after_the_output_written_while_in_another_window() {
+        let (ctx, env) = editor();
+        run("(split-window-below)", &env, &ctx);
+        shell_buffer("$ make\n", &env, &ctx);
+        // What a shell prints, one read at a time: a line, a line written
+        // over, and what the module writes itself.
+        for output in [
+            r#"(eshell--output "one\ntwo\n")"#,
+            r#"(eshell--output "10%")"#,
+            r#"(eshell--output "\r100%\n$ ")"#,
+            r#"(eshell--insert "\n")"#,
+        ] {
+            other_window(&env, &ctx);
+            run(
+                &format!(r#"(with-current-buffer "*eshell*" (lambda () {output}))"#),
+                &env,
+                &ctx,
+            );
+            other_window(&env, &ctx);
+            assert_eq!(run("(current-buffer)", &env, &ctx), string("*eshell*"));
+            assert_eq!(
+                run("(point)", &env, &ctx),
+                run("(point-max)", &env, &ctx),
+                "after {output}"
+            );
+        }
+        run(r#"(insert "ls")"#, &env, &ctx);
+        assert_eq!(run("(eshell--input)", &env, &ctx), string("ls"));
+    }
+
+    #[test]
+    fn a_window_left_up_in_the_output_stays_there_as_more_comes() {
+        let (ctx, env) = editor();
+        run("(split-window-below)", &env, &ctx);
+        shell_buffer("first\n$ ", &env, &ctx);
+        run("(goto-char 2)", &env, &ctx);
+        other_window(&env, &ctx);
+        run(
+            r#"(with-current-buffer "*eshell*" (lambda () (eshell--output "more\n")))"#,
+            &env,
+            &ctx,
+        );
+        other_window(&env, &ctx);
+        assert_eq!(run("(point)", &env, &ctx), LispExp::number(2.0));
+    }
+
     // ----------------------------------------------------------------
     // History
     // ----------------------------------------------------------------

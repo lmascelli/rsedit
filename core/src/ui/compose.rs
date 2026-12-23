@@ -692,9 +692,7 @@ fn keep_window_point<B: BufferTrait>(
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !win.point.is_some_and(|marker| buf.markers.set(marker, at)) {
-            // Text inserted at it from another window goes after it, as in
-            // Emacs.
-            win.point = Some(buf.markers.add_kind(at, false));
+            win.point = Some(buf.markers.add_window(at));
         }
     }
     Some(place)

@@ -12,6 +12,7 @@ SYNOPSIS
     (shell-quote-argument ARGUMENT)
     (parse-overstrike TEXT)
     (make-line-reader)
+    (insert-output TEXT POSITION)
     shell-output-window-height
 
 DESCRIPTION
@@ -78,6 +79,11 @@ THE OUTPUT
     The buffer is read-only. In it n and p move a line, g and G go to its
     beginning and to its end, and q closes its window. The buffer stays
     when its window goes, for C-x b to come back to, until it is closed.
+
+    While the command runs, the cursor stays where you put it, so that you
+    can read what has come already; at the end of the buffer it goes on
+    with the output, and G takes it there. In a window you are not in it
+    stays where you left it.
 
     The next command's output takes the strip of the one before. A strip
     closed with q, or given to another buffer since,
@@ -155,6 +161,11 @@ FROM LISP
     keeps the line it wrote last, and the colour in effect: one reader for
     one program's output. When the line before POSITION is not the one it
     wrote, it starts a line of its own there.
+
+    `insert-output' puts there text of your own, as it is, and returns
+    where the output ends now. With both, what is typed after POSITION
+    stays after the output, and so does the cursor when it is there, in
+    every window showing the buffer; above it, it stays where it is.
 
 LIMITS
     A command that asks for a password at the terminal, as sudo and ssh

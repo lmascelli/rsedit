@@ -2994,7 +2994,10 @@ id: quelli delle liste di risultati (@risultati) e quelli che il Lisp fa con
 `make-marker`. Ciascuno ha un verso, `advances`: un inserimento proprio nella
 sua posizione lo spinge dopo il testo inserito, come vogliono i posti dei
 risultati, o lo lascia davanti, come vuole la fine dell'output di una shell, con
-ciò che si scrive dopo di essa (@mod-eshell). Un marcatore non sparisce con il
+ciò che si scrive dopo di essa (@mod-eshell). Anche il punto di una finestra
+senza focus è un marcatore, che resta davanti al testo scritto da un'altra;
+`add_window` lo distingue dagli altri, perché dove si digita vada con l'output
+(@term-righe). Un marcatore non sparisce con il
 testo che lo contiene: finisce dove era la cancellazione, e se ne va solo con
 `delete-marker` o con il suo buffer.
 Il #emph[testo virtuale] è ancorato a un punto, non a un intervallo, ed è per
@@ -6052,7 +6055,14 @@ diviso tra due letture tenuto per la successiva. Lo legge un `Lines`
 (@term-righe): i colori diventano overlay, un `\r` riscrive l'ultima riga e
 le altre sequenze si tolgono; `render_as_writer` lo scrive sotto il lock del
 buffer, come `append_as_writer`, e la riga finale va a capo se l'ultima riga
-non è vuota. Alla fine il thread aspetta il
+non è vuota. Il punto segue l'uscita solo dalla sua fine: più su resta su ciò
+su cui era. Un inserimento lo lascia dopo il testo nuovo, e `keep_point`
+(`primitives/shell.rs`) lo rimette, sotto lo stesso lock, per tutti quelli che
+scrivono l'uscita di un programma. Costo: con il punto in alto ogni pezzo
+sposta due volte il vuoto del buffer, qualche millisecondo per decine di
+megabyte. In una finestra senza focus il punto resta dove la finestra lo ha
+lasciato, anche alla fine: chi entra nell'uscita di una build comincia dalla
+prima riga stampata, da dove `n` trova il primo errore. Alla fine il thread aspetta il
 processo e aggiunge una riga `--- exited N ---`, o `--- killed ---`; poi,
 fermato o no, deve al thread dei comandi una chiamata di
 `shell-command--ended` (`owe_last_call`, che a differenza di `owe_callback`
@@ -13254,7 +13264,13 @@ contate in caratteri, e ciò che hanno detto le OSC 7.
   `render_as_writer`, sotto il lock del buffer come `append_as_writer`
   (@comandi-shell). eshell chiama `make-line-reader`, che restituisce una
   funzione con un `Lines` suo dentro, sotto un mutex: la chiama con il testo
-  e la posizione del marcatore, e il punto resta su ciò su cui era.
+  e la posizione del marcatore, e il punto resta su ciò su cui era. Il testo
+  che il modulo scrive di suo passa da `insert-output`, che lo mette lì com'è.
+  Le due portano con l'output anche il punto delle finestre senza focus che
+  sono al marcatore (`write_before_input`): lasciato lì, chi torna in eshell
+  digiterebbe in mezzo a ciò che la shell ha stampato intanto. Solo quello, e
+  non ogni marcatore, come fa `insert-before-markers` di Emacs: un marcatore
+  del Lisp messo all'inizio di un output deve restarci.
 - *Chi altro scrive.* Nel buffer di eshell scrive anche il modulo: la riga
   mandata, il valore di una riga Lisp, l'a capo dopo una password. Prima di
   leggere, la funzione confronta la colonna del marcatore con la riga che ha
@@ -13903,6 +13919,13 @@ prima a `compile-run-functions` (@agganci-tab); l'esecuzione di prima è
   prende il posto di quella, come prima; `g` in `*Shell Output*<2>` tiene la
   sua chiave. Scartato: una chiave per buffer d'uscita, che lascerebbe
   parlare insieme due `C-c c` della stessa build, con segnalazioni doppie.
++ *Le righe si leggono per numero, non andandoci.* Il thread del comando
+  scrive nell'uscita fra una chiamata del Lisp e l'altra, e il punto la segue
+  solo dalla fine (@comandi-shell): portato su una riga per leggerla, e rimesso
+  dov'era la fine, resterebbe indietro del testo arrivato intanto e non la
+  seguirebbe più. `compilation--line` legge una riga dalle posizioni, che
+  un'aggiunta in fondo non sposta, e il modulo muove il punto solo per portarvi
+  chi usa l'editor.
 + *Il resoconto cresce con l'uscita, un lettore per uscita.* Quanto di
   un'uscita è stato letto, e la riga prima quando non nominava un posto,
   stanno nei dati del buffer d'uscita (`compilation--read`,
@@ -13910,8 +13933,8 @@ prima a `compile-run-functions` (@agganci-tab); l'esecuzione di prima è
   `compile-findings CHIAVE`, tiene solo il tempo, un quarto di secondo per
   passo, e una build nuova nella stessa uscita prende il posto del suo, per
   il nome; il lavoro vero è nel suo ON-PROGRESS,
-  tra un comando e l'altro (@sfondo), perché leggere il buffer d'uscita sposta
-  il suo punto. Ogni resoconto legge le righe intere arrivate dall'ultimo,
+  tra un comando e l'altro (@sfondo), perché leggere il buffer d'uscita lo
+  rende per quel tempo il buffer corrente. Ogni resoconto legge le righe intere arrivate dall'ultimo,
   al più `compilation--report-lines`, e richiama `finding-set` solo per i file
   che nominano: rileggere tutta l'uscita a ogni passo costerebbe una build
   lunga al quadrato. Il lavoro si ferma quando l'uscita è stata letta tutta e
@@ -14186,9 +14209,9 @@ tutti i buffer.
 - *Il marcatore.* Divide ciò che la shell ha stampato da ciò che si sta
   scrivendo. L'output va al marcatore, che dopo l'inserimento si sposta alla
   sua fine; un marcatore che non avanza lascia davanti a sé ciò che si scrive
-  proprio lì. Il punto, se era dopo il marcatore, si sposta con il testo
-  inserito davanti: resta sulla riga che si sta scrivendo. Se era più su,
-  resta dov'è.
+  proprio lì. Il punto, se era al marcatore o dopo, si sposta con il testo
+  inserito davanti: resta sulla riga che si sta scrivendo, anche in una
+  finestra senza focus (@term-righe). Se era più su, resta dov'è.
 - *L'invio.* `eshell-send-input` prende il testo dal marcatore alla fine,
   aggiunge il ritorno a capo, gli dà un overlay `eshell-input` e sposta il
   marcatore dopo di esso. Una riga con il prefisso va a

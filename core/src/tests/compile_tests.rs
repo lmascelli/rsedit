@@ -611,7 +611,7 @@ mod tests {
     fn the_command_line_names_no_place() {
         let (ctx, env) = editor();
         compilation_with("$ echo src/main.rs:1:1\nsrc/main.rs:1:1\n", &env, &ctx);
-        assert!(run("(goto-line 1) (compilation--location-here)", &env, &ctx).is_nil());
+        assert!(run("(compilation--location 1)", &env, &ctx).is_nil());
         assert_eq!(
             run("(length (compilation--entries))", &env, &ctx),
             LispExp::number(1.0)
@@ -1244,6 +1244,81 @@ mod tests {
                 format!("{dir}/a.c 3.0 error third []"),
             ]
         );
+    }
+
+    /// What SOURCE evaluates to, time after time, while another thread writes
+    /// at the end of `*compile*`, as that of a running command does. Point is
+    /// at the end when it starts, and must be when it is over: reading the
+    /// output does not keep it from being followed.
+    fn read_as_output_arrives(source: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> Vec<String> {
+        const LINES: usize = 300;
+        let written = std::sync::atomic::AtomicUsize::new(0);
+        let mut read = Vec::new();
+        run(r#"(goto-char (point-max))"#, env, ctx);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                for _ in 0..LINES {
+                    ctx.append_to_buffer("*compile*", "still at it\n");
+                    written.fetch_add(1, std::sync::atomic::Ordering::Release);
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                }
+            });
+            while written.load(std::sync::atomic::Ordering::Acquire) < LINES {
+                // Each read is a command of its own.
+                risp::set_remaining(risp::DEFAULT_FUEL);
+                read.push(format!("{:?}", eval_str(source, env, ctx)));
+            }
+        });
+        assert!(!read.is_empty());
+        assert!(
+            run("(= (point) (point-max))", env, ctx).is_truthy(),
+            "{source} took point off the end"
+        );
+        read
+    }
+
+    /// The command line names a place here, as many do that have a file and a
+    /// line in an argument: taken for output, it is an error of a file that
+    /// does not exist.
+    #[test]
+    fn the_command_line_is_told_from_the_output_while_more_arrives() {
+        let sandbox = Sandbox::new("arriving");
+        let dir = sandbox.0.display().to_string();
+        let mut mistaken = Vec::new();
+        for (source, expected) in [
+            ("(compilation--command-here)", r#""check a.c:9:9""#),
+            (
+                "(mapcar (lambda (entry) (nth 8 entry)) (compilation--entries))",
+                "(2 3)",
+            ),
+            (
+                // The first three lines, so that there are many reads.
+                r#"(setq compilation--report-lines 3)
+                   (compilation--report-anew "*compile*")
+                   (compilation--report "*compile*")
+                   (length (findings-of-producer 'compile))"#,
+                "2",
+            ),
+        ] {
+            let (ctx, env) = editor();
+            compilation_with(
+                "$ check a.c:9:9\na.c:1:1: error: one\nb.c:2:1: error: two\n",
+                &env,
+                &ctx,
+            );
+            run(&format!(r#"(set-buffer-directory "{dir}")"#), &env, &ctx);
+            let read = read_as_output_arrives(source, &env, &ctx);
+            let expected = format!("Ok({expected})");
+            let wrong: Vec<&String> = read.iter().filter(|read| **read != expected).collect();
+            if let Some(first) = wrong.first() {
+                mistaken.push(format!(
+                    "{source}: {} of {} reads, as {first}",
+                    wrong.len(),
+                    read.len()
+                ));
+            }
+        }
+        assert!(mistaken.is_empty(), "{}", mistaken.join("\n"));
     }
 
     #[test]

@@ -261,14 +261,9 @@ the machine of the buffer's directory, whatever name HOST gives it."
 (defun eshell--insert (text)
   "Insert TEXT where the output goes in the current buffer: point stays on
 what it was on, and with what is being typed when it is there."
-  (unless (string= text "")
-    (let ((from (eshell--marker-position))
-          (here (point)))
-      (goto-char from)
-      (insert text)
-      (let ((to (point)))
-        (set-marker (buffer-get 'eshell--marker) to)
-        (goto-char (if (>= here from) (+ here (- to from)) here))))))
+  (let ((end (insert-output text (eshell--marker-position))))
+    (when end
+      (set-marker (buffer-get 'eshell--marker) end))))
 
 (defun eshell--render (text)
   "Insert TEXT, output of the shell, where the output goes in the current
