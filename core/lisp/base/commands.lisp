@@ -1,11 +1,11 @@
 ;;; commands --- a shorter way to define a command, and a few macros.
 ;;;
 ;;; `defcommand', `define-minor-mode', `define-globalized-minor-mode',
-;;; `string-prefix-p', `string-suffix-p', `save-match-data' and
-;;; `with-eval-after-load'; and which buffers are offered to a person,
-;;; `listed-buffer-names'. User manual: the `writing-commands' page, the
-;;; `modes' page for the minor modes, and the `buffers' page for the buffers
-;;; offered.
+;;; `string-prefix-p', `string-suffix-p', `push', `pop', `incf', `decf',
+;;; `save-match-data' and `with-eval-after-load'; and which buffers are
+;;; offered to a person, `listed-buffer-names'. User manual: the
+;;; `writing-commands' page, the `modes' page for the minor modes, and the
+;;; `buffers' page for the buffers offered.
 ;;; Design: `doc/architettura-editor.typ, <mod-commands>`.
 
 (defmacro defcommand (name params specs &rest body)
@@ -165,6 +165,53 @@ Example:
   ;; of bounds is not relied on.
   (and (<= (length suffix) (length s))
        (string= suffix (substring s (- (length s) (length suffix))))))
+
+;; The macros of Emacs that change a variable. Emacs's take any place `setf'
+;; can set; this Lisp has no `setf', and they take a variable, which is what
+;; most code hands them. Anything else is refused when the macro is expanded,
+;; rather than by a `setq' that would name the place in its error.
+
+(defmacro push (newelt place)
+  "Put NEWELT in front of the list in PLACE, a variable, and answer the new
+list. NEWELT is evaluated first.
+
+Example:
+  (push buffer seen)"
+  (unless (symbolp place)
+    (signal 'wrong-type-argument (list 'symbolp place)))
+  `(setq ,place (cons ,newelt ,place)))
+
+(defmacro pop (place)
+  "Take the first element off the list in PLACE, a variable, and answer it:
+nil when the list is empty.
+
+Example:
+  (while queue
+    (message \"%s\" (pop queue)))"
+  (unless (symbolp place)
+    (signal 'wrong-type-argument (list 'symbolp place)))
+  `(prog1 (car ,place) (setq ,place (cdr ,place))))
+
+(defmacro incf (place &optional delta)
+  "Add DELTA, 1 when it is not given, to the number in PLACE, a variable, and
+answer the sum.
+
+Example:
+  (incf count)
+  (incf total (length line))"
+  (unless (symbolp place)
+    (signal 'wrong-type-argument (list 'symbolp place)))
+  `(setq ,place (+ ,place ,(or delta 1))))
+
+(defmacro decf (place &optional delta)
+  "Take DELTA, 1 when it is not given, from the number in PLACE, a variable,
+and answer the difference.
+
+Example:
+  (decf remaining)"
+  (unless (symbolp place)
+    (signal 'wrong-type-argument (list 'symbolp place)))
+  `(setq ,place (- ,place ,(or delta 1))))
 
 (defmacro save-match-data (&rest body)
   "Run BODY, then put the match data back the way it was.

@@ -222,9 +222,9 @@ pub(crate) fn is_callable<B: BufferTrait>(value: &ELispExp<B>) -> bool {
 }
 
 pub const RUN_WITH_IDLE_TIMER_DOC: &str = "(run-with-idle-timer SECONDS REPEAT FUNCTION &rest ARGS): \
-         Call FUNCTION with ARGS once the editor has waited for input for SECONDS, and return t. \
-         SECONDS is non-negative and may be fractional. REPEAT is nil. The call runs between \
-         commands in the directory scope in which the timer was set.";
+         Call FUNCTION with ARGS once the editor has waited for input for SECONDS, and return a \
+         handle for `cancel-timer'. SECONDS is non-negative and may be fractional. REPEAT is nil. \
+         The call runs between commands in the directory scope in which the timer was set.";
 
 primitive!(run_with_idle_timer, args, _env, ctx, {
     if args.len() < 3 {
@@ -259,8 +259,87 @@ primitive!(run_with_idle_timer, args, _env, ctx, {
             got: args[2].clone(),
         });
     }
-    ctx.schedule_idle_timer(delay, args[2].clone(), args[3..].to_vec());
-    Ok(ELispExp::t())
+    let id = ctx.schedule_idle_timer(delay, args[2].clone(), args[3..].to_vec());
+    Ok(ELispExp::number(id as f64))
+});
+
+pub const RUN_WITH_TIMER_DOC: &str = "(run-with-timer SECONDS REPEAT FUNCTION &rest ARGS): Call \
+         FUNCTION with ARGS once SECONDS have passed, and then every REPEAT seconds if REPEAT is a \
+         number, and return a handle for `cancel-timer'. SECONDS may be fractional, and nil or \
+         negative for as soon as can be. The calls run between commands, whatever the editor is \
+         doing, in the directory scope in which the timer was set. One that comes late runs once, \
+         and the next is still a whole number of REPEATs after the first.\n\n\
+         Example:\n\
+         (setq my-clock (run-with-timer 60 60 'my-update-clock))\n\
+         (cancel-timer my-clock)";
+
+primitive!(run_with_timer, args, _env, ctx, {
+    if args.len() < 3 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 3,
+            got: args.len(),
+        });
+    }
+    let delay = match &args[0] {
+        ELispExp::Number(seconds) if seconds.is_nan() => None,
+        ELispExp::Number(seconds) => Duration::try_from_secs_f64(seconds.max(0.0)).ok(),
+        nil if nil.is_nil() => Some(Duration::ZERO),
+        other => {
+            return Err(EvalError::WrongArgumentType {
+                expected: "Number of seconds".into(),
+                got: other.clone(),
+            });
+        }
+    };
+    let repeat = match &args[1] {
+        nil if nil.is_nil() => None,
+        ELispExp::Number(seconds) if *seconds > 0.0 => Some(
+            Duration::try_from_secs_f64(*seconds)
+                .ok()
+                .filter(|repeat| !repeat.is_zero())
+                .ok_or_else(|| EvalError::RuntimeMessage("Invalid repetition interval".into()))?,
+        ),
+        _ => {
+            return Err(EvalError::RuntimeMessage(
+                "Invalid repetition interval".into(),
+            ));
+        }
+    };
+    if !is_callable(&args[2]) {
+        return Err(EvalError::WrongArgumentType {
+            expected: "Function to call".into(),
+            got: args[2].clone(),
+        });
+    }
+    let id = delay
+        .and_then(|delay| ctx.schedule_timer(delay, repeat, args[2].clone(), args[3..].to_vec()))
+        .ok_or_else(|| {
+            EvalError::RuntimeMessage(
+                "run-with-timer: seconds must be within the clock's range".into(),
+            )
+        })?;
+    Ok(ELispExp::number(id as f64))
+});
+
+pub const CANCEL_TIMER_DOC: &str = "(cancel-timer TIMER): Take away TIMER, a handle from \
+         `run-with-timer' or `run-with-idle-timer', so that its function is not called again, \
+         and return nil. A timer that has run already, or was taken away, is left as it is: a \
+         repeating timer's function may take away its own timer.\n\n\
+         Example:\n\
+         (cancel-timer my-clock)";
+
+primitive!(cancel_timer, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    match &args[0] {
+        ELispExp::Number(id) if id.fract() == 0.0 && *id >= 1.0 && *id < 9007199254740992.0 => {
+            ctx.cancel_timer(*id as u64);
+            Ok(ELispExp::nil())
+        }
+        other => Err(EvalError::WrongArgumentType {
+            expected: "a handle from `run-with-timer' or `run-with-idle-timer'".into(),
+            got: other.clone(),
+        }),
+    }
 });
 
 /// Reads a callback argument: nothing, or something callable.
@@ -439,6 +518,8 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("set-work-option", set_work_option, SET_WORK_OPTION_DOC);
     into.function("work-options", work_options, WORK_OPTIONS_DOC);
     into.function("work-list", work_list, WORK_LIST_DOC);
+    into.function("run-with-timer", run_with_timer, RUN_WITH_TIMER_DOC);
+    into.function("cancel-timer", cancel_timer, CANCEL_TIMER_DOC);
     into.function(
         "run-with-idle-timer",
         run_with_idle_timer,

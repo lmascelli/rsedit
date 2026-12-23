@@ -67,6 +67,7 @@ pub(crate) mod findings;
 mod frame;
 mod hooks;
 mod idle;
+mod timers;
 pub(crate) mod interrupt;
 mod keys;
 mod kill_yank;
@@ -318,6 +319,9 @@ pub struct EditorState<B: BufferTrait> {
 
     /// The current wait for input and the Lisp calls due during it.
     idle_timers: Arc<std::sync::Mutex<idle::IdleTimers<B>>>,
+
+    /// The Lisp calls due at a time of the clock. See [`timers`].
+    clock_timers: Arc<std::sync::Mutex<timers::Timers<B>>>,
 
     /// The buffers closed and not yet freed, and how much text those freed
     /// since the allocator last gave back what it held free. See

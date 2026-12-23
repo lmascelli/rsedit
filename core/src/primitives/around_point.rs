@@ -1,6 +1,8 @@
-//! What Emacs Lisp reads and moves over around point: the regexp searches of
-//! a buffer (`re-search-forward`, `re-search-backward`, `looking-at`), the
-//! characters either side of a position, where a line begins and ends, and
+//! What Emacs Lisp reads and moves over around point: the searches of a
+//! buffer (`re-search-forward`, `re-search-backward`, `search-forward`,
+//! `search-backward`, `looking-at`, `looking-back`), the characters either
+//! side of a position, where a line begins and ends, `forward-line`, the
+//! tests of where point is (`bolp`, `eolp`, `bobp`, `eobp`), and
 //! `skip-chars-forward` and `skip-chars-backward`. They answer as Emacs's do,
 //! in the editor's positions, counted from 0, and with the regexp syntax of
 //! its other searches. A narrowed buffer is searched and walked in its part.
@@ -9,7 +11,7 @@
 use super::*;
 use crate::primitives::match_data;
 use crate::primitives::movement::goto_offset;
-use crate::text::search::{Spans, buffer_regexp};
+use crate::text::search::{Spans, buffer_regexp, ending_regexp};
 use std::sync::Arc;
 
 /// Returns ARG as a whole number, or DEFAULT when it is absent or nil.
@@ -65,13 +67,22 @@ fn invalid_regexp<B: BufferTrait>(why: String) -> EvalError<EditorState<B>> {
     }
 }
 
-/// `re-search-forward` and `re-search-backward`, the way DIRECTION says:
-/// (REGEXP &optional BOUND NOERROR COUNT).
+/// What a search looks for: a regexp, or a string as it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sought {
+    Regexp,
+    Literal,
+}
+
+/// `re-search-forward`, `re-search-backward`, `search-forward` and
+/// `search-backward`, the way DIRECTION and SOUGHT say: (REGEXP-OR-STRING
+/// &optional BOUND NOERROR COUNT).
 fn re_search<B: BufferTrait>(
     args: &[ELispExp<B>],
     env: &Arc<Env<EditorState<B>>>,
     ctx: &EditorState<B>,
     direction: Direction,
+    sought: Sought,
 ) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
     if args.is_empty() || args.len() > 4 {
         return Err(EvalError::WrongNumberOfArguments {
@@ -88,8 +99,14 @@ fn re_search<B: BufferTrait>(
         (Direction::Backward, true) => Direction::Forward,
     };
     let count = count.unsigned_abs();
+    // A string is searched for as the expression that matches it and nothing
+    // else: the same search, with the same bound, count and case.
+    let pattern = match sought {
+        Sought::Regexp => source.clone(),
+        Sought::Literal => regex::escape(&source),
+    };
     let regexp =
-        buffer_regexp(&source, crate::feature::isearch::case_fold(env)).map_err(invalid_regexp)?;
+        buffer_regexp(&pattern, crate::feature::isearch::case_fold(env)).map_err(invalid_regexp)?;
 
     // The search reads the text's UTF-8 copy, one per version, under the
     // buffer's read lock; point moves afterwards, under the write lock.
@@ -173,7 +190,7 @@ pub const RE_SEARCH_FORWARD_DOC: &str = "(re-search-forward REGEXP &optional BOU
          (while (re-search-forward \"TODO: (.*)$\" nil t)\n  (message (match-string 1)))";
 
 primitive!(re_search_forward, args, env, ctx, {
-    re_search(args, &env, ctx, Direction::Forward)
+    re_search(args, &env, ctx, Direction::Forward, Sought::Regexp)
 });
 
 pub const RE_SEARCH_BACKWARD_DOC: &str = "(re-search-backward REGEXP &optional BOUND NOERROR \
@@ -185,7 +202,30 @@ pub const RE_SEARCH_BACKWARD_DOC: &str = "(re-search-backward REGEXP &optional B
          (re-search-backward \"^fn \" nil t)";
 
 primitive!(re_search_backward, args, env, ctx, {
-    re_search(args, &env, ctx, Direction::Backward)
+    re_search(args, &env, ctx, Direction::Backward, Sought::Regexp)
+});
+
+pub const SEARCH_FORWARD_DOC: &str = "(search-forward STRING &optional BOUND NOERROR COUNT): \
+         Search forward from point for STRING, as it is, and move point to the end of the \
+         occurrence. Return point, and record where the occurrence is for `match-beginning' \
+         and `match-end'. BOUND, NOERROR and COUNT are as in `re-search-forward', and case \
+         follows `case-fold-search'.\n\n\
+         Example:\n\
+         (when (search-forward \"(defun \" nil t)\n  (point))";
+
+primitive!(search_forward, args, env, ctx, {
+    re_search(args, &env, ctx, Direction::Forward, Sought::Literal)
+});
+
+pub const SEARCH_BACKWARD_DOC: &str = "(search-backward STRING &optional BOUND NOERROR COUNT): \
+         Search backward from point for STRING, as it is, and move point to the start of the \
+         occurrence: the one that starts last and ends by point. BOUND, NOERROR and COUNT are \
+         as in `re-search-backward'.\n\n\
+         Example:\n\
+         (search-backward \"TODO\" (line-beginning-position) t)";
+
+primitive!(search_backward, args, env, ctx, {
+    re_search(args, &env, ctx, Direction::Backward, Sought::Literal)
 });
 
 pub const LOOKING_AT_DOC: &str = "(looking-at REGEXP &optional INHIBIT-MODIFY): Return t if the \
@@ -217,6 +257,68 @@ primitive!(looking_at, args, env, ctx, {
         match_data::record(spans);
     }
     Ok(ELispExp::boolean(true))
+});
+
+pub const LOOKING_BACK_DOC: &str = "(looking-back REGEXP &optional LIMIT GREEDY): Return t if \
+         the text before point matches REGEXP, which has to end at point, and nil otherwise, \
+         recording the match for `match-beginning', `match-end' and `match-string'. The match \
+         found is the one that starts last: LIMIT, when given, is the first position it may \
+         start at, and saves walking back to the start of the buffer when nothing matches. With \
+         GREEDY, the match is then stretched back one character at a time while it still \
+         matches. Point does not move.\n\n\
+         Example:\n\
+         (looking-back \"^[ \\t]*\" (line-beginning-position))";
+
+primitive!(looking_back, args, env, ctx, {
+    if args.is_empty() || args.len() > 3 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    let source = args::text(args.first())?;
+    let regexp =
+        ending_regexp(&source, crate::feature::isearch::case_fold(&env)).map_err(invalid_regexp)?;
+    let greedy = args.get(2).is_some_and(ELispExp::is_truthy);
+    let (found, walked) = ctx.with_current_buffer(
+        |buf| -> Result<(Option<Spans>, usize), EvalError<EditorState<B>>> {
+            let point = buf.text.cursor_pos_1d();
+            let begv = buf.begv();
+            // As the bound of a backward search: a LIMIT past point leaves no
+            // room, and one before the part is the part's start.
+            let limit = (integer_or(args.get(1), begv as i64)?.max(0) as usize).max(begv);
+            if limit > point {
+                return Ok((None, 0));
+            }
+            let copy = buf.text.utf8();
+            let (found, mut walked) = regexp.ending_at(&copy, point, limit, false);
+            let Some(mut spans) = found else {
+                return Ok((None, walked));
+            };
+            if greedy {
+                // Emacs's own way: back one character while a match that ends
+                // at point still begins there, down to the start of the part
+                // whatever LIMIT was, with the text after point cut away.
+                let mut start = spans[0].expect("a match has a group zero").0;
+                while start > begv && regexp.narrowed_from(&copy, start - 1, point).is_some() {
+                    start -= 1;
+                }
+                walked = walked.max(point - start);
+                if let Some(stretched) = regexp.narrowed_from(&copy, start, point) {
+                    spans = stretched;
+                }
+            }
+            Ok((Some(spans), walked))
+        },
+    )?;
+    ctx.consume_fuel(walk_fuel(walked))?;
+    Ok(match found {
+        Some(spans) => {
+            match_data::record(spans);
+            ELispExp::t()
+        }
+        None => ELispExp::nil(),
+    })
 });
 
 // ---------------------------------------------------------------------------
@@ -346,6 +448,101 @@ pub const LINE_END_POSITION_DOC: &str = "(line-end-position &optional N): Return
 
 primitive!(line_end_position, args, _env, ctx, {
     line_position(args, ctx, LineEnd::End)
+});
+
+pub const FORWARD_LINE_DOC: &str = "(forward-line &optional N): Move point to the start of the \
+         line N lines forward, 1 when N is nil, or backward when N is negative; 0 is the start \
+         of point's line. Where there are not enough lines, go as far as the buffer goes, its \
+         end or its start, and return how many lines were left to go, negative backward; \
+         otherwise 0. Going forward, a last line that is not empty counts as one gone over.\n\n\
+         Example:\n\
+         (forward-line 1)\n\
+         (while (= (forward-line 1) 0) (setq lines (1+ lines)))";
+
+primitive!(forward_line, args, _env, ctx, {
+    if args.len() > 1 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    let n = integer_or(args.first(), 1)?;
+    ctx.with_current_buffer_mut(|buf| {
+        let (begv, zv) = (buf.begv(), buf.zv());
+        let text = &buf.text;
+        let point = text.cursor_pos_1d();
+        let first = text.cursor_1d_to_2d(begv).0 as i64;
+        let last = text.cursor_1d_to_2d(zv).0 as i64;
+        let wanted = (text.cursor_1d_to_2d(point).0 as i64).saturating_add(n);
+        let start = |line: i64| text.cursor_2d_to_1d(line as usize, 0);
+        // What Emacs's `forward-line' answers: the newlines it did not find,
+        // less one where reaching the end of the part counts as a line.
+        let (target, left) = if n > 0 {
+            if wanted <= last {
+                (start(wanted), 0)
+            } else {
+                let unfinished = zv != point && zv > begv && text.at(zv - 1) != Some('\n');
+                (zv, wanted - last - i64::from(unfinished))
+            }
+        } else if wanted >= first {
+            // The first line's start may lie before the part's.
+            (start(wanted).max(begv), 0)
+        } else {
+            (begv, wanted - first)
+        };
+        goto_offset(&mut buf.text, target);
+        Ok(ELispExp::number(left as f64))
+    })
+});
+
+pub const BOLP_DOC: &str = "(bolp): Return t if point is at the start of a line: after a \
+         newline, or at the start of the buffer or of the part it is narrowed to.\n\n\
+         Example:\n\
+         (unless (bolp) (insert \"\\n\"))";
+
+primitive!(bolp, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    Ok(ELispExp::boolean(ctx.with_current_buffer(|buf| {
+        let point = buf.text.cursor_pos_1d();
+        point == buf.begv() || buf.text.at(point - 1) == Some('\n')
+    })))
+});
+
+pub const EOLP_DOC: &str = "(eolp): Return t if point is at the end of a line: before a \
+         newline, or at the end of the buffer or of the part it is narrowed to.\n\n\
+         Example:\n\
+         (while (not (eolp)) (forward-char 1))";
+
+primitive!(eolp, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    Ok(ELispExp::boolean(ctx.with_current_buffer(|buf| {
+        let point = buf.text.cursor_pos_1d();
+        point == buf.zv() || buf.text.at(point) == Some('\n')
+    })))
+});
+
+pub const BOBP_DOC: &str = "(bobp): Return t if point is at the start of the buffer, or of the \
+         part it is narrowed to.\n\n\
+         Example:\n\
+         (while (not (bobp)) (forward-line -1))";
+
+primitive!(bobp, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    Ok(ELispExp::boolean(ctx.with_current_buffer(|buf| {
+        buf.text.cursor_pos_1d() == buf.begv()
+    })))
+});
+
+pub const EOBP_DOC: &str = "(eobp): Return t if point is at the end of the buffer, or of the \
+         part it is narrowed to.\n\n\
+         Example:\n\
+         (while (not (eobp)) (forward-line 1))";
+
+primitive!(eobp, args, _env, ctx, {
+    exact_arity(args, 0)?;
+    Ok(ELispExp::boolean(ctx.with_current_buffer(|buf| {
+        buf.text.cursor_pos_1d() == buf.zv()
+    })))
 });
 
 // ---------------------------------------------------------------------------
@@ -542,7 +739,10 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         re_search_backward,
         RE_SEARCH_BACKWARD_DOC,
     );
+    into.function("search-forward", search_forward, SEARCH_FORWARD_DOC);
+    into.function("search-backward", search_backward, SEARCH_BACKWARD_DOC);
     into.function("looking-at", looking_at, LOOKING_AT_DOC);
+    into.function("looking-back", looking_back, LOOKING_BACK_DOC);
     into.function("char-after", char_after, CHAR_AFTER_DOC);
     into.function("char-before", char_before, CHAR_BEFORE_DOC);
     into.function(
@@ -555,6 +755,11 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         line_end_position,
         LINE_END_POSITION_DOC,
     );
+    into.function("forward-line", forward_line, FORWARD_LINE_DOC);
+    into.function("bolp", bolp, BOLP_DOC);
+    into.function("eolp", eolp, EOLP_DOC);
+    into.function("bobp", bobp, BOBP_DOC);
+    into.function("eobp", eobp, EOBP_DOC);
     into.function(
         "skip-chars-forward",
         skip_chars_forward,

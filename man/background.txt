@@ -4,6 +4,8 @@ NAME
 SYNOPSIS
     (background-call NAME JOB &optional ON-PROGRESS ON-DONE INTERVAL)
     (run-with-idle-timer SECONDS REPEAT FUNCTION &rest ARGS)
+    (run-with-timer SECONDS REPEAT FUNCTION &rest ARGS)
+    (cancel-timer TIMER)
     (define-worker NAME FIBER &optional INTERVAL)
     (stop-worker NAME)
     (running-workers)
@@ -45,6 +47,15 @@ IDLE TIMERS
     The callback runs between commands and can use the editor's buffers,
     keymaps and prompts. It inherits the directory scope where it was
     scheduled. An error in the callback is written to the log.
+
+    `run-with-timer' calls FUNCTION once SECONDS have passed, whatever the
+    editor is doing, and then every REPEAT seconds when REPEAT is a number.
+    A call that comes late, because a command ran long, is made once, and
+    the next keeps the beat. Both answer a handle, which `cancel-timer'
+    takes to stop the timer; a repeating timer's function may stop its own.
+
+        (setq my-clock (run-with-timer 0 60 'my-show-the-time))
+        (cancel-timer my-clock)
 
 FIBERS
     A job is a function of no arguments, called once, or a fiber: a body

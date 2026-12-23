@@ -9,6 +9,32 @@ SYNOPSIS
     (char-before &optional POS)
     (line-beginning-position &optional N)
     (line-end-position &optional N)
+    (forward-line &optional N)
+    (bolp)
+    (eolp)
+    (bobp)
+    (eobp)
+    (push NEWELT PLACE)
+    (pop PLACE)
+    (incf PLACE &optional DELTA)
+    (decf PLACE &optional DELTA)
+    (mapconcat FUNCTION SEQUENCE &optional SEPARATOR)
+    (plist-get PLIST PROP &optional PREDICATE)
+    (plist-put PLIST PROP VAL &optional PREDICATE)
+    (alist-get KEY ALIST &optional DEFAULT REMOVE TESTFN)
+    (nreverse SEQUENCE)
+    (nconc &rest LISTS)
+    (delete ELT SEQUENCE)
+    (remove ELT SEQUENCE)
+    (delq ELT LIST)
+    (remq ELT LIST)
+    (number-sequence FROM &optional TO INC)
+    (string-search NEEDLE HAYSTACK &optional START-POS)
+    (string-replace FROM-STRING TO-STRING IN-STRING)
+    (fboundp SYMBOL)
+    (current-time)
+    (float-time &optional TIME)
+    (format-time-string FORMAT &optional TIME ZONE)
     (skip-chars-forward STRING &optional LIM)
     (skip-chars-backward STRING &optional LIM)
     this-command
@@ -78,6 +104,7 @@ WHAT A COMMAND WORKS WITH
 
         (point)  (goto-char POS)  (goto-line N)          editing
         (re-search-forward RE)  (looking-at RE)          regexps
+        (search-forward TEXT)  (looking-back RE)         regexps
         (insert TEXT)  (delete-region FROM TO)           editing
         (buffer-string)  (buffer-substring FROM TO)      buffers
         (current-buffer)  (switch-to-buffer NAME)        buffers
@@ -96,13 +123,74 @@ WHAT A COMMAND WORKS WITH
     answer the character after or before a position, point by default, as
     its code, or nil at the ends; `line-beginning-position' and
     `line-end-position' where point's line, or the line N - 1 lines away,
-    begins and ends, without moving point; `skip-chars-forward' and
+    begins and ends, without moving point; `forward-line' moves to the
+    start of a line N lines away and answers how many lines it could not
+    go; `bolp', `eolp', `bobp' and `eobp' say whether point is at the start
+    or end of a line, or of the buffer; `skip-chars-forward' and
     `skip-chars-backward' move over a set of characters, written as
     " \t", "a-z", "[:alnum:]_" or "^\n" for all but a newline, and answer
     how far they went. All of them stay in a narrowed buffer's part.
 
         (buffer-substring (point) (line-end-position))
         (skip-chars-forward " \t")
+        (while (not (eobp))
+          (when (looking-at "TODO") (setq todos (1+ todos)))
+          (forward-line 1))
+
+LISTS AND STRINGS AS EMACS LISP HAS THEM
+    Code written for Emacs finds what it calls here too, without a
+    `require': `mapconcat', `plist-get', `plist-put', `alist-get',
+    `nreverse', `nconc', `delete', `remove', `delq', `remq',
+    `number-sequence', `string-search', `string-replace', `regexp-quote',
+    `replace-regexp-in-string' and `fboundp', which answer as Emacs's do.
+    `push', `pop', `incf' and `decf' change a variable; Emacs's take any
+    place `setf' can set, and there is no `setf' here.
+
+    Lists cannot be changed in place: `nreverse', `nconc', `delete',
+    `delq' and `plist-put' answer a new list and leave the one they were
+    given as it was. Keep the value, as Emacs's manual asks anyway:
+
+        (setq items (delete "old" items))
+        (mapconcat #'symbol-name '(a b c) ", ")      ; "a, b, c"
+        (alist-get 'b '((a . 1) (b . 2)))            ; 2
+
+THE TIME OF DAY
+    `current-time' answers the time as Emacs does, a list (HIGH LOW USEC
+    PSEC); `float-time' turns it, or any time, into seconds since 1970;
+    `format-time-string' writes a time as C's strftime does. A time is nil
+    for now, a number of seconds, a list as `current-time' gives, or a pair
+    (TICKS . HZ).
+
+        (format-time-string "%Y-%m-%d %H:%M")   ; "2026-12-23 10:15"
+        (format-time-string "%F %T %z" 0 t)     ; "1970-01-01 00:00:00 +0000"
+        (- (float-time) (float-time start))     ; seconds since START
+
+    The conversions:
+
+        %Y %y %C   year, its last two digits, century
+        %m %d %e   month, day, day padded with a space
+        %H %I %M %S   hour, hour of twelve, minute, second
+        %k %l      hour, hour of twelve, padded with a space
+        %p %P      AM or PM, am or pm
+        %a %A      day's name, short and whole, in English
+        %b %h %B   month's name, short and whole
+        %j %u %w   day of the year, of the week from Monday 1, from Sunday 0
+        %U %W      week of the year from its first Sunday, Monday
+        %V %G %g   ISO week, its year, its last two digits
+        %F %T %R   %Y-%m-%d, %H:%M:%S, %H:%M
+        %D %x %X %r %c   %m/%d/%y, the same, %T, %I:%M:%S %p, the date in full
+        %z %:z %Z  +hhmm, +hh:mm, the zone's name
+        %s %N      seconds since 1970, nanoseconds (%3N milliseconds)
+        %n %t %%   newline, tab, percent sign
+
+    After the %, _ pads with spaces, 0 with zeros, - not at all, ^ writes
+    capitals and # the other case; a width may follow. ZONE is nil for local
+    time, t for UTC, seconds east of it, a list (OFFSET ABBR), or a POSIX
+    rule without summer time, as "JST-9"; a rule with summer time or a name
+    such as "Europe/Rome" is refused. Local time is the system's, read when
+    the editor starts: `setenv' of TZ does not change it. On systems where
+    the C library does not give the zone's offset, Windows among them, local
+    time is UTC.
 
 ASKING SOMETHING ELSE
     A question that is not one of the arguments is asked with

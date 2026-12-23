@@ -480,6 +480,168 @@ mod tests {
         }
     }
 
+    #[test]
+    fn timers_run_when_due_whatever_the_input_and_repeat_on_their_beat() {
+        let (ctx, env) = editor();
+        run(
+            "(setq echo-message-timeout nil calls nil)\n\
+             (defun note (name) (setq calls (cons name calls)))\n\
+             (setq once (run-with-timer 1 nil 'note 'once))\n\
+             (setq every (run-with-timer 0.5 2 'note 'every))",
+            &env,
+            &ctx,
+        );
+        assert_ne!(number("once", &env, &ctx), number("every", &env, &ctx));
+        let frame = ctx.snapshot(&env, 80, 24);
+        assert_eq!(
+            ctx.next_redraw_in(&env, &frame),
+            Some(Duration::from_millis(500))
+        );
+        ctx.work().advance(Duration::from_millis(500));
+        assert!(ctx.tick(&env));
+        // Input does not put off a timer of the clock, as it does an idle one.
+        ctx.note_input_activity();
+        ctx.work().advance(Duration::from_millis(500));
+        assert!(ctx.tick(&env));
+        assert_eq!(
+            run("(reverse calls)", &env, &ctx),
+            run("'(every once)", &env, &ctx)
+        );
+        assert_eq!(
+            ctx.next_redraw_in(&env, &frame),
+            Some(Duration::from_millis(1500)),
+            "the repeat counts from when it was due"
+        );
+        // Late by three beats: it runs once, and keeps its beat.
+        ctx.work().advance(Duration::from_secs(7));
+        ctx.tick(&env);
+        assert_eq!(
+            run("(reverse calls)", &env, &ctx),
+            run("'(every once every)", &env, &ctx)
+        );
+        assert_eq!(
+            ctx.next_redraw_in(&env, &frame),
+            Some(Duration::from_millis(500))
+        );
+        assert!(run("(cancel-timer every)", &env, &ctx).is_nil());
+        assert_eq!(ctx.next_redraw_in(&env, &frame), None);
+        ctx.work().advance(Duration::from_secs(10));
+        assert!(!ctx.tick(&env));
+        assert_eq!(run("(length calls)", &env, &ctx), LispExp::number(3.0));
+    }
+
+    #[test]
+    fn a_timer_taken_away_by_a_callback_does_not_run() {
+        let (ctx, env) = editor();
+        run(
+            "(setq echo-message-timeout nil calls nil)\n\
+             (defun note (name) (setq calls (cons name calls)))\n\
+             (defun stop-self () (note 'self) (cancel-timer self))\n\
+             (defun stop-other () (note 'stopper) (cancel-timer other))\n\
+             (defun again () (note 'again) (run-with-timer 0 nil 'again))\n\
+             (setq self (run-with-timer 1 1 'stop-self))\n\
+             (setq stopper (run-with-timer 1 nil 'stop-other))\n\
+             (setq other (run-with-timer 1 nil 'note 'other))\n\
+             (run-with-timer 1 nil 'again)",
+            &env,
+            &ctx,
+        );
+        ctx.work().advance(Duration::from_secs(1));
+        assert!(ctx.tick(&env));
+        assert_eq!(
+            run("(reverse calls)", &env, &ctx),
+            run("'(self stopper again)", &env, &ctx),
+            "the one taken away does not run, nor the one set during the tick"
+        );
+        let frame = ctx.snapshot(&env, 80, 24);
+        assert_eq!(ctx.next_redraw_in(&env, &frame), Some(Duration::ZERO));
+        ctx.work().advance(Duration::from_secs(5));
+        ctx.tick(&env);
+        assert_eq!(
+            run("(reverse calls)", &env, &ctx),
+            run("'(self stopper again again)", &env, &ctx),
+            "a repeating timer that took itself away stays away"
+        );
+    }
+
+    #[test]
+    fn cancel_timer_takes_away_an_idle_timer_too() {
+        let (ctx, env) = editor();
+        run(
+            "(setq echo-message-timeout nil calls nil)\n\
+             (defun note (name) (setq calls (cons name calls)))\n\
+             (setq kept (run-with-idle-timer 1 nil 'note 'kept))\n\
+             (setq dropped (run-with-idle-timer 1 nil 'note 'dropped))\n\
+             (run-with-idle-timer 0.5 nil 'cancel-timer dropped)\n\
+             (setq past (run-with-timer -5 nil 'note 'past))",
+            &env,
+            &ctx,
+        );
+        assert!(number("kept", &env, &ctx) >= 1.0);
+        let frame = ctx.snapshot(&env, 80, 24);
+        assert_eq!(
+            ctx.next_redraw_in(&env, &frame),
+            Some(Duration::ZERO),
+            "a time in the past is as soon as can be"
+        );
+        assert!(ctx.tick(&env));
+        ctx.work().advance(Duration::from_secs(2));
+        ctx.tick(&env);
+        assert_eq!(
+            run("(reverse calls)", &env, &ctx),
+            run("'(past kept)", &env, &ctx)
+        );
+        // A handle that has run, or was never one, is left alone.
+        assert!(run("(cancel-timer kept)", &env, &ctx).is_nil());
+        assert!(run("(cancel-timer 123456789)", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn an_idle_timer_set_by_an_idle_callback_waits_for_the_next_turn() {
+        let (ctx, env) = editor();
+        run(
+            "(setq echo-message-timeout nil calls nil)\n\
+             (defun note (name) (setq calls (cons name calls)))\n\
+             (defun first () (note 'first) (run-with-idle-timer 0 nil 'note 'second))\n\
+             (run-with-idle-timer 1 nil 'first)",
+            &env,
+            &ctx,
+        );
+        let frame = ctx.snapshot(&env, 80, 24);
+        ctx.next_redraw_in(&env, &frame);
+        ctx.work().advance(Duration::from_secs(1));
+        assert!(ctx.tick(&env));
+        assert_eq!(run("calls", &env, &ctx), run("'(first)", &env, &ctx));
+        assert!(ctx.tick(&env));
+        assert_eq!(
+            run("(reverse calls)", &env, &ctx),
+            run("'(first second)", &env, &ctx)
+        );
+    }
+
+    #[test]
+    fn timers_refuse_what_emacs_refuses() {
+        let (ctx, env) = editor();
+        for source in [
+            "(run-with-timer 1 0 'ignore)",
+            "(run-with-timer 1 -1 'ignore)",
+            "(run-with-timer 1 1e-12 'ignore)",
+            "(run-with-timer 1 'often 'ignore)",
+            "(run-with-timer \"1\" nil 'ignore)",
+            "(run-with-timer (/ 0.0 0.0) nil 'ignore)",
+            "(run-with-timer (* 1e308 10) nil 'ignore)",
+            "(run-with-timer 1 nil 42)",
+            "(run-with-timer 1 nil)",
+            "(cancel-timer nil)",
+            "(cancel-timer \"timer\")",
+            "(cancel-timer 1.5)",
+            "(cancel-timer 0)",
+        ] {
+            let form = Parser::new(source).next().expect("test form");
+            assert!(eval(&form, env.clone(), &ctx).is_err(), "{source}");
+        }
+    }
+
     // ----------------------------------------------------------------
     // The door Lisp comes through
     // ----------------------------------------------------------------

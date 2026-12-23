@@ -1,15 +1,17 @@
 //! The searches and walks of Emacs Lisp around point: `re-search-forward`,
-//! `re-search-backward`, `looking-at`, `char-after`, `char-before`,
-//! `line-beginning-position`, `line-end-position` and `skip-chars-forward`
-//! and `-backward`, with the cases Emacs's manual gives, and the backward and
-//! anchored searches against one that tries every position.
+//! `re-search-backward`, `search-forward`, `search-backward`, `looking-at`,
+//! `looking-back`, `char-after`, `char-before`, `line-beginning-position`,
+//! `line-end-position`, `forward-line`, `bolp`, `eolp`, `bobp`, `eobp` and
+//! `skip-chars-forward` and `-backward`, with the cases Emacs's manual gives,
+//! and the backward, anchored and ending searches against one that tries
+//! every position.
 //!
 //! Design: `doc/architettura-editor.typ, <intorno-punto>`.
 #[cfg(test)]
 mod tests {
     use crate::buffer::{BufferTrait, Utf8Text, gap_buffer::GapBuffer};
     use crate::editor::{EditorState, create_global_env};
-    use crate::text::search::{BufferRegexp, Spans};
+    use crate::text::search::{BufferRegexp, EndingRegexp, Spans};
     use regex::{Regex, RegexBuilder};
     use risp::{Env, EvalError, LispExp, Parser, eval, write_readable};
     use std::sync::Arc;
@@ -485,5 +487,264 @@ mod tests {
             )
             .contains("nothing")
         );
+    }
+
+    // ----------------------------------------------------------------
+    // search-forward and search-backward
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn a_string_is_searched_for_as_it_is() {
+        let (ctx, env) = editor("axb a.b (x)", 0);
+        assert_eq!(answer(r#"(search-forward "a.b")"#, &env, &ctx), "7");
+        assert_eq!(answer("(match-data)", &env, &ctx), "(4 7)");
+        assert_eq!(answer(r#"(search-forward "(x)")"#, &env, &ctx), "11");
+        assert_eq!(
+            answer(r#"(search-backward "a" nil t 2)"#, &env, &ctx),
+            "0",
+            "the second back from the end"
+        );
+        assert_eq!(point(&ctx), 0);
+        assert_eq!(
+            condition(r#"(search-forward "a+b")"#, &env, &ctx),
+            "search-failed"
+        );
+        assert_eq!(
+            answer(r#"(search-forward "A.B" nil t)"#, &env, &ctx),
+            "7",
+            "case follows case-fold-search"
+        );
+        run("(setq case-fold-search nil)", &env, &ctx);
+        run("(goto-char 0)", &env, &ctx);
+        assert_eq!(answer(r#"(search-forward "A.B" nil t)"#, &env, &ctx), "nil");
+    }
+
+    #[test]
+    fn a_string_search_keeps_to_its_bound() {
+        let (ctx, env) = editor("foo bar foo", 0);
+        assert_eq!(
+            answer(r#"(search-forward "foo" 10 t 2)"#, &env, &ctx),
+            "nil"
+        );
+        assert_eq!(point(&ctx), 0);
+        assert_eq!(answer(r#"(search-forward "bar" 7 1)"#, &env, &ctx), "7");
+        run("(goto-char 11)", &env, &ctx);
+        assert_eq!(answer(r#"(search-backward "foo" 2 t)"#, &env, &ctx), "8");
+        assert_eq!(
+            answer(r#"(search-backward "foo" 2 t)"#, &env, &ctx),
+            "nil",
+            "the first one starts before the bound"
+        );
+    }
+
+    // ----------------------------------------------------------------
+    // looking-back
+    // ----------------------------------------------------------------
+
+    /// Every position tried, back from POINT, with the forms that see a
+    /// character either side: what the windows and the walk forward from
+    /// them must not change.
+    fn ending_by_every_position(
+        forms: &[[Regex; 2]; 2],
+        copy: &Utf8Text,
+        point: usize,
+        floor: usize,
+    ) -> Option<Spans> {
+        let text = copy.as_str();
+        let origin = copy.byte_of(point)?;
+        let after = text[origin..].chars().next();
+        let haystack = &text[..origin + after.map_or(0, char::len_utf8)];
+        (floor..=point).rev().find_map(|start| {
+            let at = copy.byte_of(start)?;
+            let from = haystack[..at]
+                .chars()
+                .next_back()
+                .map_or(at, |c| at - c.len_utf8());
+            let form = &forms[usize::from(at > 0)][usize::from(after.is_some())];
+            let captures = form.captures(&haystack[from..])?;
+            Some(
+                captures
+                    .iter()
+                    .enumerate()
+                    .map(|(group, m)| {
+                        m.map(|m| match group {
+                            0 => (start, point),
+                            _ => (copy.char_of(from + m.start()), copy.char_of(from + m.end())),
+                        })
+                    })
+                    .collect(),
+            )
+        })
+    }
+
+    #[test]
+    fn looking_back_answers_as_trying_every_position_does() {
+        for seed in 0..8 {
+            let text = text_of(50, seed);
+            let copy = Utf8Text::of(text.chars());
+            let len = text.chars().count();
+            for pattern in PATTERNS {
+                let ours = EndingRegexp::new(pattern, false).unwrap();
+                let form = |prefix: &str, suffix: &str| {
+                    engine(&format!(r"{prefix}(?:{pattern}){suffix}\z"))
+                };
+                let forms = [
+                    [form(r"\A", ""), form(r"\A", "(?s:.)")],
+                    [form(r"\A(?s:.)", ""), form(r"\A(?s:.)", "(?s:.)")],
+                ];
+                for point in 0..=len {
+                    for floor in [0, point / 2, point] {
+                        assert_eq!(
+                            ours.ending_at(&copy, point, floor, false).0,
+                            ending_by_every_position(&forms, &copy, point, floor),
+                            "looking back {pattern:?} from {point} to {floor} in {text:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn looking_back_widens_its_windows_until_it_finds_a_start() {
+        // A match of some 12 thousand characters of three bytes, so that the
+        // first start is in the fourth window and its edges fall inside them.
+        let text = format!("x a{}", "€".repeat(12_000));
+        let copy = Utf8Text::of(text.chars());
+        let len = text.chars().count();
+        let regexp = EndingRegexp::new("a€*", false).unwrap();
+        let (found, walked) = regexp.ending_at(&copy, len, 0, false);
+        assert_eq!(found, Some(vec![Some((2, len))]));
+        assert!(walked >= len - 2, "walked {walked}");
+        let (found, walked) = regexp.ending_at(&copy, len, 3, false);
+        assert_eq!(found, None, "the start is before the floor");
+        assert_eq!(walked, len - 3);
+    }
+
+    #[test]
+    fn looking_back_matches_what_ends_at_point_without_moving_it() {
+        let (ctx, env) = editor("foo bar", 7);
+        assert_eq!(answer(r#"(looking-back "b(a)r")"#, &env, &ctx), "t");
+        assert_eq!(answer("(match-data)", &env, &ctx), "(4 7 5 6)");
+        assert_eq!(answer(r#"(looking-back "ba")"#, &env, &ctx), "nil");
+        assert_eq!(answer(r#"(looking-back "foo")"#, &env, &ctx), "nil");
+        assert_eq!(point(&ctx), 7);
+        assert_eq!(
+            condition(r#"(looking-back "(")"#, &env, &ctx),
+            "invalid-regexp"
+        );
+    }
+
+    #[test]
+    fn looking_back_finds_the_start_nearest_point_unless_greedy() {
+        let (ctx, env) = editor("xaaaa", 5);
+        assert_eq!(answer(r#"(looking-back "a+")"#, &env, &ctx), "t");
+        assert_eq!(answer("(match-data)", &env, &ctx), "(4 5)");
+        assert_eq!(answer(r#"(looking-back "a+" nil t)"#, &env, &ctx), "t");
+        assert_eq!(answer("(match-data)", &env, &ctx), "(1 5)");
+        // Emacs stretches past LIMIT: only the start of the part stops it.
+        assert_eq!(answer(r#"(looking-back "a+" 3 t)"#, &env, &ctx), "t");
+        assert_eq!(answer("(match-data)", &env, &ctx), "(1 5)");
+        // An empty match ends at point too.
+        assert_eq!(answer(r#"(looking-back "b*")"#, &env, &ctx), "t");
+        assert_eq!(answer("(match-data)", &env, &ctx), "(5 5)");
+    }
+
+    #[test]
+    fn looking_back_sees_the_text_either_side() {
+        let (ctx, env) = editor("foox", 3);
+        assert_eq!(answer(r#"(looking-back "foo$")"#, &env, &ctx), "nil");
+        assert_eq!(answer(r#"(looking-back "foo\\b")"#, &env, &ctx), "nil");
+        let (ctx, env) = editor("foo\nx", 3);
+        assert_eq!(answer(r#"(looking-back "foo$")"#, &env, &ctx), "t");
+        let (ctx, env) = editor("x foo", 5);
+        assert_eq!(answer(r#"(looking-back "^foo")"#, &env, &ctx), "nil");
+        assert_eq!(answer(r#"(looking-back "\\bfoo")"#, &env, &ctx), "t");
+        let (ctx, env) = editor("x\nfoo", 5);
+        assert_eq!(answer(r#"(looking-back "^foo")"#, &env, &ctx), "t");
+    }
+
+    #[test]
+    fn looking_back_starts_no_earlier_than_limit_and_the_part() {
+        let (ctx, env) = editor("abcabc", 6);
+        assert_eq!(answer(r#"(looking-back "cabc" 3)"#, &env, &ctx), "nil");
+        assert_eq!(answer(r#"(looking-back "cabc" 2)"#, &env, &ctx), "t");
+        assert_eq!(
+            answer(r#"(looking-back "c" 9)"#, &env, &ctx),
+            "nil",
+            "a limit past point leaves no room"
+        );
+        run("(narrow-to-region 3 6)", &env, &ctx);
+        assert_eq!(answer(r#"(looking-back "cabc")"#, &env, &ctx), "nil");
+        assert_eq!(answer(r#"(looking-back "abc" 0)"#, &env, &ctx), "t");
+        assert_eq!(answer("(match-data)", &env, &ctx), "(3 6)");
+    }
+
+    // ----------------------------------------------------------------
+    // forward-line and where point is
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn forward_line_moves_to_line_starts_and_answers_what_is_left() {
+        let (ctx, env) = editor("a\nbb\nc", 3);
+        for (src, expected, at) in [
+            ("(forward-line 0)", "0", 2),
+            ("(forward-line)", "0", 5),
+            ("(forward-line -1)", "0", 2),
+            ("(forward-line -5)", "-4", 0),
+            ("(forward-line 2)", "0", 5),
+            // A last line that is not empty counts as one gone over.
+            ("(forward-line 5)", "4", 6),
+            ("(forward-line 1)", "1", 6),
+        ] {
+            assert_eq!(answer(src, &env, &ctx), expected, "{src}");
+            assert_eq!(point(&ctx), at, "{src}");
+        }
+        let (ctx, env) = editor("a\nb\n", 0);
+        assert_eq!(answer("(forward-line 5)", &env, &ctx), "3");
+        assert_eq!(point(&ctx), 4);
+    }
+
+    #[test]
+    fn forward_line_stays_in_the_part_narrowing_leaves() {
+        let (ctx, env) = editor("one\ntwo\nthree", 6);
+        run("(narrow-to-region 5 10)", &env, &ctx);
+        assert_eq!(answer("(forward-line 0)", &env, &ctx), "0");
+        assert_eq!(
+            point(&ctx),
+            5,
+            "the first line's start is before the part's"
+        );
+        assert_eq!(answer("(forward-line 1)", &env, &ctx), "0");
+        assert_eq!(point(&ctx), 8);
+        assert_eq!(answer("(forward-line 1)", &env, &ctx), "0");
+        assert_eq!(point(&ctx), 10);
+        assert_eq!(answer("(forward-line -1)", &env, &ctx), "0");
+        assert_eq!(point(&ctx), 5, "the line before begins before the part");
+        assert_eq!(answer("(forward-line -2)", &env, &ctx), "-2");
+        assert_eq!(point(&ctx), 5);
+    }
+
+    #[test]
+    fn the_four_tests_say_where_point_is() {
+        let (ctx, env) = editor("ab\ncd", 0);
+        let tests =
+            |ctx: &Ctx, env: &Arc<Env<Ctx>>| answer("(list (bolp) (eolp) (bobp) (eobp))", env, ctx);
+        for (at, expected) in [
+            (0, "(t nil t nil)"),
+            (1, "(nil nil nil nil)"),
+            (2, "(nil t nil nil)"),
+            (3, "(t nil nil nil)"),
+            (5, "(nil t nil t)"),
+        ] {
+            run(&format!("(goto-char {at})"), &env, &ctx);
+            assert_eq!(tests(&ctx, &env), expected, "at {at}");
+        }
+        run("(narrow-to-region 1 4)", &env, &ctx);
+        run("(goto-char 1)", &env, &ctx);
+        assert_eq!(tests(&ctx, &env), "(t nil t nil)");
+        run("(goto-char 4)", &env, &ctx);
+        assert_eq!(tests(&ctx, &env), "(nil t nil t)");
+        assert!(eval_str("(bolp 1)", &env, &ctx).is_err());
     }
 }

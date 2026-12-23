@@ -3,11 +3,13 @@
 //! its groups afterwards, in characters. The data is per thread, and the
 //! searches of a buffer (`around_point.rs`) record theirs here too, in
 //! positions of the buffer. And `regexp-opt`, which makes one pattern of a
-//! list of words.
+//! list of words, `regexp-quote`, which makes one of a string, and
+//! `replace-regexp-in-string`.
 //!
 //! Design: `doc/architettura-editor.typ, <dati-corrispondenza>`.
 use super::*;
 use crate::primitives::args::out_of_range;
+use risp::call_callable;
 use std::cell::RefCell;
 
 /// Where each group of the last match began and ended, in characters.
@@ -300,8 +302,214 @@ primitive!(regexp_opt, args, _env, _ctx, {
     Ok(ELispExp::string(format!("(?:{})", parts.join("|"))))
 });
 
-/// Registers `string-match`, the primitives of the match data, and
-/// `regexp-opt`.
+pub const REGEXP_QUOTE_DOC: &str = "(regexp-quote STRING): Return a regular expression that \
+         matches STRING exactly and nothing else, every character special to a pattern escaped, \
+         in the editor's syntax of patterns.\n\n\
+         Example:\n\
+         (regexp-quote \"main.rs\")   ; \"main\\\\.rs\"";
+
+primitive!(regexp_quote, args, _env, _ctx, {
+    exact_arity(args, 1)?;
+    Ok(ELispExp::string(regex::escape(&args::text(args.first())?)))
+});
+
+/// Returns the error for a replacement text with a `\` that Emacs does not
+/// take after it.
+fn bad_replacement<B: BufferTrait>() -> EvalError<EditorState<B>> {
+    EvalError::RuntimeMessage("Invalid use of `\\' in replacement text".into())
+}
+
+/// Returns TEMPLATE with `\&` replaced by the whole match in SUBJECT, `\N` by
+/// group N, nothing when it took no part, and `\\` by a backslash, as Emacs's
+/// `replace-match` reads a replacement.
+fn expanded<B: BufferTrait>(
+    template: &str,
+    captures: &regex::Captures<'_>,
+) -> Result<String, EvalError<EditorState<B>>> {
+    let mut out = String::with_capacity(template.len());
+    let mut chars = template.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('&') => out.push_str(captures.get(0).map_or("", |m| m.as_str())),
+            Some('\\') => out.push('\\'),
+            Some(digit @ '0'..='9') => {
+                let group = digit.to_digit(10).expect("a digit") as usize;
+                out.push_str(captures.get(group).map_or("", |m| m.as_str()));
+            }
+            _ => return Err(bad_replacement()),
+        }
+    }
+    Ok(out)
+}
+
+/// Returns NEW in the case of REPLACED, as Emacs's `replace-match` makes it
+/// when not told to keep it: in capitals when REPLACED has no small letter and
+/// a word of more than one letter, or a single capital and nothing else that
+/// begins a word; with each word's initial a capital when every word of
+/// REPLACED begins with one and one has more than one letter.
+fn in_case_of(replaced: &str, new: String) -> String {
+    let word = |c: char| c.is_alphanumeric();
+    let mut multiletter_word = false;
+    let mut lowercase = false;
+    let mut nonuppercase_initial = false;
+    let mut uppercase = false;
+    let mut before: Option<char> = None;
+    for c in replaced.chars() {
+        let after_word = before.is_some_and(word);
+        if c.is_lowercase() {
+            lowercase = true;
+            if after_word {
+                multiletter_word = true;
+            } else {
+                nonuppercase_initial = true;
+            }
+        } else if c.is_uppercase() {
+            uppercase = true;
+            multiletter_word |= after_word;
+        } else if !after_word && word(c) {
+            nonuppercase_initial = true;
+        }
+        before = Some(c);
+    }
+    if (!lowercase && multiletter_word) || (!nonuppercase_initial && !multiletter_word && uppercase)
+    {
+        new.to_uppercase()
+    } else if !nonuppercase_initial && multiletter_word {
+        let mut out = String::with_capacity(new.len());
+        let mut before: Option<char> = None;
+        for c in new.chars() {
+            if word(c) && !before.is_some_and(word) {
+                out.extend(c.to_uppercase());
+            } else {
+                out.push(c);
+            }
+            before = Some(c);
+        }
+        out
+    } else {
+        new
+    }
+}
+
+pub const REPLACE_REGEXP_IN_STRING_DOC: &str = "(replace-regexp-in-string REGEXP REP STRING \
+         &optional FIXEDCASE LITERAL SUBEXP START): Return STRING with every match of REGEXP \
+         replaced, the matches taken from the left. REP is the replacement: a string, in which \
+         \\& stands for the whole match, \\N for group N and \\\\ for a backslash, \
+         unless LITERAL is non-nil; or a function, called with the text matched, the match data \
+         set on it, whose answer is taken as a string REP would be. Unless FIXEDCASE, the case \
+         of the replacement follows the text it replaces, as in Emacs: all capitals for a match \
+         in capitals, capital initials for one whose words have them. With SUBEXP, only that \
+         group of each match is replaced. With START, the search begins at that character, and \
+         the part of STRING before it is left out of the value, as in Emacs. Case is matched \
+         exactly, as in `string-match', and the match data is left as it was.\n\n\
+         Example:\n\
+         (replace-regexp-in-string \"[0-9]+\" \"<\\\\&>\" \"a1b22\")   ; \"a<1>b<22>\"\n\
+         (replace-regexp-in-string \"-\" \"_\" \"a-b-c\")";
+
+primitive!(replace_regexp_in_string, args, env, ctx, {
+    if !(3..=7).contains(&args.len()) {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 3,
+            got: args.len(),
+        });
+    }
+    let pattern = args::text(args.first())?;
+    let rep = &args[1];
+    if !matches!(rep, ELispExp::String(_)) && !super::workers::is_callable(rep) {
+        return Err(wrong_type("String or function", Some(rep)));
+    }
+    let subject = args::text(args.get(2))?;
+    let flag = |at: usize| args.get(at).is_some_and(ELispExp::is_truthy);
+    let (fixedcase, literal) = (flag(3), flag(4));
+    let subexp = match args.get(5) {
+        Some(arg) if !arg.is_nil() => usize::try_from(integer(Some(arg))?)
+            .map_err(|_| out_of_range(std::slice::from_ref(arg)))?,
+        _ => 0,
+    };
+    let length = subject.chars().count();
+    let start = match args.get(6) {
+        Some(arg) if !arg.is_nil() => usize::try_from(integer(Some(arg))?)
+            .ok()
+            .filter(|start| *start <= length)
+            .ok_or_else(|| out_of_range(&[ELispExp::string(subject.clone()), arg.clone()]))?,
+        _ => 0,
+    };
+    let compiled = crate::text::search::compiled(&pattern).map_err(|why| EvalError::Signal {
+        symbol: ELispExp::symbol("invalid-regexp".into()),
+        data: ELispExp::proper_list(vec![ELispExp::string(why)]),
+    })?;
+    ctx.consume_fuel(walk_fuel(length - start))?;
+
+    // The match data REP sees is its own: the caller's is put back after.
+    let saved = MATCH_DATA.with(|data| data.borrow().clone());
+    let replaced = (|| {
+        let mut at = byte_of(&subject, start).unwrap_or(subject.len());
+        let mut out = String::new();
+        while at < subject.len() {
+            let Some(captures) = compiled.captures_at(&subject, at) else {
+                break;
+            };
+            let whole = captures.get(0).expect("a match has a group zero");
+            // An empty match is replaced in front of the character after it,
+            // which is kept, as Emacs steps past one.
+            let end = if whole.is_empty() {
+                subject[whole.end()..]
+                    .chars()
+                    .next()
+                    .map_or(subject.len(), |c| whole.end() + c.len_utf8())
+            } else {
+                whole.end()
+            };
+            let replacement = match rep {
+                ELispExp::String(text) => text.to_string(),
+                function => {
+                    // In characters of the text matched, as Emacs moves the
+                    // data onto it before it calls REP.
+                    let chars = |byte: usize| subject[whole.start()..byte].chars().count();
+                    record(
+                        captures
+                            .iter()
+                            .map(|group| group.map(|m| (chars(m.start()), chars(m.end()))))
+                            .collect(),
+                    );
+                    let matched = ELispExp::string(whole.as_str().to_string());
+                    match call_callable(function, &[matched], env.clone(), ctx)? {
+                        ELispExp::String(text) => text.to_string(),
+                        other => return Err(wrong_type("String", Some(&other))),
+                    }
+                }
+            };
+            let replacement = if literal {
+                replacement
+            } else {
+                expanded(&replacement, &captures)?
+            };
+            let Some(group) = captures.get(subexp) else {
+                return Err(out_of_range(&[ELispExp::number(subexp as f64)]));
+            };
+            let replacement = if fixedcase {
+                replacement
+            } else {
+                in_case_of(group.as_str(), replacement)
+            };
+            out.push_str(&subject[at..group.start()]);
+            out.push_str(&replacement);
+            out.push_str(&subject[group.end()..end]);
+            at = end;
+        }
+        out.push_str(&subject[at.min(subject.len())..]);
+        Ok(out)
+    })();
+    MATCH_DATA.with(|data| *data.borrow_mut() = saved);
+    Ok(ELispExp::string(replaced?))
+});
+
+/// Registers `string-match`, the primitives of the match data, `regexp-opt`,
+/// `regexp-quote` and `replace-regexp-in-string`.
 ///
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
@@ -313,4 +521,10 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("match-data", match_data, MATCH_DATA_DOC);
     into.function("set-match-data", set_match_data, SET_MATCH_DATA_DOC);
     into.function("regexp-opt", regexp_opt, REGEXP_OPT_DOC);
+    into.function("regexp-quote", regexp_quote, REGEXP_QUOTE_DOC);
+    into.function(
+        "replace-regexp-in-string",
+        replace_regexp_in_string,
+        REPLACE_REGEXP_IN_STRING_DOC,
+    );
 }

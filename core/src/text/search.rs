@@ -877,3 +877,174 @@ thread_local! {
     static BUFFER_CACHE: RefCell<[HashMap<String, Arc<BufferRegexp>>; 2]> =
         RefCell::new([HashMap::new(), HashMap::new()]);
 }
+
+/// A regular expression as `looking-back` tries it: a match has to end at
+/// point. Each form takes in the character before the start and the one after
+/// point, when there are, so that `^`, `$` and `\b` see the text that is there
+/// and not the ends of a cut.
+#[derive(Debug)]
+pub struct EndingRegexp {
+    /// `(?:R)\z`, then `(?:R)(?s:.)\z` for a point with a character after it:
+    /// searched for from a floor, to find the first start of a match that
+    /// ends at point.
+    ends: [Regex; 2],
+    /// The same anchored at the start, by the same two ends: `\A(?:R)` for a
+    /// match that begins at the first position, `\A(?s:.)(?:R)` for the rest,
+    /// matched from the character before.
+    at_start: [Regex; 2],
+    after_one: [Regex; 2],
+}
+
+impl EndingRegexp {
+    /// Compiles SOURCE, folding case when FOLD, in the six forms.
+    pub fn new(source: &str, fold: bool) -> Result<Self, String> {
+        let form = |prefix: &str, suffix: &str| {
+            buffer_regex(&format!("{prefix}(?:{source}){suffix}"), fold)
+                .map_err(|why| format!("{source} cannot be anchored: {why}"))
+        };
+        let ends = |prefix: &str| -> Result<[Regex; 2], String> {
+            Ok([form(prefix, r"\z")?, form(prefix, r"(?s:.)\z")?])
+        };
+        Ok(Self {
+            ends: ends("")?,
+            at_start: ends(r"\A")?,
+            after_one: ends(r"\A(?s:.)")?,
+        })
+    }
+
+    /// Returns the match in COPY that ends at POINT and starts last, at or
+    /// after FLOOR: the one Emacs finds, trying each position back from
+    /// POINT, and how far back the search went, in characters. With NARROWED,
+    /// the text after POINT is not looked at, as Emacs narrows it away for
+    /// the greedy extension.
+    ///
+    /// In windows back from POINT, 4 KiB and then doubling: a search forward
+    /// from a window's start finds the first start of a match ending at
+    /// POINT, if there is one, and only the positions from POINT down to it
+    /// are tried, anchored. A failure costs a walk of the text back to FLOOR.
+    pub fn ending_at(
+        &self,
+        copy: &Utf8Text,
+        point: usize,
+        floor: usize,
+        narrowed: bool,
+    ) -> (Option<Spans>, usize) {
+        let text = copy.as_str();
+        let (Some(origin), Some(low_floor)) = (copy.byte_of(point), copy.byte_of(floor)) else {
+            return (None, 0);
+        };
+        if low_floor > origin {
+            return (None, 0);
+        }
+        let after = if narrowed {
+            None
+        } else {
+            text[origin..].chars().next()
+        };
+        let haystack = &text[..origin + after.map_or(0, char::len_utf8)];
+        let suffix = usize::from(after.is_some());
+        let mut width = BACKWARD_WINDOW;
+        loop {
+            let mut low = origin.saturating_sub(width).max(low_floor);
+            while !haystack.is_char_boundary(low) {
+                low -= 1;
+            }
+            if let Some(first) = self.ends[suffix].find_at(haystack, low) {
+                let first = first.start();
+                let walked = point - copy.char_of(low);
+                // The first start ends at POINT, so the walk stops by it.
+                let start = std::iter::once(origin)
+                    .chain(
+                        haystack[first..origin]
+                            .char_indices()
+                            .rev()
+                            .map(|(offset, _)| first + offset),
+                    )
+                    .find(|&at| {
+                        self.anchored(at, suffix)
+                            .is_match(&haystack[before(haystack, at)..])
+                    })
+                    .unwrap_or(first);
+                return (
+                    self.spans_from(copy, haystack, start, origin, suffix),
+                    walked,
+                );
+            }
+            if low == low_floor {
+                return (None, point - floor);
+            }
+            width = width.saturating_mul(2);
+        }
+    }
+
+    /// Returns whether a match that ends at POINT begins at START, the text
+    /// after POINT not looked at: the test of Emacs's greedy extension.
+    pub fn narrowed_from(&self, copy: &Utf8Text, start: usize, point: usize) -> Option<Spans> {
+        let (Some(at), Some(origin)) = (copy.byte_of(start), copy.byte_of(point)) else {
+            return None;
+        };
+        let haystack = &copy.as_str()[..origin];
+        self.spans_from(copy, haystack, at, origin, 0)
+    }
+
+    /// Returns the form for a match that begins at byte AT, with SUFFIX the
+    /// character after point or not.
+    fn anchored(&self, at: usize, suffix: usize) -> &Regex {
+        if at == 0 {
+            &self.at_start[suffix]
+        } else {
+            &self.after_one[suffix]
+        }
+    }
+
+    /// Returns the spans of the match from byte AT to byte ORIGIN, in
+    /// characters of COPY, if it is one: group 0 from AT to ORIGIN, past the
+    /// characters the form matched either side of it.
+    fn spans_from(
+        &self,
+        copy: &Utf8Text,
+        haystack: &str,
+        at: usize,
+        origin: usize,
+        suffix: usize,
+    ) -> Option<Spans> {
+        let from = before(haystack, at);
+        let captures = self.anchored(at, suffix).captures(&haystack[from..])?;
+        Some(
+            captures
+                .iter()
+                .enumerate()
+                .map(|(group, found)| {
+                    found.map(|m| match group {
+                        0 => (copy.char_of(at), copy.char_of(origin)),
+                        _ => (copy.char_of(from + m.start()), copy.char_of(from + m.end())),
+                    })
+                })
+                .collect(),
+        )
+    }
+}
+
+/// Returns SOURCE compiled for `looking-back`, folding case when FOLD, once
+/// per pattern and per thread, as [`buffer_regexp`] keeps the others.
+pub fn ending_regexp(source: &str, fold: bool) -> Result<Arc<EndingRegexp>, String> {
+    ENDING_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let kept = &mut cache[usize::from(fold)];
+        if let Some(found) = kept.get(source) {
+            return Ok(found.clone());
+        }
+        let compiled = Arc::new(EndingRegexp::new(source, fold)?);
+        if kept.len() >= CACHE_LIMIT {
+            kept.clear();
+        }
+        kept.insert(source.to_string(), compiled.clone());
+        Ok(compiled)
+    })
+}
+
+thread_local! {
+    /// This thread's `looking-back` patterns, by source, as [`BUFFER_CACHE`].
+    static ENDING_CACHE: RefCell<[HashMap<String, Arc<EndingRegexp>>; 2]> =
+        RefCell::new([HashMap::new(), HashMap::new()]);
+}

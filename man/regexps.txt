@@ -12,9 +12,14 @@ SYNOPSIS
     (save-match-data BODY...)
     (re-search-forward REGEXP &optional BOUND NOERROR COUNT)
     (re-search-backward REGEXP &optional BOUND NOERROR COUNT)
+    (search-forward STRING &optional BOUND NOERROR COUNT)
+    (search-backward STRING &optional BOUND NOERROR COUNT)
     (looking-at REGEXP &optional INHIBIT-MODIFY)
+    (looking-back REGEXP &optional LIMIT GREEDY)
     (scan-buffer PATTERN &optional REGEXP LIMIT BUFFER)
     (regexp-opt WORDS)
+    (regexp-quote STRING)
+    (replace-regexp-in-string REGEXP REP STRING &optional FIXEDCASE ...)
 
 DESCRIPTION
     A regular expression is a pattern that text matches or does not. C-M-s,
@@ -78,6 +83,19 @@ MATCHING FROM LISP
     `regexp-opt' makes one pattern out of a list of words, matching any of
     them, with every character a pattern treats specially escaped: so a
     mode keeps one list of its keywords and colours them with it.
+    `regexp-quote' makes one out of a single string, in this editor's
+    syntax of patterns.
+
+    `replace-regexp-in-string' answers a string with every match replaced,
+    as Emacs's does; after FIXEDCASE it takes LITERAL, SUBEXP and START.
+    In a replacement \& is the whole match, \N group N and \\ a backslash,
+    unless LITERAL; REP can also be a function, called with the text
+    matched, the match data set on it. Unless FIXEDCASE, the case of the
+    replacement follows what it replaces, so that "foo" put over "FOO"
+    comes out "FOO", and "x" over a single capital "X":
+
+        (replace-regexp-in-string "[0-9]+" "<\\&>" "a1b22")  ; "a<1>b<22>"
+        (replace-regexp-in-string "[A-Z]" "x" "aBc" t)      ; "axc"
 
     A pattern that is not a valid regular expression is an error,
     `invalid-regexp', rather than a failed match. The match data belongs to
@@ -99,11 +117,21 @@ SEARCHING A BUFFER FROM LISP
     an error, `search-failed'; t answers nil and leaves point where it
     was; anything else answers nil and moves point to BOUND. COUNT looks
     for the COUNTth match, and a negative COUNT searches the other way.
+    `search-forward' and `search-backward' are the same searches for a
+    string as it is, with no character special in it.
+
     `looking-at' says whether the text after point matches, from point,
-    without moving.
+    without moving. `looking-back' says whether the text before point
+    matches, ending at point, and records the match that starts nearest
+    to point; with GREEDY, it stretches that back while it still matches.
+    It tries the positions back from point until one matches, so a LIMIT
+    saves walking back to the start of the buffer when nothing does:
+
+        (looking-back "^[ \t]*" (line-beginning-position))
 
     They follow `case-fold-search', as the search commands do, and treat
-    ^ and $ as the ends of lines; ^ and \b see the character before point.
+    ^ and $ as the ends of lines; ^ and \b see the character before point,
+    and in `looking-back' $ and \b see the one after it.
     They answer as Emacs's do, with this editor's positions, counted from
     0, and its syntax of patterns. A narrowed buffer is searched in its
     part. The search reads one copy of the text in UTF-8 for each version

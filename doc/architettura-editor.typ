@@ -2529,9 +2529,9 @@ sovrascrive alla prima lettura della cache o al primo tasto
   caratteri, e una stringa vuota o nil che valessero `*`, come il nil di
   Emacs, toglierebbero il modo di non mostrare nemmeno la lunghezza, come fa
   sudo in un terminale.
-+ *La cache scade senza timer.* L'editor non ha un `run-at-time`: la scadenza
-  è un istante nella voce, controllato a ogni lettura, e ogni tasto toglie le
-  voci scadute, così una password non resta in memoria molto oltre la sua ora
++ *La cache scade senza timer.* Non serve un timer dell'orologio
+  (`run-with-timer`, @callback-dovute): la scadenza è un istante nella voce,
+  controllato a ogni lettura, e ogni tasto toglie le voci scadute, così una password non resta in memoria molto oltre la sua ora
   nemmeno se nessuno la chiede più.
 + *Il meccanismo in Rust, l'aspetto sostituibile.* `minibuffer-read` chiama la
   funzione che `*minibuffer-read-function*` nomina, e ogni chiamante usa quella
@@ -6347,6 +6347,24 @@ l'intervallo, anche quando il tasto è soltanto l'inizio di una sequenza.
 La GUI segnala l'input già in coda prima di chiamare `tick`.
 Nei test il timer legge lo stesso `ManualClock` del WorkManager.
 
+I timer di `run-with-timer`, in `editor/timers.rs`, scadono a un'ora
+dell'orologio, qualunque cosa faccia l'editor: l'input non li sposta. Uno che
+si ripete si rimette in lista prima che la sua callback giri, a un numero
+intero di intervalli dopo la scadenza che aveva: se un comando lungo lo ha
+fatto tardare di più giri, gira una volta sola e tiene il passo, come Emacs
+oltre `timer-max-repeats`. Le due specie prendono il numero da un contatore
+solo, così `cancel-timer` toglie l'una e l'altra, e `run-with-idle-timer`
+risponde il suo numero invece di `t`.
+
+Un `tick` esegue i timer uno alla volta, ciascuno preso dalla lista con il
+lock e chiamato senza: una callback che toglie un altro timer dovuto nello
+stesso `tick` lo ferma, e una che toglie il proprio, ripetuto, lo ferma per
+sempre. Prende soltanto i timer che esistevano quando è cominciato, cioè di
+numero minore del prossimo: un timer a zero secondi messo da una callback
+aspetta il `tick` seguente, altrimenti una callback che si rimette da sola
+terrebbe `tick` occupato per sempre. Lo stesso vale ora per i timer di
+inattività.
+
 === Quando ridisegnare
 
 Quasi tutto ciò che è sullo schermo cambia perché l'utente ha fatto qualcosa;
@@ -6368,7 +6386,8 @@ al millisecondo non ridisegna il terminale a ogni passo, o di un
 tempo che manca perché il frame che un programma in output sincronizzato
 trattiene compia `SYNC_LIMIT` (@term-disegno); zero se ci sono
 callback dovute o uscite di processi da consegnare. Conta anche la prima
-scadenza fra i timer di inattività, e quella del suggerimento di una sequenza
+scadenza fra i timer di inattività e fra quelli dell'orologio, e quella del
+suggerimento di una sequenza
 a metà (@suggerimento-prefisso). `None` vuol dire che nulla è in sospeso e il front-end può
 bloccarsi sull'input. `drag_scroll_in()` aggiunge i 60 ms dello scorrimento
 automatico mentre si trascina una selezione oltre il bordo di una finestra.
@@ -8569,10 +8588,12 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`rectangle`], [12], [Operazioni sui rettangoli.],
   [`syntax_table`], [10], [La tabella sintattica, `syntax-class`, `matching-delimiter` e le domande allo scanner: `syntax-ppss`, `balance-point`, `bounds-of-enclosing-list`.],
   [`region`], [9], [Mark e regione, `keyboard-quit`.],
-  [`workers`], [9], [`define-worker`, `background-call`, `stop-worker`, `running-workers`, `emit-event`, le opzioni dello scheduler, `work-list`.],
+  [`workers`], [11], [`define-worker`, `background-call`, `stop-worker`, `running-workers`, `emit-event`, le opzioni dello scheduler, `work-list`, i timer: `run-with-idle-timer`, `run-with-timer`, `cancel-timer` (@callback-dovute).],
   [`files`], [8], [Aprire, salvare, rileggere e recuperare un file; `write-file`.],
-  [`match_data`], [8], [`string-match`, i dati della corrispondenza, `regexp-opt`.],
-  [`around_point`], [9], [Le ricerche nel buffer del Lisp di Emacs, `char-after`, `char-before`, i bordi della riga, `skip-chars-forward` e `-backward` (@intorno-punto).],
+  [`match_data`], [10], [`string-match`, i dati della corrispondenza, `regexp-opt`, `regexp-quote`, `replace-regexp-in-string`.],
+  [`around_point`], [17], [Le ricerche nel buffer del Lisp di Emacs, `char-after`, `char-before`, i bordi della riga, `forward-line`, `bolp`, `eolp`, `bobp`, `eobp`, `skip-chars-forward` e `-backward` (@intorno-punto).],
+  [`sequences`], [14], [Le liste e le stringhe del Lisp di Emacs che l'interprete non ha, da `mapconcat` a `string-replace`, e `fboundp` (@liste-stringhe).],
+  [`clock`], [3], [L'ora del giorno: `current-time`, `float-time`, `format-time-string` (@ora-del-giorno).],
   [`completion`], [7], [`completion-at-point`, le sue fonti, `buffer-words`, `bounds-of-thing-at-point`.],
   [`edits`], [7], [Le due porte; `self-insert`, `insert`, l'incolla, `insert-newline`, `delete-region`, `delete-char`, `delete-backward-char`.],
   [`file_names`], [15], [Percorsi resi assoluti e smontati, `list-dir`, `match-list`, il completamento dei nomi dei file.],
@@ -8941,7 +8962,26 @@ senza lookahead e senza backreference.
 
 `regexp-opt`, nello stesso file, fa di una lista di parole un modello solo, che
 corrisponde a ognuna, con i caratteri speciali protetti, in un gruppo che non si
-conta; le grammatiche dei modi ne fanno le loro parole chiave.
+conta; le grammatiche dei modi ne fanno le loro parole chiave. `regexp-quote`
+fa lo stesso di una stringa sola, con `regex::escape`: la sintassi è quella
+dell'editor, non quella di Emacs.
+
+`replace-regexp-in-string` segue la definizione di Emacs in `subr.el`: cerca
+dalla sinistra, e per una corrispondenza vuota sostituisce davanti al
+carattere che la segue, che resta, e va oltre; START toglie dal valore la parte
+prima, come in Emacs. REP è una stringa, con `\&`, `\N` e `\\` letti come li
+legge `replace-match` di Emacs, o una funzione, chiamata con il testo trovato e
+con i dati della corrispondenza spostati su di lui; la risposta si legge come
+una stringa REP. Il caso della sostituzione segue il testo sostituito, salvo
+FIXEDCASE, con la regola di `Freplace_match`: tutto maiuscolo se il testo non ha
+minuscole e ha una parola di più lettere, o è una maiuscola sola; le iniziali
+maiuscole se tutte le sue parole cominciano con una. La regola sorprende, perché
+`(replace-regexp-in-string "[A-Z]" "x" "aBc")` dà `"aXc"`, ma è quella di Emacs,
+e il codice scritto per Emacs la passa già, con FIXEDCASE, quando non la vuole.
+I gruppi per la sostituzione sono quelli della corrispondenza, non i dati che
+REP potrebbe aver riscritto, e i dati di chi chiama tornano com'erano alla
+fine, come fa `save-match-data` in Emacs. Il maiuscolo si confronta esatto,
+come in `string-match`.
 
 === `scan-buffer` <scan-buffer>
 
@@ -8965,14 +9005,21 @@ posizioni dell'editor, contate da 0, e la sintassi delle sue espressioni:
   (@dati-corrispondenza), in posizioni del buffer, che `match-string` senza
   stringa rilegge dal buffer. Senza risultato, NOERROR nil segnala
   `search-failed`, `t` risponde nil, altro sposta il punto al limite;
-  `looking-at` dice se il testo dal punto corrisponde, senza muoverlo. `^` e
+  `search-forward` e `search-backward` sono le stesse ricerche per una
+  stringa così com'è, compilata da `regex::escape`;
+  `looking-at` dice se il testo dal punto corrisponde, senza muoverlo, e
+  `looking-back` se gli corrisponde il testo che finisce al punto. `^` e
   `$` valgono a ogni riga e il maiuscolo segue `case-fold-search`, come nei
   comandi di ricerca;
 - `char-after` e `char-before` danno il codice del carattere, o nil ai bordi;
   `line-beginning-position` e `line-end-position`, con N, il bordo della riga
-  N - 1 righe più in là; `skip-chars-forward` e `-backward` passano un insieme
-  scritto come in Emacs (`a-z`, `[:alpha:]`, `^` in testa per il complemento,
-  `\` per citare) e rispondono la distanza.
+  N - 1 righe più in là; `forward-line` va all'inizio della riga N righe più
+  in là e risponde le righe che non ha potuto fare, come Emacs: una riga
+  finale non vuota conta come fatta; `bolp`, `eolp`, `bobp` ed `eobp` dicono
+  se il punto è a un bordo della riga o del buffer; `skip-chars-forward` e
+  `-backward` passano un insieme scritto come in Emacs (`a-z`, `[:alpha:]`,
+  `^` in testa per il complemento, `\` per citare) e rispondono la
+  distanza.
 
 Tutte restano nella parte che la restrizione lascia (@restrizione).
 
@@ -8995,6 +9042,22 @@ motore su una fetta che cominciasse alla posizione vedrebbe l'inizio del
 testo. `looking-at` usa le stesse. Il motore guarda indietro al più un
 carattere, e nessuna forma della sintassi va più lontano.
 
+Emacs definisce `looking-back` come una ricerca all'indietro di
+`\(?:R\)\=`, l'espressione seguita dal punto: la corrispondenza che finisce
+al punto e comincia per ultima, cioè più vicina al punto. Il motore non ha
+`\=`, e `EndingRegexp`, in `text/search.rs`, la cerca con sei forme: `(?:R)\z`
+per sapere da una finestra se una corrispondenza finisce al punto e dove
+comincia la prima, e le forme ancorate all'inizio, con `\z` alla fine, per
+provare le posizioni dal punto fino a quella. Ogni forma prende anche il
+carattere dopo il punto, se c'è, così che `$` e `\b` vedano il testo che
+segue e non la fine di un taglio. Le finestre sono quelle della ricerca
+all'indietro, 4 KiB e poi doppie; senza risultato la ricerca percorre il
+testo fino a LIMIT, o all'inizio della parte, e per questo, come in Emacs,
+conviene passare LIMIT. Con GREEDY la corrispondenza si allarga di un
+carattere alla volta finché corrisponde ancora, fino all'inizio della parte
+qualunque sia LIMIT, con il testo dopo il punto tolto: è ciò che fa Emacs, che
+restringe il buffer al punto.
+
 Le ricerche leggono la copia UTF-8 del testo, una per versione (@ricerca): un
 ciclo che modifica il buffer dopo ogni corrispondenza la rifà ogni volta, e
 paga il testo intero a ogni giro. Il rimedio vero è un buffer che sia già
@@ -9004,7 +9067,80 @@ fino a quasi la fine 39 ms la prima volta, con la copia, e 17 ms dopo;
 nulla in tutto il testo; un ciclo `while` di `re-search-forward` su 1 MB,
 34 483 corrispondenze, 53 ms, 1,5 µs a giro; `looking-at` e
 `skip-chars-forward` su una riga circa 2 µs a chiamata, il ciclo Lisp
-compreso.
+compreso. Un ciclo `while` di `forward-line` su 1 MB, 17 857 righe, 20 ms,
+1,1 µs a riga; lo stesso con un `looking-back` a ogni riga, con LIMIT
+all'inizio della riga, 56 ms. `looking-back` senza LIMIT che non trova nulla
+in 10 MB costa 0,5 ms la prima volta, con le sei forme da compilare, e 4,5 µs
+dopo: il motore cerca all'indietro, dalla fine, una forma che finisce con
+`\z`. Il carburante resta quello della distanza percorsa all'indietro, perché
+un'espressione che il motore non sa cercare così la percorre davvero.
+
+=== Liste e stringhe del Lisp di Emacs <liste-stringhe>
+
+Il codice scritto per Emacs usa funzioni di lista e di stringa che
+l'interprete non ha. `primitives/sequences.rs` le dà in Rust, come Emacs le
+dà in C o in `subr.el`, sempre presenti senza un `require`: `mapconcat`,
+`plist-get`, `plist-put`, `alist-get`, `nreverse`, `nconc`, `delete`,
+`remove`, `delq`, `remq`, `number-sequence`, `string-search`,
+`string-replace`, e `fboundp`, che risponde t anche per le forme speciali
+dell'interprete, come Emacs per le sue. Le macro `push`, `pop`, `incf` e
+`decf` sono in `commands.lisp` (@mod-commands).
+
++ *Le funzioni distruttive danno una lista nuova.* Le liste dell'interprete
+  non si cambiano sul posto: `nreverse`, `nconc`, `delete`, `delq` e
+  `plist-put` rispondono una lista nuova e lasciano la vecchia com'era. Il
+  manuale di Emacs chiede già di usarne il valore, `(setq l (delete x l))`, e
+  il codice che lo fa funziona uguale; non funziona quello che conta sul
+  cambiamento della lista che ha passato, come un `nconc` senza `setq`.
++ *I confronti sono quelli dell'interprete.* `delete`, `remove` e
+  `plist-get` con PREDICATE chiamano `equal`, `eq` o la funzione data, presi
+  dall'ambiente: il carburante è quello che quelle funzioni chiedono, per nodo
+  per `equal`, e la loro risposta è quella dell'interprete, anche per le
+  stringhe, che `eq` confronta per identità.
++ *Il carburante segue il lavoro.* Un'unità per elemento percorso, come le
+  liste dell'interprete, e per le stringhe quanto una scansione
+  (`walk_fuel`): `number-sequence` verso un TO infinito si ferma quando il
+  carburante del comando finisce.
++ *`alist-get` legge e basta.* REMOVE è accettato e non vuol dire nulla: serve
+  a `setf`, che qui non c'è.
+
+`fboundp` conosce le forme speciali da una lista in `sequences.rs`, perché
+l'interprete non ne esporta una: un test controlla che nessuna sia una
+funzione o una macro, e una forma che l'interprete aggiunge va aggiunta lì.
+
+=== L'ora del giorno <ora-del-giorno>
+
+`primitives/clock.rs` dà `current-time`, `float-time` e `format-time-string`
+come Emacs: un tempo è `nil` per adesso, un numero di secondi, la lista
+`(HIGH LOW USEC PSEC)` che `current-time` risponde, accorciata o no, o una
+coppia `(TICKS . HZ)`. Dentro, un tempo è un `i128` di nanosecondi dal 1970,
+negativo prima: ogni forma vi si legge senza arrotondare, e `%N` scrive i
+nanosecondi esatti. Il calendario è gregoriano anche all'indietro, con
+l'algoritmo dei giorni civili che già usa `utc_seconds`, e i nomi sono
+inglesi, quelli della localizzazione C.
+
++ *Il fuso locale chiesto alla libreria C.* `localtime_r` dà la distanza da
+  UTC e il nome del fuso, con l'ora legale di quel momento, sui sistemi Unix
+  la cui `struct tm` porta `tm_gmtoff` e `tm_zone`: Linux, Android, i sistemi
+  Apple e i BSD. Altrove, Windows compreso, l'ora locale è UTC. È l'unico
+  `unsafe` del file, ed è sicuro perché `localtime_r` legge `TZ`
+  dall'ambiente del processo, che l'editor non scrive mai dopo l'avvio:
+  `setenv` tiene una tabella sua. Per la stessa ragione un `setenv` di `TZ`
+  non cambia l'ora locale.
++ *Le zone che Emacs accetta, meno le regole con l'ora legale.* `nil` e
+  `wall` per il fuso locale, `t` per UTC, un numero di secondi a est, una
+  lista `(OFFSET ABBR)`, e una regola POSIX senza ora legale, come `"JST-9"`
+  o `"<+0530>-5:30"`. Una regola con l'ora legale, o un nome del database dei
+  fusi come `"Europe/Rome"`, è un errore e non un'ora sbagliata: leggerli
+  vorrebbe dire portarsi il database dei fusi.
++ *Le conversioni di strftime.* Quelle di C, con i flag `_`, `0`, `-`, `^` e
+  `#` e una larghezza, `%N` di Emacs e `%:z`, `%::z` e `%:::z`; `E` e `O` si
+  leggono e non cambiano nulla. Una conversione che non conosce si scrive com'è,
+  come fa C. La larghezza si paga in carburante prima di riempirla, così
+  `%999999999d` finisce il carburante e non la memoria. Un test confronta il
+  risultato con quello di strftime della libreria C su date scelte per i casi
+  difficili: anni bisestili, settimane ISO 53, il 1900, il 2100, prima del
+  1970.
 
 == File, buffer, finestre e domande <primitive-interfaccia>
 
@@ -13582,8 +13718,9 @@ altro capitolo descrive già il meccanismo, la sottosezione vi rimanda.
 Il registro dei comandi, la raccolta degli argomenti e `M-x` sono in Rust
 (@comandi); il modulo aggiunge `defcommand`, `define-minor-mode` con
 `minor-mode-wanted-p` e `define-globalized-minor-mode` (@modi-minori),
-`string-prefix-p`, `string-suffix-p`, `save-match-data` e
-`with-eval-after-load`; e `listed-buffer-names` con `listed-other-buffer`,
+`string-prefix-p`, `string-suffix-p`, `push`, `pop`, `incf`, `decf`,
+`save-match-data` e `with-eval-after-load`; e `listed-buffer-names` con
+`listed-other-buffer`,
 i buffer da offrire secondo `listed-buffers-functions` (@agganci-tab), qui
 perché li usano moduli che non si chiedono l'un l'altro.
 
@@ -13596,6 +13733,12 @@ perché li usano moduli che non si chiedono l'un l'altro.
   una citazione (`',name`) è già un dato quando il backquote si espande.
 + *`save-match-data` senza gensym.* Il Lisp non ne ha: i dati salvati stanno
   sotto un nome che un corpo vedrebbe solo nominandolo.
++ *`push`, `pop`, `incf` e `decf` su una variabile.* In Emacs prendono ogni
+  posto che `setf` sa scrivere; qui `setf` non c'è, e prendono una variabile,
+  ciò che il codice dà loro quasi sempre. Un altro posto è rifiutato quando la
+  macro si espande, con `wrong-type-argument`, e non da un `setq` che
+  nominerebbe il posto nel suo errore. `pop` usa `prog1`, la forma speciale
+  dell'interprete, e non ha bisogno di un nome per il valore tolto.
 + *Nessun `()` in un'espansione.* La lista vuota che un backquote costruisce
   è `nil`, che `defun` e `lambda` non accettano come lista dei parametri: le
   funzioni senza argomenti che `define-globalized-minor-mode` e

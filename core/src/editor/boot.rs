@@ -154,6 +154,7 @@ impl<B: BufferTrait> EditorState<B> {
             command_errors: Arc::new(AtomicUsize::new(0)),
             owed: Arc::new(RwLock::new(Vec::new())),
             idle_timers: Arc::default(),
+            clock_timers: Arc::default(),
             released: Arc::default(),
             kill_yank: Arc::new(RwLock::new(KillYank::default())),
             pending_keys: Arc::default(),

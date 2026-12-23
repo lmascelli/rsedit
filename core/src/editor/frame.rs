@@ -539,6 +539,7 @@ impl<B: BufferTrait> EditorState<B> {
             owed,
             self.file_io_due_in(),
             self.idle_timer_due_in(),
+            self.timer_due_in(),
             self.prefix_hint_due_in(env),
         ]
         .into_iter()
