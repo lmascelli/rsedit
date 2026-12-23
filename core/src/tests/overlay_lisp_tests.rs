@@ -135,6 +135,40 @@ mod tests {
     }
 
     #[test]
+    fn removing_within_a_range_leaves_the_rest() {
+        let (ctx, env) = editor();
+        run(r#"(insert "one two three")"#, &env, &ctx);
+        run(
+            r#"(make-overlay 0 3 'error 0 'a) (make-overlay 4 7 'error 0 'a)
+               (make-overlay 4 7 'error 0 'b)"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            run("(remove-overlays 'a 3 5)", &env, &ctx),
+            LispExp::number(1.0)
+        );
+        assert_eq!(run("(overlays-at 1)", &env, &ctx).iter().count(), 1);
+        assert_eq!(run("(overlays-at 5)", &env, &ctx).iter().count(), 1);
+        assert_eq!(
+            run("(remove-overlays nil 5 3)", &env, &ctx),
+            LispExp::number(1.0),
+            "the two ends in either order, and any category"
+        );
+        assert!(
+            matches!(
+                run(
+                    "(condition-case nil (remove-overlays 'a 3) (error 'refused))",
+                    &env,
+                    &ctx
+                ),
+                LispExp::Symbol(_)
+            ),
+            "a start without an end"
+        );
+    }
+
+    #[test]
     fn a_span_past_the_end_is_clamped_rather_than_refused() {
         // A caller working from stale offsets marks something wrong rather
         // than marking past the end, where there is no text to draw over.

@@ -4,7 +4,7 @@ NAME
 SYNOPSIS
     (make-overlay START END FACE &optional PRIORITY CATEGORY)
     (delete-overlay HANDLE)
-    (remove-overlays &optional CATEGORY)
+    (remove-overlays &optional CATEGORY START END)
     (overlays-at POSITION)
     (overlay-face HANDLE)
 
@@ -45,18 +45,22 @@ CATEGORIES
 
         (remove-overlays 'my-marks)
 
-    With no category `remove-overlays' removes every overlay in the buffer,
-    and it says how many went. `delete-overlay' removes one, by its handle;
-    a handle is never used again, so an old one names nothing rather than
-    something else. `overlays-at' gives the handles of those that cover a
-    position, lowest priority first -- an overlay covers its START and not
-    its END -- and `overlay-face' the face one is drawn in.
+    With no category `remove-overlays' removes every overlay in the
+    buffer, and it says how many went. With START and END it removes only
+    those that cover a character between the two, whole even when they go
+    past, for a mode that marks again only the part that changed.
+    `delete-overlay' removes one, by its handle; a handle is never used
+    again, so an old one names nothing rather than something else.
+    `overlays-at' gives the handles of those that cover a position, lowest
+    priority first -- an overlay covers its START and not its END -- and
+    `overlay-face' the face one is drawn in.
 
 LIMITS
-    An overlay has a face and a priority, and nothing else: it cannot hide
-    text or give it keys of its own. Lines folded out of sight are
-    `folding', and text that is not in the buffer at all is
-    `virtual-text'.
+    An overlay has a face and a priority, and nothing else: it cannot give
+    text keys of its own, nor close up the room the text takes. A face with
+    the attribute "hidden" leaves blanks in its place, as wide as it is.
+    Lines folded out of sight are `folding', and text that is not in the
+    buffer at all is `virtual-text'.
 
 EXAMPLES
     Draw the next ten characters as an error, as one of your marks:
@@ -70,6 +74,11 @@ EXAMPLES
     Take your marks away again:
 
         (remove-overlays 'my-marks)
+
+    Take away those of the line the cursor is on:
+
+        (remove-overlays 'my-marks (line-beginning-position)
+                         (line-end-position))
 
 SEE ALSO
     virtual-text, folding, themes, writing-modes, searching

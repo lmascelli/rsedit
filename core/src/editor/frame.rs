@@ -358,8 +358,14 @@ impl<B: BufferTrait> EditorState<B> {
                         });
                     // What a tiled window draws, in the same order, and then
                     // the virtual text's own faces.
-                    let in_buffer =
-                        window_highlights(&float.window, &grid, buffers, settings, is_focused);
+                    let in_buffer = window_highlights(
+                        &float.window,
+                        &grid,
+                        buffers,
+                        settings,
+                        is_focused,
+                        &layout,
+                    );
                     let mut highlights = crate::ui::hl_line_highlights(
                         &float.window,
                         &layout,

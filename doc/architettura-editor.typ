@@ -176,7 +176,7 @@ lì e nella mappa di `lib.rs`.
   [`lib.rs`], [Ordine dei moduli e superficie pubblica (`pub use`). Tutto il resto è `pub(crate)`.],
   [`paths.rs`], [Le directory dell'editor, configurazione, dati, cache e stato, secondo le convenzioni di ogni sistema: `app_dir` (@directory); quella in cui l'editor scrive i propri dati, `shipped_data_dir`; e i nomi dei file, resi assoluti e smontati senza chiedere al disco (@nomi-file).],
   [`shipped_data.rs`], [I moduli, i temi e le pagine che l'eseguibile porta con sé, e la loro scrittura nella directory dei dati: `ensure_in`, `restore_data` (@dati-distribuiti).],
-  [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, undo, mark, overlay, fold, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
+  [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, `Utf8GapBuffer`, undo, mark, overlay, fold, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
   [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
   [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); un pty e il programma che vi gira (`pty.rs`, con `pty/unix.rs` e `pty/windows.rs`, @term-pty); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento); un'altra macchina attraverso il suo agente, in `remote/`: la connessione, i suoi thread e le richieste in volo (`connection.rs`), i canali dei processi (`channel.rs`) (@remoto-connessione), la memoria breve delle sue risposte (`cache.rs`, @remoto-file).],
   [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), i processi, i loro thread e le finestre dei loro canali (`processes.rs`), l'ambiente di login e `print_env` (`environment.rs`), la sorveglianza dei file (`watch.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
@@ -204,7 +204,7 @@ lì e nella mappa di `lib.rs`.
 == La superficie pubblica
 
 Un front-end vede soltanto ciò che `lib.rs` riesporta: `EditorState`,
-`create_global_env`, `BufferTrait`, `GapBuffer`, i tipi di input (`KeyEvent`,
+`create_global_env`, `BufferTrait`, `Utf8GapBuffer` e `GapBuffer`, i tipi di input (`KeyEvent`,
 `KeyCode`, `KeyModifiers`, `MouseEvent`, `MouseKind`, `MouseButton`), i tipi
 della fotografia (`FrameSnapshot`, `RenderableWindowView`, `Highlight`,
 `GutterCell`, `Separator`, `Rect`, `Face`, `Style`, `Color`, `Theme`,
@@ -294,7 +294,7 @@ WorkManager ne conosce uno: gli altri due vivono dentro il suo
 ed esce senza costruirne uno (@dati-distribuiti), `--sessions`, che elenca le
 sessioni vive ed esce anche lei senza editor, e `--server NOME`, per cui lega
 il socket della sessione prima di costruirlo (@remoto-schermo) --- e chiama
-`create_global_env::<GapBuffer>()`; poi
+`create_global_env::<Utf8GapBuffer>()` (@gap-buffer-utf8); poi
 attiva il file di log `rsedit.log` nella directory della cache (@directory)
 con `start_log_file`, legge la sessione lasciata dall'avvio precedente con
 `load_session` (@memoria), e chiama `finish_startup` (`editor/boot.rs`):
@@ -2584,7 +2584,7 @@ sovrascrive alla prima lettura della cache o al primo tasto
   columns: (3.2cm, 1fr),
   header: ([Campo], [Contenuto]),
   [`name`, `file_path`], [Nome e file visitato.],
-  [`text: B`], [Il testo, tramite `BufferTrait` (oggi `GapBuffer`). Contiene anche il punto (il cursore).],
+  [`text: B`], [Il testo, tramite `BufferTrait` (nei front-end `Utf8GapBuffer`, @gap-buffer-utf8). Contiene anche il punto (il cursore).],
   [`is_modified`], [Modificato rispetto al disco.],
   [`current_mode`], [Il nome del modo maggiore; decide keymap, hook, grammatica e tabella sintattica.],
   [`undo`], [`UndoHistory`: gruppi fatti e disfatti (@undo).],
@@ -2653,7 +2653,11 @@ proprio `newlines_before`, quindi `cursor_pos` legge la riga dalla sua
 lunghezza e la colonna dalla distanza dal suo ultimo elemento, in tempo
 costante. Lo chiede ogni fotogramma, per ogni finestra: con un conteggio dei
 caratteri dall'inizio del buffer costava, in un file di 8 MB con il punto in
-fondo, circa 17 ms a chiamata.
+fondo, circa 17 ms a chiamata. Anche la lunghezza di una riga, `line_length`,
+viene dall'indice: è la distanza tra due ritorni a capo, in tempo costante,
+dove il trait per conto suo la conta leggendo la riga. La chiedono il
+fotogramma, la regione, gli spazi finali e i ritrovamenti, che su una riga di
+megabyte leggevano ogni volta la riga intera (@righe-lunghe).
 
 #canvas(height: 2.6cm)[
   #node(1.2cm, 0.8cm, 1.6cm, 0.7cm, [`d a t`], fill: paper)
@@ -2664,6 +2668,89 @@ fondo, circa 17 ms a chiamata.
   #note(10.0cm, 0.8cm)[`newlines_after: VecDeque<usize>` (posizioni fisiche)]
   #note(0.2cm, 1.9cm)[un carattere costa 4 byte (`char`); il buco cresce raddoppiando quando si esaurisce]
 ]
+
+=== Il gap buffer UTF-8 <gap-buffer-utf8>
+
+`GapBuffer` spende quattro byte per carattere e cresce raddoppiando: un file
+di 55 MB, letto un carattere alla volta, occupa 279 MB e chiede 430 ms prima
+di poterlo mostrare; la copia UTF-8 di una ricerca va poi ricodificata
+carattere per carattere. `Utf8GapBuffer` tiene il testo come byte UTF-8, con
+il buco al cursore, e risponde allo stesso `BufferTrait`: le posizioni restano
+caratteri, e `buffer_conformance_tests` le chiede a tutte e due le
+implementazioni, compresa una lunga sessione di modifiche casuali confrontata
+con il testo più semplice che ci sia, un vettore di caratteri con un cursore.
+
+Da un carattere al suo byte si passa per dei segni: coppie (carattere, byte)
+messe al più 256 caratteri l'una dall'altra. Il byte di una posizione è quello
+del segno più vicino più i byte dei caratteri che seguono, o più il loro
+numero se il tratto fino al segno dopo non ha caratteri di più byte: i byte di
+un tratto sono tanti quanti i suoi caratteri. In un testo che di caratteri di
+più byte non ne ha nessuno, byte e caratteri coincidono e i segni non si
+guardano nemmeno. I ritorni a capo hanno un indice dei loro byte, come in
+`GapBuffer`. Il trucco delle posizioni fisiche diventa qui contare dalla fine:
+i segni e i ritorni a capo dopo il buco sono registrati come distanza dalla
+fine del testo, che non cambia per una modifica al buco né quando il buco
+cresce, e spostare il buco li fa passare da una metà all'altra.
+
+I segni restano a meno di 512 caratteri l'uno dall'altro: digitare ne mette
+uno al carattere scritto quando l'ultimo è 256 caratteri indietro, cancellare
+toglie quello del carattere cancellato, e lasciare il buco ne mette uno dove il
+buco era, se i due segni attorno sono più lontani di così. Senza l'ultima
+regola un tratto crescerebbe di un poco a ogni visita; `utf8_gap_buffer_tests`
+controlla gli indici contro una lettura del testo dopo ogni passo, anche nelle
+passeggiate che li consumerebbero. Una lettura in sequenza chiede un carattere
+dopo l'altro: il tratto dell'ultima conversione si prova prima della ricerca
+binaria, e l'ultimo tratto senza caratteri di più byte risponde senza
+guardare i segni. Sta in due parole atomiche che ripetono entrambe il primo
+carattere, perché i thread che leggono il testo insieme sotto il lock di
+lettura possono scriverci tutti, e un lettore che vede le metà di due tratti
+diversi se ne accorge; ogni modifica lo svuota, mentre spostare il buco non
+sposta nessun carattere. Due tratti così che si toccano si uniscono, e una
+lunga lettura in avanti o all'indietro guarda i segni solo la prima volta.
+Dove i caratteri di più byte ci sono, l'ultima conversione lascia in una
+parola atomica il carattere a cui è arrivata e il suo byte: la successiva,
+se cade poco dopo o nello stesso tratto, conta da lì e non dal segno. Un
+campo dice infine se tutti i caratteri sono di un byte, e allora la
+posizione è il byte senza guardare altro: lo spegne il primo carattere di più
+byte scritto, lo riaccende la cancellazione dell'ultimo.
+
+Leggere un file è copiarne i byte e fare i due indici, otto byte alla volta: i
+ritorni a capo con un confronto esatto su tutta la parola, i caratteri
+contando i byte di continuazione. Il buco nasce di un sessantaquattresimo del
+testo e cresce di un ottavo, non del doppio. La copia per le espressioni
+regolari è la concatenazione delle due metà; `chars_from` decodifica un
+carattere alla volta senza ricontrollare l'UTF-8, valido per costruzione
+perché ogni byte del testo viene da un `char` o da un `&str`, così prendere
+pochi caratteri costa pochi caratteri; `find_backward` e `find_forward`
+cercano i byte del carattere, che in UTF-8 non compaiono mai a metà di un
+altro.
+
+Misure in release su un file Rust di 55 MB, `GapBuffer` contro
+`Utf8GapBuffer`, mediane di più giri: costruire il testo da 350-410 a 62-69
+ms e da 279 a 69 MB; `find-file` da 555 a 184 ms e da 281 a 71 MB; dopo una
+ricerca, con la copia UTF-8, da 366 a 151 MB in tutto; `write-file` da 251 a
+157 ms; portare il cursore a metà file da 21 a 8 ms; `to_string` da 90-100 a
+30 ms. Una lettura in sequenza costa 3-4 ns per carattere contro 1,6, e lo
+stesso in un testo con un carattere di più byte in ogni riga, dove senza il
+punto lasciato dall'ultima conversione ne costava 100-180. Costano di più gli
+accessi sparsi, che cercano tra i segni: un carattere in un punto a caso
+220 ns contro 15-30, la lunghezza di una riga a caso 250-280 ns contro 25, da
+posizione a riga e colonna 450-510 ns contro 210-230.
+
+Nella suite delle prestazioni, rifatta con `Utf8GapBuffer`, leggere 50
+righe passa da 12-17 a 2 µs; la scansione delle espressioni, il fotogramma e
+il percorso di un tasto restano pari; un carattere digitato costa 5-6 ns
+contro 3-5. Il costo per tasto resta di 2 unità. Il fotogramma più caro è a
+metà di una riga di 5,5 MB: 5,8-6,1 ms contro 3,3-3,8. Conta le celle
+dall'inizio della riga alla parte mostrata (@righe-lunghe) passando per il
+decodificatore, con 27 istruzioni per carattere invece di 19. Resta sotto i
+10 ms; contare a byte i tratti senza caratteri di più byte lo porterebbe
+indietro, ma chiede a `BufferTrait` un metodo nuovo.
+
+È il testo che i front-end danno all'editor: `src/main.rs` lo costruisce con
+`create_global_env::<Utf8GapBuffer>()`, e la suite delle prestazioni misura
+lo stesso testo. `GapBuffer` resta la seconda implementazione, provata dalle
+stesse proprietà, e il testo delle prove che non dipendono da come è tenuto.
 
 == Le due porte <due-porte>
 
@@ -2899,7 +2986,9 @@ corrispondenze di una ricerca, una diagnostica, l'enfasi di una pagina di
 manuale); sono, con il testo virtuale e i marcatori, le sole posizioni
 conservate che seguono le modifiche: le porte li adattano con
 `adjust_for_insert` e `adjust_for_delete`. Nessuna delle due estremità cresce,
-e un overlay che si riduce a lunghezza zero viene cancellato.
+e un overlay che si riduce a lunghezza zero viene cancellato. Un produttore li
+rifà togliendo la sua categoria, tutta (`remove_category`) o nel solo tratto
+che cambia (`remove_overlapping`).
 I #emph[marcatori] (`buffer/markers.rs`) sono posizioni sole, senza faccia, per
 id: quelli delle liste di risultati (@risultati) e quelli che il Lisp fa con
 `make-marker`. Ciascuno ha un verso, `advances`: un inserimento proprio nella
@@ -7473,6 +7562,55 @@ caratteri di controllo arrivano così come sono fino al renderer, che li
 disegna come figure larghe una cella (␛, ␇…) invece di mandarli al terminale;
 la GUI li salta. Un tab che arriva al renderer fuori dal testo, in un
 messaggio o nel nome di un buffer, è `␉`.
+
+=== Le righe lunghe <righe-lunghe>
+
+Una linea di più di `LONG_LINE` caratteri (4096), come un JSON minimizzato, si
+compone solo attorno a ciò che la finestra ne mostra: dalla colonna che arriva
+a una larghezza prima della vista a quella una larghezza dopo
+(`compose_part`). `compose_layout` passa a `Layout::compose_shown_within` lo
+scorrimento orizzontale, la larghezza e il punto (`Sideways`); le linee più
+corte si compongono intere, come prima, e così tutte quelle di
+`visual-line-mode`, che spezza la linea intera. Le celle prima della parte si
+contano, in una passata sui caratteri che chiede a ciascuno solo la sua
+larghezza (`count_cells`, un `try_fold` sulle due metà del buco), perché un tab
+o un carattere largo spostano tutto ciò che segue; dopo la parte non si legge
+nulla. Alcune colonne fuori dalla parte si contano esatte, perché qualcuno ne
+chiede la cella: quella del punto, che lo scorrimento deve rendere visibile, e
+quelle dove una restrizione comincia e finisce sulla linea, da cui `cut` taglia
+la riga. Il testo virtuale prima della parte entra nel conteggio; una linea che
+non ne ha si conta a tratti, da una di queste colonne alla successiva.
+
+La `Row` di una linea lunga ricorda la sua parte (`Part`): la prima colonna,
+la cella in cui comincia il suo testo (`text_from`), dove finisce, e le celle
+esatte. Dentro la parte `to_screen`, `to_buffer` e `cells_at` rispondono come
+per la linea intera; fuori, una colonna conta una cella oltre il bordo che
+supera. Non è la sua cella vera, ma è sempre fuori dalla vista, dalla parte
+giusta, e `place` la taglia come taglierebbe quella vera. `visible_text` taglia
+il testo contando dalla cella in cui comincia. Se lo scorrimento segue il
+punto e la vista si sposta di lato, il fotogramma ricompone la finestra
+(`has_parts`), come la ricompone quando scorre in verticale. Un clic compone la
+sua riga attorno alla cella cliccata.
+
+I colori della linea si leggono solo per le colonne composte
+(`composed_columns`). Gli span di una linea vengono in ordine e non si
+sovrappongono, e quelli della parte si trovano con due ricerche binarie. Gli
+spazi finali (`trailing_highlights`) si cercano dalla fine della linea,
+all'indietro, con `at`, e la lunghezza viene dall'indice (@gap-buffer).
+
+Misure in release, su un JSON di 5,5 MB su una sola linea, finestra di 200
+colonne per 60, mediane di nove fotogrammi: con il punto all'inizio il
+fotogramma scende da 38 a 1,0 ms all'apertura, da 115 a 1,0 ms dopo un tasto e
+da 112 a 1,3 ms a colorazione fatta; con il punto a metà da 38, 118 e 117 ms a
+2,7, 3,0 e 3,0; in fondo alla linea da 40, 119 e 117 ms a 7,3, 5,0 e 10,4, e a
+6,3 ms quando i lavori in sottofondo hanno finito. Quei millisecondi in fondo
+sono la passata sui 5,5 milioni di caratteri prima della vista, circa un
+nanosecondo l'uno. All'apertura la memoria scende da 114 a 53 MB, perché la
+linea non si copia più in stringhe a ogni fotogramma. Il costo resta quindi lineare nella colonna
+della vista, ma con una costante bassa: non è servita una soglia come il
+`so-long-mode` di Emacs, che spegne le funzioni costose sulle linee lunghe. Le
+righe visive di una linea lunga in `visual-line-mode` restano da fare: lì si
+compone ancora la linea intera.
 
 === Le righe visive <righe-visive>
 
@@ -15649,12 +15787,15 @@ modo maggiore tramite le regole comuni dei modi minori.
 Tabelle di testo come quelle di Org, in qualunque buffer. `table-align`
 (`C-c |`) allinea la tabella su cui sta il punto; `table-mode` è un modo
 minore (@modi-minori) che dà i tasti di Org attraverso un secondo modo minore,
-`table-cell-mode`, acceso solo sulle righe di una tabella. Ogni comando passa
+`table-cell-mode`, acceso solo sulle righe di una tabella (e
+`table-formula-mode` su quelle delle sue formule). Ogni comando passa
 per `tables--update`: legge le righe della tabella in un modello --- i
 separatori e le righe, ciascuna una lista di celle, e il posto del punto come
 riga, cella e caratteri non bianchi prima di lui ---, lascia che il comando lo
-cambi (una riga aggiunta, il punto spostato), calcola le larghezze, ridisegna
-e scrive solo le righe che cambiano.
+cambi (una riga aggiunta, il punto spostato, le righe ordinate, le celle
+calcolate), calcola le larghezze, ridisegna e scrive solo le righe che
+cambiano. Una modifica che fallisce --- una formula illeggibile, un criterio
+che non c'è --- fallisce prima della scrittura, e lascia il testo com'era.
 
 + *I tasti solo dentro le tabelle.* Un modo minore che legasse Tab e Invio li
   toglierebbe in tutto il buffer; un comando di tabella che, fuori, chiamasse
@@ -15695,6 +15836,62 @@ e scrive solo le righe che cambiano.
   andare a capo cambiano gli spazi, non il resto: il punto torna dopo lo
   stesso numero di caratteri non bianchi della sua cella, e dopo gli spazi
   se ne aveva uno davanti.
++ *Un a capo voluto è un `\` nel testo.* La cella è riempita di nuovo a ogni
+  allineamento, e un a capo senza un segno non si distinguerebbe da quelli
+  del riempimento. Con il testo come unico stato il segno sta nel testo, ed è
+  quello di pandoc. Nel modello la cella resta una stringa sola, con il `\`
+  dove la riga si interrompe: `tables--parts` la divide solo per misurarla e
+  disegnarla, e il conto dei caratteri non bianchi che ritrova il punto vale
+  come prima. In una tabella di Org il `\` resta in mezzo alla riga, così il
+  passaggio a grid e ritorno non perde niente.
++ *Invio fa la cosa più comune della tabella in cui sta.* In una grid le celle
+  hanno più righe e Invio va a capo; in una di Org, dove una riga di testo è
+  una riga della tabella, scende. `M-<ret>` fa l'altra delle due in entrambe.
+  Due comandi, `table-return` e `table-other-return`, e non un'opzione: i due
+  gesti servono insieme.
++ *Il `\` si nasconde con una faccia.* `table-hide-line-breaks` mette un
+  overlay (@mark-overlay) su ogni `\` di fine riga, nella faccia
+  `table-line-break`, che ha l'attributo `hidden`. L'alternativa era un testo
+  nascosto dal layout, come `invisible` di Emacs: toglierebbe la cella dello
+  schermo e con essa l'allineamento dei bordi, e chiederebbe a `ui/layout.rs`,
+  ai movimenti e ai clic una nuova specie di testo senza larghezza. Qui la
+  cella deve restare, e una faccia basta; chi vuole il `\` soltanto tenue
+  cambia la faccia. Gli overlay si rifanno per tutto il buffer quando il modo
+  si accende e quando il file si legge, e poi dopo ogni comando per la
+  sola tabella del punto, se il testo è cambiato: per questo
+  `remove-overlays` accetta un intervallo.
++ *Le formule in una riga `#+TBLFM`, le celle con i risultati.* La tabella si
+  legge uguale in un altro editor e in Org, e una cella non ha due contenuti
+  da tenere distinti. Una formula scritta in una cella, `=(...)`, è un modo di
+  comporla: il ricalcolo la sposta nella riga. I riferimenti sono quelli di
+  Org perché sono simboli validi in risp: la formula si legge con `read` e
+  `tables--substitute` mette i valori al posto dei simboli prima di `eval`,
+  senza un linguaggio in più.
++ *Una formula gira solo a comando.* È Lisp, e può tutto: farla girare
+  all'apertura o a ogni allineamento darebbe a un file altrui l'esecuzione di
+  codice. Per la stessa ragione `C-c =` calcola solo la formula appena
+  scritta, e non le altre che il file aveva. Il testo si scrive dopo che
+  tutte sono state calcolate, e se una ha cambiato il buffer il modello non
+  vale più: il comando si ferma senza scrivere.
++ *L'ordine del calcolo lo danno le dipendenze.* I riferimenti di una formula
+  si conoscono prima di valutarla, dai suoi simboli: `tables--settle` calcola
+  prima le celle che essa legge e che hanno a loro volta una formula. In Org
+  l'ordine è quello di scrittura, le colonne prima delle celle: una formula
+  che ne legge una scritta dopo è sbagliata fino al secondo ricalcolo. La visita ha una pila sua, in un ciclo:
+  una colonna in cui ogni riga legge quella sopra, il caso di un saldo,
+  annidando le chiamate arriverebbe al limite di profondità di risp in poche
+  centinaia di righe, o meno. Una cella che torna sulla pila mentre aspetta è un ciclo, e
+  prende `#ERROR`. I riferimenti si leggono una volta per formula
+  (`tables--references`) e il valore di una cella si tiene accanto a essa
+  (`tables--value`) finché non la si riempie: una somma fino a ogni riga
+  rilegge le stesse celle, e a leggerne ogni volta il testo un saldo di
+  duecento righe esauriva `command-fuel`.
++ *Un criterio è una funzione da cella a chiave.* `table-sort-criteria` dà un
+  nome alle funzioni, e il confronto fra due chiavi è uno solo, numeri prima
+  del testo: aggiungere un criterio è scrivere come si legge una cella, non
+  come se ne ordinano due. Una formula è un criterio perché dà una chiave per
+  riga. Una riga senza chiave va in fondo in entrambi i versi: una cella
+  vuota non è il valore più piccolo.
 
 === `tabs` <mod-tabs>
 

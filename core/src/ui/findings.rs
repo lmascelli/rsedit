@@ -73,12 +73,7 @@ fn offset_of<B: BufferTrait>(text: &B, (line, column): (usize, usize), unit: Uni
     if unit != Unit::Char {
         return positions::position(text, line, column, unit);
     }
-    let length = text
-        .get_lines(line, line + 1)
-        .first()
-        .map(|text| text.chars().count())
-        .unwrap_or(0);
-    text.cursor_2d_to_1d(line, column.min(length))
+    text.cursor_2d_to_1d(line, column.min(text.line_length(line)))
 }
 
 /// Returns where each of MARKS is in BUF now, as offsets, the end not before

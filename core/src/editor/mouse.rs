@@ -59,8 +59,22 @@ impl<B: BufferTrait> EditorState<B> {
         self.with_buffer(&name, |buf| {
             // The row as the window drew it: cut where a narrowing starts.
             let shown = crate::ui::Visibility::of(buf);
-            let layout =
-                Layout::compose_shown(&buf.text, &buf.virtual_text, &shown, line, 1, tab_width);
+            // A long line around the cell clicked, as the frame composed it
+            // around the view.
+            let sideways = crate::ui::layout::Sideways {
+                scroll_x: screen_column,
+                width: 1,
+                point: None,
+            };
+            let layout = Layout::compose_shown_within(
+                &buf.text,
+                &buf.virtual_text,
+                &shown,
+                line,
+                1,
+                tab_width,
+                Some(&sideways),
+            );
             layout
                 .row(0)
                 .filter(|row| row.line == line)

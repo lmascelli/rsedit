@@ -102,10 +102,7 @@ pub(super) fn paragraph_backward<B: BufferTrait>(text: &B, line: usize) -> usize
 /// Returns how many characters LINE has, its newline not counted; 0 for a
 /// line past the end.
 pub(crate) fn line_length<B: BufferTrait>(text: &B, line: usize) -> usize {
-    text.get_lines(line, line + 1)
-        .first()
-        .map(|l| l.chars().count())
-        .unwrap_or(0)
+    text.line_length(line)
 }
 
 /// Returns the offsets where LINE starts and ends, its newline not counted.

@@ -1,5 +1,6 @@
 //! The tables module: aligning, moving from cell to cell, separators, tables
-//! kept within a width as grid tables, cookies, and `table-mode`.
+//! kept within a width as grid tables, cookies, line breaks in cells, sorting,
+//! formulas, and `table-mode`.
 //!
 //! Design: `doc/architettura-editor.typ, <mod-tables>`.
 #[cfg(test)]
@@ -7,6 +8,7 @@ mod tests {
     use crate::buffer::{BufferTrait, gap_buffer::GapBuffer};
     use crate::editor::{EditorState, create_global_env};
     use crate::input::parse_key_sequence;
+    use crate::ui::Face;
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
 
@@ -294,7 +296,7 @@ mod tests {
         press(&ctx, &env, "<down> C-a");
         assert!(binding(&ctx, &env, "<tab>").contains("table-next-field"));
         assert!(binding(&ctx, &env, "S-<tab>").contains("table-previous-field"));
-        assert!(binding(&ctx, &env, "<ret>").contains("table-next-row"));
+        assert!(binding(&ctx, &env, "<ret>").contains("table-return"));
         press(&ctx, &env, "<tab>");
         assert_eq!(shown(&ctx), "text\n| a | @b |\n| c | d |");
         press(&ctx, &env, "<tab>");
@@ -641,6 +643,587 @@ mod tests {
         assert!(
             text.lines().all(|line| line.chars().count() <= 40),
             "{text}"
+        );
+    }
+
+    // ----------------------------------------------------------------
+    // Line breaks in a cell
+    // ----------------------------------------------------------------
+
+    const BROKEN: &str = "+------+-------------+\n\
+                          | Name | Notes       |\n\
+                          +======+=============+\n\
+                          | pear | first line\\ |\n\
+                          |      | @second line |\n\
+                          +------+-------------+";
+
+    #[test]
+    fn return_breaks_the_line_of_a_cell_of_a_grid_table() {
+        let whole = "+------+------------------------+\n\
+                     | Name | Notes                  |\n\
+                     +======+========================+\n\
+                     | pear | first line @second line |\n\
+                     +------+------------------------+";
+        check(whole, "table-return", BROKEN);
+        // Again: an empty line, a break of its own.
+        check(
+            BROKEN,
+            "table-return",
+            &BROKEN.replace(
+                "|      | @second",
+                "|      | \\           |\n|      | @second",
+            ),
+        );
+    }
+
+    #[test]
+    fn a_line_break_outlives_every_alignment_and_width() {
+        let (ctx, env) =
+            editor_with(&BROKEN.replace("second line |", "second line that runs on |"));
+        let shape = |ctx: &Ctx| ctx.with_current_buffer(|b| b.text.to_string());
+        run("(setq table-fit-width 24) (table-align)", &env, &ctx);
+        assert_eq!(
+            shape(&ctx),
+            "+------+--------------+\n\
+             | Name | Notes        |\n\
+             +======+==============+\n\
+             | pear | first line\\  |\n\
+             |      | second line  |\n\
+             |      | that runs on |\n\
+             +------+--------------+",
+        );
+        run("(setq table-fit-width nil) (table-align)", &env, &ctx);
+        assert_eq!(
+            shape(&ctx),
+            "+------+--------------------------+\n\
+             | Name | Notes                    |\n\
+             +======+==========================+\n\
+             | pear | first line\\              |\n\
+             |      | second line that runs on |\n\
+             +------+--------------------------+"
+        );
+    }
+
+    #[test]
+    fn a_break_at_the_end_of_a_cell_opens_a_line_to_type_on() {
+        let (ctx, env) = editor_with("+----+\n| ab@ |\n+----+");
+        run("(table-return)", &env, &ctx);
+        assert_eq!(shown(&ctx), "+-----+\n| ab\\ |\n| @    |\n+-----+");
+        run("(insert \"cd\") (table-align)", &env, &ctx);
+        assert_eq!(shown(&ctx), "+-----+\n| ab\\ |\n| cd@  |\n+-----+");
+    }
+
+    #[test]
+    fn breaking_a_cell_of_an_org_table_makes_it_a_grid_table_and_back() {
+        check(
+            "| h | k |\n|-\n| a@b | c |",
+            "table-other-return",
+            "+----+---+\n| h  | k |\n+====+===+\n| a\\ | c |\n| @b  |   |\n+----+---+",
+        );
+        let (ctx, env) = editor_with("| h | k |\n|-\n| a@b | c |");
+        run("(table-other-return) (table-to-org)", &env, &ctx);
+        // The break is still there, for the next time the table is a grid.
+        assert_eq!(shown(&ctx), "| h    | k |\n|------+---|\n| a\\ @b | c |");
+    }
+
+    #[test]
+    fn return_goes_down_in_an_org_table_and_the_other_return_in_a_grid_one() {
+        check("|a|b@|\n|c|d|", "table-return", "| a | b |\n| c | @d |");
+        check(
+            "+---+\n| a@ |\n+---+\n| b |\n+---+",
+            "table-other-return",
+            "+---+\n| a |\n+---+\n| @b |\n+---+",
+        );
+        // On a border there is no line to break.
+        check(
+            "+---@+\n| a |\n+---+",
+            "table-return",
+            "+---+\n| @a |\n+---+",
+        );
+    }
+
+    #[test]
+    fn two_backslashes_at_the_end_of_a_line_are_text() {
+        let table = "+--------+\n| C:\\\\   |\n+--------+\n| a      |@\n+--------+";
+        let (ctx, env) = editor_with(table);
+        run("(table-align)", &env, &ctx);
+        assert_eq!(
+            shown(&ctx),
+            "+------+\n| C:\\\\ |\n+------+\n| a    |@\n+------+"
+        );
+    }
+
+    #[test]
+    fn the_return_keys_break_and_go_down() {
+        let (ctx, env) = editor_with("+----+\n| ab@ |\n+----+");
+        run("(table-mode 1)", &env, &ctx);
+        press(&ctx, &env, "<ret> c <ret> d M-<ret>");
+        assert_eq!(
+            shown(&ctx),
+            "+-----+\n| ab\\ |\n| c\\  |\n| d   |\n+-----+\n| @    |\n+-----+"
+        );
+    }
+
+    /// What the overlays that hide line breaks cover, in order.
+    fn hidden(ctx: &Ctx) -> Vec<usize> {
+        ctx.with_current_buffer(|b| {
+            b.overlays
+                .iter()
+                .filter(|overlay| &*overlay.category == "table-line-break")
+                .map(|overlay| {
+                    assert_eq!(b.text.slice(overlay.start, overlay.end), "\\");
+                    overlay.start
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn line_breaks_are_hidden_only_when_asked_and_only_as_breaks() {
+        let table = BROKEN.replace("pear", "p\\ear").replace('@', "");
+        let text = format!("a \\ | b\n{table}\n\n| x\\ |@");
+        let (ctx, env) = editor_with(&text);
+        run("(table-mode 1)", &env, &ctx);
+        assert_eq!(hidden(&ctx), Vec::<usize>::new());
+        // The one at the end of a cell's line, not those in the text around
+        // the table, in a word or in an Org table.
+        run("(setq table-hide-line-breaks t) (table-mode 1)", &env, &ctx);
+        let at =
+            text.chars().position(|c| c == '\n').unwrap() + 1 + table.find("line\\").unwrap() + 4;
+        assert_eq!(hidden(&ctx), vec![at]);
+        assert!(
+            ctx.face_style(Face::named("table-line-break").expect("the face"))
+                .hidden,
+            "drawn as blank"
+        );
+        run("(table-mode -1)", &env, &ctx);
+        assert_eq!(hidden(&ctx), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn hidden_line_breaks_follow_what_is_typed() {
+        let (ctx, env) = editor_with("+----+\n| ab@ |\n+----+");
+        run("(setq table-hide-line-breaks t) (table-mode 1)", &env, &ctx);
+        press(&ctx, &env, "<ret>");
+        assert_eq!(hidden(&ctx).len(), 1);
+        // Text after the \ makes it a character like the others.
+        press(&ctx, &env, "<up> <end> C-b C-b x");
+        assert_eq!(shown(&ctx), "+-----+\n| ab\\x@ |\n|     |\n+-----+");
+        assert_eq!(hidden(&ctx), Vec::<usize>::new());
+        run("(undo)", &env, &ctx);
+        press(&ctx, &env, "C-c |");
+        assert_eq!(hidden(&ctx).len(), 1);
+    }
+
+    // ----------------------------------------------------------------
+    // Sorting
+    // ----------------------------------------------------------------
+
+    const PRICES: &str = "| what  | price |\n\
+                          |-------+-------|\n\
+                          | pear  |    12 |\n\
+                          | Apple |     9 |\n\
+                          | fig   |       |\n\
+                          | date  |   1,5 |\n\
+                          |-------+-------|\n\
+                          | total |  22.5 |";
+
+    /// The first cells of the rows of the table, after sorting PRICES with
+    /// COMMAND from the first cell that begins with FROM.
+    fn sorted(from: &str, command: &str) -> Vec<String> {
+        let (ctx, env) = editor_with(&PRICES.replacen(from, &format!("@{from}"), 1));
+        run(command, &env, &ctx);
+        assert!(
+            shown(&ctx).contains(&format!("@{from}")),
+            "point stays on its row: {}",
+            shown(&ctx)
+        );
+        ctx.with_current_buffer(|b| b.text.to_string())
+            .lines()
+            .filter_map(|line| line.split('|').nth(1).map(|cell| cell.trim().to_string()))
+            .filter(|cell| !cell.starts_with('-'))
+            .collect()
+    }
+
+    #[test]
+    fn rows_are_sorted_between_the_separators_around_point() {
+        assert_eq!(
+            sorted("pear", "(table-sort-rows \"text\")"),
+            ["what", "Apple", "date", "fig", "pear", "total"]
+        );
+        assert_eq!(
+            sorted("pear", "(table-sort-rows \"text\" t)"),
+            ["what", "pear", "fig", "date", "Apple", "total"]
+        );
+        // From the header, the rows below it.
+        assert_eq!(
+            sorted("what", "(table-sort-rows \"text\")"),
+            ["what", "Apple", "date", "fig", "pear", "total"]
+        );
+    }
+
+    #[test]
+    fn rows_with_nothing_to_sort_by_go_last_either_way() {
+        assert_eq!(
+            sorted("12", "(table-sort-rows \"number\")"),
+            ["what", "date", "Apple", "pear", "fig", "total"]
+        );
+        assert_eq!(
+            sorted("12", "(table-sort-rows \"number\" t)"),
+            ["what", "pear", "Apple", "date", "fig", "total"]
+        );
+    }
+
+    #[test]
+    fn a_criterion_can_be_a_function_a_formula_or_one_of_your_own() {
+        assert_eq!(
+            sorted("pear", "(table-sort-rows 'length)"),
+            ["what", "fig", "pear", "date", "Apple", "total"]
+        );
+        assert_eq!(
+            sorted("pear", "(table-sort-rows \"(- 0 $price)\")"),
+            ["what", "pear", "Apple", "date", "fig", "total"]
+        );
+        assert_eq!(
+            sorted(
+                "pear",
+                "(setq table-sort-criteria (cons (cons \"last\" (lambda (cell) (substring cell (- (length cell) 1)))) table-sort-criteria)) \
+                 (table-sort-rows \"last\")"
+            ),
+            ["what", "Apple", "date", "fig", "pear", "total"]
+        );
+    }
+
+    #[test]
+    fn a_criterion_there_is_not_leaves_the_table_as_it_is() {
+        let (ctx, env) = editor_with("|b@|\n|a|");
+        run("(table-sort-rows \"size\")", &env, &ctx);
+        assert_eq!(shown(&ctx), "|b@|\n|a|");
+        assert!(
+            ctx.get_echo_message().contains("No criterion size"),
+            "{}",
+            ctx.get_echo_message()
+        );
+    }
+
+    #[test]
+    fn dates_are_sorted_by_day_whichever_way_they_are_written() {
+        check(
+            "| 03/02/2026 |\n| 2026-01-15 |\n| - |\n| 15.01.2026 09:30 |\n| 1/2/2025@ |",
+            "table-sort-rows \"date\"",
+            "| 1/2/2025@         |\n| 2026-01-15       |\n| 15.01.2026 09:30 |\n| 03/02/2026       |\n| -                |",
+        );
+    }
+
+    #[test]
+    fn cookies_and_the_rows_of_a_grid_table_are_sorted_as_wholes() {
+        check(
+            "+-----+\n| h   |\n+=====+\n| <3> |\n+-----+\n| b\\  |\n| z   |\n+-----+\n| a@   |\n+-----+",
+            "table-sort-rows \"text\"",
+            "+-----+\n| h   |\n+=====+\n| <3> |\n+-----+\n| a@   |\n+-----+\n| b\\  |\n| z   |\n+-----+",
+        );
+    }
+
+    #[test]
+    fn the_sort_key_asks_and_offers_what_the_column_holds() {
+        let (ctx, env) = editor_with(&PRICES.replace("12", "12@"));
+        run("(table-mode 1)", &env, &ctx);
+        // Typed text first, so that undo has something not to take back.
+        press(&ctx, &env, "3 C-c ^ <ret>");
+        let text = ctx.with_current_buffer(|b| b.text.to_string());
+        let at = |word: &str| text.find(word).expect("the row");
+        assert!(
+            at("date") < at("Apple") && at("Apple") < at("pear"),
+            "{text}"
+        );
+        run("(undo)", &env, &ctx);
+        assert_eq!(
+            ctx.with_current_buffer(|b| b.text.to_string()),
+            PRICES.replace("12", "123"),
+            "one step takes the sorting back, and only that"
+        );
+    }
+
+    // ----------------------------------------------------------------
+    // Formulas
+    // ----------------------------------------------------------------
+
+    /// The buffer and the message after COMMAND on TEXT, point at its start.
+    /// AT is an @ in it, since @ is point in these tests.
+    fn calculate(text: &str, command: &str) -> (String, String) {
+        let (ctx, env) = editor_with("@");
+        let quoted = text
+            .replace("AT", "@")
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        run(
+            &format!("(insert \"{quoted}\") (goto-char (point-min)) ({command})"),
+            &env,
+            &ctx,
+        );
+        (
+            ctx.with_current_buffer(|b| b.text.to_string()),
+            ctx.get_echo_message(),
+        )
+    }
+
+    fn check_formulas(before: &str, after: &str) {
+        let (text, said) = calculate(before, "table-recalculate");
+        assert_eq!(text, after.replace("AT", "@"), "{said}");
+    }
+
+    #[test]
+    fn a_formula_fills_its_column_below_the_header_and_a_cell_has_its_own() {
+        check_formulas(
+            "| what | qty | price | total |\n|-\n| pear | 3 | 1.5 | |\n| fig | 12 | 2 | |\n|-\n| sum | | | |\n\
+             #+TBLFM: $4=(* $2 $3)::AT>$4=(apply '+ ATI..ATII)",
+            "| what | qty | price | total |\n\
+             |------+-----+-------+-------|\n\
+             | pear |   3 |   1.5 |   4.5 |\n\
+             | fig  |  12 |     2 |    24 |\n\
+             |------+-----+-------+-------|\n\
+             | sum  |     |       |  28.5 |\n\
+             #+TBLFM: $4=(* $2 $3)::AT>$4=(apply '+ ATI..ATII)",
+        );
+    }
+
+    #[test]
+    fn a_cell_is_calculated_after_those_it_reads() {
+        // The first row's own formula after the column's, which reads it; and
+        // a total above what it adds up.
+        check_formulas(
+            "| in | out | left |\n|-\n| 100 | | |\n| | 30 | |\n| 5 | | |\n\
+             #+TBLFM: $3=(+ AT-1$3 $1 (- 0 $2))::AT2$3=(- $1 $2)",
+            "|  in | out | left |\n\
+             |-----+-----+------|\n\
+             | 100 |     |  100 |\n\
+             |     | 30  |   70 |\n\
+             |   5 |     |   75 |\n\
+             #+TBLFM: $3=(+ AT-1$3 $1 (- 0 $2))::AT2$3=(- $1 $2)",
+        );
+        check_formulas(
+            "| |\n| 1 |\n| 2 |\n#+TBLFM: AT1$1=(apply '+ AT2..AT>)::AT3$1=(+ AT2$1 9)",
+            "| 11 |\n|  1 |\n| 10 |\n#+TBLFM: AT1$1=(apply '+ AT2..AT>)::AT3$1=(+ AT2$1 9)",
+        );
+    }
+
+    #[test]
+    fn a_long_chain_of_cells_is_calculated() {
+        let rows = "| |\n".repeat(100);
+        let (text, said) = calculate(
+            &format!("{rows}#+TBLFM: $1=(+ AT+1$1 1)::AT>$1=1"),
+            "table-recalculate",
+        );
+        assert!(text.starts_with("| 100 |\n|  99 |"), "{said}: {text}");
+    }
+
+    #[test]
+    fn a_sum_down_to_each_row_reads_the_cells_as_they_are_by_then() {
+        // The first column changes too, after it has been read.
+        check_formulas(
+            "| a | b |\n|-\n| 1 | |\n| 2 | |\n| 3 | |\n\
+             #+TBLFM: $1=(+ $1 1)::$2=(apply '+ ATI$1..$1)",
+            "| a | b |\n|---+---|\n| 2 | 2 |\n| 3 | 5 |\n| 4 | 9 |\n\
+             #+TBLFM: $1=(+ $1 1)::$2=(apply '+ ATI$1..$1)",
+        );
+        // Within the steps a command can take.
+        let (text, said) = calculate(
+            &format!(
+                "{}#+TBLFM: $2=(apply '+ AT1$1..$1)",
+                "| 1 | |\n".repeat(250)
+            ),
+            "table-recalculate",
+        );
+        assert!(text.contains("| 1 | 250 |\n#"), "{said}");
+    }
+
+    #[test]
+    fn a_cell_that_needs_itself_says_so() {
+        let (text, said) = calculate(
+            "| 1 | 2 |\n#+TBLFM: $1=(+ $2 1)::$2=(+ $1 1)",
+            "table-recalculate",
+        );
+        assert!(text.starts_with("| #ERROR | #ERROR |"), "{text}");
+        assert!(said.contains("calculated from itself"), "{said}");
+        // Reading what the cell itself held is no such thing, and a range
+        // leaves it out.
+        check_formulas(
+            "| ab | 1 |\n| cd | 2 |\n#+TBLFM: $1=(upcase $1)::AT>$2=(apply '+ AT<..AT>)",
+            "| AB | 1 |\n| CD | 1 |\n#+TBLFM: $1=(upcase $1)::AT>$2=(apply '+ AT<..AT>)",
+        );
+    }
+
+    #[test]
+    fn references_name_columns_groups_and_places() {
+        // By the header, by the last row and column, by the group of rows
+        // above, and by where the formula is.
+        check_formulas(
+            "| Unit price (€) | n | r |\n|-\n| 2 | 3 | |\n| 4 | 5 | |\n|-\n| | | |\n\
+             #+TBLFM: $r=(list AT# $# (* $unit-price $n))::AT>$1=(apply 'max AT-II..AT-I)",
+            "| Unit price (€) | n | r        |\n\
+             |----------------+---+----------|\n\
+             |              2 | 3 | (2 3 6)  |\n\
+             |              4 | 5 | (3 3 20) |\n\
+             |----------------+---+----------|\n\
+             |              4 |   | (4 3 0)  |\n\
+             #+TBLFM: $r=(list AT# $# (* $unit-price $n))::AT>$1=(apply 'max AT-II..AT-I)",
+        );
+    }
+
+    #[test]
+    fn an_empty_cell_is_nought_among_numbers_and_no_text_among_words() {
+        check_formulas(
+            "| a | 1 | |\n| | | |\n| b | 3 | |\n#+TBLFM: $3=(concat $1 (number-to-string (+ $2 1)))",
+            "| a | 1 | a2 |\n|   |   | 1  |\n| b | 3 | b4 |\n#+TBLFM: $3=(concat $1 (number-to-string (+ $2 1)))",
+        );
+    }
+
+    #[test]
+    fn numbers_are_written_with_the_digits_they_have_or_those_asked_for() {
+        check_formulas(
+            "| 0.1 | | | |\n#+TBLFM: $2=(+ $1 0.2)::$3=(/ 2 3);%.2f::$4=(- 0 1.005);%.2f",
+            "| 0.1 | 0.3 | 0.67 | -1.01 |\n#+TBLFM: $2=(+ $1 0.2)::$3=(/ 2 3);%.2f::$4=(- 0 1.005);%.2f",
+        );
+    }
+
+    #[test]
+    fn a_formula_typed_in_a_cell_goes_below_the_table() {
+        check_formulas(
+            "| a | b |\n|-\n| 1 | =(* 2 $1) |\n| 2 | |\n| 3 | :=(* 10 $1) |\nafter",
+            "| a |  b |\n|---+----|\n| 1 |  2 |\n| 2 |  4 |\n| 3 | 30 |\n\
+             #+TBLFM: $2=(* 2 $1)::AT4$2=(* 10 $1)\nafter",
+        );
+        // In place of the one the column has.
+        check_formulas(
+            "  | 1 | =(* 3 $1) |\n  #+TBLFM: $2=(* 2 $1)",
+            "  | 1 | 3 |\n  #+TBLFM: $2=(* 3 $1)",
+        );
+    }
+
+    #[test]
+    fn only_recalculating_runs_a_formula() {
+        for command in [
+            "table-align",
+            "table-next-field",
+            "table-next-row",
+            "table-return",
+            "table-sort-rows \"text\"",
+        ] {
+            let (ctx, env) = editor_with("|a@| =(setq ran t) |\n#+TBLFM: $1=(setq ran t)");
+            run(&format!("(setq ran nil) ({command})"), &env, &ctx);
+            assert!(run("ran", &env, &ctx).is_nil(), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_formula_that_cannot_be_read_leaves_the_table_as_it_is() {
+        for (formula, why) in [
+            ("$2=(+ $1", "end-of-file"),
+            ("$7=1", "no cell"),
+            ("$nope=1", "no column $nope"),
+            ("$2=(+ $1 $nope)", "no column $nope"),
+            ("AT2=1", "neither a column"),
+            ("nothing", "no formula"),
+        ] {
+            let table = format!("| 1|2 |\n#+TBLFM: {formula}");
+            let (text, said) = calculate(&table, "table-recalculate");
+            assert_eq!(text, table.replace("AT", "@"));
+            assert!(said.contains(why), "{formula}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_formula_that_changes_the_buffer_is_refused() {
+        let (text, said) = calculate(
+            "| 1 |\n#+TBLFM: $1=(progn (goto-char (point-max)) (insert \"x\") 2)",
+            "table-recalculate",
+        );
+        assert!(text.starts_with("| 1 |\n"), "{text}");
+        assert!(said.contains("changed the buffer"), "{said}");
+    }
+
+    #[test]
+    fn a_result_with_a_pipe_is_an_error_of_its_cell() {
+        let (text, said) = calculate(
+            "| 1 | 2 |\n#+TBLFM: $1=(char-to-string 124)::$2=7",
+            "table-recalculate",
+        );
+        assert!(text.starts_with("| #ERROR | 7 |"), "{text}");
+        assert!(said.contains("cannot hold a |"), "{said}");
+    }
+
+    #[test]
+    fn setting_a_formula_runs_that_one_and_no_other() {
+        let (text, _) = calculate(
+            "| 1 | 2 | 3 |\n#+TBLFM: $2=(+ $1 100)",
+            "progn (re-search-forward \"3\") (table-set-formula \"(* 5 $1)\")",
+        );
+        assert_eq!(text, "| 1 | 2 | 5 |\n#+TBLFM: $2=(+ $1 100)::$3=(* 5 $1)");
+        // An empty one goes, and with the last its line.
+        let (text, _) = calculate(
+            "| 1 | 2 |\n#+TBLFM: $1=(+ $2 100)\nafter",
+            "table-set-formula \"\"",
+        );
+        assert_eq!(text, "| 1 | 2 |\nafter");
+    }
+
+    #[test]
+    fn the_formula_keys_work_in_the_table_and_on_its_formulas() {
+        let (ctx, env) = editor_with("| 1 | 2@ |\ntext");
+        run("(table-mode 1)", &env, &ctx);
+        press(&ctx, &env, "C-c = ( + <space> $ 1 <space> 4 ) <ret>");
+        assert_eq!(shown(&ctx), "| 1 | 5@ |\n#+TBLFM: $2=(+ $1 4)\ntext");
+        // The one it has is there to change.
+        press(&ctx, &env, "C-c = <backspace> <backspace> 7 ) <ret>");
+        assert_eq!(shown(&ctx), "| 1 | 8@ |\n#+TBLFM: $2=(+ $1 7)\ntext");
+        press(&ctx, &env, "<down> <end> C-b 0 C-c C-c");
+        assert_eq!(shown(&ctx), "| 1 | 71 |\n#+TBLFM: $2=(+ $1 70@)\ntext");
+        // Off it, the key is what it was.
+        press(&ctx, &env, "<down>");
+        assert!(!format!("{:?}", run("(minor-modes)", &env, &ctx)).contains("table-formula-mode"));
+    }
+
+    #[test]
+    fn recalculating_is_undone_in_one_step() {
+        let table = "| 1 | =(+ $1 1) |\n| 2 | |";
+        let (ctx, env) = editor_with(&format!("{table}@"));
+        run("(table-mode 1)", &env, &ctx);
+        press(&ctx, &env, "C-c *");
+        assert!(shown(&ctx).contains("#+TBLFM"), "{}", shown(&ctx));
+        run("(undo)", &env, &ctx);
+        assert_eq!(ctx.with_current_buffer(|b| b.text.to_string()), table);
+    }
+
+    #[test]
+    fn a_grid_table_is_calculated_and_sorted_by_formula() {
+        check_formulas(
+            "+---+---+\n| a | b |\n+===+===+\n| 1 | |\n+---+---+\n| 2 | |\n+===+===+\n| | |\n+---+---+\n\
+             #+TBLFM: $2=(* 2 $a)::AT>$2=(apply '+ ATI..ATII)",
+            "+---+---+\n| a | b |\n+===+===+\n| 1 | 2 |\n+---+---+\n| 2 | 4 |\n+===+===+\n|   | 6 |\n+---+---+\n\
+             #+TBLFM: $2=(* 2 $a)::AT>$2=(apply '+ ATI..ATII)",
+        );
+    }
+
+    #[test]
+    fn a_large_table_is_sorted_and_calculated_as_one_command_each() {
+        let rows: String = (0..300)
+            .map(|n| format!("| {} | a name of some length | |\n", (n * 7919) % 300))
+            .collect();
+        let (ctx, env) = editor_with(&format!("{rows}#+TBLFM: $3=(* $1 2)@"));
+        run("(table-mode 1)", &env, &ctx);
+        // As key presses, within the fuel a command has.
+        press(&ctx, &env, "<up> C-c * C-c ^ n u m b e r <ret>");
+        let text = ctx.with_current_buffer(|b| b.text.to_string());
+        assert!(
+            text.starts_with("| 0 ") || text.starts_with("|   0 |"),
+            "{}: {}",
+            ctx.get_echo_message(),
+            text.lines().next().unwrap()
+        );
+        assert!(
+            text.contains("| 299 | a name of some length | 598 |"),
+            "{}",
+            ctx.get_echo_message()
         );
     }
 }

@@ -106,15 +106,28 @@ primitive!(delete_overlay, args, _env, ctx, {
     })
 });
 
-pub const REMOVE_OVERLAYS_DOC: &str = "(remove-overlays &optional CATEGORY): Remove the overlays \
-         of CATEGORY from the current buffer, or all of them, and return how many went.\n\n\
+pub const REMOVE_OVERLAYS_DOC: &str = "(remove-overlays &optional CATEGORY START END): Remove the \
+         overlays of CATEGORY from the current buffer, or those of any when it is nil, and return \
+         how many went. With START and END, only those with a character between the two, removed \
+         whole.\n\n\
          Example:\n\
-         (remove-overlays 'my-marks)";
+         (remove-overlays 'my-marks)\n\
+         (remove-overlays 'my-marks (point-min) (point))";
 
 primitive!(remove_overlays, args, _env, ctx, {
     let category = args::optional_name(args.first(), "Symbol naming a category")?;
-    let removed =
-        ctx.with_current_buffer_mut(|buf| buf.overlays.remove_category(category.as_deref()));
+    let range = match args.len() {
+        0 | 1 => None,
+        3 => Some((position(&args[1])?, position(&args[2])?)),
+        got => return Err(EvalError::WrongNumberOfArguments { expected: 3, got }),
+    };
+    let removed = ctx.with_current_buffer_mut(|buf| match range {
+        Some((start, end)) => {
+            buf.overlays
+                .remove_overlapping(category.as_deref(), start.min(end), start.max(end))
+        }
+        None => buf.overlays.remove_category(category.as_deref()),
+    });
     Ok(ELispExp::number(removed as f64))
 });
 

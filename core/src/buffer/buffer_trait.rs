@@ -41,6 +41,27 @@ impl Utf8Text {
         }
     }
 
+    /// Returns TEXT as a copy, its marks made in one pass over its bytes:
+    /// what a text kept as UTF-8 already has to hand.
+    pub(crate) fn of_string(text: String) -> Self {
+        let mut marks = Vec::with_capacity(text.len() / Self::STRIDE + 1);
+        let mut count = 0;
+        for (at, &byte) in text.as_bytes().iter().enumerate() {
+            // Not a continuation byte: a character begins here.
+            if byte & 0xC0 != 0x80 {
+                if count % Self::STRIDE == 0 {
+                    marks.push(at);
+                }
+                count += 1;
+            }
+        }
+        Self {
+            text,
+            marks,
+            chars: count,
+        }
+    }
+
     /// Returns the text.
     pub fn as_str(&self) -> &str {
         &self.text
@@ -77,7 +98,8 @@ impl Utf8Text {
 ///
 /// A position counts characters, not bytes, from 0 to [`Self::len`]. A line
 /// ends at a newline, and a text that ends in one has an empty last line.
-/// [`GapBuffer`](crate::GapBuffer) is the implementation the editor uses;
+/// [`Utf8GapBuffer`](crate::Utf8GapBuffer) is the implementation the front
+/// ends give the editor, [`GapBuffer`](crate::GapBuffer) the other one;
 /// `buffer_conformance_tests` checks what every implementation has to do.
 ///
 /// # Examples
@@ -153,6 +175,16 @@ pub trait BufferTrait:
     fn delete(&mut self);
     /// Returns how many lines the text has: one more than its newlines.
     fn line_count(&self) -> usize;
+    /// Returns how many characters LINE has, its newline not counted; 0 for
+    /// a line past the end. Read from the line here; an implementation that
+    /// indexes its lines answers without reading the line, as
+    /// [`GapBuffer`](crate::GapBuffer) does, so that a line of megabytes
+    /// costs no more than a short one.
+    fn line_length(&self, line: usize) -> usize {
+        self.get_lines(line, line + 1)
+            .first()
+            .map_or(0, |text| text.chars().count())
+    }
     /// Returns the lines from START_LINE up to but not including END_LINE,
     /// without their newlines. A line past the end of the text comes back
     /// empty, so there are always `end_line - start_line` of them.

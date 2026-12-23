@@ -3,11 +3,13 @@
 //! two cells, and virtual text between them.
 //!
 //! Design: `doc/architettura-editor.typ, <righe>`.
+use crate::buffer::virtual_text::VirtualText;
 use crate::buffer::{BufferTrait, VirtualTextTable};
 use crate::ui::visibility::Visibility;
 use crate::ui::width::{char_cells, cut};
 use crate::ui::{Face, Highlight, Style};
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 /// How many cells a Tab reaches to, mode by mode: a mode's own `tab-width`
@@ -49,6 +51,47 @@ pub const MAX_TAB_WIDTH: usize = 64;
 /// drawn over the text there, in the `truncation-indicator` face.
 pub const TRUNCATION_INDICATOR: char = '$';
 
+/// How many characters a line has before it is composed only around what a
+/// window shows of it, and point: a shorter line is composed whole.
+pub const LONG_LINE: usize = 4096;
+
+/// What a window shows of its lines sideways: WIDTH cells from SCROLL_X, and
+/// point's line and column. A line longer than [`LONG_LINE`] is composed for
+/// these alone, a width to each side of the view, so that a frame costs what
+/// the window shows of it, not the length of the line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sideways {
+    pub scroll_x: usize,
+    pub width: usize,
+    pub point: Option<(usize, usize)>,
+}
+
+/// The columns a row of a long line was composed for: from FIRST, whose cell,
+/// before the virtual text there, is FIRST_CELL, to END, where END_CELL is
+/// reached. A column outside them is counted as one cell past the edge it is
+/// beyond, which only the cells off the window are; the columns in EXACT,
+/// point's and those a narrowing starts and ends at, have their own cell and
+/// width, counted.
+#[derive(Clone, Debug, PartialEq)]
+struct Part {
+    first: usize,
+    first_cell: usize,
+    end: usize,
+    end_cell: usize,
+    exact: Vec<(usize, usize, usize)>,
+}
+
+impl Part {
+    /// Returns the cell and width counted for COLUMN, when it is one of the
+    /// columns counted exactly.
+    fn exact(&self, column: usize) -> Option<(usize, usize)> {
+        self.exact
+            .iter()
+            .find(|(at, _, _)| *at == column)
+            .map(|(_, cell, cells)| (*cell, *cells))
+    }
+}
+
 /// One row of a window, composed: the text it shows, with Tabs drawn as the
 /// spaces they reach across, and where each column of the line is on it.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +126,12 @@ pub struct Row {
     /// line: where point at the end of the line is drawn, in front of it, as
     /// the line ends there. `None` for a row without one.
     tail: Option<usize>,
+    /// The cell of the line `text` begins at: `from`, but for the row of a
+    /// long line, whose text begins where its part does.
+    text_from: usize,
+    /// The columns composed, for the row of a long line: `None` for a line
+    /// composed whole, and then `columns` counts from its first.
+    part: Option<Part>,
 }
 
 impl Row {
@@ -103,7 +152,37 @@ impl Row {
             wrapped: false,
             limit: None,
             tail: None,
+            text_from: 0,
+            part: None,
         }
+    }
+
+    /// Returns the first column composed and its cell: 0 and 0 but for the
+    /// row of a long line.
+    fn origin(&self) -> (usize, usize) {
+        self.part
+            .as_ref()
+            .map_or((0, 0), |part| (part.first, part.first_cell))
+    }
+
+    /// Returns where the row of a long line is composed up to, when that is
+    /// before the end of the line.
+    fn cut_short(&self) -> Option<&Part> {
+        self.part.as_ref().filter(|part| part.end < self.length)
+    }
+
+    /// Returns the text drawn from cell SCROLL_X of the row, WIDTH cells of
+    /// it: blank where the row of a long line was not composed, which is
+    /// never where its window looks.
+    fn shown(&self, scroll_x: usize, width: usize) -> String {
+        let at = scroll_x + self.from;
+        if at >= self.text_from {
+            return cut(&self.text, at - self.text_from, width);
+        }
+        let blank = (self.text_from - at).min(width);
+        let mut text = " ".repeat(blank);
+        text.push_str(&cut(&self.text, 0, width - blank));
+        text
     }
 
     /// Returns the cell buffer column COLUMN is drawn at: the first of a Tab's
@@ -118,10 +197,24 @@ impl Row {
     }
 
     fn line_cell(&self, column: usize) -> usize {
+        if let Some(part) = &self.part {
+            if let Some((cell, _)) = part.exact(column) {
+                return cell;
+            }
+            if column < part.first {
+                return part.first_cell.saturating_sub(part.first - column);
+            }
+        }
+        if let Some(part) = self.cut_short()
+            && column >= part.end
+        {
+            return part.end_cell + (column - part.end);
+        }
+        let (first, first_cell) = self.origin();
         let Some(columns) = &self.columns else {
-            return column;
+            return first_cell + (column - first);
         };
-        match columns.get(column) {
+        match columns.get(column - first) {
             Some((start, _)) => *start,
             // The end of a folded line: in front of the placeholder.
             None if column == self.length
@@ -139,9 +232,13 @@ impl Row {
     /// Returns how many cells buffer column COLUMN takes: one past the end of
     /// the line, where point can be.
     pub fn cells_at(&self, column: usize) -> usize {
+        if let Some((_, cells)) = self.part.as_ref().and_then(|part| part.exact(column)) {
+            return cells.max(1);
+        }
+        let (first, _) = self.origin();
         self.columns
             .as_ref()
-            .and_then(|columns| columns.get(column))
+            .and_then(|columns| columns.get(column.checked_sub(first)?))
             .map_or(1, |(_, cells)| (*cells).max(1))
     }
 
@@ -163,14 +260,28 @@ impl Row {
     }
 
     fn buffer_at(&self, screen: usize) -> usize {
+        if let Some(part) = &self.part
+            && screen < part.first_cell
+        {
+            return part.first.saturating_sub(part.first_cell - screen);
+        }
+        if let Some(part) = self.cut_short()
+            && screen >= part.end_cell
+        {
+            return part.end + (screen - part.end_cell);
+        }
+        let (first, first_cell) = self.origin();
         let Some(columns) = &self.columns else {
-            return screen;
+            return first + (screen - first_cell);
         };
         // The first column that ends past SCREEN: the one SCREEN is on, or,
         // when SCREEN is in virtual text, the one the text is in front of.
         let at = columns.partition_point(|(start, cells)| start + cells <= screen);
         if at < columns.len() {
-            return at;
+            return first + at;
+        }
+        if let Some(part) = self.cut_short() {
+            return part.end;
         }
         if screen < self.cells {
             // Virtual text at the end of the line, anchored there.
@@ -222,7 +333,7 @@ impl Row {
             .map_or(self.cells, |last| self.line_cell(last))
             .clamp(from, self.cells);
         let mut text = String::new();
-        let mut cell = self.from;
+        let mut cell = self.text_from;
         for c in self.text.chars() {
             let next = cell + char_cells(c);
             if cell >= from && next <= to {
@@ -245,6 +356,7 @@ impl Row {
             from,
             to,
             limit: last,
+            text_from: from.max(self.text_from),
             ..self
         }
     }
@@ -254,14 +366,17 @@ impl Row {
     /// fold that starts on the line. Nothing changes on a row cut before the
     /// end of its line, which does not reach it.
     pub(crate) fn append(mut self, text: &str, face: Face) -> Self {
-        if text.is_empty() || self.to != self.cells {
+        if text.is_empty() || self.to != self.cells || self.cut_short().is_some() {
             return self;
         }
         // Each column where it was, made explicit: a column past the end of
         // the line now maps past the text added, as past virtual text.
         if self.columns.is_none() {
+            let (first, first_cell) = self.origin();
             self.columns = Some(Arc::new(
-                (0..self.length).map(|column| (column, 1)).collect(),
+                (first..self.length)
+                    .map(|column| (first_cell + column - first, 1))
+                    .collect(),
             ));
         }
         let start = self.cells;
@@ -288,7 +403,7 @@ impl Row {
         let width = width.max(1);
         let chars: Vec<_> = self.text.char_indices().collect();
         let mut ranges = Vec::new();
-        let (mut at, mut cell) = (0, self.from);
+        let (mut at, mut cell) = (0, self.text_from);
         while at < chars.len() {
             let (start, from) = (at, cell);
             let mut word_break = None;
@@ -351,6 +466,8 @@ impl Row {
                 cells: self.cells,
                 limit: self.limit,
                 tail: self.tail,
+                text_from: from,
+                part: self.part.clone(),
             })
             .collect()
     }
@@ -398,8 +515,73 @@ impl Layout {
         height: usize,
         tab_width: usize,
     ) -> Self {
+        Self::compose_within(text, virtual_text, first_line, height, tab_width, None)
+    }
+
+    /// Composes the rows [`Self::compose`] does, a line longer than
+    /// [`LONG_LINE`] only around what SIDEWAYS says the window shows of it.
+    pub fn compose_within<B: BufferTrait>(
+        text: &B,
+        virtual_text: &VirtualTextTable,
+        first_line: usize,
+        height: usize,
+        tab_width: usize,
+        sideways: Option<&Sideways>,
+    ) -> Self {
+        Self::compose_from(
+            text,
+            virtual_text,
+            first_line,
+            height,
+            tab_width,
+            sideways,
+            |_| (0, None),
+        )
+    }
+
+    /// Composes the rows of [`Self::compose_within`], the window of a long
+    /// line beginning at the cell of the first column COLUMNS gives for it:
+    /// where a narrowing starting on the line begins to draw it, as the last
+    /// is where one ending on it stops.
+    fn compose_from<B: BufferTrait>(
+        text: &B,
+        virtual_text: &VirtualTextTable,
+        first_line: usize,
+        height: usize,
+        tab_width: usize,
+        sideways: Option<&Sideways>,
+        columns: impl Fn(usize) -> (usize, Option<usize>),
+    ) -> Self {
         let tab_width = tab_width.clamp(1, MAX_TAB_WIDTH);
-        let lines = text.get_lines(first_line, first_line + height);
+        let end_line = first_line + height;
+        // Only when a line is long is a line read on its own: otherwise the
+        // lines are read in one pass, as they always were.
+        if let Some(sideways) = sideways
+            && (first_line..end_line).any(|line| text.line_length(line) > LONG_LINE)
+        {
+            let rows = (first_line..end_line)
+                .map(|line| {
+                    let start = text.cursor_2d_to_1d(line, 0);
+                    let length = text.line_length(line);
+                    if length > LONG_LINE {
+                        let (origin, last) = columns(line);
+                        let part = PartOf {
+                            line,
+                            start,
+                            length,
+                            origin,
+                            last,
+                        };
+                        return compose_part(text, part, virtual_text, tab_width, sideways);
+                    }
+                    let line_text = text.slice(start, start + length);
+                    let line_start = if virtual_text.is_empty() { 0 } else { start };
+                    compose_row(line, &line_text, line_start, virtual_text, tab_width)
+                })
+                .collect();
+            return Self { rows };
+        }
+        let lines = text.get_lines(first_line, end_line);
         let rows = lines
             .into_iter()
             .enumerate()
@@ -432,8 +614,38 @@ impl Layout {
         height: usize,
         tab_width: usize,
     ) -> Self {
+        Self::compose_shown_within(
+            text,
+            virtual_text,
+            visibility,
+            first_line,
+            height,
+            tab_width,
+            None,
+        )
+    }
+
+    /// Composes the rows [`Self::compose_shown`] does, a line longer than
+    /// [`LONG_LINE`] only around what SIDEWAYS says the window shows of it,
+    /// counted from where the narrowing begins to draw the line.
+    pub fn compose_shown_within<B: BufferTrait>(
+        text: &B,
+        virtual_text: &VirtualTextTable,
+        visibility: &Visibility,
+        first_line: usize,
+        height: usize,
+        tab_width: usize,
+        sideways: Option<&Sideways>,
+    ) -> Self {
         if visibility.is_whole() {
-            return Self::compose(text, virtual_text, first_line, height, tab_width);
+            return Self::compose_within(
+                text,
+                virtual_text,
+                first_line,
+                height,
+                tab_width,
+                sideways,
+            );
         }
         let lines: Vec<usize> = visibility.lines_from(first_line).take(height).collect();
         let mut rows = Vec::with_capacity(lines.len());
@@ -441,7 +653,15 @@ impl Layout {
         // of its own: a line at a time costs a search of the text each.
         for run in lines.chunk_by(|a, b| a + 1 == *b) {
             let (start, end) = (run[0], run[run.len() - 1] + 1);
-            let composed = Self::compose(text, virtual_text, start, end - start, tab_width);
+            let composed = Self::compose_from(
+                text,
+                virtual_text,
+                start,
+                end - start,
+                tab_width,
+                sideways,
+                |line| visibility.columns(line),
+            );
             rows.extend(composed.rows.into_iter().map(|row| visibility.shape(row)));
         }
         Self { rows }
@@ -477,6 +697,24 @@ impl Layout {
         self.rows.first().is_some_and(|row| row.wrapped)
     }
 
+    /// Returns whether a row was composed only in part, around the view: a
+    /// view scrolled sideways is to be composed again.
+    pub fn has_parts(&self) -> bool {
+        self.rows.iter().any(|row| row.part.is_some())
+    }
+
+    /// Returns the columns of LINE the rows composed: all of them but on a
+    /// long line, where what is outside is not on screen.
+    pub fn composed_columns(&self, line: usize) -> std::ops::Range<usize> {
+        match self
+            .row_of_line(line)
+            .and_then(|(_, row)| row.part.as_ref())
+        {
+            Some(part) => part.first..part.end,
+            None => 0..usize::MAX,
+        }
+    }
+
     /// Returns the row at index ROW of the window.
     pub fn row(&self, row: usize) -> Option<&Row> {
         self.rows.get(row)
@@ -491,14 +729,14 @@ impl Layout {
             .map(|row| {
                 let (left, right) = row.truncated(scroll_x, width);
                 if !left && !right {
-                    return cut(&row.text, scroll_x, width);
+                    return row.shown(scroll_x, width);
                 }
                 let left = usize::from(left).min(width);
                 let right = usize::from(right && width > left);
                 let mut text = TRUNCATION_INDICATOR.to_string().repeat(left);
                 // As many cells as asked: the row goes on past them, and a
                 // wide character cut in two is padded.
-                text.push_str(&cut(&row.text, scroll_x + left, width - left - right));
+                text.push_str(&row.shown(scroll_x + left, width - left - right));
                 if right == 1 {
                     text.push(TRUNCATION_INDICATOR);
                 }
@@ -637,6 +875,267 @@ fn compose_row(
         wrapped: false,
         limit: None,
         tail: None,
+        text_from: 0,
+        part: None,
+    }
+}
+
+/// The long line a row is composed for: which line, its offset, how many
+/// characters it has, and the columns a narrowing draws it from and up to.
+struct PartOf {
+    line: usize,
+    start: usize,
+    length: usize,
+    origin: usize,
+    last: Option<usize>,
+}
+
+/// Returns the cell after C, drawn from CELL: a Tab to the next stop.
+fn after(cell: usize, c: char, tab_width: usize) -> usize {
+    if (' '..='~').contains(&c) {
+        cell + 1
+    } else if c == '\t' {
+        cell + tab_width - cell % tab_width
+    } else {
+        cell + char_cells(c)
+    }
+}
+
+/// Returns the cell after TEXT, virtual, drawn from CELL.
+fn after_text(cell: usize, text: &str, tab_width: usize) -> usize {
+    text.chars().fold(cell, |cell, c| after(cell, c, tab_width))
+}
+
+/// Counts the cells of the characters CHARS gives, at most COUNT of them,
+/// from CELL, and stops at the first that would end past ABOVE, which it
+/// hands back: how many were counted and the cell they reach. One pass that
+/// asks nothing of each character but its width, on each side of the gap.
+fn count_cells(
+    chars: &mut impl Iterator<Item = char>,
+    cell: usize,
+    count: usize,
+    above: usize,
+    tab_width: usize,
+) -> (usize, usize, Option<char>) {
+    let counted = chars
+        .by_ref()
+        .take(count)
+        .try_fold((0, cell), |(counted, cell), c| {
+            let next = after(cell, c, tab_width);
+            if next > above {
+                ControlFlow::Break((counted, cell, c))
+            } else {
+                ControlFlow::Continue((counted + 1, next))
+            }
+        });
+    match counted {
+        ControlFlow::Continue((counted, cell)) => (counted, cell, None),
+        ControlFlow::Break((counted, cell, c)) => (counted, cell, Some(c)),
+    }
+}
+
+/// Returns the row of a long line, composed from the column whose cell
+/// reaches a width before the view to the one past a width after it, and
+/// point's cell counted wherever it is: the cells before the part are
+/// counted, which is a pass over the characters up to it, and nothing after
+/// it is read but up to point. Within the part, the same row as
+/// [`compose_row`].
+fn compose_part<B: BufferTrait>(
+    text: &B,
+    line: PartOf,
+    virtual_text: &VirtualTextTable,
+    tab_width: usize,
+    sideways: &Sideways,
+) -> Row {
+    let PartOf {
+        line,
+        start,
+        length,
+        origin,
+        last,
+    } = line;
+    // The columns whose cells are counted exactly wherever they are: where
+    // the narrowing starts and ends on the line, and point, which is never
+    // outside them. In order, each once.
+    let point = sideways
+        .point
+        .filter(|(at, column)| *at == line && *column >= origin)
+        .map(|(_, column)| column);
+    let mut marks: Vec<usize> = [Some(origin), last, point]
+        .into_iter()
+        .flatten()
+        .map(|column| column.min(length))
+        .collect();
+    marks.sort_unstable();
+    marks.dedup();
+    let inside: Vec<&VirtualText> = if virtual_text.is_empty() {
+        Vec::new()
+    } else {
+        virtual_text.between(start, start + length + 1).collect()
+    };
+    let virtual_here = !inside.is_empty();
+    let mut pending = inside.into_iter().peekable();
+    let mut anchored = |column: usize| -> Vec<&VirtualText> {
+        if !virtual_here {
+            return Vec::new();
+        }
+        std::iter::from_fn(|| pending.next_if(|entry| entry.at - start <= column)).collect()
+    };
+    let virtual_cells = |cell: usize, entries: &[&VirtualText]| {
+        entries
+            .iter()
+            .fold(cell, |cell, entry| after_text(cell, &entry.text, tab_width))
+    };
+    let mut chars = text.chars_from(start);
+    let mut row = Composer {
+        text: String::new(),
+        cells: 0,
+        tab_width,
+    };
+    let mut columns = Vec::new();
+    let mut faces = Vec::new();
+    let mut exact = Vec::new();
+    // The next mark at or after COLUMN, short of the end of the line.
+    let next_mark = |column: usize| {
+        marks
+            .iter()
+            .copied()
+            .find(|&mark| mark >= column && mark < length)
+    };
+
+    // Counted up to the column that reaches into the part, which begins the
+    // part with the virtual text in front of it. Where the view begins is
+    // known at the column the narrowing starts at.
+    let mut column = 0;
+    let mut cell = 0;
+    let mut low = None;
+    let mut first = None;
+    let threshold = |low: usize| (low + sideways.scroll_x).saturating_sub(sideways.width);
+    while column < length {
+        // Up to the next mark, a run at a time where no virtual text is.
+        let stop = next_mark(column).unwrap_or(length);
+        if !virtual_here && stop > column {
+            let above = low.map_or(usize::MAX, threshold);
+            let (counted, reached, crossing) =
+                count_cells(&mut chars, cell, stop - column, above, tab_width);
+            column += counted;
+            cell = reached;
+            if let Some(c) = crossing {
+                first = Some((column, cell, Vec::new(), c));
+                break;
+            }
+            continue;
+        }
+        let entries = anchored(column);
+        let Some(c) = chars.next() else { break };
+        let char_cell = virtual_cells(cell, &entries);
+        if column == origin {
+            low = Some(char_cell);
+        }
+        let next = after(char_cell, c, tab_width);
+        if low.is_some_and(|low| next > threshold(low)) {
+            first = Some((column, cell, entries, c));
+            break;
+        }
+        if column == stop {
+            exact.push((column, char_cell, next - char_cell));
+        }
+        cell = next;
+        column += 1;
+    }
+    let (first, first_cell) = match first {
+        Some((at, cell, entries, c)) => {
+            row.cells = cell;
+            for entry in entries {
+                row.push_virtual(&entry.text, entry.face, &mut faces);
+            }
+            let start = row.cells;
+            row.push(c);
+            columns.push((start, row.cells - start));
+            column = at + 1;
+            (at, cell)
+        }
+        None => {
+            row.cells = cell;
+            (column, cell)
+        }
+    };
+
+    // Drawn up to a width past the view.
+    let high = low.unwrap_or(first_cell) + sideways.scroll_x + 2 * sideways.width;
+    while column < length && row.cells < high {
+        let entries = anchored(column);
+        let Some(c) = chars.next() else { break };
+        for entry in entries {
+            row.push_virtual(&entry.text, entry.face, &mut faces);
+        }
+        let at = row.cells;
+        row.push(c);
+        columns.push((at, row.cells - at));
+        column += 1;
+    }
+    let (end, end_cell) = (column, row.cells);
+
+    let cells = if end < length {
+        // Counted on to the marks further along, one after another.
+        let mut cell = end_cell;
+        for mark in marks.iter().copied().filter(|&mark| mark >= end) {
+            if virtual_here {
+                while column < mark {
+                    let entries = anchored(column);
+                    let Some(c) = chars.next() else { break };
+                    cell = after(virtual_cells(cell, &entries), c, tab_width);
+                    column += 1;
+                }
+            } else {
+                let (counted, reached, _) =
+                    count_cells(&mut chars, cell, mark - column, usize::MAX, tab_width);
+                column += counted;
+                cell = reached;
+            }
+            let char_cell = virtual_cells(cell, &anchored(column));
+            let width = match (mark < length).then(|| chars.next()).flatten() {
+                Some(c) => {
+                    let next = after(char_cell, c, tab_width);
+                    column += 1;
+                    let width = next - char_cell;
+                    cell = next;
+                    width
+                }
+                None => 1,
+            };
+            exact.push((mark, char_cell, width));
+        }
+        end_cell + (length - end)
+    } else {
+        // What is anchored at the end of the line, or past it.
+        for entry in anchored(usize::MAX) {
+            row.push_virtual(&entry.text, entry.face, &mut faces);
+        }
+        row.cells
+    };
+    Row {
+        line,
+        text: row.text,
+        columns: Some(Arc::new(columns)),
+        length,
+        cells,
+        faces,
+        from: 0,
+        to: cells,
+        continuation: 0,
+        last: true,
+        wrapped: false,
+        limit: None,
+        tail: None,
+        text_from: first_cell,
+        part: Some(Part {
+            first,
+            first_cell,
+            end,
+            end_cell,
+            exact,
+        }),
     }
 }
 

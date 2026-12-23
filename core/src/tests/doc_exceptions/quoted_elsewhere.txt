@@ -16,6 +16,7 @@ minibuffer-mode
 occur-mode
 shell-output-mode
 table-cell-mode
+table-formula-mode
 
 # Symbols a function takes, returns or keeps as a property
 bold

@@ -40,6 +40,13 @@ VISUAL LINE MODE
     wrapping is on. Point at an exact-width line ending gets an empty visual
     row, so that it remains visible.
 
+    Without wrapping, a line of megabytes, a minified JSON file, is drawn
+    as quickly as a short one: the editor lays out only the columns around
+    the window and point, and colours only those. Scrolling far along such
+    a line costs a little more, as the editor counts the widths of the
+    characters before the window. With wrapping on, a long line is still
+    laid out whole.
+
 MOVING
     The ordinary keys for lines run commands that look at the buffer:
     where the mode is on they move by visual rows, as the commands on the

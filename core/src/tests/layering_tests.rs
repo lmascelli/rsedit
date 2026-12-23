@@ -225,6 +225,10 @@ mod tests {
         ("buffer/touched.rs", include_str!("../buffer/touched.rs")),
         ("buffer/undo.rs", include_str!("../buffer/undo.rs")),
         (
+            "buffer/utf8_gap_buffer.rs",
+            include_str!("../buffer/utf8_gap_buffer.rs"),
+        ),
+        (
             "buffer/virtual_text.rs",
             include_str!("../buffer/virtual_text.rs"),
         ),

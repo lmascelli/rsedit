@@ -8,8 +8,8 @@ use super::report::{Report, Row};
 use crate::{
     buffer::{
         Buffer, BufferTrait,
-        gap_buffer::GapBuffer,
         scan::{ScanCache, checkpoint_line},
+        utf8_gap_buffer::Utf8GapBuffer,
     },
     editor::create_global_env,
     input::{KeyCode, KeyEvent, KeyModifiers},
@@ -21,6 +21,9 @@ use risp::{EvalError, Parser, eval, measure};
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
+
+/// The text the front ends give the editor, measured here as they use it.
+type Text = Utf8GapBuffer;
 
 fn char_event(c: char) -> KeyEvent {
     KeyEvent {
@@ -46,11 +49,11 @@ pub(super) fn cost(report: &mut Report) {
     let mut rows = Vec::new();
     let mut costs = Vec::new();
     for lines in SIZES {
-        let (state, env) = create_global_env::<GapBuffer>().expect("global env must build");
+        let (state, env) = create_global_env::<Text>().expect("global env must build");
         if lines > 1 {
             let text = text_of_lines(lines);
             state
-                .with_buffer_mut("*scratch*", |b| b.text = GapBuffer::from(text.as_str()))
+                .with_buffer_mut("*scratch*", |b| b.text = Text::from(text.as_str()))
                 .expect("*scratch* buffer must exist");
         }
         // One keystroke outside the measurement, so any first-use lazy setup is
@@ -129,7 +132,7 @@ fn gap_buffer(report: &mut Report) {
     // should not move the whole document on every character.
     let insert = |n: usize| {
         repeat_elapsed(|| {
-            let mut buf = GapBuffer::default();
+            let mut buf = Text::default();
             let start = Instant::now();
             for _ in 0..n {
                 buf.insert('x');
@@ -149,7 +152,7 @@ fn gap_buffer(report: &mut Report) {
     // `get_lines` uses the line index to seek to a viewport in a large buffer.
     const LINES: usize = 100_000;
     const VIEWPORT: usize = 50;
-    let buf = GapBuffer::from(text_of_lines(LINES).as_str());
+    let buf = Text::from(text_of_lines(LINES).as_str());
     let at_head = time_median(|| {
         assert_eq!(buf.get_lines(0, VIEWPORT).len(), VIEWPORT);
     });
@@ -208,7 +211,7 @@ fn gap_buffer(report: &mut Report) {
 fn traversal(report: &mut Report) {
     const LINES: usize = 10_000;
 
-    let buf = GapBuffer::from(text_of_lines(LINES).as_str());
+    let buf = Text::from(text_of_lines(LINES).as_str());
     let len = buf.len();
     // Point in the middle, which is where it is while anybody is typing, and
     // the arrangement `at` has to branch around.
@@ -278,7 +281,7 @@ fn sexp_scan(report: &mut Report) {
     const CP: usize = crate::buffer::scan::LINES_PER_CHECKPOINT;
 
     let source = "(a (b \"c ( d\") e) ; ) in a comment\n".repeat(LINES);
-    let text = GapBuffer::from(source.as_str());
+    let text = Text::from(source.as_str());
     let table = SyntaxTable::default();
 
     // Both probes sit half a checkpoint interval past a checkpoint, one near
@@ -444,7 +447,7 @@ fn layout(report: &mut Report) {
     for id in 1..=4 {
         let name = format!("buf{id}");
         buffers.insert(&name.clone(), {
-            let mut buf = Buffer::<GapBuffer>::from_text(&name, "some buffer content\n");
+            let mut buf = Buffer::<Text>::from_text(&name, "some buffer content\n");
             buf.current_mode = "fundamental".into();
             buf
         });
@@ -528,7 +531,7 @@ fn command_path(report: &mut Report) {
     // latency divided by its 20,000 successful insertions.
     const N: usize = 20_000;
     let samples = repeat_elapsed(|| {
-        let (state, env) = create_global_env::<GapBuffer>().expect("global env must build");
+        let (state, env) = create_global_env::<Text>().expect("global env must build");
         let before = state
             .with_buffer("*scratch*", |b| b.text.len())
             .expect("*scratch* buffer must exist");
@@ -580,7 +583,7 @@ fn concurrency(report: &mut Report) {
     const NAMES: [&str; 3] = ["*a*", "*b*", "*c*"];
 
     let (sequential, concurrent) = repeat_pair(|| {
-        let (state, _env) = create_global_env::<GapBuffer>().expect("global env must build");
+        let (state, _env) = create_global_env::<Text>().expect("global env must build");
         for name in NAMES {
             state.new_buffer(name, None, None, &_env);
         }
@@ -597,7 +600,7 @@ fn concurrency(report: &mut Report) {
         // thread creation and setup are not included in the concurrent sample.
         for name in NAMES {
             state
-                .with_buffer_mut(name, |b| b.text = GapBuffer::default())
+                .with_buffer_mut(name, |b| b.text = Text::default())
                 .unwrap_or_else(|| panic!("{name} must exist"));
         }
         let (release, receiver) = std::sync::mpsc::channel::<()>();
@@ -678,7 +681,7 @@ fn budget(report: &mut Report) {
     // Setup and parsing are excluded. The result check is functional; the
     // elapsed time is reported for comparison and never fails on its own.
     let samples = repeat_elapsed(|| {
-        let (state, env) = create_global_env::<GapBuffer>().expect("global env must build");
+        let (state, env) = create_global_env::<Text>().expect("global env must build");
         let setup = Parser::new(&format!(
             "(progn (setq lst nil) (setq i 0) \
              (while (< i {ELEMENTS}) (setq lst (cons i lst)) (setq i (+ i 1))))"
@@ -804,7 +807,7 @@ fn file_index(report: &mut Report) {
         elapsed
     });
 
-    let (state, env) = create_global_env::<GapBuffer>().expect("global env must build");
+    let (state, env) = create_global_env::<Text>().expect("global env must build");
     let ask = format!(
         "(file-index {:?} '(\".git/\" \"target/\") '(\".gitignore\"))",
         tree.path()
@@ -950,7 +953,7 @@ impl Drop for TwoProjects {
 /// each name, which looked the name up among all of them.
 fn project_tab(report: &mut Report) {
     let tree = TwoProjects::new();
-    let (state, env) = create_global_env::<GapBuffer>().expect("global env must build");
+    let (state, env) = create_global_env::<Text>().expect("global env must build");
     env.set_variable("frame-width".into(), crate::ELispExp::number(80.0));
     env.set_variable("frame-height".into(), crate::ELispExp::number(24.0));
     let run = |src: &str| {

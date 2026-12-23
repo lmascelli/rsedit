@@ -4,7 +4,7 @@
 //! large terminal.
 use super::metrics::{Measurement, repeat_elapsed, time_median};
 use super::report::{Report, Row};
-use crate::buffer::{BufferRole, gap_buffer::GapBuffer};
+use crate::buffer::{BufferRole, utf8_gap_buffer::Utf8GapBuffer};
 use crate::editor::terminals::{Console, TERMINAL};
 use crate::editor::{EditorState, TERMINAL_INTERVAL, create_global_env};
 use crate::host::process::Process;
@@ -13,7 +13,7 @@ use risp::{Env, LispExp, Parser, eval};
 use std::sync::Arc;
 use std::time::Instant;
 
-type Ctx = EditorState<GapBuffer>;
+type Ctx = EditorState<Utf8GapBuffer>;
 
 /// How much each throughput sample reads, in reads of 64 KiB.
 const BYTES: usize = 4 << 20;
@@ -133,7 +133,7 @@ fn run(src: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
 /// An editor whose window shows a terminal with no program, and the
 /// terminal: what its reading thread would do, the benchmark does.
 fn showing() -> (Ctx, Arc<Env<Ctx>>, Arc<Console>) {
-    let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+    let (ctx, env) = create_global_env::<Utf8GapBuffer>().expect("global env");
     let (input, _) = std::sync::mpsc::sync_channel(16);
     let console = Arc::new(Console::new(
         Terminal::new(80, 24, 100),

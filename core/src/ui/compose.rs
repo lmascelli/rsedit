@@ -11,7 +11,7 @@ use crate::ui::gutter::{
     self, GutterCell, GutterSpec, LineNumbers, MIN_TEXT_WIDTH_FOR_GUTTER, gutter_cells,
     gutter_columns,
 };
-use crate::ui::layout::{self, BufferHighlight, Layout, TabWidths};
+use crate::ui::layout::{self, BufferHighlight, Layout, Sideways, TabWidths};
 use crate::ui::mode_line::{ModeLineView, expand_mode_line};
 use crate::ui::text_scale::{frame_cells, scaled_cells, text_scale};
 use crate::ui::visibility::{DrawnLines, Visibility};
@@ -397,6 +397,7 @@ impl LayoutNode {
 
                     if point_moved || resized {
                         let scrolled_from = win.scroll_y;
+                        let scrolled_x_from = win.scroll_x;
                         // A window that only changed shape scrolls just
                         // enough: centring would move the text under a
                         // cursor that has not moved.
@@ -443,6 +444,10 @@ impl LayoutNode {
                             && c_row.is_some_and(|row| row.truncated(win.scroll_x, grid.width).1)
                         {
                             win.scroll_x += 1;
+                        }
+                        // A long line was composed around the view it had.
+                        if win.scroll_x != scrolled_x_from && layout.has_parts() {
+                            layout = compose_layout(win, &grid, buffers, settings.tabs);
                         }
                     }
 
@@ -500,7 +505,8 @@ impl LayoutNode {
                 let mut lines = layout.visible_text(win.scroll_x, grid.width);
                 // Later entries are drawn over earlier ones: see
                 // `window_highlights`.
-                let in_buffer = window_highlights(win, &grid, buffers, settings, is_focused);
+                let in_buffer =
+                    window_highlights(win, &grid, buffers, settings, is_focused, &layout);
                 // In buffer columns until here; `place` maps, scrolls and cuts
                 // them.
                 let mut highlights =
@@ -934,8 +940,9 @@ pub fn window_highlights<B: BufferTrait>(
     buffers: &Buffers<B>,
     settings: ComposeSettings<'_>,
     focused: bool,
+    layout: &Layout,
 ) -> Vec<BufferHighlight> {
-    let mut in_buffer = syntax_highlights(win, rect, buffers);
+    let mut in_buffer = syntax_highlights(win, rect, buffers, layout);
     in_buffer.extend(trailing_highlights(win, rect, buffers, focused));
     in_buffer.extend(findings::finding_highlights(
         win,
@@ -1028,13 +1035,18 @@ pub fn trailing_highlights<B: BufferTrait>(
     }
     let (point_line, point_column) = buf.text.cursor_pos();
     let mut highlights = Vec::new();
-    for (index, text) in buf.text.get_lines(first, last).iter().enumerate() {
-        let line = first + index;
+    for line in first..last {
         if !drawn.shows(line) {
             continue;
         }
-        let length = text.chars().count();
-        let kept = text.trim_end_matches([' ', '\t']).chars().count();
+        // From the end of the line back over its blanks, through the index:
+        // the blanks are read, not the line, however long it is.
+        let start = buf.text.cursor_2d_to_1d(line, 0);
+        let length = buf.text.line_length(line);
+        let mut kept = length;
+        while kept > 0 && matches!(buf.text.at(start + kept - 1), Some(' ' | '\t')) {
+            kept -= 1;
+        }
         if kept == length || (focused && line == point_line && point_column >= kept) {
             continue;
         }
@@ -1290,10 +1302,7 @@ pub fn region_highlights<B: BufferTrait>(
 
 /// Returns how many characters LINE has, without its newline.
 fn line_width<B: BufferTrait>(text: &B, line: usize) -> usize {
-    text.get_lines(line, line + 1)
-        .first()
-        .map(|l| l.chars().count())
-        .unwrap_or(0)
+    text.line_length(line)
 }
 
 /// Returns the rows WIN shows in RECT, composed from its buffer and the
@@ -1328,13 +1337,20 @@ pub fn compose_layout<B: BufferTrait>(
             rect.height,
         );
     }
-    Layout::compose_shown(
+    // A long line is composed around the view and point alone.
+    let sideways = Sideways {
+        scroll_x: win.scroll_x,
+        width: rect.width,
+        point: Some(buf.text.cursor_pos()),
+    };
+    Layout::compose_shown_within(
         &buf.text,
         &buf.virtual_text,
         &visibility,
         win.scroll_y,
         rect.height,
         tabs.of(&buf.current_mode),
+        Some(&sideways),
     )
 }
 
@@ -1345,6 +1361,7 @@ pub fn syntax_highlights<B: BufferTrait>(
     win: &Window,
     rect: &Rect,
     buffers: &Buffers<B>,
+    layout: &Layout,
 ) -> Vec<BufferHighlight> {
     let Some(buf) = buffers.handle(&win.buffer_name) else {
         return Vec::new();
@@ -1355,7 +1372,17 @@ pub fn syntax_highlights<B: BufferTrait>(
 
     let mut highlights = Vec::new();
     for line in DrawnLines::of(&buf, win.scroll_y, rect.height).lines() {
-        for span in buf.syntax.drawn_spans(line, buf.version) {
+        let mut spans = buf.syntax.drawn_spans(line, buf.version);
+        let composed = layout.composed_columns(line);
+        if composed != (0..usize::MAX) {
+            // A long line, composed in part: its spans come in order, none
+            // over another, so those of the part are found by halving, and
+            // the rest of the line is not read.
+            let from = spans.partition_point(|span| span.end <= composed.start);
+            let to = from + spans[from..].partition_point(|span| span.start < composed.end);
+            spans = &spans[from..to];
+        }
+        for span in spans {
             highlights.push(BufferHighlight {
                 line,
                 start: span.start,

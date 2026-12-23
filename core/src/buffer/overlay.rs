@@ -156,6 +156,22 @@ impl OverlayTable {
         removed
     }
 
+    /// Removes the overlays that overlap the half-open range `[from, to)` in
+    /// CATEGORY, or in any when it is `None`, and returns how many went.
+    pub fn remove_overlapping(&mut self, category: Option<&str>, from: usize, to: usize) -> usize {
+        let before = self.overlays.len();
+        self.overlays.retain(|overlay| {
+            overlay.start >= to
+                || overlay.end <= from
+                || category.is_some_and(|category| &*overlay.category != category)
+        });
+        let removed = before - self.overlays.len();
+        if removed > 0 {
+            self.recompute_furthest_end();
+        }
+        removed
+    }
+
     /// Returns the overlays covering POSITION, highest priority last.
     pub fn at(&self, position: usize) -> Vec<&Overlay> {
         let mut found: Vec<&Overlay> = self

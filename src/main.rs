@@ -14,7 +14,7 @@ mod server;
 mod tui;
 use backend::Local;
 use rsedit_core::{
-    AppDir, DirOptions, EditorState, Env, GapBuffer, SshHost, app_dir, create_global_env,
+    AppDir, DirOptions, EditorState, Env, SshHost, Utf8GapBuffer, app_dir, create_global_env,
     restore_data,
 };
 use std::io::{self, IsTerminal};
@@ -28,7 +28,9 @@ use tui::tui_main;
 #[cfg(test)]
 mod tests;
 
-type BufferType = GapBuffer;
+/// The text of every buffer: UTF-8 with a gap, a byte for most characters
+/// (`doc/architettura-editor.typ, <gap-buffer-utf8>`).
+type BufferType = Utf8GapBuffer;
 
 /// The agents this executable carries, for the other machines: the table
 /// `build.rs` writes from `target/agents`.

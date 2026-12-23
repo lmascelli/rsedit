@@ -7,11 +7,12 @@ use crate::buffer::buffer_trait::Utf8Text;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// The UTF-8 copy of a [`GapBuffer`]'s text, once one is asked for, until the
+/// The UTF-8 copy of a [`GapBuffer`]'s text, or of a
+/// [`Utf8GapBuffer`](crate::Utf8GapBuffer)'s, once one is asked for, until the
 /// text changes. Behind a lock of its own: the text is read by several threads
 /// at once, under its buffer's read lock, and the first to search makes it.
 #[derive(Default)]
-struct Utf8Copy(Mutex<Option<Arc<Utf8Text>>>);
+pub(super) struct Utf8Copy(pub(super) Mutex<Option<Arc<Utf8Text>>>);
 
 impl Clone for Utf8Copy {
     fn clone(&self) -> Self {
@@ -259,6 +260,11 @@ impl BufferTrait for GapBuffer {
 
     fn line_count(&self) -> usize {
         self.newline_count() + 1
+    }
+
+    fn line_length(&self, line: usize) -> usize {
+        self.line_start(line)
+            .map_or(0, |start| self.line_end(line) - start)
     }
 
     fn utf8(&self) -> Arc<Utf8Text> {

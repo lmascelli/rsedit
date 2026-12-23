@@ -259,6 +259,26 @@ mod tests {
     }
 
     #[test]
+    fn a_range_removes_only_what_overlaps_it() {
+        let mut table = table();
+        add(&mut table, 0, 5);
+        add(&mut table, 4, 8);
+        add(&mut table, 6, 7);
+        add(&mut table, 10, 15);
+        table
+            .add(5, 9, Face::DEFAULT, 0, Arc::from("other"))
+            .unwrap();
+
+        // Ending where the range starts, or starting where it ends, is outside.
+        assert_eq!(table.remove_overlapping(Some("test"), 5, 10), 2);
+        assert_eq!(spans(&table), vec![(0, 5), (5, 9), (10, 15)]);
+        assert_eq!(table.remove_overlapping(None, 5, 11), 2);
+        assert_eq!(spans(&table), vec![(0, 5)]);
+        assert_eq!(table.remove_overlapping(None, 5, 11), 0);
+        assert_eq!(table.overlapping(0, 20).len(), 1);
+    }
+
+    #[test]
     fn an_id_is_never_reused() {
         // A stale handle should name nothing rather than naming whatever took
         // its place.

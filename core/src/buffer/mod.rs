@@ -19,6 +19,7 @@ pub mod scan;
 pub mod syntax;
 pub mod touched;
 pub mod undo;
+pub mod utf8_gap_buffer;
 pub mod virtual_text;
 
 pub use buffer_trait::{BufferTrait, Utf8Text};
