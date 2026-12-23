@@ -103,7 +103,6 @@ THE MENUS OF THE MODES
         Page, Manual    a help page and a page of the manual
         Themes          the list of themes
         Shell           a shell command's output
-        Locations       the places a language server listed
 
     The menus kept for the end of the bar are the editor's own whose labels
     menu-bar-final-items lists, in its order: ("Help") at first. Set it to

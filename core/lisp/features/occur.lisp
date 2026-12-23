@@ -133,6 +133,9 @@ directory. The list fills in as the files are read."
 ;; What each line is in, up to the colon before the line number. A path may
 ;; contain a colon; the *last* colon-number-colon is the one the scan wrote.
 (add-syntax-rule 'occur-mode "^(.*):[0-9]+: " 'type 1)
+;; A place with its column and no text, FILE:LINE:COLUMN, as `lsp' lists them.
+;; Never past a colon and a blank: that is a match's text, whatever it says.
+(add-syntax-rule 'occur-mode "^((?:[^:]|:[^ ])*?):[0-9]+:[0-9]+(?:  |$)" 'type 1)
 
 ;; The two marks, as backgrounds, as a compilation has them. Naming the faces
 ;; turns the marks on: the walk marks nothing with faces nobody named.

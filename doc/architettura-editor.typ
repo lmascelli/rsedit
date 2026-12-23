@@ -759,7 +759,11 @@ con il file annotato in `Loader` come quello da cui viene un `provide`, e
 valutata alla radice della catena di ambienti (`top_level`) prima che si legga
 la successiva. Un file mancante produce una riga di log e il valore `nil`. Lo
 valuta ogni volta: è `require` a caricare una volta sola, e legge il file con
-lo stesso `eval_source`.
+lo stesso `eval_source`. Lì i `\r\n` diventano `\n`, come quando il file si
+visita: una stringa su più righe può essere uno script per una shell, e un
+modulo preso da git su Windows, incluso così nell'eseguibile, dava a bash un
+`\r` in fondo a ogni riga. `.gitattributes` chiede `\n` ovunque per i sorgenti
+dell'editor; un file della persona passa solo da qui.
 
 #estratto("editor/loader.rs")[
 ```rust
@@ -14291,7 +14295,7 @@ scrivere funzioni.
 #ref-table(
   columns: (2.4cm, 1fr),
   header: ([Shell], [Come si avvia e perché]),
-  [bash], [`bash --noediting -c "exec bash --noediting --rcfile /dev/fd/3 -i 4>&2 2>/dev/null 3<<'RC' …"`. `-i` la rende interattiva anche con lo stdin su una pipe: stampa il prompt, sullo stderr, che deve arrivare con l'output (`:errors merged`). Senza terminale, appena parte, dice «cannot set terminal process group» e «no job control in this shell»: ha ragione, ma qui non è una notizia, e bash parte con lo stderr su `/dev/null`, dopo averne salvato una copia sul descrittore 4. Il file di avvio, un here-document sul descrittore 3, rimette lo stderr, chiude il 3 e il 4 e legge `~/.bashrc`, come farebbe `bash -i`: gli errori del `.bashrc` e dei comandi si vedono. Gestisce `INT`: `process-signal` lo manda al gruppo, il comando in primo piano muore, la shell dà un nuovo prompt. Ignora `TERM`, e `process-stop` la chiude con il `KILL` dopo due secondi. `TERM=dumb`, `PAGER=cat` e `GIT_PAGER=cat` evitano i programmi che disegnano o impaginano; `PROMPT_COMMAND` stampa la OSC 7 prima di ogni prompt.],
+  [bash], [`bash --noediting -c "exec bash --noediting --rcfile /dev/fd/3 -i 4>&2 2>/dev/null 3<<'RC' …"`. `-i` la rende interattiva anche con lo stdin su una pipe: stampa il prompt, sullo stderr, che deve arrivare con l'output (`:errors merged`). Senza terminale, appena parte, dice «cannot set terminal process group» e «no job control in this shell»: ha ragione, ma qui non è una notizia, e bash parte con lo stderr su `/dev/null`, dopo averne salvato una copia sul descrittore 4. Il file di avvio, un here-document sul descrittore 3, rimette lo stderr, chiude il 3 e il 4 e legge `~/.bashrc`, come farebbe `bash -i`: gli errori del `.bashrc` e dei comandi si vedono. Gestisce `INT`: `process-signal` lo manda al gruppo, il comando in primo piano muore, la shell dà un nuovo prompt. Ignora `TERM`, e `process-stop` la chiude con il `KILL` dopo due secondi. `TERM=dumb`, `PAGER=cat` e `GIT_PAGER=cat` evitano i programmi che disegnano o impaginano; `PROMPT_COMMAND` stampa la OSC 7 prima di ogni prompt. Dopo `~/.bashrc` il file di avvio definisce le funzioni che chiedono i colori (*I colori*, qui sotto).],
   [sh], [`sh -i +o emacs`: la shell POSIX del sistema, che può essere dash (Debian, Ubuntu), bash (Fedora, Arch, macOS) o ash (Alpine). Come bash, ma il prompt è `PS1`, nell'ambiente, con la OSC 7 dentro e `${PWD}` espanso a ogni prompt. Ognuna legge i backslash del prompt a modo suo, dash ne toglie un livello e bash come sh due, ma nessuna rilegge il valore di una variabile: il terminatore `ESC \` sta in `RSEDIT_OSC_END`, e il prompt lo nomina. `+o emacs` spegne la modifica della riga, opzione che dash e bash conoscono (provate entrambe; ash solo se ha la modifica della riga): bash come sh, con `-i`, usa readline anche su una pipe, e readline ristampa ogni riga che legge; `--noediting`, che lo evita nel profilo di bash, dash lo rifiuta.],
   [cmd], [`cmd.exe /K "chcp 65001>nul"`: la pagina di codice della sua console nascosta (il processo parte con `CREATE_NO_WINDOW`) diventa UTF-8 prima del primo prompt; senza, i comandi interni scrivono nella pagina OEM, e ciò che non è ASCII arriva sbagliato. Con lo stdin su una pipe cmd stampa il prompt e poi ristampa ogni riga che legge: `:echoes` toglie la copia. `PROMPT=$E]7;file:///$P$E\$P$G` mette la OSC 7 nel prompt. Le righe finiscono con `\r\n`.],
   [PowerShell], [`powershell.exe -NoLogo -NoProfile -Command -`: legge i comandi dallo stdin, ma non stampa prompt, e senza prompt non si vede quando un comando è finito. Il profilo manda dopo ogni riga, con `:prompt`, un comando che lo stampa, e all'avvio, con `:init`, rende UTF-8 `[Console]::OutputEncoding`. `pwsh` è lo stesso per PowerShell 6 e seguenti, su ogni sistema.],
@@ -14300,7 +14304,7 @@ scrivere funzioni.
 Le complicazioni, comuni o di una shell sola:
 
 - *Niente terminale, niente isatty.* I programmi che lo controllano cambiano
-  comportamento: niente colori, `ls` una voce per riga, nessun impaginatore;
+  comportamento: niente colori se non chiesti, `ls` una voce per riga, nessun impaginatore;
   quelli che disegnano (vim, less, top) non funzionano, se
   `eshell-visual-commands` non li apre in un terminale; quelli che leggono una
   password da `/dev/tty` (sudo, ssh) non la trovano. Chi la legge dallo stdin
@@ -14308,6 +14312,18 @@ Le complicazioni, comuni o di una shell sola:
   prompt delle password, come dice il punto *Le password*. Molti programmi tengono
   l'output in un buffer quando non scrivono su un terminale, e lo mandano a
   blocchi o alla fine.
+- *I colori.* Senza terminale un programma li stampa solo se glieli si chiede.
+  Con `eshell-colors`, il profilo di bash dà alla shell `:color-environment` e
+  `eshell--bash-colors` fa di `ls`, `diff`, `grep`, `cargo` e `git` delle
+  funzioni che li chiedono, ma solo se il loro stdout è la pipe della shell
+  (`/dev/fd/1 -ef /proc/$$/fd/1`, o lo stderr dove `/proc` non c'è): in una
+  pipe, in un file o in `$(…)` l'output resta quello che uno script si
+  aspetta. Un programma che non conosce `--color` e una funzione del
+  `.bashrc` restano come sono; di `git` solo i comandi che mostrano, perché
+  `-c color.ui=always` passa anche agli hook, che leggono l'output di git.
+  `COLORTERM` serve a `ls`, che con `TERM=dumb` da solo ignora anche
+  `--color=always`. Scartato: `CARGO_TERM_COLOR`, `FORCE_COLOR` e simili
+  nell'ambiente della shell, che colorano anche ciò che va in una pipe.
 - *Niente controllo dei lavori.* Senza terminale non c'è gruppo in primo
   piano: tutti i processi della shell restano nel gruppo che `process-start`
   le ha dato, ed è per questo che `INT` al gruppo raggiunge il comando in
@@ -14804,9 +14820,10 @@ della sua `targetRange`. Nessun posto è un messaggio. Uno solo: il buffer e il
 punto da cui si era chiesto vanno in cima a `lsp--places`, `find-file` apre il
 file e `lsp--position` porta il punto, nell'unità del server; `lsp-go-back`
 toglie dalla cima e torna, se il buffer c'è ancora. Più d'uno: il buffer
-`*lsp locations*`, in `lsp-locations-mode`, ha un'intestazione e una riga per
-posto, e `results-put` gli dà una voce `("file" FILE RIGA COLONNA)` per riga,
-che `M-g n` percorre. La colonna è in caratteri per un file che è un documento
+`*lsp locations*`, in `occur-mode` come le liste di occur e di grep, di cui ha
+i tasti, i colori e la striscia (`occur--display`, @mod-occur), ha
+un'intestazione e una riga per posto, e `results-put` gli dà una voce
+`("file" FILE RIGA COLONNA)` per riga, che `M-g n` percorre. La colonna è in caratteri per un file che è un documento
 del server, letta nel suo buffer; altrimenti è quella del server.
 
 *Le code action.* `lsp-code-action` chiede `textDocument/codeAction` per la

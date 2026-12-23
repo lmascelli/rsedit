@@ -1408,10 +1408,27 @@ BEGIN {
             )),
             "--- 2 references ---\ntarget.txt:1:2\ntarget.txt:3:4\n"
         );
+        // A list of results as grep's is, with its keys.
+        assert_eq!(
+            text(&run("(current-buffer)", &env, &ctx)),
+            "*lsp locations*"
+        );
+        assert_eq!(text(&run("(symbol-name (major-mode))", &env, &ctx)), "occur-mode");
         run("(next-error)", &env, &ctx);
         at_point_in(&target, "e", &env, &ctx);
         run("(next-error)", &env, &ctx);
         at_point_in(&target, "t", &env, &ctx);
+        run(
+            r#"(switch-to-buffer "*lsp locations*") (goto-line 2) (occur-show)"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(
+            text(&run("(current-buffer)", &env, &ctx)),
+            "*lsp locations*"
+        );
+        run("(occur-goto)", &env, &ctx);
+        at_point_in(&target, "e", &env, &ctx);
     }
 
     #[test]

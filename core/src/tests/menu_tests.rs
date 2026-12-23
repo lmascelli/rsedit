@@ -995,7 +995,6 @@ mod tests {
             ("manpage-mode", &[], "Manual"),
             ("theme-list-mode", &[], "Themes"),
             ("shell-output-mode", &[], "Shell"),
-            ("lsp-locations-mode", &[], "Locations"),
         ];
         let mut wrong = Vec::new();
         for (major, minors, menu) in modes {

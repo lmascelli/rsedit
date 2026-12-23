@@ -25,6 +25,7 @@ SYNOPSIS
     (eshell-complete-directories WORDS)
     eshell-shells
     eshell-shell
+    eshell-colors
     eshell-buffer-name
     eshell-lisp-prefix
     eshell-visual-commands
@@ -101,8 +102,24 @@ COLOURS AND PROGRESS BARS
         $ printf '\033[31mred\033[0m\n'
         red                     drawn in red
 
-    With TERM=dumb, ls and grep print colours only when asked, with
-    --color=always.
+    A program that finds no terminal prints no colours unless it is
+    asked. bash asks for you: ls, diff, grep, cargo, and git with branch,
+    blame, diff, grep, log, reflog, shortlog, show and status, are
+    coloured whenever what they print goes to the buffer. In a pipe, in a
+    file or in $(...) they print no colours, so that what reads them finds
+    what it expects:
+
+        $ ls                    coloured
+        $ ls | wc -l            not coloured
+
+    A program is asked when you type its name at the prompt, not from a
+    script or after sudo. If your .bashrc makes a function of one of these
+    names, yours is kept.
+
+    For any other program, and in the other shells, ask yourself: most
+    take --color=always or a variable, as cargo does CARGO_TERM_COLOR. Set
+    `eshell-colors' to nil, before the shell starts, for no colours but
+    those you ask for.
 
 PROGRAMS THAT WANT A TERMINAL
     A line that starts with a program of `eshell-visual-commands' -- vim,
@@ -233,6 +250,9 @@ THE SHELLS
         :args           the list of its arguments
         :environment    variables given to it, each "NAME=VALUE", or
                         "NAME" to take NAME away
+        :color-environment
+                        more variables, given when `eshell-colors' is
+                        non-nil
         :newline        what ends a line sent to it: "\n" unless given,
                         "\r\n" for the shells of Windows
         :init           lines sent to it once, as soon as it has started
@@ -481,6 +501,11 @@ EXAMPLES
         (add-to-list 'eshell-visual-commands "man")
         (setq eshell-visual-commands
               (remove "ssh" eshell-visual-commands))
+
+    Colours from pytest too, in bash, in a pipe as well: a line for
+    ~/.bashrc:
+
+        [ "$TERM" = dumb ] && alias pytest='pytest --color=yes'
 
     Every line to the shell, none evaluated as Lisp:
 

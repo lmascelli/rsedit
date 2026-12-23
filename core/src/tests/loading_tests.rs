@@ -286,6 +286,20 @@ mod tests {
     }
 
     #[test]
+    fn a_string_over_several_lines_has_no_cr_in_a_file_with_the_line_ends_of_windows() {
+        let (ctx, env) = editor();
+        let sandbox = Sandbox::new("crlf");
+        let dir = sandbox.file(
+            "script.lisp",
+            "(setq script \"one\r\ntwo\\r\")\r\n(provide 'script)\r\n",
+        );
+        set_path("lisp-path", &[&dir], &env);
+        run("(require 'script)", &env, &ctx);
+        // The one asked for with an escape is kept.
+        assert_eq!(text(&run("script", &env, &ctx)), "one\ntwo\r");
+    }
+
+    #[test]
     fn a_file_that_does_not_parse_says_so() {
         let (ctx, env) = editor();
         let sandbox = Sandbox::new("unparsed");

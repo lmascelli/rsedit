@@ -5,9 +5,9 @@
 
 --------------------------------------------------
 * Fixes todo
-- [ ] colori in eshell
-- [ ] fix /r in linux eshell-shells commands in windows builds
-- [ ] make lsp-location-results use result-mode
+- [X] colori in eshell
+- [X] fix /r in linux eshell-shells commands in windows builds
+- [X] make lsp-location-results use result-mode
 
 --------------------------------------------------
 * Macro todo

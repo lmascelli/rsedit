@@ -29,6 +29,41 @@
     "cat" "cd" "clear" "cls" "copy" "del" "dir" "echo" "ls" "mkdir" "move" "pwd" "rm" "type")
   "The commands of PowerShell that are not on the PATH.")
 
+(defconst eshell--bash-colors
+  "if [ -n \"$RSEDIT_COLORS\" ]; then
+unset RSEDIT_COLORS
+__rsedit_out=/proc/$$/fd/1
+[ -e $__rsedit_out ] || __rsedit_out=/dev/fd/2
+function __rsedit_shown { [ -p /dev/fd/1 ] && [ /dev/fd/1 -ef $__rsedit_out ]; }
+function __rsedit_color {
+  local name=$1; shift
+  if __rsedit_shown; then
+    command $name --color=always \"${@/#--color=auto/--color=always}\"
+  else command $name \"$@\"; fi
+}
+function __rsedit_takes { ! declare -F $1 && command \"$@\"; } >/dev/null 2>&1
+__rsedit_takes ls --color=always -d / && function ls { __rsedit_color ls \"$@\"; }
+__rsedit_takes diff --color=always /dev/null /dev/null && function diff { __rsedit_color diff \"$@\"; }
+echo x | __rsedit_takes grep --color=always x && function grep { __rsedit_color grep \"$@\"; }
+declare -F cargo >/dev/null || function cargo {
+  if __rsedit_shown; then CARGO_TERM_COLOR=${CARGO_TERM_COLOR:-always} command cargo \"$@\"
+  else command cargo \"$@\"; fi
+}
+declare -F git >/dev/null || function git {
+  case $1 in
+    blame|branch|diff|grep|log|reflog|shortlog|show|status)
+      __rsedit_shown && set -- -c color.ui=always \"$@\" ;;
+  esac
+  command git \"$@\"
+}
+fi"
+  "What bash reads after ~/.bashrc, for the colours that `eshell-colors' asks
+for. There is no terminal for a program to find, so ls, diff, grep, cargo and
+git are functions that ask for the colours, but only when what the command
+prints goes to the buffer: in a pipe, a file or a $(...) it is what a script
+expects. Whatever ~/.bashrc made a function of stays as it is, and so does a
+program that does not take --color.")
+
 (defvar eshell-shells
   (list
    (list 'bash
@@ -37,16 +72,19 @@
          ;; found there is no terminal: what it says about it, that there is
          ;; no job control, is no news here. The rc file given it puts the
          ;; errors back, then reads ~/.bashrc as bash -i would.
-         :args '("--noediting" "-c"
-                 "exec bash --noediting --rcfile /dev/fd/3 -i 4>&2 2>/dev/null 3<<'RC'
+         :args (list "--noediting" "-c"
+                     (concat "exec bash --noediting --rcfile /dev/fd/3 -i 4>&2 2>/dev/null 3<<'RC'
 exec 2>&4 4>&- 3<&-
 [ -f ~/.bashrc ] && . ~/.bashrc
-RC")
+" eshell--bash-colors "
+RC"))
          ;; The prompt says where the shell is with OSC 7, which the output
          ;; filter reads and takes out: see `eshell--render'.
          :environment
          '("TERM=dumb" "PAGER=cat" "GIT_PAGER=cat"
            "PROMPT_COMMAND=printf '\\e]7;file://%s%s\\e\\\\' \"$HOSTNAME\" \"$PWD\"")
+         ;; COLORTERM: with TERM=dumb alone, ls takes no --color=always.
+         :color-environment '("COLORTERM=truecolor" "RSEDIT_COLORS=1")
          :commands
          '("alias" "bg" "bind" "builtin" "cd" "command" "declare" "dirs" "disown" "echo"
            "enable" "eval" "exec" "exit" "export" "fc" "fg" "getopts" "hash" "help" "history"
@@ -63,6 +101,7 @@ RC")
          :environment
          '("TERM=dumb" "PAGER=cat" "GIT_PAGER=cat" "RSEDIT_OSC_END=\e\\"
            "PS1=\e]7;file://${PWD}${RSEDIT_OSC_END}$ ")
+         :color-environment '("COLORTERM=truecolor")
          :commands
          '("alias" "bg" "cd" "command" "echo" "eval" "exec" "exit" "export" "fg" "getopts"
            "hash" "jobs" "kill" "printf" "pwd" "read" "readonly" "return" "set" "shift" "test"
@@ -102,7 +141,8 @@ RC")
          :commands eshell--powershell-commands))
   "The shells `eshell' can run, each a list of its name and a property list:
 :program and :args, how it is started; :environment, variables given it as
-\"NAME=VALUE\"; :newline, what ends a line sent to it, \"\\n\" unless given;
+\"NAME=VALUE\"; :color-environment, more of them, given when `eshell-colors'
+is non-nil; :newline, what ends a line sent to it, \"\\n\" unless given;
 :init, lines sent once it has started; :prompt, a line sent after each one
 typed, for a shell that prints no prompt; :echoes, non-nil for a shell that
 prints back each line it reads; :prompt-regexp, what a prompt looks like;
@@ -112,6 +152,11 @@ has that are not on the PATH.")
 (defvar eshell-shell nil
   "The name of the shell in `eshell-shells' that `eshell' runs: nil for cmd
 on Windows, and elsewhere the one named as $SHELL is, or sh.")
+
+(defvar eshell-colors t
+  "Non-nil to have the programs run from `eshell' print their colours: a
+shell is given the :color-environment of its profile as it starts, and bash
+asks ls, diff, grep, cargo and git for them.")
 
 (defvar eshell-buffer-name "*eshell*"
   "The name of the buffer `eshell' opens.")
@@ -447,7 +492,11 @@ the buffer's own: the handle, or nil."
                                (eshell--property profile :args)
                                'eshell--receive 'chunks
                                :errors 'merged
-                               :environment (eshell--property profile :environment))))
+                               :environment
+                               (append (eshell--property profile :environment)
+                                       (if eshell-colors
+                                           (eshell--property profile :color-environment)
+                                           nil)))))
     (when handle
       (buffer-put 'eshell--process handle)
       (dolist (line (eshell--property profile :init))

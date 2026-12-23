@@ -165,7 +165,10 @@ impl<B: BufferTrait> EditorState<B> {
     /// Evaluates CONTENT, the text of the file PATH, at the root of ENV's
     /// chain, and returns a list holding the value of its last form.
     ///
-    /// PATH is what a `provide` in it is recorded as coming from.
+    /// PATH is what a `provide` in it is recorded as coming from. The line
+    /// ends of Windows are read as `\n`, as they are when the file is
+    /// visited: a string over several lines, such as a script handed to a
+    /// shell, is the same whatever system the file was written on.
     ///
     /// # Errors
     ///
@@ -178,6 +181,7 @@ impl<B: BufferTrait> EditorState<B> {
         content: &str,
         env: &Arc<Env<Self>>,
     ) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
+        let content = &content.replace("\r\n", "\n");
         let _command = self.begin_command();
         self.loader_mut(|loader| loader.enter_file(path.to_path_buf()));
         let value = self.eval_forms(path, content, env);

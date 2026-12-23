@@ -10,6 +10,7 @@
 (require 'commands)
 (require 'debug)
 (require 'project)
+(require 'occur)
 
 ;; ---------------------------------------------------------------------------
 ;; Settings
@@ -1139,16 +1140,11 @@ lsp-mode with its major mode closed, servers left with no documents stopped."
 ;; Going to a definition
 ;; ---------------------------------------------------------------------------
 
-(make-mode 'lsp-locations-mode)
-
 (defvar lsp--places nil
   "Where LSP navigation went from, the latest first as (BUFFER . POINT).")
 
 (defconst lsp--locations-buffer "*lsp locations*"
   "The buffer a list of the places a server gave is shown in.")
-
-(defconst lsp--locations-height 12
-  "How many rows the window showing a list of places takes.")
 
 (defun lsp--location (item)
   "(FILE . POSITION) for ITEM, a Location or a LocationLink, POSITION the LSP
@@ -1206,7 +1202,9 @@ walk, and showing the list; its files are named from DIRECTORY, or the working
 directory, as `results-path-style' says. LABELS, if given, name the places."
   (let ((root (get server 'root))
         (entries (mapcar (lambda (place) (lsp--entry-of server place)) places)))
-    (buffer-create lsp--locations-buffer :mode 'lsp-locations-mode :role 'view)
+    ;; A list of results as occur's and grep's are, in their mode: the same
+    ;; keys, the same colours, and the same strip.
+    (buffer-create lsp--locations-buffer :mode 'occur-mode :role 'view)
     (with-current-buffer
      lsp--locations-buffer
      (lambda ()
@@ -1227,8 +1225,7 @@ directory, as `results-path-style' says. LABELS, if given, name the places."
        (set-buffer-modified-p nil)
        (set-buffer-read-only t)
        (results-put what root entries lsp--locations-buffer)))
-    (results-display lsp--locations-buffer lsp--locations-height t)
-    (goto-line 1))
+    (occur--display lsp--locations-buffer))
   nil)
 
 (defun lsp--found (server result what from &optional directory)
@@ -2266,14 +2263,6 @@ changes made as one undo."
                    (cons (region-beginning) (region-end)))
       (message "No active region")))
 
-(defcommand lsp-locations-goto () nil
-  "Go to the place on the cursor's line of a list the language server gave."
-  ;; Counted, not parsed: a path with a colon reads two ways.
-  (let ((index (- (line-number-at-point) 2)))
-    (if (and (>= index 0) (< index (or (results-count (current-buffer)) 0)))
-        (results-visit index (current-buffer))
-        (message "No place on this line"))))
-
 (define-key 'lsp-mode "M-." 'lsp-find-definition)
 (define-key 'lsp-mode "M-?" 'lsp-find-references)
 (define-key 'lsp-mode "M-," 'lsp-go-back)
@@ -2318,20 +2307,6 @@ changes made as one undo."
 (menu-bar-add '("LSP" "Restart Server") 'lsp-restart nil :mode 'lsp-mode)
 (menu-bar-add '("LSP" "Shut Down Server") 'lsp-shutdown nil :mode 'lsp-mode)
 (menu-bar-add '("LSP" "Turn Off LSP") '(lsp-mode -1) nil :mode 'lsp-mode)
-
-(define-key 'lsp-locations-mode "<ret>" 'lsp-locations-goto)
-;; A double click on a line chooses it, as Return does: the `mouse' page.
-(put 'lsp-locations-mode 'double-click-command 'lsp-locations-goto)
-(define-key 'lsp-locations-mode "n" 'next-line)
-(define-key 'lsp-locations-mode "p" 'previous-line)
-(define-key 'lsp-locations-mode "q" 'results-quit)
-
-;; The Locations menu, on the bar of a list of them.
-(menu-bar-add '("Locations" "Go to Location") 'lsp-locations-goto nil
-              :mode 'lsp-locations-mode)
-(menu-bar-add '("Locations" "Close") 'results-quit nil :mode 'lsp-locations-mode)
-
-(add-syntax-rule 'lsp-locations-mode "^--- .* ---$" 'comment)
 
 (add-hook 'lsp-mode "minor-mode-hook" 'lsp--toggled)
 (add-hook 'lsp-mode "after-save-hook" 'lsp--saved)

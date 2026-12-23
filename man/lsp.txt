@@ -27,7 +27,6 @@ SYNOPSIS
     (lsp-complete)
     (lsp-format-buffer)
     (lsp-format-region)
-    (lsp-locations-goto)
     (lsp-server-available-p &optional MODE)
     lsp-servers
     lsp-request-timeout
@@ -182,8 +181,10 @@ GOING TO A DEFINITION
     in the buffer *lsp locations*, one line per place, and M-g n and M-g p
     walk them as they walk the matches of a grep. Its files are named as
     grep's are, from the working directory M-. was pressed in, or in full,
-    as `results-path-style' says (see searching). <ret> on a line goes to
-    its place, q puts the list away.
+    as `results-path-style' says (see searching). The list is in
+    occur-mode, as grep's is, with the same keys: <ret> on a line goes to
+    its place, <space> or o shows it and stays in the list, q puts the
+    list away.
 
     M-? lists the places that use what is at point, its declaration
     among them; a single one is gone to, as by M-.
@@ -422,12 +423,6 @@ KEYS IN LSP MODE
     C-M-i                   lsp-complete
     M-tab                   lsp-complete
     C-c f                   lsp-format-buffer
-
-KEYS IN LSP LOCATIONS MODE
-    <ret>                   lsp-locations-goto
-    n                       next-line
-    p                       previous-line
-    q                       results-quit
 
 SEE ALSO
     searching, findings, completion, folding, project, processes, remote,

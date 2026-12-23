@@ -1252,6 +1252,72 @@ mod tests {
             stop(&env, &ctx);
         }
 
+        /// Starts bash in *eshell* with a prompt of `$ `, whatever ~/.bashrc
+        /// says; false when there is no bash, or no grep that has colours.
+        fn bash(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> bool {
+            let able = std::process::Command::new("bash")
+                .args(["-c", "echo x | grep -q --color=always x"])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success());
+            if able {
+                run(
+                    r#"(eshell-start 'bash "*eshell*") (switch-to-buffer "*eshell*")"#,
+                    env,
+                    ctx,
+                );
+                tick_until(r#"(string-match-p "[#$] $" (buffer-string))"#, env, ctx);
+                enter("PS1='$ '", env, ctx);
+                tick_until(r#"(string-suffix-p "\n$ " (buffer-string))"#, env, ctx);
+            }
+            able
+        }
+
+        /// The text of *eshell* drawn in a colour.
+        fn coloured(ctx: &Ctx) -> Vec<String> {
+            let text: Vec<char> = contents(ctx, "*eshell*").chars().collect();
+            styled(ctx)
+                .into_iter()
+                .filter(|(_, _, fg)| fg.is_some())
+                .map(|(start, end, _)| text[start..end].iter().collect())
+                .collect()
+        }
+
+        /// Types LINE, and waits for what it prints to end with END and a
+        /// prompt.
+        fn answered(line: &str, end: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+            enter(line, env, ctx);
+            let end = quoted(&format!("{line}\n{end}\n$ ")).replace('\n', "\\n");
+            tick_until(&format!("(string-suffix-p {end} (buffer-string))"), env, ctx);
+        }
+
+        #[test]
+        fn bash_colours_what_goes_to_the_buffer_and_nothing_in_a_pipe() {
+            let (ctx, env) = editor();
+            if !bash(&env, &ctx) {
+                return;
+            }
+            answered("echo one | grep n | cat", "one", &env, &ctx);
+            answered("echo $(echo two | grep w)", "two", &env, &ctx);
+            answered("echo three | grep x; echo $?", "1", &env, &ctx);
+            assert_eq!(coloured(&ctx), Vec::<String>::new());
+            answered("echo four | grep ou", "four", &env, &ctx);
+            assert_eq!(coloured(&ctx), ["ou"]);
+            stop(&env, &ctx);
+        }
+
+        #[test]
+        fn bash_asks_for_no_colour_when_eshell_colors_is_nil() {
+            let (ctx, env) = editor();
+            run("(setq eshell-colors nil)", &env, &ctx);
+            if !bash(&env, &ctx) {
+                return;
+            }
+            answered("echo one | grep n", "one", &env, &ctx);
+            assert_eq!(coloured(&ctx), Vec::<String>::new());
+            stop(&env, &ctx);
+        }
+
         #[test]
         fn bash_says_nothing_of_job_control_as_it_starts_and_its_errors_still_show() {
             let (ctx, env) = editor();

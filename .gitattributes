@@ -1,0 +1,4 @@
+# Text has \n at the end of its lines on every system: the Lisp modules go
+# into the executable as they are checked out, and some hold shell scripts.
+* text=auto eol=lf
+*.pdf binary
