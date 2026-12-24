@@ -263,7 +263,7 @@ the machine of the buffer's directory, whatever name HOST gives it."
 (defun eshell--unecho (text)
   "TEXT without the copy of the line sent that a shell which echoes prints."
   (let ((echo (buffer-get 'eshell--echo)))
-    (cond ((or (null echo) (string= echo "")) text)
+    (cond ((or (null echo) (string-empty-p echo)) text)
           ((string-prefix-p text echo)
            (buffer-put 'eshell--echo (substring echo (length text)))
            "")
@@ -292,7 +292,7 @@ what it was on, and with what is being typed when it is there."
   "Insert TEXT, output of the shell, where the output goes in the current
 buffer, as `eshell--insert' does, with its colours, and over the line after a
 \\r; where an OSC 7 in it says the shell is becomes the buffer's directory."
-  (unless (string= text "")
+  (unless (string-empty-p text)
     (let ((reader (or (buffer-get 'eshell--reader)
                       (let ((made (make-line-reader)))
                         (buffer-put 'eshell--reader made)
@@ -310,12 +310,10 @@ buffer, as `eshell--insert' does, with its colours, and over the line after a
   (let ((joined (concat (or (buffer-get 'eshell--pending) "") text)))
     ;; A \r at the end may be the first half of a \r\n: it waits for the next.
     (let ((held (if (string-suffix-p "\r" joined) "\r" ""))
-          (body (if (string-suffix-p "\r" joined)
-                    (substring joined 0 (- (length joined) 1))
-                    joined)))
+          (body (string-remove-suffix "\r" joined)))
       (buffer-put 'eshell--pending nil)
       (eshell--render (eshell--unecho (string-join (split-string body "\r\n") "\n")))
-      (unless (string= held "")
+      (unless (string-empty-p held)
         (buffer-put 'eshell--pending (concat (or (buffer-get 'eshell--pending) "") held)))))
   (eshell--password-prompt))
 
@@ -664,15 +662,12 @@ one that answers non-nil has opened the shell where it wants."
   "Delete from the history of `eshell' every line typed again later, keeping
 the newest copy of each, and say how many went."
   (eshell--load-history)
-  (let ((kept nil))
-    (dolist (line eshell--history)
-      (unless (member line kept)
-        (setq kept (cons line kept))))
-    (let ((removed (- (length eshell--history) (length kept))))
-      (setq eshell--history (reverse kept))
-      (eshell--save-history)
-      (message "%s duplicates deleted from the history" removed)
-      removed)))
+  (let* ((kept (seq-uniq eshell--history))
+         (removed (- (length eshell--history) (length kept))))
+    (setq eshell--history kept)
+    (eshell--save-history)
+    (message "%s duplicates deleted from the history" removed)
+    removed))
 
 (defcommand eshell-history-clear () nil
   "Forget every line of the history of `eshell', in this run and the next."
@@ -708,7 +703,7 @@ the newest copy of each, and say how many went."
 (defun eshell--lisp-p (line)
   "Non-nil when LINE is to be evaluated as Lisp."
   (and eshell-lisp-prefix
-       (not (string= eshell-lisp-prefix ""))
+       (not (string-empty-p eshell-lisp-prefix))
        (string-prefix-p eshell-lisp-prefix line)))
 
 (defun eshell--print (value)
@@ -1176,13 +1171,11 @@ machine: `remote-hosts'."
 (defun eshell--git-refs (directory prefix)
   "The names of the refs in DIRECTORY, each after PREFIX, those in its
 subdirectories with their path."
-  (let ((names nil))
-    (dolist (entry (list-dir directory))
-      (if (string-suffix-p "/" entry)
-          (setq names (append names (eshell--git-refs (concat directory entry)
-                                                      (concat prefix entry))))
-          (setq names (append names (list (concat prefix entry))))))
-    names))
+  (mapcan (lambda (entry)
+            (if (string-suffix-p "/" entry)
+                (eshell--git-refs (concat directory entry) (concat prefix entry))
+                (list (concat prefix entry))))
+          (list-dir directory)))
 
 (defun eshell--git-branches ()
   "The branches and tags of the repository the shell is in."

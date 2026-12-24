@@ -128,10 +128,7 @@
 
 (defun dired--forget-mark (path)
   "Take PATH's mark away, if it has one."
-  (let ((kept nil))
-    (mapc (lambda (pair) (unless (equal (car pair) path) (setq kept (cons pair kept))))
-          dired--marks)
-    (setq dired--marks (reverse kept))))
+  (setq dired--marks (seq-remove (lambda (pair) (equal (car pair) path)) dired--marks)))
 
 (defun dired--set-mark (mark)
   "Put MARK, a one-character string or nil for none, on point's entry: in the
@@ -150,18 +147,15 @@ first column of its line and in `dired--marks'. Point stays on the line."
 
 (defun dired--marked (mark)
   "The paths marked with MARK, in the order the listing shows them."
-  (let ((found nil))
-    (mapc (lambda (pair) (if (equal (cdr pair) mark) (setq found (cons (car pair) found))))
-          dired--marks)
-    (and found (dired--in-listing-order found))))
+  (let ((found (seq-filter (lambda (pair) (equal (cdr pair) mark)) dired--marks)))
+    (and found (dired--in-listing-order (mapcar 'car found)))))
 
 (defun dired--in-listing-order (paths)
   "PATHS, those still listed, in the order the listing shows them."
-  (let ((directory (dired--directory)) (marked (listed--map paths)) (out nil))
-    (dolist (entry (dired--entries))
-      (let ((path (concat directory (dired--entry-name entry))))
-        (when (map-elt marked path) (setq out (cons path out)))))
-    (reverse out)))
+  (let ((directory (dired--directory)) (marked (listed--map paths)))
+    (seq-filter (lambda (path) (map-elt marked path))
+                (mapcar (lambda (entry) (concat directory (dired--entry-name entry)))
+                        (dired--entries)))))
 
 (defun dired--targets ()
   "What a command acts on: the files marked with *, or else the one under the
@@ -387,14 +381,11 @@ another machine, once its connection is open."
 
 (defun dired--full-directories (paths)
   "The directories among PATHS that have something in them."
-  (let ((found nil))
-    (mapc (lambda (path)
-            (if (and (file-directory-p path)
+  (seq-filter (lambda (path)
+                (and (file-directory-p path)
                      (let ((count (directory-entry-count path)))
-                       (and count (> count 0))))
-                (setq found (cons path found))))
-          paths)
-    (reverse found)))
+                       (and count (> count 0)))))
+              paths))
 
 (defun dired--delete-question (paths)
   "The question deleting PATHS asks, which says what would go with them: one
@@ -481,7 +472,7 @@ path may go to a new name, or into a directory; more go into a directory."
      (lambda (answer)
        (let ((target (dired--destination directory answer)))
          (cond
-          ((string= answer "") (message "Nothing done"))
+          ((string-empty-p answer) (message "Nothing done"))
           ((and (not one) (not (file-directory-p target)))
            (message "%s is not a directory" target))
           (t (dired--transferred
@@ -498,10 +489,7 @@ path may go to a new name, or into a directory; more go into a directory."
   "Report OUTCOMES for each of PATHS after VERB and read the listing again."
   (let ((done-verb (cond ((equal verb "Copy") "Copied")
                          ((equal verb "Link") "Linked") (t "Renamed")))
-        (failed 0) (done 0))
-    (mapc (lambda (outcome)
-            (if outcome (setq done (+ done 1)) (setq failed (+ failed 1))))
-          outcomes)
+        (failed (seq-count 'null outcomes)) (done (seq-count 'identity outcomes)))
     (cond
      ((and (= (length paths) 1) (= failed 1))
       (message "Could not %s %s -- see M-x switch-to-messages" (downcase verb) (car paths)))
@@ -549,7 +537,7 @@ existing file is never replaced."
 it is, or else after it."
   (let ((quoted ""))
     (mapc (lambda (path)
-            (setq quoted (concat quoted (if (string= quoted "") "" " ")
+            (setq quoted (concat quoted (if (string-empty-p quoted) "" " ")
                                  (shell-quote-argument path))))
           paths)
     (if (string-match "(^|[ \t])\\*([ \t]|$)" command)
@@ -575,7 +563,7 @@ files go, and without one they go after it. What it prints is shown as by
                                        (file-name-nondirectory (directory-file-name path)))
                                      paths)))
          (lambda (command)
-           (if (string= command "")
+           (if (string-empty-p command)
                (message "No command")
                ;; From the listing, whose own directory it starts in; the
                ;; callback may run with another buffer current.
@@ -801,7 +789,7 @@ part of its path."
             (message "Still listing the files under %s: %s so far" directory found)))
           (minibuffer-read "Find file recursively:"
                            (lambda (path)
-                             (if (string= path "")
+                             (if (string-empty-p path)
                                  nil
                                  (find-file-async (expand-file-name path directory))))
                            'dired-find-recursive--candidates

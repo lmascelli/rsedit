@@ -69,7 +69,7 @@ visual-block, or nil when Vim is off."
   (if (and (>= at 0) (< at (point-max))) (buffer-substring at (+ at 1)) ""))
 (defun vim--space-p (c)
   "Whether the character C is white space, or \"\"."
-  (or (string= c "") (string-match-p "^[[:space:]]$" c)))
+  (or (string-empty-p c) (string-match-p "^[[:space:]]$" c)))
 (defun vim--class (at big)
   "The class of the character at AT for the word motions: 0 for white space,
 1 for a word character, 2 for punctuation; with BIG, 1 for both."
@@ -433,10 +433,8 @@ or nil; ARGUMENT is the character of f, F, t and T."
 (defun vim--put-register (name value)
   "Set register NAME to VALUE, (TEXT TYPE)."
   (setq vim-registers (cons (cons name value)
-                          (let ((remaining vim-registers) (kept nil))
-                            (dolist (entry remaining)
-                              (when (not (string= (car entry) name)) (setq kept (cons entry kept))))
-                            (reverse kept)))))
+                          (seq-remove (lambda (entry) (string= (car entry) name))
+                                      vim-registers))))
 (defun vim--save-text (text type operation)
   "Save TEXT, of shape TYPE, deleted or yanked by OPERATION, in the registers
 Vim saves it in: the one named, the unnamed one, and 0, 1 to 9 or -."
@@ -785,9 +783,9 @@ operation."
       (vim--save-text text 'block key)
       (when (member key '("d" "c"))
         (dolist (span (reverse spans)) (delete-region (car span) (nth 1 span))))
-      (goto-char (car (car spans)))
+      (goto-char (caar spans))
       (vim--set-state 'normal) (deactivate-mark) (remove-overlays 'vim-selection) (vim--reset)
-      (let ((action (list 'block key (- (nth 1 (car spans)) (car (car spans))) (length spans))))
+      (let ((action (list 'block key (- (nth 1 (car spans)) (caar spans)) (length spans))))
         (when (not (string= key "y")) (vim--remember action))
         (if (string= key "c")
             (progn
@@ -848,7 +846,7 @@ P, KEY, in its shape."
 (defun vim--search-next (direction count)
   "Go to the COUNTth match of the last search, forward when DIRECTION is
 positive; nil when there is none."
-  (when (and vim-search-pattern (not (string= vim-search-pattern "")))
+  (when (and vim-search-pattern (not (string-empty-p vim-search-pattern)))
     (let* ((scan (scan-buffer vim-search-pattern vim-search-regexp 1000000))
            (matches (nth 1 scan)) (original (point)) (found nil))
       (dotimes (i count)
@@ -864,7 +862,7 @@ positive; nil when there is none."
 (defun vim--search-confirm (input)
   "Search for INPUT, or for the last pattern when it is empty: what / and ?
 do with their answer."
-  (when (not (string= input "")) (setq vim-search-pattern input vim-search-regexp t))
+  (when (not (string-empty-p input)) (setq vim-search-pattern input vim-search-regexp t))
   (let ((from (point)) (operation (buffer-get 'vim-operator))
         (count (* (vim--number) (or (buffer-get 'vim-op-count) 1))))
     (condition-case error
@@ -1062,11 +1060,7 @@ the first that TYPED is a long enough start of; nil for none."
 
 (defun vim--ex-names (typed)
   "The names of the Ex commands that begin with TYPED, in the table's order."
-  (let ((names nil))
-    (dolist (entry vim-ex-commands)
-      (when (string-prefix-p typed (car entry))
-        (setq names (cons (car entry) names))))
-    (reverse names)))
+  (seq-filter (lambda (name) (string-prefix-p typed name)) (mapcar 'car vim-ex-commands)))
 
 (defun vim--ex-parse (line)
   "LINE taken apart as (NAME BANG ARGUMENT START): the name it begins with,
@@ -1094,7 +1088,7 @@ where in LINE that begins; nil for a LINE that begins with no name."
          (entry (and parsed (vim--ex-lookup (car parsed)))))
     (cond
       ((null entry) (set-echo-message (concat "Unsupported Ex command: " line)))
-      ((and (null (nth 3 entry)) (not (string= (nth 2 parsed) "")))
+      ((and (null (nth 3 entry)) (not (string-empty-p (nth 2 parsed))))
        (set-echo-message (concat "Trailing characters: " (nth 2 parsed))))
       (t (funcall (nth 2 entry) (string-trim (nth 2 parsed)) (nth 1 parsed))))))
 
@@ -1106,7 +1100,7 @@ where in LINE that begins; nil for a LINE that begins with no name."
        (condition-case error (vim--substitute command) (error (message "Vim: %s" error))))
       ((string-match-p "^[0-9]+$" command) (goto-line (string-to-number command)) (vim--clamp))
       ;; An empty line does nothing, as in Vim.
-      ((string= (string-trim command) "") nil)
+      ((string-empty-p (string-trim command)) nil)
       (t (vim--ex-run command)))))
 
 (defun vim--ex-offset (start answer)
@@ -1124,11 +1118,11 @@ be -- as (START CANDIDATES), START where they go in INPUT."
     (cond
       ((vim--ex-substitution-p (string-trim-left input)) nil)
       ;; Nothing typed yet: every command.
-      ((string= (string-trim-left input) "") (list (length input) (vim--ex-names "")))
+      ((string-empty-p (string-trim-left input)) (list (length input) (vim--ex-names "")))
       ((null parsed) nil)
       ;; The name, and nothing after it yet.
       ((= (nth 3 parsed) (length input))
-       (if (and (not (nth 1 parsed)) (string= (nth 2 parsed) "")
+       (if (and (not (nth 1 parsed)) (string-empty-p (nth 2 parsed))
                 (string-suffix-p (car parsed) input))
            (list (- (length input) (length (car parsed))) (vim--ex-names (car parsed)))
            (vim--ex-complete-argument parsed)))
@@ -1174,11 +1168,11 @@ strip shows the names alone. Only the directories when DIRECTORIES is not
 nil. What :e, :w and :split complete with."
   (let* ((here (vim--origin-call (lambda () (working-directory))))
          (prefix (or (file-name-directory argument) ""))
-         (names nil))
-    (dolist (path (file-name-completions argument here))
-      (when (or (not directories) (string-suffix-p "/" path))
-        (setq names (cons (substring path (length prefix)) names))))
-    (list (length prefix) (reverse names))))
+         (paths (file-name-completions argument here)))
+    (when directories
+      (setq paths (seq-filter (lambda (path) (string-suffix-p "/" path)) paths)))
+    (list (length prefix)
+          (mapcar (lambda (path) (substring path (length prefix))) paths))))
 
 (defun vim-complete-directory (argument)
   "The directories ARGUMENT can be completed to, as `vim-complete-file'
@@ -1188,11 +1182,8 @@ gives them: what :cd completes with."
 (defun vim--buffer-names ()
   "The names of the buffers : can go to: all of them but the prompt's and
 the strip's."
-  (let ((names nil))
-    (dolist (name (all-buffer-names))
-      (unless (member name '("*Minibuffer*" "*Completions*"))
-        (setq names (cons name names))))
-    (reverse names)))
+  (seq-remove (lambda (name) (member name '("*Minibuffer*" "*Completions*")))
+              (all-buffer-names)))
 
 (defun vim-complete-buffer (argument)
   "The buffers whose names ARGUMENT matches, best first: what :b and :bd
@@ -1214,12 +1205,9 @@ best first, as paths from the directory :find looks under."
   "The settings of `vim-ex-settings' that the last word of ARGUMENT begins,
 from where that word begins: what :set completes with."
   (let* ((at (or (string-match "[^ ]*$" argument) (length argument)))
-         (word (substring argument at))
-         (names nil))
-    (dolist (setting vim-ex-settings)
-      (when (string-prefix-p word (car setting))
-        (setq names (cons (car setting) names))))
-    (list at (reverse names))))
+         (word (substring argument at)))
+    (list at (seq-filter (lambda (name) (string-prefix-p word name))
+                         (mapcar 'car vim-ex-settings)))))
 
 ;; ---------------------------------------------------------------------------
 ;; The commands
@@ -1234,7 +1222,7 @@ from where that word begins: what :set completes with."
 (defun vim--ex-write (argument bang)
   "Save, or with an ARGUMENT write to that file and visit it: :w. BANG
 changes nothing."
-  (if (string= argument "") (save-buffer-async) (write-file-async argument)))
+  (if (string-empty-p argument) (save-buffer-async) (write-file-async argument)))
 
 (defun vim--ex-quit (argument bang)
   "Quit, asking about unsaved work, or without saving after a !, BANG: :q."
@@ -1242,28 +1230,28 @@ changes nothing."
 
 (defun vim--ex-edit (argument bang)
   "Open the file ARGUMENT, or ask for one when it is empty: :e."
-  (if (string= argument "") (call-interactively 'find-file) (find-file-async argument)))
+  (if (string-empty-p argument) (call-interactively 'find-file) (find-file-async argument)))
 
 (defun vim--ex-buffer (argument bang)
   "Go to the buffer ARGUMENT names, or ask for one when it is empty: :b."
-  (cond ((string= argument "") (call-interactively 'switch-to-buffer))
+  (cond ((string-empty-p argument) (call-interactively 'switch-to-buffer))
         ((null (switch-to-buffer argument))
          (set-echo-message (concat "No such buffer: " argument)))))
 
 (defun vim--ex-bdelete (argument bang)
   "Kill the buffer ARGUMENT names, or ask for one when it is empty: :bd."
-  (if (string= argument "") (call-interactively 'kill-buffer) (kill-buffer argument)))
+  (if (string-empty-p argument) (call-interactively 'kill-buffer) (kill-buffer argument)))
 
 (defun vim--ex-split (split argument)
   "Split the window with SPLIT, and open the file ARGUMENT in the new one when
 it is not empty."
   (funcall split)
-  (unless (string= argument "") (find-file-async argument)))
+  (unless (string-empty-p argument) (find-file-async argument)))
 
 (defun vim--ex-help (argument bang)
   "Show the manual page ARGUMENT, or the vim page when it is empty: :h."
   (if (functionp 'manpage)
-      (manpage (if (string= argument "") "vim" argument))
+      (manpage (if (string-empty-p argument) "vim" argument))
       (set-echo-message "No manual reader: the manpage module is not loaded")))
 
 (defun vim--ex-find-root ()
@@ -1288,7 +1276,7 @@ without .git and what .gitignore says."
 (defun vim--ex-find (argument bang)
   "Open the file ARGUMENT names under the directory :find looks under: that
 path, or else the one ARGUMENT matches best by any part of its path."
-  (if (string= argument "")
+  (if (string-empty-p argument)
       (set-echo-message "Argument required")
       (let* ((root (vim--ex-find-root))
              (exact (expand-file-name argument root)))
@@ -1303,12 +1291,12 @@ path, or else the one ARGUMENT matches best by any part of its path."
 (defun vim--ex-cd (argument bang)
   "Make ARGUMENT, or the home directory when it is empty, the working
 directory of the editor and of this buffer: :cd."
-  (cd (if (string= argument "") "~" argument) t))
+  (cd (if (string-empty-p argument) "~" argument) t))
 
 (defun vim--ex-lcd (argument bang)
   "Make ARGUMENT, or the home directory when it is empty, this buffer's
 working directory alone: :lcd."
-  (cd (if (string= argument "") "~" argument)))
+  (cd (if (string-empty-p argument) "~" argument)))
 
 (defvar vim-ex-settings
   (list (cons "number" (lambda ()
@@ -1335,7 +1323,7 @@ with no arguments, and Tab after :set completes over the names.")
 
 (defun vim--ex-set (argument bang)
   "Apply the settings ARGUMENT names, one or more apart with spaces: :set."
-  (if (string= argument "")
+  (if (string-empty-p argument)
       (set-echo-message "Argument required")
       (dolist (name (split-string argument))
         (let ((setting (vim--ex-setting name)))
@@ -1379,11 +1367,7 @@ with no arguments, and Tab after :set completes over the names.")
 
 (defun vim--tab-place ()
   "The place of the selected tab on the bar, from 0."
-  (let ((place 0) (found 0) (here (selected-tab)))
-    (dolist (tab (tab-list))
-      (when (equal tab here) (setq found place))
-      (setq place (+ place 1)))
-    found))
+  (or (seq-position (tab-list) (selected-tab)) 0))
 
 (defun vim--tab-step (count)
   "Select the tab COUNT places after the selected one, round the ends of the
@@ -1402,14 +1386,14 @@ nil, saying so, when there is none."
 (defun vim--ex-tab (argument direction)
   "Go DIRECTION, 1 or -1, along the tabs: one tab, or as many as ARGUMENT
 says; :tabnext with a number goes to the tab of that number, as in Vim."
-  (let ((number (if (string= argument "") nil (string-to-number argument))))
+  (let ((number (if (string-empty-p argument) nil (string-to-number argument))))
     (cond ((null number) (vim--tab-step direction))
           ((= direction 1) (vim--tab-number number))
           (t (vim--tab-step (- 0 number))))))
 
 (defun vim--ex-tabnew (argument bang)
   "Make a tab, and open the file ARGUMENT in it when there is one: :tabnew."
-  (when (and (tab-new) (not (string= argument "")))
+  (when (and (tab-new) (not (string-empty-p argument)))
     (find-file-async argument)))
 
 ;; ---------------------------------------------------------------------------
@@ -1598,7 +1582,7 @@ Backspace, or leave."
     (t
      (let* ((at (point)) (text (if (string= key "<ret>") "\n" key))
             (old (if (and (< at (vim--eol at)) (not (string= text "\n"))) (vim--char at) "")))
-       (when (not (string= old "")) (delete-region at (+ at 1)))
+       (when (not (string-empty-p old)) (delete-region at (+ at 1)))
        (goto-char at) (insert text)
        (buffer-put 'vim-replace-stack (cons (list at old (length text)) (buffer-get 'vim-replace-stack)))))))
 
@@ -1660,7 +1644,7 @@ names."
              (pattern-field (vim--ex-field input (+ at 2) delimiter)))
         (when (not pattern-field) (error "Missing search delimiter"))
         (let* ((replacement-field (vim--ex-field input (nth 1 pattern-field) delimiter t))
-               (pattern (if (string= (car pattern-field) "") vim-search-pattern (car pattern-field)))
+               (pattern (if (string-empty-p (car pattern-field)) vim-search-pattern (car pattern-field)))
                (replacement (car replacement-field))
                (flags (substring input (nth 1 replacement-field)))
                (saved-case case-fold-search) (changes nil) (last-line nil))
@@ -1713,7 +1697,7 @@ names."
   (define-key 'vim-replace-map key (list 'vim--replace-key key)))
 ;; The keys made for moving and deleting, as the Vim keys that do the same.
 (dolist (pair '(("<home>" "0") ("<end>" "$") ("<delete>" "x") ("<prior>" "C-b") ("<next>" "C-f")))
-  (define-key 'vim-normal-map (car pair) (list 'vim--key (car (cdr pair)))))
+  (define-key 'vim-normal-map (car pair) (list 'vim--key (cadr pair))))
 (dolist (key '("<esc>" "C-[" "C-c")) (define-key 'vim-insert-map key 'vim-normal-state))
 (define-key 'vim-insert-map "C-w" 'backward-kill-word)
 (define-key 'vim-insert-map "C-h" 'delete-backward-char)

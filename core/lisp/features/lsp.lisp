@@ -120,7 +120,7 @@ one that no longer reads, and stopped.")
   "The first server entry for MODE, its mode default, or nil."
   (let ((found nil) (entries lsp-servers))
     (while (and entries (not found))
-      (if (eq (car (car entries)) mode)
+      (if (eq (caar entries) mode)
           (setq found (car entries)))
       (setq entries (cdr entries)))
     (if found
@@ -141,10 +141,7 @@ Example:
 (defun lsp--language (entry)
   "The language ENTRY names for its mode's files."
   (or (plist-get (nthcdr 3 entry) :language)
-      (let ((mode (symbol-name (car entry))))
-        (if (string-suffix-p "-mode" mode)
-            (substring mode 0 (- (length mode) 5))
-            mode))))
+      (string-remove-suffix "-mode" (symbol-name (car entry)))))
 
 ;; ---------------------------------------------------------------------------
 ;; File names and URIs
@@ -493,10 +490,7 @@ input, without waiting for its answers: the editor is exiting."
 
 (defun lsp--recent (times)
   "The TIMES of falls still within `lsp--restart-window'."
-  (let ((kept nil))
-    (dolist (time times)
-      (if (< (- lsp--now time) lsp--restart-window) (setq kept (cons time kept))))
-    (reverse kept)))
+  (seq-filter (lambda (time) (< (- lsp--now time) lsp--restart-window)) times))
 
 (defun lsp--forget (server)
   "nil, after forgetting what SERVER's process had: its findings, requests,
@@ -1146,13 +1140,9 @@ position of its start; nil when ITEM is neither."
 (defun lsp--locations (result)
   "The places RESULT, an answer to definition or references, gives, as
 `lsp--location' makes them."
-  (let ((places nil))
-    (dolist (item (cond ((mapp result) (list result))
-                        ((vectorp result) (lsp--list result))
-                        (t nil)))
-      (let ((place (lsp--location item)))
-        (if place (setq places (cons place places)))))
-    (reverse places)))
+  (delq nil (mapcar 'lsp--location (cond ((mapp result) (list result))
+                                         ((vectorp result) (lsp--list result))
+                                         (t nil)))))
 
 (defun lsp--jump (server place from)
   "nil, after going to PLACE, (FILE . POSITION) with POSITION in SERVER's unit,
@@ -1277,14 +1267,13 @@ as they came, whose findings now touch RANGE, (START . END)."
 (defun lsp--actions (result)
   "(TITLE . ACTION) for each action of RESULT, an answer to codeAction, that
 can be taken: the preferred first, a title met again numbered."
-  (let ((preferred nil) (others nil) (titled nil))
-    (dolist (item (lsp--list result))
-      (when (and (mapp item) (stringp (map-elt item "title"))
-                 (not (mapp (map-elt item "disabled"))))
-        (if (lsp--true-p (map-elt item "isPreferred"))
-            (setq preferred (cons item preferred))
-            (setq others (cons item others)))))
-    (dolist (item (append (reverse preferred) (reverse others)))
+  (let ((usable (seq-filter (lambda (item)
+                              (and (mapp item) (stringp (map-elt item "title"))
+                                   (not (mapp (map-elt item "disabled")))))
+                            (lsp--list result)))
+        (preferred-p (lambda (item) (lsp--true-p (map-elt item "isPreferred"))))
+        (titled nil))
+    (dolist (item (append (seq-filter preferred-p usable) (seq-remove preferred-p usable)))
       (let* ((title (map-elt item "title"))
              (count 1))
         (while (assoc (if (= count 1) title (format "%s <%d>" title count)) titled)
@@ -1555,10 +1544,10 @@ BUFFER, while point is still there."
             (completion-offer (car span) (nth 1 span) (mapcar 'lsp--candidate entries)
                               (lambda (chosen)
                                 (lsp--complete-extra server
-                                                     (cdr (cdr (assoc (if (consp chosen)
-                                                                          (car chosen)
-                                                                          chosen)
-                                                                      entries)))
+                                                     (cddr (assoc (if (consp chosen)
+                                                                      (car chosen)
+                                                                      chosen)
+                                                                  entries))
                                                      span size buffer)))))))
   nil)
 
@@ -1676,7 +1665,7 @@ gives for its major mode, and show what the server says about it as findings."
         ((and (mapp value) (stringp (lsp--field value "value")))
          (lsp--field value "value"))
         ((vectorp value)
-         (string-join (mapcar 'lsp--documentation (lsp--list value)) "\n\n"))
+         (mapconcat 'lsp--documentation (lsp--list value) "\n\n"))
         (t "")))
 
 (make-mode 'lsp-documentation-mode)
@@ -1902,8 +1891,7 @@ gives for its major mode, and show what the server says about it as findings."
   "The text of an InlayHint label, which may have several parts."
   (cond ((stringp label) label)
         ((vectorp label)
-         (apply 'concat (mapcar (lambda (part) (lsp--field part "value" ""))
-                                (lsp--list label))))
+         (mapconcat (lambda (part) (lsp--field part "value" "")) (lsp--list label)))
         (t "")))
 
 (defun lsp--show-inlay-hints (server result buffer)

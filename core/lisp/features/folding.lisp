@@ -52,10 +52,7 @@ a cons (START . END), or nil when there is none."
 (defun folding--closed-here ()
   "Return the closed folds that start on point's line: those around it, as
 point is never in a fold that is closed."
-  (let ((closed nil))
-    (dolist (fold (folds-at (folding--line-end)))
-      (when (fold-closed-p fold) (setq closed (cons fold closed))))
-    closed))
+  (reverse (seq-filter 'fold-closed-p (folds-at (folding--line-end)))))
 
 (defcommand fold-close () nil
   "Fold the block point is in out of sight, its first line left showing
@@ -159,12 +156,8 @@ START."
 
 (defun folding--without (file entries)
   "Return ENTRIES, those of the session's folding-files, but FILE's."
-  (let ((kept nil))
-    (when (listp entries)
-      (dolist (entry entries)
-        (unless (and (consp entry) (equal (car entry) file))
-          (setq kept (cons entry kept)))))
-    (reverse kept)))
+  (when (listp entries)
+    (seq-remove (lambda (entry) (and (consp entry) (equal (car entry) file))) entries)))
 
 (defun folding--entry ()
   "Return the folds the commands made in the current buffer, as the session

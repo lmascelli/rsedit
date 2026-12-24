@@ -11,19 +11,11 @@
 ;; Going along the tabs
 ;; ---------------------------------------------------------------------------
 
-(defun tabs--position (tab tabs)
-  "The place of TAB in TABS, from 0, or nil."
-  (let ((at 0) (found nil))
-    (dolist (each tabs)
-      (when (and (null found) (equal each tab)) (setq found at))
-      (setq at (+ at 1)))
-    found))
-
 (defun tabs--beside (count)
   "The number of the tab COUNT places after the selected one along the bar,
 round its ends; before it when COUNT is negative."
   (let* ((tabs (tab-list))
-         (at (tabs--position (selected-tab) tabs)))
+         (at (seq-position tabs (selected-tab))))
     (nth (mod (+ at count) (length tabs)) tabs)))
 
 (defcommand tab-next (&optional count) ("p")
@@ -55,10 +47,7 @@ Example:
 (defun tabs--names-but-selected ()
   "The names of the tabs but the selected one, the most recently selected
 first."
-  (let ((here (selected-tab)) (names nil))
-    (dolist (tab (tab-list t))
-      (unless (equal tab here) (setq names (cons (tab-name tab) names))))
-    (reverse names)))
+  (mapcar 'tab-name (remove (selected-tab) (tab-list t))))
 
 (defcommand tab-switch () nil
   "Ask for a tab by name, completing over the others, the most recently
@@ -67,7 +56,7 @@ With nothing typed, the tab selected before this one."
   (let ((names (tabs--names-but-selected)))
     (minibuffer-read "Switch to tab:"
                      (lambda (name)
-                       (cond ((string= name "") nil)
+                       (cond ((string-empty-p name) nil)
                              ((member name (mapcar 'tab-name (tab-list)))
                               (tab-select name))
                              (t (tab-new name))))
@@ -86,7 +75,7 @@ buffer has makes one."
   (let ((names (if arg (all-buffer-names) (listed-buffer-names))))
     (minibuffer-read "Switch to buffer in other tab:"
                      (lambda (name)
-                       (unless (string= name "")
+                       (unless (string-empty-p name)
                          (unless (member name (all-buffer-names)) (buffer-create name))
                          (when (tab-new) (switch-to-buffer name))))
                      (lambda (input) (fuzzy-filter input names))

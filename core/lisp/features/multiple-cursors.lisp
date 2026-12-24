@@ -113,7 +113,7 @@
                (ranges (if (and (mc--valid-p) (use-region-p))
                            (buffer-get 'mc--ranges)
                          (list seed)))
-               (first (car (car ranges)))
+               (first (caar ranges))
                (last-end (nth 1 (car (reverse ranges))))
                (scan (scan-buffer (buffer-substring start end) nil
                                   (if (eq direction 'all) (+ mc--limit 1) 10000)))
@@ -222,7 +222,7 @@
 
 (defun mc--paste (text)
   "Paste TEXT at all cursors."
-  (unless (string= text "") (mc--edit text 0)))
+  (unless (string-empty-p text) (mc--edit text 0)))
 
 (defcommand mc--yank nil nil
   "Insert the most recent kill at all cursors."
@@ -252,7 +252,7 @@
           (goto-char (nth 1 range))
           (funcall motion (or count 1))
           (let ((at (point)))
-            (when (and moved (< at (car (car moved)))) (setq ordered nil))
+            (when (and moved (< at (caar moved))) (setq ordered nil))
             (setq moved (cons (list at at (nth 2 range)) moved)))))
       ;; Vertical motion can reorder carets on the first or last line.
       ;; Keep ordinary moves linear, then merge coincident landings.

@@ -89,18 +89,10 @@ being typed is not offered."
 (defun capf--words-except (typed)
   "Every word but TYPED in this buffer and those `listed-buffer-names'
 gives, as (WORD . WHERE), this buffer's first."
-  ;; Consed and reversed: appending would copy the list for every word.
-  (let ((here (current-buffer))
-        (found nil))
-    (dolist (word (buffer-words))
-      (if (not (string= word typed))
-          (setq found (cons (cons word "word") found))))
-    (dolist (name (listed-buffer-names))
-      (if (not (string= name here))
-          (dolist (word (buffer-words name))
-            (if (not (string= word typed))
-                (setq found (cons (cons word name) found))))))
-    (reverse found)))
+  (append (mapcar (lambda (word) (cons word "word")) (remove typed (buffer-words)))
+          (mapcan (lambda (name)
+                    (mapcar (lambda (word) (cons word name)) (remove typed (buffer-words name))))
+                  (remove (current-buffer) (listed-buffer-names)))))
 
 ;; ---------------------------------------------------------------------------
 ;; The shape every source above shares

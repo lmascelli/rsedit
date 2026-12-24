@@ -26,7 +26,7 @@ for minibuffer-read."
 (defun characters--parse (input)
   "Read a Unicode name or up to six hex digits with an optional U+ prefix."
   (let* ((name (upcase (string-trim input)))
-         (hex (if (string-prefix-p "U+" name) (substring name 2) name)))
+         (hex (string-remove-prefix "U+" name)))
     (if (save-match-data (string-match-p "^[0-9A-F]{1,6}$" hex))
         (let ((code 0) (i 0))
           (while (< i (length hex))
@@ -83,8 +83,7 @@ Interactively read a name or hex code. The prefix gives the repeat count."
                       (concat "Code point: " hex)
                       (format "Decimal:    %d" code)
                       (concat "UTF-8:      "
-                        (string-join (mapcar (lambda (b) (format "%02X" b))
-                                             (utf8-bytes text)) " "))
+                        (mapconcat (lambda (b) (format "%02X" b)) (utf8-bytes text) " "))
                       (format "Position:   %d" (point)))))
             (message "Char: %s (%d, %s) %s  point=%d" shown code hex name (point))))))
 

@@ -37,11 +37,7 @@
 
 (defun use-package--args (keyword clauses)
   "Collect the arguments of KEYWORD, in their order across CLAUSES."
-  (let ((args nil))
-    (dolist (clause clauses)
-      (when (eq (car clause) keyword)
-        (setq args (append args (cdr clause)))))
-    args))
+  (mapcan (lambda (clause) (when (eq (car clause) keyword) (cdr clause))) clauses))
 
 (defun use-package--flag (keyword clauses)
   "Read KEYWORD as a switch in CLAUSES, or an idle delay for :defer."

@@ -29,8 +29,8 @@
       (let ((next (buffer-substring (+ end 1) (min (point-max) (+ end 256)))))
         (when (string-match body next)
           (setq limit (+ end (match-end 0))))))
-    (while (and blocks (<= (car (car blocks)) limit))
-      (setq last (max last (cdr (car blocks))))
+    (while (and blocks (<= (caar blocks) limit))
+      (setq last (max last (cdar blocks)))
       (setq blocks (cdr blocks)))
     (min (+ (point-max) 1) (+ last 1))))
 
@@ -54,7 +54,7 @@
                 (let* ((name (match-string group line))
                        (target (+ start (match-beginning group)))
                        (label (if (car rule) (concat (car rule) " / " name) name)))
-                  (while (and rest (< (car (car rest)) start)) (setq rest (cdr rest)))
+                  (while (and rest (< (caar rest) start)) (setq rest (cdr rest)))
                   (while (and ends (< (nth 4 (car ends)) end)) (setq ends (cdr ends)))
                   (when ends (setq end (+ (nth 4 (car ends)) (length (nth 5 (car ends))))))
                   (setq entries

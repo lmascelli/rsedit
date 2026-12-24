@@ -55,7 +55,7 @@
   (beginning-of-line)
   (let* ((column (current-indentation)) (state (syntax-ppss))
          (open (nth 4 state)) (line (current-line))
-         (blank (string= (prog-indent--trim line) ""))
+         (blank (string-empty-p (prog-indent--trim line)))
          (closing (string-match-p "^[ \t]*[\\]}]" line)))
     (cond
      ((or (nth 2 state) (> column 0)) column)

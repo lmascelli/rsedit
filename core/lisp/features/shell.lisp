@@ -76,7 +76,7 @@ output in place of the region; what it says on standard error is left out."
             (delete-region start end)
             (goto-char start)
             (insert output)
-            (when (string= output "")
+            (when (string-empty-p output)
               (message "The command printed nothing: undo brings the region back"))))
         (let ((name (shell-command-start command nil nil nil input)))
           (if name

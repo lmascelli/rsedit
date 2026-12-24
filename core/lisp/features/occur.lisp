@@ -92,7 +92,7 @@ directory. The list fills in as the files are read."
   "Like `grep', in DIRECTORY; the pattern is asked for next."
   (minibuffer-read "Search for:"
                    (lambda (pattern)
-                     (unless (string= pattern "")
+                     (unless (string-empty-p pattern)
                        (let ((buffer (grep--scan pattern directory nil)))
                          (if buffer (occur--display buffer)))))
                    nil

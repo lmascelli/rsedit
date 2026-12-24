@@ -38,7 +38,7 @@
                                          (line-number-at-point) (length ranges)))
       (set-major-mode 'wdired-mode)
       (set-buffer-read-only nil)
-      (goto-char (or start (car (car ranges))))
+      (goto-char (or start (caar ranges)))
       (message "Wdired: C-c C-p preview   C-c C-c apply   C-c C-k discard")))))
 
 (defun wdired--move (backward)
@@ -49,7 +49,7 @@
       (dolist (r ranges)
         (when (and (not next) (if backward (< (car r) here) (> (car r) here)))
           (setq next (car r))))
-      (when ranges (goto-char (or next (car (car ranges))))))))
+      (when ranges (goto-char (or next (caar ranges)))))))
 
 (defcommand wdired-next-field () nil "Go to the next editable field." (wdired--move nil))
 (defcommand wdired-previous-field () nil "Go to the previous editable field." (wdired--move t))

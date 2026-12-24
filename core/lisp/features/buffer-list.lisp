@@ -120,7 +120,7 @@ A function of a buffer name may also return its group label.")
 
 (defun buffer-list--accept (name filters)
   "Apply FILTERS together, most recent first."
-  (while (and filters (buffer-list--matches name (car (car filters)) (cdr (car filters))))
+  (while (and filters (buffer-list--matches name (caar filters) (cdar filters)))
     (setq filters (cdr filters)))
   (null filters))
 
@@ -168,10 +168,7 @@ its name, with the root after it when another one listed has the same name."
   (let ((items nil))
     (when (eq buffer-list-sort-key 'recent)
       (let ((allowed (listed--map names)))
-        (setq names nil)
-        (dolist (name (recent-buffer-names))
-          (when (map-elt allowed name) (setq names (cons name names))))
-        (setq names (reverse names))))
+        (setq names (seq-filter (lambda (name) (map-elt allowed name)) (recent-buffer-names)))))
     (dolist (name names)
       (when (and (major-mode name) (buffer-list--accept name filters))
         (let* ((size (buffer-list--size name))
@@ -207,9 +204,9 @@ its name, with the root after it when another one listed has the same name."
     (dolist (item items)
       (setq size-width (max size-width (+ 1 (length (nth 3 item))))))
     (while items
-      (let* ((group (car (car items))) (hidden (and group (member group closed)))
+      (let* ((group (caar items)) (hidden (and group (member group closed)))
              (members nil))
-        (while (and items (equal group (car (car items))))
+        (while (and items (equal group (caar items)))
           (setq members (cons (car items) members) items (cdr items)))
         (when group
           (setq at (+ at 1) rows (cons group rows))
@@ -292,11 +289,8 @@ its name, with the root after it when another one listed has the same name."
       (if (null names) (message "No visible buffers")
           (minibuffer-read "Jump to buffer:"
             (lambda (target)
-              (let ((line 0) (found nil))
-                (dolist (row (buffer-list--rows))
-                  (setq line (+ line 1))
-                  (when (equal target (buffer-list--live row)) (setq found line)))
-                (if found (goto-line found) (message "No such visible buffer"))))
+              (let ((at (seq-position (mapcar 'buffer-list--live (buffer-list--rows)) target)))
+                (if at (goto-line (+ at 1)) (message "No such visible buffer"))))
             (lambda (input) (fuzzy-filter input names)) nil)))))
 
 (defcommand buffer-list-other-window () nil
@@ -371,21 +365,17 @@ its name, with the root after it when another one listed has the same name."
 
 (defun buffer-list--marked (mark)
   "Visible live buffers carrying MARK, in display order."
-  (let ((out nil))
-    (dolist (row (buffer-list--rows))
-      (let ((name (buffer-list--live row)))
-        (when (and name (if (equal mark "S") (buffer-get 'buffer-list--save name)
-                            (equal (buffer-list--mark-of name) mark)))
-          (setq out (cons row out)))))
-    (reverse out)))
+  (seq-filter (lambda (row)
+                (let ((name (buffer-list--live row)))
+                  (and name (if (equal mark "S") (buffer-get 'buffer-list--save name)
+                                (equal (buffer-list--mark-of name) mark)))))
+              (buffer-list--rows)))
 
 (defun buffer-list--targets ()
   "Use visible selections, falling back to point only when no selection exists."
   (or (buffer-list--marked ">")
-      (unless (catch 'hidden
-                (dolist (name (all-buffer-names))
-                  (when (equal (buffer-list--mark-of name) ">") (throw 'hidden t)))
-                nil)
+      (unless (cl-some (lambda (name) (equal (buffer-list--mark-of name) ">"))
+                       (all-buffer-names))
         (when (buffer-list--name-here) (list (buffer-list--row))))))
 
 ;; Filters and groups are properties of the listing. The same names remain
@@ -480,12 +470,8 @@ its name, with the root after it when another one listed has the same name."
         (when (and (> at 0) (stringp row)) (setq group row))
         (setq at (- at 1)))
       (if (not group) (message "Use G to group buffers")
-          (if (member group closed)
-              (let ((kept nil))
-                (dolist (item closed)
-                  (unless (equal item group) (setq kept (cons item kept))))
-                (buffer-put 'buffer-list--closed kept))
-              (buffer-put 'buffer-list--closed (cons group closed)))
+          (buffer-put 'buffer-list--closed
+                      (if (member group closed) (remove group closed) (cons group closed)))
           (buffer-list--draw group)))))
 
 (defun buffer-list--bulk (kind &optional pattern)
@@ -655,7 +641,7 @@ name no buffer has."
   (let ((names (if arg (all-buffer-names) (listed-buffer-names))))
     (minibuffer-read "Switch to buffer:"
                      (lambda (name)
-                       (cond ((string= name "") nil)
+                       (cond ((string-empty-p name) nil)
                              ((member name (all-buffer-names)) (switch-to-buffer name))
                              (t (buffer-create name)
                                 (switch-to-buffer name))))

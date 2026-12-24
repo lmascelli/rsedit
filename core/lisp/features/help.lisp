@@ -36,7 +36,7 @@ it again: (KIND ARGUMENTS...).")
 
 (defun help--first-line (text)
   "The first line of TEXT, or an empty string when there is none."
-  (if (or (null text) (string= text ""))
+  (if (or (null text) (string-empty-p text))
       ""
       (car (string-lines text))))
 
@@ -177,7 +177,7 @@ its page shows on a line of its own: see `help--call'."
            ""
            (if arguments
                (concat "A hook. Its functions are called with "
-                       (string-join (mapcar 'help--name arguments) " ") ".")
+                       (mapconcat 'help--name arguments " ") ".")
                "A hook. Its functions are called with no arguments.")
            (if (eq (nth 2 declared) 'global)
                "It runs only the functions added for every mode, with nil."
@@ -288,13 +288,11 @@ its page shows on a line of its own: see `help--call'."
 
 (defun help--named-keymap-lines (prefix)
   "Describe the named keymaps reached through PREFIX."
-  (apply 'append
-         (mapcar (lambda (name)
-                   (list (concat "  Named keymap: " (help--name name))
-                         (concat "  Prefixes: "
-                                 (string-join (keymap-prefixes name) ", "))
-                         ""))
-                 (prefix-keymaps prefix))))
+  (mapcan (lambda (name)
+            (list (concat "  Named keymap: " (help--name name))
+                  (concat "  Prefixes: " (string-join (keymap-prefixes name) ", "))
+                  ""))
+          (prefix-keymaps prefix)))
 
 (defun help--prefix-lines (prefix)
   "What PREFIX continues with and which named keymaps it reaches."
@@ -510,28 +508,28 @@ its page shows on a line of its own: see `help--call'."
 (defcommand describe-function () nil
   "Ask for a function or macro, starting with the name at point if known."
   (minibuffer-read "Describe function:"
-                   (lambda (name) (unless (string= name "") (help-function name)))
+                   (lambda (name) (unless (string-empty-p name) (help-function name)))
                    'help--function-candidates
                    :initial (help--initial-name 'function (help--symbol-at-point))))
 
 (defcommand describe-variable () nil
   "Ask for a variable or hook, starting with the name at point if known."
   (minibuffer-read "Describe variable:"
-                   (lambda (name) (unless (string= name "") (help-variable name)))
+                   (lambda (name) (unless (string-empty-p name) (help-variable name)))
                    'help--variable-candidates
                    :initial (help--initial-name 'variable (help--symbol-at-point))))
 
 (defcommand where-is-command () nil
   "Ask which command to locate, and say which keys reach it."
   (minibuffer-read "Where is command:"
-                   (lambda (name) (unless (string= name "") (help-where-is name)))
+                   (lambda (name) (unless (string-empty-p name) (help-where-is name)))
                    'help--command-candidates
                    nil))
 
 (defcommand apropos () nil
   "Ask for a regular expression and list every name that matches it."
   (minibuffer-read "Apropos (regexp):"
-                   (lambda (pattern) (unless (string= pattern "") (help-apropos pattern)))
+                   (lambda (pattern) (unless (string-empty-p pattern) (help-apropos pattern)))
                    nil
                    nil))
 

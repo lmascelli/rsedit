@@ -110,7 +110,7 @@ or the home when there is none."
             ;; stripped when the page is shown.
             (let ((text (shell-command-to-string
                          (format "man -P cat %s 2>/dev/null" arguments))))
-              (if (or (null text) (string= text "")) nil text)))))))
+              (if (or (null text) (string-empty-p text)) nil text)))))))
 
 (defun manpage--located-p (located)
   "Whether LOCATED, what man -w printed, is the path of a page."
@@ -118,7 +118,7 @@ or the home when there is none."
   ;; that apologises and exits 0.
   (and located
        (let ((trimmed (string-trim located)))
-         (and (not (string= trimmed ""))
+         (and (not (string-empty-p trimmed))
               (string= "/" (substring trimmed 0 1))))))
 
 ;; ---------------------------------------------------------------------------
@@ -309,11 +309,7 @@ job's name. A build already running is replaced."
 in the background first."
   (stop-worker manpage-index-job)
   (setq manpage--building-for nil)
-  (setq manpage--names (let ((names nil))
-                         (mapc (lambda (directory)
-                                 (setq names (append names (manpage--names-in directory))))
-                               manpage-path)
-                         names))
+  (setq manpage--names (mapcan 'manpage--names-in manpage-path))
   (setq manpage--names-for manpage-path)
   manpage--names)
 
@@ -328,7 +324,7 @@ in the background first."
 (defcommand manpage-prompt () nil
   "Find and show a page from the editor or plugin manuals. C-h m."
   (minibuffer-read "rsedit manual page:"
-                   (lambda (name) (unless (string= name "") (manpage-rsedit name)))
+                   (lambda (name) (unless (string-empty-p name) (manpage-rsedit name)))
                    'manpage--rsedit-candidates
                    nil))
 
@@ -338,7 +334,7 @@ in the background first."
               (equal manpage--building-for manpage-path))
     (manpage--reindex))
   (minibuffer-read "System manual page:"
-                   (lambda (name) (unless (string= name "") (manpage-system name)))
+                   (lambda (name) (unless (string-empty-p name) (manpage-system name)))
                    'manpage--system-candidates
                    nil))
 

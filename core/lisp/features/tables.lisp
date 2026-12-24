@@ -164,10 +164,8 @@ Example:
      ((string-prefix-p "|-" line) 'sep)
      ((tables--border-p line) (if (string-match-p "=" line) 'hsep 'sep))
      (t
-      (let ((inside (substring line 1)))
-        (when (string-suffix-p "|" inside)
-          (setq inside (substring inside 0 (- (length inside) 1))))
-        (mapcar 'string-trim (split-string inside "|")))))))
+      (mapcar 'string-trim
+              (split-string (string-remove-suffix "|" (substring line 1)) "|"))))))
 
 (defun tables--merge (lines)
   "One row from LINES, the rows of a grid table between two borders: each
@@ -181,7 +179,7 @@ cell the text of its column on all of them, one line after another."
       (let ((parts nil))
         (dolist (line lines)
           (let ((cell (nth column line)))
-            (when (and cell (not (string= cell "")))
+            (when (and cell (not (string-empty-p cell)))
               (setq parts (cons cell parts)))))
         (setq cells (cons (string-join (reverse parts) " ") cells)))
       (setq column (+ column 1)))
@@ -196,7 +194,7 @@ BEFORE are the lines of the row above TEXT, parsed."
          (last-pipe (car (last pipes))))
     (if (and last-pipe
              (> column last-pipe)
-             (string= (string-trim (substring text (+ last-pipe 1))) ""))
+             (string-empty-p (string-trim (substring text (+ last-pipe 1)))))
         (list item 'end (length before))
         (let ((count 0)
               (opened nil))
@@ -263,10 +261,7 @@ separator; TEXTS the lines as they are."
 
 (defun tables--rows (items)
   "The rows of ITEMS, without the separators."
-  (let ((rows nil))
-    (dolist (item items)
-      (unless (symbolp item) (setq rows (cons item rows))))
-    (reverse rows)))
+  (seq-remove 'symbolp items))
 
 (defun tables--columns (items)
   "How many columns ITEMS have: as many as the cells of the longest row."
@@ -319,7 +314,7 @@ not count."
     ;; A row of text is told by its first cell that is not empty.
     (while (and row (not other))
       (let ((cell (car row)))
-        (cond ((string= cell "") nil)
+        (cond ((string-empty-p cell) nil)
               ((and (string-match-p tables--cookie-regexp cell)
                     (not (string= cell "<>")))
                (setq cookies (+ cookies 1)))
@@ -344,7 +339,7 @@ cookies, or nil: ALIGN left, right, center or nil, WIDTH a number or nil."
     (while (< column columns)
       (let ((cell (or (nth column found) "")))
         (setq cookies
-              (cons (if (string= cell "")
+              (cons (if (string-empty-p cell)
                         (cons nil nil)
                         (save-match-data
                           (if (string-match tables--cookie-regexp cell)
@@ -354,7 +349,7 @@ cookies, or nil: ALIGN left, right, center or nil, WIDTH a number or nil."
                                             ((string= align "r") 'right)
                                             ((string= align "c") 'center)
                                             (t nil))
-                                      (if (string= width "") nil (string-to-number width))))
+                                      (if (string-empty-p width) nil (string-to-number width))))
                               (cons nil nil))))
                     cookies)))
       (setq column (+ column 1)))
@@ -383,7 +378,7 @@ cookie in COOKIES, from COOKIE-ROW, says, or right where
               (rest row))
           (while cells
             (let ((cell (car rest)))
-              (if (and cell (not (string= cell "")))
+              (if (and cell (not (string-empty-p cell)))
                   (progn
                     (setq counted (cons (+ (car cells) 1) counted))
                     (setq found (cons (if (tables--number-p cell) (+ (car numbers) 1) (car numbers))
@@ -640,7 +635,7 @@ there is one, and each within its cookie's width in COOKIES."
                          (apply '+ naturals))
                       limit))))
     (dolist (natural naturals)
-      (let ((width (cdr (car cookies))))
+      (let ((width (cdar cookies)))
         (when (and width (> natural width)) (setq fits nil)))
       (setq cookies (cdr cookies)))
     fits))
@@ -758,9 +753,7 @@ Example:
       (let ((rule (if (and grid (eq row 'hsep)) "=" "-"))
             (end (if grid "+" "|")))
         (concat indentation end
-                (string-join (mapcar (lambda (width) (make-string (+ width 2) rule))
-                                      widths)
-                              "+")
+                (mapconcat (lambda (width) (make-string (+ width 2) rule)) widths "+")
                 end))
       (let ((cells nil)
             (rest row)
@@ -816,7 +809,7 @@ after them too when AFTER is non-nil."
         (let* ((close (or (nth (+ field 1) pipes) (length text)))
                (raw (substring text (+ open 1) close)))
           (+ open 1
-             (if (string= (string-trim raw) "")
+             (if (string-empty-p (string-trim raw))
                  (min 1 (length raw))
                  (- (length raw) (length (string-trim-left raw)))))))))
 
@@ -1066,10 +1059,10 @@ point, which goes to the line it begins; the table is a grid table then."
              (before (string-trim-right (substring cell 0 at)))
              (after (string-trim-left (substring cell at)))
              ;; Just past a break, another makes an empty line: a `\' of its own.
-             (head (cond ((string= before "") "\\")
+             (head (cond ((string-empty-p before) "\\")
                          ((string-match-p tables--break-regexp before) (concat before " \\"))
                          (t (concat before "\\"))))
-             (text (if (string= after "") head (concat head " " after))))
+             (text (if (string-empty-p after) head (concat head " " after))))
         (list kind
               (tables--set items index (tables--put-cell row field text))
               (list index field (tables--non-blank head) t)
@@ -1161,7 +1154,7 @@ a column whose other cells are not numbers in more than half of them, else 0."
             (numbers 0))
         (dolist (row rows)
           (let ((cell (or (nth column row) "")))
-            (unless (string= cell "")
+            (unless (string-empty-p cell)
               (setq filled (+ filled 1))
               (when (tables--number-p cell) (setq numbers (+ numbers 1))))))
         (setq blanks (cons (if (and (> filled 0) (<= (* 2 numbers) filled)) "" 0) blanks)))
@@ -1237,7 +1230,7 @@ symbol empty."
     (or (deref kept)
         (let ((text (deref cell)))
           (when (string= text "#ERROR") (error "@%d$%d holds an error" row column))
-          (reset kept (cond ((string= text "") 'empty)
+          (reset kept (cond ((string-empty-p text) 'empty)
                             ((tables--number-p text) (tables--number text))
                             (t text)))))))
 
@@ -1271,10 +1264,8 @@ with -1 or +1 after it for a row further up or down."
           (rules (nth 3 sheet)))
       ;; Counted from ROW: up from the last above it, or down from the first
       ;; below.
-      (unless (string= from "")
-        (let ((over 0))
-          (dolist (rule rules)
-            (when (< rule row) (setq over (+ over 1))))
+      (unless (string-empty-p from)
+        (let ((over (seq-count (lambda (rule) (< rule row)) rules)))
           (setq count (if (string= from "-") (- (+ over 1) count) (+ over count)))))
       (let ((above (if (>= count 1) (nth (- count 1) rules) nil)))
         (cond ((null above) (error "no separator @%s" spec))
@@ -1297,13 +1288,8 @@ from COLUMN; nil is COLUMN."
    ((string-match-p "^<+$" spec) (length spec))
    ((string-match-p "^>+$" spec) (+ (- (nth 1 sheet) (length spec)) 1))
    (t
-    (let ((wanted (downcase spec))
-          (at 0)
-          (found nil))
-      (dolist (name (nth 4 sheet))
-        (setq at (+ at 1))
-        (when (and (null found) (string= name wanted)) (setq found at)))
-      (or found (error "no column $%s" spec))))))
+    (let ((at (seq-position (nth 4 sheet) (downcase spec))))
+      (if at (+ at 1) (error "no column $%s" spec))))))
 
 (defun tables--split-reference (text)
   "(ROW COLUMN) of TEXT, @ROW$COLUMN: the texts after the @ and the $, nil for
@@ -1478,7 +1464,7 @@ digits after the point, or as many as it has when nil, and nothing for nil."
                  (setq split (cons (cons (match-string 1 formula)
                                          (string-trim (match-string 2 formula)))
                                    split)))
-                ((not (string= (string-trim formula) ""))
+                ((not (string-empty-p (string-trim formula)))
                  (error "no formula: %s" (string-trim formula)))))
         split))))
 
@@ -1669,11 +1655,11 @@ SOURCE is \"\"."
                         (setq kept (cons formula kept)))
                        (found nil)
                        (t (setq found t)
-                          (unless (string= source "")
+                          (unless (string-empty-p source)
                             (setq kept (cons (cons (car formula) source) kept))))))
                (reverse kept)))
            lines)))
-    (if (or found (string= source ""))
+    (if (or found (string-empty-p source))
         changed
         (let ((lines (reverse changed)))
           (reverse (cons (append (car lines) (list (cons target source))) (cdr lines)))))))
@@ -1726,10 +1712,9 @@ is, and one with none goes."
                (setq texts
                      (cons (concat (if text (tables--indentation-of text) indentation)
                                    "#+TBLFM: "
-                                   (string-join (mapcar (lambda (formula)
-                                                          (concat (car formula) "=" (cdr formula)))
-                                                        formulas)
-                                                "::"))
+                                   (mapconcat (lambda (formula)
+                                                (concat (car formula) "=" (cdr formula)))
+                                              formulas "::"))
                            texts)))))
       (setq rest (cdr rest)))
     (tables--write (+ last 1) old (reverse texts))))
@@ -1790,7 +1775,7 @@ fill those only."
 
 (defun tables--text-key (cell)
   "CELL in lower case, or nil for an empty one."
-  (if (string= cell "") nil (downcase cell)))
+  (if (string-empty-p cell) nil (downcase cell)))
 
 (defun tables--date-key (cell)
   "A number that grows with the date in CELL, YYYY-MM-DD, or DD/MM/YYYY with /,
@@ -2063,7 +2048,7 @@ number when more than half of those with text are one, else text."
          (numbers 0))
     (dolist (index (tables--group (car read) items (car (nth 2 read))))
       (let ((cell (or (nth field (nth index items)) "")))
-        (unless (string= cell "")
+        (unless (string-empty-p cell)
           (setq filled (+ filled 1))
           (when (tables--date-key cell) (setq dates (+ dates 1)))
           (when (tables--number-p cell) (setq numbers (+ numbers 1))))))

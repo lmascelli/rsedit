@@ -10,12 +10,7 @@
 
 (defun winner--push (key config)
   "Keep CONFIG at the front of the current tab's KEY stack."
-  (let ((left (max 0 winner-history-size)) (kept nil))
-    (dolist (item (cons config (tab-get key)))
-      (when (> left 0)
-        (setq kept (cons item kept))
-        (setq left (- left 1))))
-    (tab-put key (reverse kept))))
+  (tab-put key (seq-take (cons config (tab-get key)) winner-history-size)))
 
 (defun winner--record (config)
   "Queue the previous CONFIG before the window change hook runs."

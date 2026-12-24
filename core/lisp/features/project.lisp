@@ -151,12 +151,8 @@ or the working directory."
 (defun project--marked-above (start)
   "The root the first entry of `project-markers' found above START gives, nil
 when none is found, or timeout while the disk has not answered."
-  (catch 'found
-    (dolist (entry project-markers)
-      (let ((root (locate-dominating-file start entry
-                      (if (eq project-root-strategy 'topmost) 'topmost 'nearest))))
-        (if root (throw 'found root))))
-    nil))
+  (let ((which (if (eq project-root-strategy 'topmost) 'topmost 'nearest)))
+    (cl-some (lambda (entry) (locate-dominating-file start entry which)) project-markers)))
 
 (defun project--resolve (start origin)
   "Resolve START using a declared root, the opening project or the markers."
@@ -235,11 +231,7 @@ Example:
 (defun project-known-projects ()
   "Return the roots of the projects known, newest first: those a project
 command ran in, in this run or an earlier one, then those declared by hand."
-  (let ((all (session-value 'project-known)))
-    (dolist (root (project--declared))
-      (unless (member root all)
-        (setq all (append all (list root)))))
-    all))
+  (seq-uniq (append (session-value 'project-known) (project--declared))))
 
 (defun project--current ()
   "The current project's root, remembered as known, or nil after saying why
@@ -309,19 +301,13 @@ Example:
   "Whether one of `project-buffer-name-rules' gives BUFFER to ROOT. RULES,
 when given, are those rules made for ROOT already, as `project--rules-of'
 makes them."
-  (catch 'found
-    (dolist (rule (or rules (project--rules-of root)))
-      (if (string-match-p rule buffer)
-          (throw 'found t)))
-    nil))
+  (cl-some (lambda (rule) (string-match-p rule buffer))
+           (or rules (project--rules-of root))))
 
 (defun project--ignored-p (buffer)
   "Whether BUFFER belongs to no project: an editor's own, or a prompt's."
   (or (memq (buffer-role buffer) '(prompt completion))
-      (catch 'found
-        (dolist (pattern project-buffer-ignore)
-          (if (string-match-p pattern buffer) (throw 'found t)))
-        nil)))
+      (cl-some (lambda (pattern) (string-match-p pattern buffer)) project-buffer-ignore)))
 
 ;; What a buffer is to the projects is kept in its data, under project--found,
 ;; as ((GENERATION NAME PLACE) ANSWER), and asked again only when one of the
@@ -643,11 +629,8 @@ its hooks. An existing buffer has already run those hooks."
 (defun project--could-be-named-p (buffer)
   "Whether a rule of `project-buffer-name-rules' could give BUFFER to some
 project, whatever its name."
-  (catch 'found
-    (dolist (rule project-buffer-name-rules)
-      (if (string-match-p (project--rule-any rule) buffer)
-          (throw 'found t)))
-    nil))
+  (cl-some (lambda (rule) (string-match-p (project--rule-any rule) buffer))
+           project-buffer-name-rules))
 
 (defun project--rule-any (rule)
   "RULE with each %p made a pattern any project's name matches."
@@ -699,12 +682,7 @@ Example:
 
 (defun project--other-buffers (root)
   "The buffers of ROOT but the current one, best first."
-  (let ((here (current-buffer))
-        (found nil))
-    (dolist (buffer (project-buffers root))
-      (unless (equal buffer here)
-        (setq found (cons buffer found))))
-    (reverse found)))
+  (remove (current-buffer) (project-buffers root)))
 
 ;; The buffers the open buffer prompt offers, found when it opened: while it
 ;; is open the prompt is the current buffer.
@@ -726,7 +704,7 @@ and switch to it."
             (minibuffer-read (format "Switch to buffer in %s:"
                                      (project--abbreviate root))
                              (lambda (buffer)
-                               (cond ((string= buffer "") nil)
+                               (cond ((string-empty-p buffer) nil)
                                      ((member buffer (all-buffer-names))
                                       (switch-to-buffer buffer))
                                      (t (message "No buffer %s" buffer))))
@@ -811,10 +789,10 @@ buffers with unsaved changes are asked about once more, all together."
          (format "Kill %s buffers of %s?" (length buffers)
                  (project--abbreviate root))
          (lambda ()
-           (let ((modified nil))
-             (dolist (buffer buffers)
-               (if (and (buffer-file-name buffer) (buffer-modified-p buffer))
-                   (setq modified (cons buffer modified))))
+           (let ((modified (seq-filter (lambda (buffer)
+                                         (and (buffer-file-name buffer)
+                                              (buffer-modified-p buffer)))
+                                       buffers)))
              (if (null modified)
                  (project--kill buffers)
                  (yes-or-no
@@ -823,21 +801,14 @@ buffers with unsaved changes are asked about once more, all together."
                   (lambda () (project--kill buffers))
                   (lambda ()
                     (project--kill
-                     (project--without-all modified buffers)))))))))))
+                     (seq-remove (lambda (buffer) (member buffer modified))
+                                 buffers)))))))))))
 
 (defcommand project-kill-buffers () nil
   "Kill every buffer of the current project, after asking; the buffers with
 unsaved changes are asked about once more, all together."
   (let ((root (project--current)))
     (if root (project--ask-kill root))))
-
-(defun project--without-all (items list)
-  "LIST without the elements in ITEMS."
-  (let ((kept nil))
-    (dolist (element list)
-      (unless (member element items)
-        (setq kept (cons element kept))))
-    (reverse kept)))
 
 ;; ---------------------------------------------------------------------------
 ;; Finding a file
@@ -878,7 +849,7 @@ unsaved changes are asked about once more, all together."
                  (message "Still listing the files of %s: %s so far" root found)))
           (minibuffer-read (format "Find file in %s:" (project--abbreviate root))
                            (lambda (path)
-                             (unless (string= path "")
+                             (unless (string-empty-p path)
                                (project--open path root)))
                            'project-find-file--candidates
                            nil nil "project-find-file")))))
@@ -901,7 +872,7 @@ relative to the root."
   "Ask PROMPT about ROOT, and call COMMAND with the answer, at ROOT."
   (minibuffer-read (format "%s (%s):" prompt (project--abbreviate root))
                    (lambda (answer)
-                     (unless (string= answer "")
+                     (unless (string-empty-p answer)
                        (with-directory root
                                        (lambda () (funcall command answer)))))
                    nil nil nil key))
@@ -974,11 +945,8 @@ under the current project's root, as `grep-regexp' does."
 
 (defun project--recent-files (root)
   "The files of `recent-files' under ROOT, newest first, relative to it."
-  (let ((found nil))
-    (dolist (path (recent-files))
-      (if (string-prefix-p root path)
-          (setq found (cons (substring path (length root)) found))))
-    (reverse found)))
+  (mapcar (lambda (path) (string-remove-prefix root path))
+          (seq-filter (lambda (path) (string-prefix-p root path)) (recent-files))))
 
 (defcommand project-find-recent-file () nil
   "Ask for one of the recent files under the current project's root, by any
@@ -991,7 +959,7 @@ part of its path relative to the root, and open it."
           (minibuffer-read (format "Recent file in %s:"
                                    (project--abbreviate root))
                            (lambda (path)
-                             (unless (string= path "")
+                             (unless (string-empty-p path)
                                (project--open path root)))
                            'project-find-recent-file--candidates
                            nil nil "project-find-recent-file")))))
@@ -1061,7 +1029,7 @@ more; else make it one, named after it, and ask the key there."
       (message "No projects known yet: a C-x p command in one makes it known")
       (minibuffer-read "Switch to project:"
                        (lambda (answer)
-                         (unless (string= answer "")
+                         (unless (string-empty-p answer)
                            (let ((root (project--directory answer)))
                              (if (file-directory-p root)
                                  (project--switch-to root)
@@ -1089,7 +1057,7 @@ and no longer a root if it was declared with `project-declare-root'."
       (message "No projects known")
       (minibuffer-read "Forget project:"
                        (lambda (answer)
-                         (unless (string= answer "")
+                         (unless (string-empty-p answer)
                            (let ((root (project--directory answer)))
                              (project--drop root 'project-known)
                              (project--drop root 'project-declared-roots)
@@ -1172,7 +1140,7 @@ was made from, until it is shown there again."
       (let* ((history (window-history window))
              (oldest (car (last history))))
         (if (and start (equal oldest start))
-            (setq history (reverse (cdr (reverse history)))))
+            (setq history (butlast history)))
         (dolist (buffer (cons (window-buffer window) history))
           (setq pairs (cons buffer (cons t pairs))))))
     (apply 'make-map pairs)))

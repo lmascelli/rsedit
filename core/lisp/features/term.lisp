@@ -82,15 +82,12 @@ which programs it has. M-x term and M-x eshell offer these with C-u.
 
 Example:
   (mapcar 'car (term-installed-shells eshell-shells))"
-  (let ((programs (host-executables))
-        (found nil))
+  (let ((programs (host-executables)))
     (if (null programs)
         shells
-        (progn
-          (dolist (shell shells)
-            (when (term--installed-p (plist-get (cdr shell) :program) programs)
-              (setq found (cons shell found))))
-          (reverse found)))))
+        (seq-filter (lambda (shell)
+                      (term--installed-p (plist-get (cdr shell) :program) programs))
+                    shells))))
 
 (defun term--default-shell ()
   "The shell M-x term runs without C-u, as `term-shells' says."

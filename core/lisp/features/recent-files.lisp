@@ -18,7 +18,7 @@ its path, and open it."
       (message "No recent files")
       (minibuffer-read "Recent file:"
                        (lambda (path)
-                         (if (string= path "")
+                         (if (string-empty-p path)
                              (message "No file chosen")
                              (find-file-async path)))
                        'find-recent-file--candidates

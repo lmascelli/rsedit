@@ -41,7 +41,7 @@ line of text between two of border.")
   (let ((name (cond ((null value) nil)
                     ((stringp value) value)
                     (t (symbol-name value)))))
-    (if (and name (not (string= name ""))) name nil)))
+    (if (and name (not (string-empty-p name))) name nil)))
 
 (defun floating-minibuffer-prompt (prompt on-confirm on-change on-cancel
                                    &optional mode key role)

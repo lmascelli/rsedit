@@ -85,7 +85,7 @@
   "Move to the previous nonblank MATLAB code line and return its trimmed code."
   (beginning-of-line)
   (let ((code ""))
-    (while (and (string= code "") (> (point) (point-min)))
+    (while (and (string-empty-p code) (> (point) (point-min)))
       (backward-char)
       (setq code (prog-indent--trim (matlab--code))))
     code))
@@ -98,7 +98,7 @@
 (defun matlab--block-column (clause)
   "Return the matching block column for CLAUSE before point."
   (let ((depth 0) (code (matlab--previous)) (column nil))
-    (while (and (null column) (not (string= code "")))
+    (while (and (null column) (not (string-empty-p code)))
       (cond
        ((string-match-p "^end[ \t]*[;,]?$" code) (setq depth (+ depth 1)))
        ((matlab--opens-block-p code)
@@ -152,7 +152,7 @@
          ((or (matlab--opens-block-p before)
               (string-match-p "^(else|elseif|case|otherwise|catch)\\b" before))
           (+ base width))
-         ((string= before "") 0)
+         ((string-empty-p before) 0)
          (t base)))))))
 
 (add-auto-mode "\\.m$" 'matlab-mode)

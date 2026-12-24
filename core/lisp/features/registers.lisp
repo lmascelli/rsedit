@@ -43,10 +43,7 @@
 
 (defun registers--without (key entries)
   "Remove KEY from ENTRIES without changing their order."
-  (let ((kept nil))
-    (dolist (entry entries)
-      (unless (equal key (car entry)) (setq kept (cons entry kept))))
-    (reverse kept)))
+  (seq-remove (lambda (entry) (equal key (car entry))) entries))
 
 (defun registers--store (entry)
   "Replace the register named in ENTRY, releasing its old position."

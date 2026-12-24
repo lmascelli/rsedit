@@ -51,7 +51,7 @@
   "Colour as a string a heredoc whose marker is DELIMITER, from <<DELIMITER, or
 <<-DELIMITER, or the marker quoted, to the line holding DELIMITER alone.
 DELIMITER is a word, without white space or quotes."
-  (when (or (string= delimiter "") (string-match-p "[ \t\r\n'\"]" delimiter))
+  (when (or (string-empty-p delimiter) (string-match-p "[ \t\r\n'\"]" delimiter))
     (error "A heredoc delimiter must be a nonempty word without whitespace or quotes"))
   (unless (member delimiter (get 'bash-mode 'heredoc-delimiters))
     (dolist (dash '("" "-"))
@@ -111,7 +111,7 @@ DELIMITER is a word, without white space or quotes."
 
 (defun bash--find (stack kind)
   "Return the tail of STACK headed by KIND, or nil."
-  (while (and stack (not (eq (car (car stack)) kind))) (setq stack (cdr stack)))
+  (while (and stack (not (eq (caar stack) kind))) (setq stack (cdr stack)))
   stack)
 
 (defun bash--scan-code (code stack)
@@ -137,7 +137,7 @@ DELIMITER is a word, without white space or quotes."
                 command nil))
          ((string= token "}") (setq stack (cdr (bash--find stack 'brace)) command nil))
          ((and (string= token ")") (not pattern))
-          (when (and stack (eq (car (car stack)) 'subshell)) (setq stack (cdr stack)))
+          (when (and stack (eq (caar stack) 'subshell)) (setq stack (cdr stack)))
           (setq command nil))
          ((and command (member token '("else" "elif" "then" "do"))) (setq command t))
          ((and command (member token '("if" "for" "while" "until" "select" "case")))
@@ -186,7 +186,7 @@ DELIMITER is a word, without white space or quotes."
         (if heredocs
             (when (string= (if (nth 1 (car heredocs))
                               (substring text (or (string-match-p "[^\t]" text) (length text))) text)
-                          (car (car heredocs)))
+                          (caar heredocs))
               (setq heredocs (cdr heredocs)))
             (let* ((lexed (bash--lex-line text quote)) (code (car lexed)))
               (setq quote (nth 1 lexed) stack (bash--scan-code code stack)
@@ -201,7 +201,7 @@ DELIMITER is a word, without white space or quotes."
                        ((string-match-p "^(done|do)\\b" code) 'loop)
                        ((string-match-p "^esac\\b" code) 'case)
                        ((string-prefix-p "}" code) 'brace)
-                       ((and stack (eq (car (car stack)) 'subshell) (string-prefix-p ")" code)) 'subshell)))
+                       ((and stack (eq (caar stack) 'subshell) (string-prefix-p ")" code)) 'subshell)))
            (closing (if kind (bash--find stack kind))))
       (cond ((or heredocs quote) existing)
             (closing (nth 1 (car closing)))

@@ -70,7 +70,7 @@ what it would do.")
               ;; Cleared and drawn whole, every time: a few lines, and
               ;; nothing to drift.
               (clear-virtual-text preview-category)
-              (if (and (equal command "string-rectangle") (not (string= text "")))
+              (if (and (equal command "string-rectangle") (not (string-empty-p text)))
                   (preview--rectangle text))))))))
 
 (defun preview--refresh ()

@@ -26,22 +26,15 @@ monochrome.lisp puts them on monochrome-theme.")
 
 (defun theme--directories ()
   "The directories of `theme-path' that are there, in its order."
-  (let ((found nil))
-    (mapc (lambda (directory)
-            (if (and (stringp directory) (file-directory-p directory))
-                (setq found (cons directory found))))
-          (if (boundp 'theme-path) theme-path nil))
-    (reverse found)))
+  (seq-filter (lambda (directory) (and (stringp directory) (file-directory-p directory)))
+              (if (boundp 'theme-path) theme-path nil)))
 
 (defun theme--file (name)
   "The file of the theme called NAME: the first in `theme-path', or nil."
-  (let ((found nil))
-    (mapc (lambda (directory)
-            (let ((file (concat (file-name-as-directory directory) name ".lisp")))
-              (if (and (null found) (file-exists-p file))
-                  (setq found file))))
-          (theme--directories))
-    found))
+  (cl-find-if 'file-exists-p
+              (mapcar (lambda (directory)
+                        (concat (file-name-as-directory directory) name ".lisp"))
+                      (theme--directories))))
 
 (defun theme--name-of (file)
   "The theme name a file is called, or nil if it is not a theme file."
@@ -53,14 +46,8 @@ monochrome.lisp puts them on monochrome-theme.")
 ;; Read from the directories: listing the themes loads none of them.
 (defun available-themes ()
   "The names of the themes in `theme-path', sorted, each once."
-  (let ((names nil) (unique nil))
-    (dolist (directory (theme--directories))
-      (dolist (file (list-dir directory))
-        (let ((name (theme--name-of file)))
-          (when name (setq names (cons name names))))))
-    (dolist (name (sort names 'string<))
-      (unless (equal name (car unique)) (setq unique (cons name unique))))
-    (reverse unique)))
+  (sort (seq-uniq (delq nil (mapcar 'theme--name-of (mapcan 'list-dir (theme--directories)))))
+        'string<))
 
 (defun theme--symbol (name)
   "The symbol a theme called NAME defines."
@@ -181,7 +168,7 @@ and a space.")
                 (setq theme--saved-faces
                       (mapcar (lambda (face)
                                 (let ((style (face-style face)))
-                                  (list face (car style) (nth 1 style) (cdr (cdr style)))))
+                                  (list face (car style) (nth 1 style) (cddr style))))
                               (list-faces))))
               (let ((faces (theme--faces name)))
                 (if faces

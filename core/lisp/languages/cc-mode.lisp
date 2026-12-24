@@ -33,12 +33,11 @@
   "C keywords, including the C11 and C23 additions.")
 
 (defconst cpp-keywords
-  (append (let ((shared nil))
-            (dolist (word c-keywords)
-              (unless (member word '("restrict" "_Alignas" "_Alignof" "_Atomic" "_Generic"
-                                     "_Noreturn" "_Static_assert" "_Thread_local" "typeof" "typeof_unqual"))
-                (setq shared (append shared (list word)))))
-            shared)
+  (append (seq-remove (lambda (word)
+                        (member word '("restrict" "_Alignas" "_Alignof" "_Atomic" "_Generic"
+                                       "_Noreturn" "_Static_assert" "_Thread_local" "typeof"
+                                       "typeof_unqual")))
+                      c-keywords)
     '("and" "and_eq" "asm" "bitand" "bitor" "catch" "class" "co_await"
       "co_return" "co_yield" "compl" "concept" "const_cast" "consteval"
       "constinit" "decltype" "delete" "dynamic_cast" "explicit" "export"
@@ -62,11 +61,7 @@
   "C primitive types and common standard-library typedefs.")
 
 (defconst cpp-types
-  (append (let ((shared nil))
-            (dolist (word c-types)
-              (unless (member word '("_Bool" "_Complex" "_Imaginary"))
-                (setq shared (append shared (list word)))))
-            shared)
+  (append (seq-remove (lambda (word) (member word '("_Bool" "_Complex" "_Imaginary"))) c-types)
           '("char8_t"))
   "Primitive and standard types offered in C++ buffers.")
 
@@ -222,7 +217,7 @@ item rather than going on with a statement."
          (code (prog-indent--code))
          (before (prog-indent--trim (substring code 0 (- open line-start)))))
     ;; A brace alone on its line: what it follows is the line above.
-    (when (string= before "")
+    (when (string-empty-p before)
       (let ((previous (prog-indent--previous)))
         (setq before (if previous (nth 2 previous) ""))))
     (if (or (string-match-p "\\benum\\b" before)

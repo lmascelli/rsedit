@@ -265,9 +265,9 @@ Example:
                  (let ((save-restriction--start
                         (marker-position (car save-restriction--ends)))
                        (save-restriction--end
-                        (marker-position (car (cdr save-restriction--ends)))))
+                        (marker-position (cadr save-restriction--ends))))
                    (delete-marker (car save-restriction--ends))
-                   (delete-marker (car (cdr save-restriction--ends)))
+                   (delete-marker (cadr save-restriction--ends))
                    (if (and save-restriction--start save-restriction--end)
                        (narrow-to-region save-restriction--start
                                          save-restriction--end)

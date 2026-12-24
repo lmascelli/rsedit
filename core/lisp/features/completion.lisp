@@ -553,13 +553,7 @@ ITEMS, the candidates it has found so far, while it still asks its sources."
 
 (defun completion--position (value items)
   "Where the candidate VALUE is in ITEMS, or 0 when it is not there."
-  (let ((index 0)
-        (found nil))
-    (dolist (item items)
-      (if (and (null found) (equal (completion-value item) value))
-          (setq found index))
-      (setq index (+ index 1)))
-    (if found found 0)))
+  (or (cl-position value items :key 'completion-value :test 'equal) 0))
 
 (defun completion-next ()
   "Select the next candidate, wrapping round at the end."

@@ -66,13 +66,11 @@ names it."
 
 (defun findings--visible (found severity producer fresh)
   "Keep matching findings in store order."
-  (let ((out nil))
-    (dolist (item found)
-      (when (and (or (not severity) (eq severity (plist-get item :severity)))
-                 (or (not producer) (eq producer (plist-get item :producer)))
-                 (not (and fresh (plist-get item :stale))))
-        (setq out (cons item out))))
-    (reverse out)))
+  (seq-filter (lambda (item)
+                (and (or (not severity) (eq severity (plist-get item :severity)))
+                     (or (not producer) (eq producer (plist-get item :producer)))
+                     (not (and fresh (plist-get item :stale)))))
+              found))
 
 (defun findings--draw (buffer)
   "Rebuild BUFFER. Track the cursor and the last visited entry separately."
@@ -124,7 +122,7 @@ names it."
        (set-buffer-modified-p nil)
        (set-buffer-read-only t)
        (results-put "findings" path (reverse entries) buffer resume)
-       (goto-line (or target (and here (car (car rows))) 1))))))
+       (goto-line (or target (and here (caar rows)) 1))))))
 
 (defun findings--reset ()
   "Clear all filters on this listing."

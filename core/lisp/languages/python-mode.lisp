@@ -117,8 +117,8 @@ PRESERVE-DEDENT is non-nil."
          ((string-match-p "\\\\[ \t]*$" before) (+ statement (indent-width)))
          ;; Indentation is Python syntax: keep a written dedent instead of
          ;; moving a following top-level statement back into the last body.
-         ((and preserve-dedent (not (string= code "")) (< existing base)) existing)
-         ((and (string= code "") (string-match-p "^(return|raise|break|continue|pass)\\b" before))
+         ((and preserve-dedent (not (string-empty-p code)) (< existing base)) existing)
+         ((and (string-empty-p code) (string-match-p "^(return|raise|break|continue|pass)\\b" before))
           (max 0 (- base (indent-width))))
          (t statement)))))))
 

@@ -46,7 +46,7 @@
   "Keep written Markdown indentation, and continue a list item's body on a new line."
   (beginning-of-line)
   (let ((column (current-indentation)))
-    (if (and (string= (prog-indent--trim (current-line)) "")
+    (if (and (string-empty-p (prog-indent--trim (current-line)))
              (> (point) (point-min)))
         (progn
           (backward-char)

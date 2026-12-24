@@ -362,7 +362,7 @@ code."
       (beginning-of-line)
       (let* ((start (point)) (column (current-indentation))
              (code (prog-indent--trim (prog-indent--code))))
-        (unless (string= code "") (setq found (list start column code)))))
+        (unless (string-empty-p code) (setq found (list start column code)))))
     found))
 
 (defun prog-indent--under (open closing)

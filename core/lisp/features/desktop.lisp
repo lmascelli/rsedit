@@ -51,7 +51,7 @@ Never save their text or launch a process.")
 
 (defun desktop--check (data)
   "Check the entire desktop DATA before asking for confirmation or saving."
-  (unless (and (consp data) (consp (cdr data)) (null (cdr (cdr data)))
+  (unless (and (consp data) (consp (cdr data)) (null (cddr data))
                (tab-state-valid-p (car data)))
     (signal 'error (list "Invalid desktop data")))
   (let ((files (nth 1 data)))
@@ -64,13 +64,12 @@ Never save their text or launch a process.")
 
 (defun desktop--store (name)
   "Write NAME including requests still pending when the user saves."
-  (let ((files (desktop--files)) (paths nil))
+  (let ((files (desktop--files)))
     (dolist (queue (list desktop--queue desktop--later desktop--failed))
       (dolist (path queue) (setq files (map-insert files path t))))
-    (dolist (path (map-keys files))
-      (when (desktop--allowed path) (setq paths (cons path paths))))
     (state-file-write "desktops" name desktop--header
-      (desktop--check (list (desktop--tabs (tab-state-get)) (reverse paths))))))
+      (desktop--check (list (desktop--tabs (tab-state-get))
+                            (seq-filter 'desktop--allowed (map-keys files)))))))
 
 (defun desktop--legacy ()
   "Convert old session rows to tabs with a single scratch window."
