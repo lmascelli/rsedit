@@ -3,8 +3,9 @@
 //! its groups afterwards, in characters. The data is per thread, and the
 //! searches of a buffer (`around_point.rs`) record theirs here too, in
 //! positions of the buffer. And `regexp-opt`, which makes one pattern of a
-//! list of words, `regexp-quote`, which makes one of a string, and
-//! `replace-regexp-in-string`.
+//! list of words, `regexp-quote`, which makes one of a string,
+//! `replace-regexp-in-string`, and the `string-trim` family with Emacs's
+//! regexps.
 //!
 //! Design: `doc/architettura-editor.typ, <dati-corrispondenza>`.
 use super::*;
@@ -56,6 +57,20 @@ fn byte_of(text: &str, char: usize) -> Option<usize> {
         .nth(char)
 }
 
+/// Returns PATTERN compiled, or `invalid-regexp` with the reason.
+///
+/// Compiled once per pattern, not once per call: the modules call this per
+/// file or per line of output, and compiling costs a hundred times what
+/// matching does.
+pub(super) fn compiled<B: BufferTrait>(
+    pattern: &str,
+) -> Result<std::sync::Arc<regex::Regex>, EvalError<EditorState<B>>> {
+    crate::text::search::compiled(pattern).map_err(|why| EvalError::Signal {
+        symbol: ELispExp::symbol("invalid-regexp".into()),
+        data: ELispExp::proper_list(vec![ELispExp::string(why)]),
+    })
+}
+
 /// Runs REGEXP against STRING from character START, the three taken from
 /// ARGS, and returns every group's span in characters, or `None` for no match.
 ///
@@ -89,13 +104,7 @@ fn search<B: BufferTrait>(
         }
     };
 
-    // Compiled once per pattern, not once per call: the modules call this per
-    // file or per line of output, and compiling costs a hundred times what
-    // matching does.
-    let compiled = crate::text::search::compiled(&pattern).map_err(|why| EvalError::Signal {
-        symbol: ELispExp::symbol("invalid-regexp".into()),
-        data: ELispExp::proper_list(vec![ELispExp::string(why.to_string())]),
-    })?;
+    let compiled = compiled(&pattern)?;
 
     // From START, but with `^` still meaning the start of the *string*: the
     // engine is handed the whole of it and told where to begin, which is the
@@ -508,8 +517,101 @@ primitive!(replace_regexp_in_string, args, env, ctx, {
     Ok(ELispExp::string(replaced?))
 });
 
+pub const STRING_TRIM_DOC: &str = "(string-trim STRING &optional TRIM-LEFT TRIM-RIGHT): Return \
+         STRING without what TRIM-LEFT matches at its start and what TRIM-RIGHT matches at its end, \
+         two regexps as `string-match' takes them. A nil one takes off white space, as the \
+         interpreter's `string-trim' does: spaces, tabs, newlines and the rest of Unicode's.\n\n\
+         Example:\n\
+         (string-trim \"  a b \\n\")          ; \"a b\"\n\
+         (string-trim \"--a--\" \"-+\" \"-+\")    ; \"a\"";
+
+pub const STRING_TRIM_LEFT_DOC: &str = "(string-trim-left STRING &optional REGEXP): Return \
+         STRING without what REGEXP matches at its start, or without the white space there when \
+         REGEXP is nil.\n\n\
+         Example:\n\
+         (string-trim-left \"  a b  \")     ; \"a b  \"\n\
+         (string-trim-left \"aab\" \"a\")     ; \"ab\"";
+
+pub const STRING_TRIM_RIGHT_DOC: &str = "(string-trim-right STRING &optional REGEXP): Return \
+         STRING without what REGEXP matches at its end, starting as early as it can, or without \
+         the white space there when REGEXP is nil.\n\n\
+         Example:\n\
+         (string-trim-right \"  a b  \")     ; \"  a b\"\n\
+         (string-trim-right \"aXbXc\" \"X.*\") ; \"a\"";
+
+/// TEXT without what REGEXP, anchored to the start as Emacs anchors it,
+/// matches there; or without white space for a nil REGEXP.
+fn trim_start<'t, B: BufferTrait>(
+    text: &'t str,
+    regexp: Option<&ELispExp<B>>,
+) -> Result<&'t str, EvalError<EditorState<B>>> {
+    match regexp {
+        Some(regexp) if !regexp.is_nil() => {
+            let source = args::text(Some(regexp))?;
+            let found = compiled(&format!(r"\A(?:{source})"))?.find(text);
+            Ok(found.map_or(text, |m| &text[m.end()..]))
+        }
+        _ => Ok(text.trim_start()),
+    }
+}
+
+/// TEXT without what REGEXP, anchored to the end, matches there, from the
+/// first place such a match starts, as in Emacs; or without white space for
+/// a nil REGEXP.
+fn trim_end<'t, B: BufferTrait>(
+    text: &'t str,
+    regexp: Option<&ELispExp<B>>,
+) -> Result<&'t str, EvalError<EditorState<B>>> {
+    match regexp {
+        Some(regexp) if !regexp.is_nil() => {
+            let source = args::text(Some(regexp))?;
+            let found = compiled(&format!(r"(?:{source})\z"))?.find(text);
+            Ok(found.map_or(text, |m| &text[..m.start()]))
+        }
+        _ => Ok(text.trim_end()),
+    }
+}
+
+/// The STRING the trims take, after checking that ARGS has one and at most
+/// MOST arguments in all; charged as one walk over it.
+fn trimmed_text<B: BufferTrait>(
+    args: &[ELispExp<B>],
+    most: usize,
+    ctx: &EditorState<B>,
+) -> Result<String, EvalError<EditorState<B>>> {
+    if args.is_empty() || args.len() > most {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    let text = args::text(args.first())?;
+    ctx.consume_fuel(walk_fuel(text.len()))?;
+    Ok(text)
+}
+
+primitive!(string_trim, args, _env, ctx, {
+    let text = trimmed_text(args, 3, ctx)?;
+    // The end first, then the start of what is left, as Emacs does: a
+    // TRIM-RIGHT that reaches back into the start wins.
+    let rest = trim_end(&text, args.get(2))?;
+    Ok(ELispExp::string(trim_start(rest, args.get(1))?.to_string()))
+});
+
+primitive!(string_trim_left, args, _env, ctx, {
+    let text = trimmed_text(args, 2, ctx)?;
+    Ok(ELispExp::string(
+        trim_start(&text, args.get(1))?.to_string(),
+    ))
+});
+
+primitive!(string_trim_right, args, _env, ctx, {
+    let text = trimmed_text(args, 2, ctx)?;
+    Ok(ELispExp::string(trim_end(&text, args.get(1))?.to_string()))
+});
+
 /// Registers `string-match`, the primitives of the match data, `regexp-opt`,
-/// `regexp-quote` and `replace-regexp-in-string`.
+/// `regexp-quote`, `replace-regexp-in-string` and the trims.
 ///
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
@@ -526,5 +628,13 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         "replace-regexp-in-string",
         replace_regexp_in_string,
         REPLACE_REGEXP_IN_STRING_DOC,
+    );
+    // After the interpreter's, which take no regexp, and in their place.
+    into.function("string-trim", string_trim, STRING_TRIM_DOC);
+    into.function("string-trim-left", string_trim_left, STRING_TRIM_LEFT_DOC);
+    into.function(
+        "string-trim-right",
+        string_trim_right,
+        STRING_TRIM_RIGHT_DOC,
     );
 }

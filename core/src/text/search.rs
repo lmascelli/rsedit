@@ -600,7 +600,7 @@ fn matches_at<B: BufferTrait>(text: &B, at: usize, chars: &[char], fold: bool) -
 /// `to_lowercase` rather than `eq_ignore_ascii_case`, so that "straße" or
 /// "ÅNGSTRÖM" folds as the rest of the text does; one character can lower-case
 /// to several.
-fn chars_equal(a: char, b: char, fold: bool) -> bool {
+pub(crate) fn chars_equal(a: char, b: char, fold: bool) -> bool {
     a == b || (fold && a.to_lowercase().eq(b.to_lowercase()))
 }
 

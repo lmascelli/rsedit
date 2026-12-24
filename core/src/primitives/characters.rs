@@ -71,6 +71,35 @@ primitive!(char_to_string, args, _env, _ctx, {
     Ok(c.map_or_else(ELispExp::nil, |c| ELispExp::string(c.to_string())))
 });
 
+const CHAR_EQUAL_DOC: &str = "(char-equal C1 C2): Return t if C1 and C2 are the same \
+    character, or the same but for case while `case-fold-search' is non-nil, as the searches \
+    compare them; nil otherwise.\n\n\
+    Example:\n\
+    (char-equal 97 65)                               ; t\n\
+    (let ((case-fold-search nil)) (char-equal 97 65)) ; nil";
+
+/// Returns ARG as a character, or `wrong-type-argument` for anything that
+/// is not the code of one.
+fn character<B: BufferTrait>(arg: &ELispExp<B>) -> Result<char, EvalError<EditorState<B>>> {
+    match arg {
+        ELispExp::Number(n) => scalar(*n),
+        _ => None,
+    }
+    .ok_or_else(|| EvalError::WrongArgumentType {
+        expected: "Character".into(),
+        got: arg.clone(),
+    })
+}
+
+primitive!(char_equal, args, env, _ctx, {
+    exact_arity(args, 2)?;
+    let (a, b) = (character(&args[0])?, character(&args[1])?);
+    let fold = crate::feature::isearch::case_fold(&env);
+    Ok(ELispExp::boolean(crate::text::search::chars_equal(
+        a, b, fold,
+    )))
+});
+
 const STRING_TO_CHAR_DOC: &str = "(string-to-char STRING): Return the Unicode code of the first \
     character in STRING, or zero for an empty string.";
 
@@ -178,6 +207,7 @@ primitive!(unicode_name_candidates, args, _env, ctx, {
 });
 
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
+    into.function("char-equal", char_equal, CHAR_EQUAL_DOC);
     into.function("char-to-string", char_to_string, CHAR_TO_STRING_DOC);
     into.function("string-to-char", string_to_char, STRING_TO_CHAR_DOC);
     into.function("utf8-bytes", utf8_bytes, UTF8_BYTES_DOC);

@@ -57,6 +57,8 @@ WHERE POINT IS
         point-max                 the position after the last character,
                                   or after the part
         line-number-at-point      the number of point's line, from 1
+        line-number-at-pos        the number of a position's line, from 1
+        count-lines               how many lines lie between two positions
         current-line              the text of point's line
         position-to-line-column   a position as a line and a column in
                                   characters, UTF-16 or UTF-8
@@ -67,6 +69,7 @@ WHERE POINT IS
                                   takes
         string-pad                a string padded to such a number of
                                   columns
+        truncate-string-to-width  the part of a string on such columns
         save-excursion            run code, then put point back where it was
         hl-line-mode              highlight point's whole logical line
         global-hl-line-mode       the same, in every buffer
@@ -74,12 +77,15 @@ WHERE POINT IS
     On the `indentation' page:
 
         current-column            the column point is on, from 0
+        move-to-column            go to a column of point's line
 
 READING THE TEXT
     On the `buffers' page:
 
         buffer-string             the whole text of the buffer
         buffer-substring          the text between START and END
+        buffer-substring-no-properties
+                                  the same
 
     On the `completion' page:
 
@@ -148,6 +154,7 @@ SEEING THE BLANKS
     On the `buffers' page:
 
         clear-buffer              the whole text of the buffer
+        erase-buffer              the same, by Emacs's name
 
 KILLING AND YANKING
     What a kill takes goes on the kill ring, for C-y to put back.
@@ -227,6 +234,7 @@ INDENTING
         indent-rigidly-left       shift the region, or the line, left
         indent-rigidly-lines      shift lines FROM to TO by AMOUNT
         indent-line-to            indent this line to COLUMN
+        indent-to                 insert spaces up to COLUMN
         current-indentation       how far a line is indented
         previous-indentation      how far the line above is indented
         indent-width              how many columns a Tab indents by

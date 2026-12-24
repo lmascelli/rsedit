@@ -80,7 +80,6 @@ mod remote;
 mod replace;
 pub(crate) mod results;
 mod scan;
-mod sequences;
 mod session;
 mod sexp;
 pub(crate) mod shell;
@@ -214,7 +213,6 @@ pub fn install_primitives<B: BufferTrait>(
     replace::install(&into);
     results::install(&into);
     scan::install(&into);
-    sequences::install(&into);
     session::install(&into);
     sexp::install(&into);
     processes::install(&into);

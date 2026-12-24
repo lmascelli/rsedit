@@ -15,11 +15,15 @@ SYNOPSIS
     (search-forward STRING &optional BOUND NOERROR COUNT)
     (search-backward STRING &optional BOUND NOERROR COUNT)
     (looking-at REGEXP &optional INHIBIT-MODIFY)
+    (looking-at-p REGEXP)
     (looking-back REGEXP &optional LIMIT GREEDY)
     (scan-buffer PATTERN &optional REGEXP LIMIT BUFFER)
     (regexp-opt WORDS)
     (regexp-quote STRING)
     (replace-regexp-in-string REGEXP REP STRING &optional FIXEDCASE ...)
+    (string-trim STRING &optional TRIM-LEFT TRIM-RIGHT)
+    (string-trim-left STRING &optional REGEXP)
+    (string-trim-right STRING &optional REGEXP)
 
 DESCRIPTION
     A regular expression is a pattern that text matches or does not. C-M-s,
@@ -97,6 +101,15 @@ MATCHING FROM LISP
         (replace-regexp-in-string "[0-9]+" "<\\&>" "a1b22")  ; "a<1>b<22>"
         (replace-regexp-in-string "[A-Z]" "x" "aBc" t)      ; "axc"
 
+    `string-trim' takes off the start of a string what TRIM-LEFT matches
+    there, and off its end what TRIM-RIGHT matches there, as Emacs's does;
+    `string-trim-left' and `string-trim-right' do one end each. The end is
+    trimmed first, from the first place a match reaching the end starts.
+    Without a pattern they take off white space, Unicode's included:
+
+        (string-trim "--a--" "-+" "-+")         ; "a"
+        (string-trim-right "aXbXc" "X.*")       ; "a"
+
     A pattern that is not a valid regular expression is an error,
     `invalid-regexp', rather than a failed match. The match data belongs to
     the thread: a background worker matching strings of its own does not
@@ -121,7 +134,8 @@ SEARCHING A BUFFER FROM LISP
     string as it is, with no character special in it.
 
     `looking-at' says whether the text after point matches, from point,
-    without moving. `looking-back' says whether the text before point
+    without moving; `looking-at-p' asks the same and leaves the match data
+    alone. `looking-back' says whether the text before point
     matches, ending at point, and records the match that starts nearest
     to point; with GREEDY, it stretches that back while it still matches.
     It tries the positions back from point until one matches, so a LIMIT

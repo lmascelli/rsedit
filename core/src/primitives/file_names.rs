@@ -259,6 +259,228 @@ fn path_string<B: BufferTrait>(
     }
 }
 
+// ---------------------------------------------------------------------------
+// The parts of a name as Emacs names them
+// ---------------------------------------------------------------------------
+
+/// Returns NAME without what Emacs's `file-name-version-regexp` matches at
+/// its end: a backup's `~`, `.~1~` or `.~HEAD~1~`.
+fn sans_versions(name: &str) -> &str {
+    static VERSION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:~|\.~[-\w:#@^.]+(?:~[0-9]+)?~)\z").expect("the pattern compiles")
+    });
+    VERSION
+        .find(name)
+        .map_or(name, |found| &name[..found.start()])
+}
+
+/// Where the extension of FILE, a name without its directory, begins: at
+/// its last period, unless that is the first character.
+fn extension_start(file: &str) -> Option<usize> {
+    file.rfind('.').filter(|&at| at > 0)
+}
+
+/// Returns PATH without the extension of its last part, nor a backup's
+/// version, its directory kept as it is written, as Emacs's
+/// `file-name-sans-extension` does.
+fn sans_extension(path: &str) -> String {
+    let name = last_component(path);
+    let file = sans_versions(&name);
+    match extension_start(file) {
+        Some(at) => format!(
+            "{}{}",
+            directory_part(path).unwrap_or_default(),
+            &file[..at]
+        ),
+        None => path.to_string(),
+    }
+}
+
+/// Fails with `wrong-number-of-arguments` unless ARGS holds from LEAST to
+/// MOST of them.
+fn arity<B: BufferTrait>(
+    args: &[ELispExp<B>],
+    least: usize,
+    most: usize,
+) -> Result<(), EvalError<EditorState<B>>> {
+    if (least..=most).contains(&args.len()) {
+        Ok(())
+    } else {
+        Err(EvalError::WrongNumberOfArguments {
+            expected: least,
+            got: args.len(),
+        })
+    }
+}
+
+pub const FILE_NAME_EXTENSION_DOC: &str = "(file-name-extension FILENAME &optional PERIOD): Return \
+         the extension of the last part of FILENAME, what follows its last period unless that \
+         period comes first, without a backup's version, as ~ or .~1~: nil when there is none, \
+         \"\" with PERIOD, which also keeps the period.\n\n\
+         Example:\n\
+         (file-name-extension \"src/main.rs\")    ; \"rs\"\n\
+         (file-name-extension \"notes.txt~\" t)   ; \".txt\"";
+
+primitive!(file_name_extension, args, _env, _ctx, {
+    arity(args, 1, 2)?;
+    let path = path_string(args.first())?;
+    let period = args.get(1).is_some_and(|period| !period.is_nil());
+    let name = last_component(&path);
+    let file = sans_versions(&name);
+    Ok(match extension_start(file) {
+        Some(at) => ELispExp::string(file[at + usize::from(!period)..].to_string()),
+        None if period => ELispExp::string(String::new()),
+        None => ELispExp::nil(),
+    })
+});
+
+pub const FILE_NAME_SANS_EXTENSION_DOC: &str = "(file-name-sans-extension FILENAME): Return \
+         FILENAME without the extension `file-name-extension' finds, nor a backup's version, \
+         its directory kept as it is written.\n\n\
+         Example:\n\
+         (file-name-sans-extension \"/a/notes.txt\")   ; \"/a/notes\"";
+
+primitive!(file_name_sans_extension, args, _env, _ctx, {
+    exact_arity(args, 1)?;
+    Ok(ELispExp::string(sans_extension(&path_string(
+        args.first(),
+    )?)))
+});
+
+pub const FILE_NAME_BASE_DOC: &str = "(file-name-base &optional FILENAME): Return the last part of \
+         FILENAME, the current buffer's file by default, without its extension.\n\n\
+         Example:\n\
+         (file-name-base \"/a/notes.txt\")   ; \"notes\"";
+
+primitive!(file_name_base, args, _env, ctx, {
+    arity(args, 0, 1)?;
+    let path = match args.first().filter(|arg| !arg.is_nil()) {
+        Some(arg) => path_string(Some(arg))?,
+        None => ctx
+            .with_current_buffer(|buf| buf.file_path.clone())
+            .ok_or_else(|| EvalError::WrongArgumentType {
+                expected: "String".into(),
+                got: ELispExp::nil(),
+            })?,
+    };
+    Ok(ELispExp::string(sans_extension(&last_component(&path))))
+});
+
+/// Returns FILENAME as Emacs's `file-relative-name` names it from
+/// DIRECTORY, both absolute and DIRECTORY ending in a separator: climbing
+/// with `..` as far as their common directory, the root included; FILENAME
+/// itself when the two are on different hosts or drives.
+fn relative_name(filename: &str, mut directory: String) -> String {
+    let host = |name: &str| crate::paths::split_remote(name).map(|(host, _)| host.to_string());
+    let drive = |name: &str| crate::paths::is_windows(name).then(|| name[..2].to_ascii_lowercase());
+    if host(filename) != host(&directory) || drive(filename) != drive(&directory) {
+        return filename.to_string();
+    }
+    let filename_directory = as_directory(filename);
+    let mut ancestor = String::from(".");
+    while !(filename_directory.starts_with(&directory) || filename.starts_with(&directory)) {
+        match directory_part(&directory[..directory.len() - 1]) {
+            Some(above) if above.len() < directory.len() => directory = above,
+            _ => return filename.to_string(),
+        }
+        ancestor = if ancestor == "." {
+            "..".into()
+        } else {
+            format!("../{ancestor}")
+        };
+    }
+    match filename.strip_prefix(directory.as_str()) {
+        Some(rest) if ancestor == "." && !rest.is_empty() => rest.to_string(),
+        Some(rest) => format!("{}{rest}", as_directory(&ancestor)),
+        None => ancestor,
+    }
+}
+
+pub const FILE_RELATIVE_NAME_DOC: &str = "(file-relative-name FILENAME &optional DIRECTORY): Return \
+         FILENAME as a name read in DIRECTORY, the working directory by default, both expanded \
+         first: climbing with .. to the directory they share, the root included, as Emacs \
+         does. A FILENAME on another host, or on another drive, comes back expanded.\n\n\
+         Example:\n\
+         (file-relative-name \"/a/b/c\" \"/a/x\")   ; \"../b/c\"";
+
+primitive!(file_relative_name, args, _env, ctx, {
+    arity(args, 1, 2)?;
+    let filename = ctx.expand_path(&path_string(args.first())?);
+    let directory = match args.get(1).filter(|arg| !arg.is_nil()) {
+        Some(arg) => ctx.expand_path(&path_string(Some(arg))?),
+        None => ctx.expand_path(&ctx.default_directory()),
+    };
+    Ok(ELispExp::string(relative_name(
+        &filename,
+        as_directory(&directory),
+    )))
+});
+
+/// Returns NAME with HOME, at its start and followed by a separator or by
+/// nothing, written ~; as it is when HOME is a root. A remote name, which
+/// begins with /ssh:, never begins with a local home.
+fn abbreviated(name: &str, home: &str) -> String {
+    let root = std::path::Path::new(home).parent().is_none();
+    if root {
+        return name.to_string();
+    }
+    match name.strip_prefix(home) {
+        Some("") => "~".into(),
+        Some(rest) if rest.starts_with(std::path::is_separator) => format!("~{rest}"),
+        _ => name.to_string(),
+    }
+}
+
+pub const ABBREVIATE_FILE_NAME_DOC: &str = "(abbreviate-file-name FILENAME): Return FILENAME with \
+         the home directory at its start written ~, unless the home is a root. The name is not \
+         expanded first, and a remote one comes back as it is.\n\n\
+         Example:\n\
+         (abbreviate-file-name (expand-file-name \"~/notes\"))   ; \"~/notes\"";
+
+primitive!(abbreviate_file_name, args, _env, _ctx, {
+    exact_arity(args, 1)?;
+    let name = path_string(args.first())?;
+    let home = crate::paths::expand_path_from_start("~");
+    Ok(ELispExp::string(abbreviated(&name, &home)))
+});
+
+pub const FILE_NAME_CONCAT_DOC: &str = "(file-name-concat DIRECTORY &rest COMPONENTS): Return \
+         DIRECTORY and COMPONENTS joined, with a separator after each but the last unless it \
+         ends in one already; nil and \"\" are left out. Nothing is expanded, nor any doubled \
+         separator taken away.\n\n\
+         Example:\n\
+         (file-name-concat \"src\" \"lib/\" \"main.rs\")   ; \"src/lib/main.rs\"";
+
+primitive!(file_name_concat, args, _env, _ctx, {
+    if args.is_empty() {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: 0,
+        });
+    }
+    let mut parts = Vec::with_capacity(args.len());
+    for arg in args.iter().filter(|arg| !arg.is_nil()) {
+        match arg {
+            ELispExp::String(part) if part.is_empty() => {}
+            ELispExp::String(part) => parts.push(part.to_string()),
+            other => {
+                return Err(EvalError::WrongArgumentType {
+                    expected: "String".into(),
+                    got: other.clone(),
+                });
+            }
+        }
+    }
+    let mut joined = String::new();
+    for (at, part) in parts.iter().enumerate() {
+        joined.push_str(part);
+        if at + 1 < parts.len() && !part.ends_with(std::path::is_separator) {
+            joined.push('/');
+        }
+    }
+    Ok(ELispExp::string(joined))
+});
+
 pub const WORKING_DIRECTORY_DOC: &str = "(working-directory): Return the directory a relative \
          file name is read in, as Emacs' default-directory: the one `with-directory' gives the \
          call running, or else the current buffer's, which `buffer-directory' returns.\n\n\
@@ -438,6 +660,28 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     );
     into.function("match-list", match_list, MATCH_LIST_DOC);
     into.function("expand-file-name", expand_file_name, EXPAND_FILE_NAME_DOC);
+    into.function(
+        "file-name-extension",
+        file_name_extension,
+        FILE_NAME_EXTENSION_DOC,
+    );
+    into.function(
+        "file-name-sans-extension",
+        file_name_sans_extension,
+        FILE_NAME_SANS_EXTENSION_DOC,
+    );
+    into.function("file-name-base", file_name_base, FILE_NAME_BASE_DOC);
+    into.function(
+        "file-relative-name",
+        file_relative_name,
+        FILE_RELATIVE_NAME_DOC,
+    );
+    into.function(
+        "abbreviate-file-name",
+        abbreviate_file_name,
+        ABBREVIATE_FILE_NAME_DOC,
+    );
+    into.function("file-name-concat", file_name_concat, FILE_NAME_CONCAT_DOC);
     // In Rust, not in a module: what a separator and a root are is the
     // platform's to say.
     into.function(

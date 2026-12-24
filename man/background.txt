@@ -5,7 +5,9 @@ SYNOPSIS
     (background-call NAME JOB &optional ON-PROGRESS ON-DONE INTERVAL)
     (run-with-idle-timer SECONDS REPEAT FUNCTION &rest ARGS)
     (run-with-timer SECONDS REPEAT FUNCTION &rest ARGS)
+    (run-at-time TIME REPEAT FUNCTION &rest ARGS)
     (cancel-timer TIMER)
+    (timerp OBJECT)
     (define-worker NAME FIBER &optional INTERVAL)
     (stop-worker NAME)
     (running-workers)
@@ -56,6 +58,15 @@ IDLE TIMERS
 
         (setq my-clock (run-with-timer 0 60 'my-show-the-time))
         (cancel-timer my-clock)
+
+    `run-at-time' is the same with a TIME as Emacs reads one: seconds from
+    now, a string of them ("90", "2 hours 35 min"), a time of today in
+    local time ("11:23pm", "23:23"), t for the next whole multiple of
+    REPEAT, or a time as `float-time' takes it. `timerp' says whether a
+    value is a handle a timer was given, a timer that has run or was
+    stopped included; a handle is a number here, not Emacs's vector.
+
+        (run-at-time "5 min" nil #'message "tea")
 
 FIBERS
     A job is a function of no arguments, called once, or a fiber: a body

@@ -427,6 +427,99 @@ primitive!(clear_buffer, _args, _env, ctx, {
     Ok(super::edits::edited(ctx, happened))
 });
 
+/// Returns ARG as the name of a buffer: a string, as Emacs's `stringp`
+/// wants it.
+fn buffer_name_argument<B: BufferTrait>(
+    arg: &ELispExp<B>,
+) -> Result<String, EvalError<EditorState<B>>> {
+    match arg {
+        ELispExp::String(name) => Ok(name.to_string()),
+        other => Err(EvalError::WrongArgumentType {
+            expected: "String".into(),
+            got: other.clone(),
+        }),
+    }
+}
+
+pub const BUFFER_NAME_DOC: &str = "(buffer-name &optional BUFFER): Return the name of BUFFER, the \
+         current buffer by default, or nil when no buffer has that name any more. A buffer is \
+         its name here, the string `current-buffer' answers, so BUFFER names itself.\n\n\
+         Example:\n\
+         (buffer-name)   ; \"*scratch*\"";
+
+primitive!(buffer_name, args, _env, ctx, {
+    if args.len() > 1 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    match args.first().filter(|arg| !arg.is_nil()) {
+        None => Ok(ELispExp::string(ctx.get_current_buffer_name())),
+        Some(arg) => {
+            let name = buffer_name_argument(arg)?;
+            Ok(if ctx.has_buffer(&name) {
+                ELispExp::string(name)
+            } else {
+                ELispExp::nil()
+            })
+        }
+    }
+});
+
+pub const GET_BUFFER_DOC: &str = "(get-buffer BUFFER-OR-NAME): Return the buffer named \
+         BUFFER-OR-NAME, which is that name here, or nil when there is none.\n\n\
+         Example:\n\
+         (when (get-buffer \"*compilation*\") (switch-to-buffer \"*compilation*\"))";
+
+primitive!(get_buffer, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let name = buffer_name_argument(&args[0])?;
+    Ok(if ctx.has_buffer(&name) {
+        ELispExp::string(name)
+    } else {
+        ELispExp::nil()
+    })
+});
+
+pub const GET_BUFFER_CREATE_DOC: &str = "(get-buffer-create BUFFER-OR-NAME &optional \
+         INHIBIT-BUFFER-HOOKS): Return the buffer named BUFFER-OR-NAME, first making it in \
+         fundamental-mode, without showing it, when there is none, as `buffer-create' makes \
+         one. An empty name is an error; INHIBIT-BUFFER-HOOKS is accepted and changes \
+         nothing.\n\n\
+         Example:\n\
+         (with-current-buffer (get-buffer-create \"*log*\") (lambda () (insert \"done\\n\")))";
+
+primitive!(get_buffer_create, args, env, ctx, {
+    if args.is_empty() || args.len() > 2 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    let name = buffer_name_argument(&args[0])?;
+    if name.is_empty() {
+        return Err(EvalError::Signal {
+            symbol: ELispExp::symbol("error".into()),
+            data: ELispExp::proper_list(vec![ELispExp::string(
+                "Empty string for buffer name is not allowed".into(),
+            )]),
+        });
+    }
+    if !ctx.has_buffer(&name) {
+        ctx.new_buffer_as(&name, None, None, Default::default(), &env);
+    }
+    Ok(ELispExp::string(name))
+});
+
+pub const ERASE_BUFFER_DOC: &str = "(erase-buffer): Delete the whole text of the current buffer \
+         as `clear-buffer' does, narrowed or not: a narrowed buffer is widened first. A \
+         read-only buffer refuses and says so, where Emacs signals buffer-read-only.";
+
+pub const BUFFER_SUBSTRING_NO_PROPERTIES_DOC: &str = "(buffer-substring-no-properties START \
+         END): Return the text between START and END as `buffer-substring' does: a buffer's \
+         text has no properties here, so the two are the same.";
+
 pub const SWITCH_TO_BUFFER_DOC: &str = "(switch-to-buffer BUFFER-NAME): Show the buffer named \
          BUFFER-NAME in the focused window, make it current, and return the name; nil when there \
          is no such buffer, since this does not make one.";
@@ -617,6 +710,18 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     );
     into.function("buffer-get", buffer_get, BUFFER_GET_DOC);
     into.function("buffer-substring", buffer_substring, BUFFER_SUBSTRING_DOC);
+    into.function(
+        "buffer-substring-no-properties",
+        buffer_substring,
+        BUFFER_SUBSTRING_NO_PROPERTIES_DOC,
+    );
+    into.function("buffer-name", buffer_name, BUFFER_NAME_DOC);
+    into.function("get-buffer", get_buffer, GET_BUFFER_DOC);
+    into.function(
+        "get-buffer-create",
+        get_buffer_create,
+        GET_BUFFER_CREATE_DOC,
+    );
     into.function("switch-to-buffer", switch_to_buffer, SWITCH_TO_BUFFER_DOC);
     into.function("current-buffer", current_buffer, CURRENT_BUFFER_DOC);
     into.function("buffer-create", buffer_create, BUFFER_CREATE_DOC);
@@ -644,6 +749,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("buffer-size", buffer_size, BUFFER_SIZE_DOC);
     into.function("buffer-string", buffer_string, BUFFER_STRING_DOC);
     into.function("clear-buffer", clear_buffer, CLEAR_BUFFER_DOC);
+    into.function("erase-buffer", clear_buffer, ERASE_BUFFER_DOC);
     into.function(
         "with-current-buffer",
         with_current_buffer,

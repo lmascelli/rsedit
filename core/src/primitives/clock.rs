@@ -1,5 +1,8 @@
-//! The time of day as Emacs Lisp reads it: `current-time`, `float-time` and
-//! `format-time-string`, with the forms of a time Emacs takes. The local
+//! The time of day as Emacs Lisp reads it: `current-time`, `float-time`,
+//! `format-time-string`, `current-time-string`, `decode-time` and
+//! `encode-time`, the exact arithmetic of `time-add`, `time-subtract`,
+//! `time-less-p` and `time-equal-p`, and `run-at-time`, with the forms of a
+//! time Emacs takes. The local
 //! time zone is the system's, asked of the C library on the Unix systems
 //! whose `struct tm` carries the offset; elsewhere local time is UTC.
 //!
@@ -145,6 +148,8 @@ primitive!(float_time, args, _env, _ctx, {
 struct Zone {
     offset: i128,
     abbreviation: String,
+    /// Whether summer time is in effect, which only the system's zone says.
+    daylight: bool,
 }
 
 impl Zone {
@@ -152,6 +157,7 @@ impl Zone {
         Self {
             offset: 0,
             abbreviation: "UTC".into(),
+            daylight: false,
         }
     }
 
@@ -169,6 +175,7 @@ impl Zone {
         Self {
             offset,
             abbreviation,
+            daylight: false,
         }
     }
 }
@@ -209,6 +216,7 @@ fn local_zone(seconds: i128) -> Option<Zone> {
     Some(Zone {
         offset: i128::from(tm.tm_gmtoff),
         abbreviation,
+        daylight: tm.tm_isdst > 0,
     })
 }
 
@@ -262,6 +270,7 @@ fn fixed_rule(rule: &str) -> Option<Zone> {
     Some(Zone {
         offset: if west { -seconds } else { seconds },
         abbreviation: name.to_string(),
+        daylight: false,
     })
 }
 
@@ -300,6 +309,7 @@ fn zone<B: BufferTrait>(
                 ([first, ELispExp::String(name)], true) => offset(first).map(|offset| Zone {
                     offset,
                     abbreviation: name.to_string(),
+                    daylight: false,
                 }),
                 _ => None,
             }
@@ -645,7 +655,592 @@ primitive!(format_time_string, args, _env, ctx, {
     Ok(ELispExp::string(out))
 });
 
-/// Registers `current-time`, `float-time` and `format-time-string`.
+// ----------------------------------------------------------------------------
+// Exact times: arithmetic, comparison, decoding and encoding
+// ----------------------------------------------------------------------------
+
+/// The form a time was written in, which decides the form of a sum.
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    Integer,
+    Float,
+    List,
+    TicksHz,
+}
+
+/// A time as Emacs holds one, exactly: TICKS / HZ seconds from the epoch.
+#[derive(Clone, Copy)]
+struct Stamp {
+    ticks: i128,
+    hz: i128,
+    form: Form,
+}
+
+const TRILLION: i128 = 1_000_000_000_000;
+
+/// The greatest power of two a float's HZ may be, so that a sum stays inside
+/// an `i128`: a float nearer zero than 2^-74 loses its last bits.
+const FLOAT_SCALE_LIMIT: i32 = 100;
+
+/// N as Emacs reads a float time: TICKS / HZ exactly, HZ the float's
+/// frequency, one over the distance to the next float, or 1 if that is more.
+fn float_stamp(n: f64) -> Stamp {
+    let bits = n.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i32;
+    let fraction = i128::from(bits & ((1 << 52) - 1));
+    let (mantissa, scale) = if exponent == 0 {
+        (fraction, 1074)
+    } else {
+        (fraction | (1 << 52), 1075 - exponent)
+    };
+    let sign = if n.is_sign_negative() { -1 } else { 1 };
+    if n == 0.0 || scale <= 0 {
+        return Stamp {
+            ticks: n as i128,
+            hz: 1,
+            form: Form::Float,
+        };
+    }
+    let (mantissa, scale) = if scale > FLOAT_SCALE_LIMIT {
+        (mantissa >> (scale - FLOAT_SCALE_LIMIT), FLOAT_SCALE_LIMIT)
+    } else {
+        (mantissa, scale)
+    };
+    Stamp {
+        ticks: sign * mantissa,
+        hz: 1 << scale,
+        form: Form::Float,
+    }
+}
+
+/// Reads TIME as Emacs does, exactly: nil for now, in nanoseconds; a
+/// number, whole for whole seconds; a list (HIGH LOW USEC PSEC), whose last
+/// two may be missing; or a pair (TICKS . HZ).
+fn stamp<B: BufferTrait>(time: Option<&ELispExp<B>>) -> Result<Stamp, EvalError<EditorState<B>>> {
+    let Some(time) = time.filter(|time| !time.is_nil()) else {
+        return Ok(Stamp {
+            ticks: Moment::now().0,
+            hz: NANOS,
+            form: Form::List,
+        });
+    };
+    let stamp = match time {
+        ELispExp::Number(n) if n.is_finite() && n.abs() < SECONDS_LIMIT as f64 => {
+            Some(if n.fract() == 0.0 {
+                Stamp {
+                    ticks: *n as i128,
+                    hz: 1,
+                    form: Form::Integer,
+                }
+            } else {
+                float_stamp(*n)
+            })
+        }
+        ELispExp::Cons(_) => {
+            let (items, tail) = time.split_list();
+            if tail.is_nil() && (2..=4).contains(&items.len()) {
+                let parts: Option<Vec<i128>> = items.iter().map(whole).collect();
+                parts.map(|parts| {
+                    let seconds = parts[0] * 65536 + parts[1];
+                    let (ticks, hz) = match parts[2..] {
+                        [] => (seconds, 1),
+                        [usec] => (seconds * 1_000_000 + usec, 1_000_000),
+                        [usec, psec, ..] => {
+                            (seconds * TRILLION + usec * 1_000_000 + psec, TRILLION)
+                        }
+                    };
+                    Stamp {
+                        ticks,
+                        hz,
+                        form: Form::List,
+                    }
+                })
+            } else if let ([ticks], Some(hz)) = (items.as_slice(), whole(&tail)) {
+                whole(ticks).filter(|_| hz > 0).map(|ticks| Stamp {
+                    ticks,
+                    hz,
+                    form: Form::TicksHz,
+                })
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    stamp
+        .filter(|stamp| stamp.ticks.div_euclid(stamp.hz).abs() <= SECONDS_LIMIT)
+        .ok_or_else(|| invalid_time(time))
+}
+
+/// The greatest common divisor of A and B, positive, or 0 for two zeros.
+fn gcd(a: i128, b: i128) -> i128 {
+    let (mut a, mut b) = (a.abs(), b.abs());
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// A + B, or A - B, as (TICKS, HZ), by Emacs 29's `time_arith`: the same HZ
+/// stays; two others give their least common multiple, reduced by what the
+/// sum shares with it, but never below the smaller of the two. None when it
+/// does not fit an `i128`.
+fn arith(a: Stamp, b: Stamp, subtract: bool) -> Option<(i128, i128)> {
+    let b_ticks = if subtract {
+        b.ticks.checked_neg()?
+    } else {
+        b.ticks
+    };
+    if a.hz == b.hz {
+        return Some((a.ticks.checked_add(b_ticks)?, a.hz));
+    }
+    let least = a.hz.min(b.hz);
+    let shared = gcd(a.hz, b.hz);
+    let (fa, fb) = (a.hz / shared, b.hz / shared);
+    let mut hz = fa.checked_mul(b.hz)?;
+    let mut ticks = fb
+        .checked_mul(a.ticks)?
+        .checked_add(fa.checked_mul(b_ticks)?)?;
+    let common = gcd(ticks, hz);
+    if common > 1 {
+        ticks /= common;
+        hz /= common;
+        if hz < least {
+            let scale = least / gcd(hz, least);
+            ticks = ticks.checked_mul(scale)?;
+            hz = hz.checked_mul(scale)?;
+        }
+    }
+    Some((ticks, hz))
+}
+
+/// TICKS / HZ in the form Emacs 29 answers a sum in: a number for whole
+/// seconds; (TICKS . HZ) when either part was written so, or when HZ does
+/// not divide a trillion; (HIGH LOW USEC PSEC) otherwise.
+fn time_value<B: BufferTrait>(ticks: i128, hz: i128, forms: [Form; 2]) -> ELispExp<B> {
+    let number = |n: i128| ELispExp::number(n as f64);
+    if hz == 1 {
+        number(ticks)
+    } else if forms.contains(&Form::TicksHz) || TRILLION % hz != 0 {
+        ELispExp::cons(number(ticks), number(hz))
+    } else {
+        let picos = ticks * (TRILLION / hz);
+        let (seconds, rest) = (picos.div_euclid(TRILLION), picos.rem_euclid(TRILLION));
+        ELispExp::proper_list(vec![
+            number(seconds.div_euclid(65536)),
+            number(seconds.rem_euclid(65536)),
+            number(rest / 1_000_000),
+            number(rest % 1_000_000),
+        ])
+    }
+}
+
+/// The error for a time past what can be computed exactly.
+fn time_overflow<B: BufferTrait>() -> EvalError<EditorState<B>> {
+    EvalError::Signal {
+        symbol: ELispExp::symbol("overflow-error".into()),
+        data: ELispExp::proper_list(vec![ELispExp::string("Time overflow".into())]),
+    }
+}
+
+fn add_or_subtract<B: BufferTrait>(
+    args: &[ELispExp<B>],
+    subtract: bool,
+) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
+    exact_arity(args, 2)?;
+    let (a, b) = (stamp(args.first())?, stamp(args.get(1))?);
+    let (ticks, hz) = arith(a, b, subtract).ok_or_else(time_overflow)?;
+    Ok(time_value(ticks, hz, [a.form, b.form]))
+}
+
+pub const TIME_ADD_DOC: &str = "(time-add A B): Return the sum of the times A and B, exactly, as \
+         Emacs 29 does: a number when it is whole seconds, otherwise (TICKS . HZ) or the list \
+         (HIGH LOW USEC PSEC) of `current-time'. A time is any form `float-time' takes, nil for \
+         now; a number of seconds counts as a time too.\n\n\
+         Example:\n\
+         (time-add 1 2)                   ; 3\n\
+         (time-add '(0 1 500000) 0.5)     ; (0 2 0 0)";
+
+primitive!(time_add, args, _env, _ctx, { add_or_subtract(args, false) });
+
+pub const TIME_SUBTRACT_DOC: &str = "(time-subtract A B): Return the time A less B, exactly, in \
+         the form `time-add' answers in: the difference of two times is a number of seconds, \
+         which is a time as well.\n\n\
+         Example:\n\
+         (time-subtract '(0 5) 7)                   ; -2\n\
+         (float-time (time-subtract nil start))     ; seconds since START";
+
+primitive!(time_subtract, args, _env, _ctx, {
+    add_or_subtract(args, true)
+});
+
+/// Compares A and B exactly; as floats past what an `i128` holds.
+fn compare(a: Stamp, b: Stamp) -> std::cmp::Ordering {
+    match (a.ticks.checked_mul(b.hz), b.ticks.checked_mul(a.hz)) {
+        (Some(left), Some(right)) => left.cmp(&right),
+        _ => (a.ticks as f64 / a.hz as f64).total_cmp(&(b.ticks as f64 / b.hz as f64)),
+    }
+}
+
+/// Whether A and B are the same symbol, which Emacs compares as equal times
+/// without reading either.
+fn same_symbol<B: BufferTrait>(a: &ELispExp<B>, b: &ELispExp<B>) -> bool {
+    matches!((a, b), (ELispExp::Symbol(x), ELispExp::Symbol(y)) if x == y)
+}
+
+pub const TIME_LESS_P_DOC: &str = "(time-less-p A B): Return t if the time A is before the time \
+         B, nil otherwise, comparing them exactly. nil is now.\n\n\
+         Example:\n\
+         (time-less-p deadline nil)   ; t once DEADLINE has passed";
+
+primitive!(time_less_p, args, _env, _ctx, {
+    exact_arity(args, 2)?;
+    if same_symbol(&args[0], &args[1]) && !args[0].is_nil() {
+        return Ok(ELispExp::nil());
+    }
+    let (a, b) = (stamp(args.first())?, stamp(args.get(1))?);
+    Ok(ELispExp::boolean(compare(a, b).is_lt()))
+});
+
+pub const TIME_EQUAL_P_DOC: &str = "(time-equal-p A B): Return t if the times A and B are the \
+         same, exactly, whatever their forms, nil otherwise. nil is now: two nils are equal, \
+         and nil and another time are not.\n\n\
+         Example:\n\
+         (time-equal-p 1 '(0 1))   ; t";
+
+primitive!(time_equal_p, args, _env, _ctx, {
+    exact_arity(args, 2)?;
+    let (a, b) = (&args[0], &args[1]);
+    if a.is_nil() || b.is_nil() {
+        return Ok(ELispExp::boolean(a.is_nil() && b.is_nil()));
+    }
+    if same_symbol(a, b) {
+        return Ok(ELispExp::boolean(true));
+    }
+    Ok(ELispExp::boolean(
+        compare(stamp(Some(a))?, stamp(Some(b))?).is_eq(),
+    ))
+});
+
+/// The whole second of STAMP, rounded down.
+fn second_of(stamp: Stamp) -> i128 {
+    stamp.ticks.div_euclid(stamp.hz)
+}
+
+pub const CURRENT_TIME_STRING_DOC: &str = "(current-time-string &optional TIME ZONE): Return TIME, \
+         now when it is nil, as C's ctime writes it, in English, and ZONE as \
+         `format-time-string' takes it.\n\n\
+         Example:\n\
+         (current-time-string 0 t)   ; \"Thu Jan  1 00:00:00 1970\"";
+
+primitive!(current_time_string, args, _env, ctx, {
+    if args.len() > 2 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 2,
+            got: args.len(),
+        });
+    }
+    let seconds = second_of(stamp(args.first())?);
+    let zone = zone(args.get(1), seconds)?;
+    let what = Formatting {
+        moment: Moment(seconds * NANOS),
+        date: civil(seconds, zone.offset),
+        zone,
+    };
+    let mut out = String::with_capacity(24);
+    write_format(&mut out, "%a %b %e %H:%M:%S %Y", &what, ctx)?;
+    Ok(ELispExp::string(out))
+});
+
+pub const DECODE_TIME_DOC: &str = "(decode-time &optional TIME ZONE FORM): Return TIME, now when it \
+         is nil, in ZONE as `format-time-string' takes it, as the list (SEC MINUTE HOUR DAY MONTH \
+         YEAR DOW DST UTCOFF): DOW 0 for Sunday, DST t in summer time, UTCOFF the seconds east \
+         of UTC. SEC is whole, unless FORM is t: then it is (TICKS . HZ) with TIME's HZ, but for \
+         whole seconds.\n\n\
+         Example:\n\
+         (decode-time 0 t)   ; (0 0 0 1 1 1970 4 nil 0)";
+
+primitive!(decode_time, args, _env, _ctx, {
+    if args.len() > 3 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 3,
+            got: args.len(),
+        });
+    }
+    let stamp = stamp(args.first())?;
+    let seconds = second_of(stamp);
+    let zone = zone(args.get(1), seconds)?;
+    let date = civil(seconds, zone.offset);
+    let number = |n: i128| ELispExp::number(n as f64);
+    let exact = matches!(args.get(2), Some(ELispExp::Symbol(form)) if form.as_str() == "t");
+    let second = if exact && stamp.hz != 1 {
+        let minute = seconds - date.second;
+        ELispExp::cons(number(stamp.ticks - minute * stamp.hz), number(stamp.hz))
+    } else {
+        number(date.second)
+    };
+    Ok(ELispExp::proper_list(vec![
+        second,
+        number(date.minute),
+        number(date.hour),
+        number(date.day),
+        number(date.month),
+        number(date.year),
+        number(date.weekday),
+        ELispExp::boolean(zone.daylight),
+        number(zone.offset),
+    ]))
+});
+
+/// The offset of local time at the local clock time LOCAL, read as the
+/// seconds it would be in UTC: asked again at the moment that gives, as
+/// `mktime` settles an hour that summer time moves.
+fn local_offset(local: i128) -> i128 {
+    let guess = local_zone(local).map_or(0, |zone| zone.offset);
+    local_zone(local - guess).map_or(guess, |zone| zone.offset)
+}
+
+/// Returns VALUE as a whole number of a decoded time, or the error.
+fn field<B: BufferTrait>(value: &ELispExp<B>) -> Result<i128, EvalError<EditorState<B>>> {
+    whole(value).ok_or_else(|| EvalError::WrongArgumentType {
+        expected: "Integer".into(),
+        got: value.clone(),
+    })
+}
+
+pub const ENCODE_TIME_DOC: &str = "(encode-time TIME &rest OBSOLESCENT-ARGUMENTS): Return the time \
+         a decoded TIME names, a list (SEC MINUTE HOUR DAY MONTH YEAR IGNORED DST ZONE) as \
+         `decode-time' gives, ZONE as `format-time-string' takes it: (HIGH LOW) for whole \
+         seconds, (TICKS . HZ) for a SEC with a fraction. Values out of their range carry \
+         over, as the 32nd of a month. The obsolescent form takes SEC MINUTE HOUR DAY MONTH \
+         YEAR as arguments, and ZONE last. DST is not read: an hour summer time repeats is \
+         taken at its first offset.\n\n\
+         Example:\n\
+         (encode-time '(40 46 1 9 9 2001 nil nil t))   ; (15258 51712)";
+
+primitive!(encode_time, args, _env, _ctx, {
+    let (fields, zone_arg) = match args.len() {
+        1 => {
+            let (items, _) = args[0].split_list();
+            if !matches!(args[0], ELispExp::Cons(_)) || items.len() < 6 {
+                return Err(EvalError::WrongArgumentType {
+                    expected: "Decoded time".into(),
+                    got: args[0].clone(),
+                });
+            }
+            let zone = items.get(8).cloned();
+            (items[..6].to_vec(), zone)
+        }
+        n if n >= 6 => (args[..6].to_vec(), (n > 6).then(|| args[n - 1].clone())),
+        n => {
+            return Err(EvalError::WrongNumberOfArguments {
+                expected: 1,
+                got: n,
+            });
+        }
+    };
+    let second = match &fields[0] {
+        ELispExp::Number(_) => stamp(Some(&fields[0]))?,
+        ELispExp::Cons(_) if !fields[0].split_list().1.is_nil() => stamp(Some(&fields[0]))?,
+        other => {
+            return Err(EvalError::WrongArgumentType {
+                expected: "Number or (TICKS . HZ)".into(),
+                got: other.clone(),
+            });
+        }
+    };
+    let [minute, hour, day, month, year] = [1, 2, 3, 4, 5].map(|at| field(&fields[at]));
+    let (minute, hour, day, month, year) = (minute?, hour?, day?, month?, year?);
+    let months = month - 1;
+    let (year, month) = (year + months.div_euclid(12), months.rem_euclid(12) + 1);
+    let local = (days_from_civil(year, month, 1) + day - 1) * 86400 + hour * 3600 + minute * 60;
+    let offset = match zone_arg.as_ref() {
+        None => local_offset(local),
+        Some(zone_arg) if zone_arg.is_nil() => local_offset(local),
+        Some(ELispExp::Symbol(name)) if name.as_str() == "wall" => local_offset(local),
+        Some(zone_arg) => zone(Some(zone_arg), local)?.offset,
+    };
+    let unrepresentable = || EvalError::Signal {
+        symbol: ELispExp::symbol("error".into()),
+        data: ELispExp::proper_list(vec![ELispExp::string(
+            "Specified time is not representable".into(),
+        )]),
+    };
+    let ticks = (local - offset)
+        .checked_mul(second.hz)
+        .and_then(|base| base.checked_add(second.ticks))
+        .filter(|ticks| ticks.div_euclid(second.hz).abs() <= SECONDS_LIMIT)
+        .ok_or_else(unrepresentable)?;
+    let number = |n: i128| ELispExp::number(n as f64);
+    Ok(if second.hz == 1 {
+        ELispExp::proper_list(vec![
+            number(ticks.div_euclid(65536)),
+            number(ticks.rem_euclid(65536)),
+        ])
+    } else {
+        ELispExp::cons(number(ticks), number(second.hz))
+    })
+});
+
+// ----------------------------------------------------------------------------
+// run-at-time
+// ----------------------------------------------------------------------------
+
+/// The words `timer-duration` knows, and the seconds of each.
+const DURATION_WORDS: [(&str, f64); 14] = [
+    ("microsec", 1e-6),
+    ("microsecond", 1e-6),
+    ("millisec", 0.001),
+    ("millisecond", 0.001),
+    ("sec", 1.0),
+    ("second", 1.0),
+    ("min", 60.0),
+    ("minute", 60.0),
+    ("hour", 3600.0),
+    ("day", 86400.0),
+    ("week", 604800.0),
+    ("fortnight", 1209600.0),
+    ("month", 2592000.0),
+    ("year", 31557600.0),
+];
+
+/// The number at the start of TEXT, digits and a point, as
+/// `string-to-number` reads it: 0 when there is none.
+fn leading_number(text: &str) -> f64 {
+    let mut end = 0;
+    let mut point = false;
+    for (at, c) in text.char_indices() {
+        match c {
+            '0'..='9' => end = at + 1,
+            '.' if !point => point = true,
+            _ => break,
+        }
+    }
+    text[..end].parse().unwrap_or(0.0)
+}
+
+/// TEXT as Emacs's `timer-duration` reads it, "2 hours 35 minutes" or
+/// "90", in seconds; None for anything else.
+fn duration_of(text: &str) -> Option<f64> {
+    static PART: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)[ \t]*([0-9.]+)?[ \t]*([a-z]+[a-rt-z])s?[ \t]*")
+            .expect("the pattern compiles")
+    });
+    let mut seconds = Some(0.0);
+    let mut start = 0;
+    while let Some(part) = PART.captures_at(text, start) {
+        let count = part
+            .get(1)
+            .map_or(1.0, |count| leading_number(count.as_str()));
+        let word = &part[2];
+        match DURATION_WORDS.iter().find(|(name, _)| *name == word) {
+            Some((_, size)) => {
+                start = part.get(0).map_or(text.len(), |whole| whole.end());
+                seconds = seconds.map(|seconds| seconds + count * size);
+            }
+            None => {
+                seconds = None;
+                start = text.len();
+            }
+        }
+    }
+    if start == text.len() {
+        seconds
+    } else if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        Some(leading_number(text))
+    } else {
+        None
+    }
+}
+
+/// The time of day at the start of TEXT, as Emacs's `diary-entry-time`
+/// reads it, as HOUR * 100 + MINUTE: "1123", "11:23", "11.23", "11pm",
+/// "11:23pm". None for anything else.
+fn time_of_day(text: &str) -> Option<i128> {
+    static CLOCK: std::sync::LazyLock<[regex::Regex; 3]> = std::sync::LazyLock::new(|| {
+        [
+            r"\A[ \t\n]*([0-9]?[0-9])[:.]?([0-9][0-9])(\b|[^ap])",
+            r"\A[ \t\n]*([0-9]?[0-9])([ap])m\b",
+            r"\A[ \t\n]*([0-9]?[0-9])[:.]([0-9][0-9])([ap])m\b",
+        ]
+        .map(|pattern| regex::Regex::new(pattern).expect("the pattern compiles"))
+    });
+    let number = |text: &str| text.parse::<i128>().ok();
+    if let Some(found) = CLOCK[0].captures(text) {
+        return Some(number(&found[1])? * 100 + number(&found[2])?);
+    }
+    if let Some(found) = CLOCK[1].captures(text) {
+        let noon = if &found[2] == "p" { 1200 } else { 0 };
+        return Some(number(&found[1])? % 12 * 100 + noon);
+    }
+    let found = CLOCK[2].captures(text)?;
+    let noon = if &found[3] == "p" { 1200 } else { 0 };
+    Some(number(&found[1])? % 12 * 100 + number(&found[2])? + noon)
+}
+
+/// Now, in seconds from the epoch, with their fraction.
+fn now_seconds() -> f64 {
+    Moment::now().0 as f64 / NANOS as f64
+}
+
+pub const RUN_AT_TIME_DOC: &str = "(run-at-time TIME REPEAT FUNCTION &rest ARGS): Call FUNCTION \
+         with ARGS at TIME, and then every REPEAT seconds if REPEAT is a number, as \
+         `run-with-timer' does, and return its handle. TIME is nil for now; a number of seconds \
+         from now; a string of them, as \"90\" or \"2 hours 35 min\"; a time of today, as \
+         \"11:23pm\" or \"23:23\", in local time; t, for the next whole multiple of REPEAT \
+         since 1970; or any time `float-time' takes. A TIME passed already runs as soon as can \
+         be.\n\n\
+         Example:\n\
+         (run-at-time \"5 min\" nil #'message \"tea\")";
+
+primitive!(run_at_time, args, env, ctx, {
+    if args.len() < 3 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 3,
+            got: args.len(),
+        });
+    }
+    let invalid_format = || EvalError::Signal {
+        symbol: ELispExp::symbol("error".into()),
+        data: ELispExp::proper_list(vec![ELispExp::string("Invalid time format".into())]),
+    };
+    let delay = match &args[0] {
+        nil if nil.is_nil() => 0.0,
+        ELispExp::Symbol(name) if name.as_str() == "t" => match &args[1] {
+            ELispExp::Number(repeat) if *repeat > 0.0 => {
+                let now = now_seconds();
+                ((now / repeat).floor() + 1.0) * repeat - now
+            }
+            _ => {
+                return Err(EvalError::RuntimeMessage(
+                    "Invalid repetition interval".into(),
+                ));
+            }
+        },
+        ELispExp::Number(seconds) => *seconds,
+        ELispExp::String(text) => match duration_of(text) {
+            Some(seconds) => seconds,
+            None => {
+                let clock = time_of_day(text).ok_or_else(invalid_format)?;
+                let now = now_seconds();
+                let today = civil(now.floor() as i128, local_offset(now.floor() as i128));
+                let local = days_from_civil(today.year, today.month, today.day) * 86400
+                    + clock / 100 * 3600
+                    + clock % 100 * 60;
+                (local - local_offset(local)) as f64 - now
+            }
+        },
+        time => {
+            let at = stamp(Some(time))?;
+            at.ticks as f64 / at.hz as f64 - now_seconds()
+        }
+    };
+    let mut call = vec![ELispExp::number(delay), args[1].clone()];
+    call.extend_from_slice(&args[2..]);
+    super::workers::run_with_timer(&call, env, ctx)
+});
+
+/// Registers the functions of time and `run-at-time`.
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("current-time", current_time, CURRENT_TIME_DOC);
     into.function("float-time", float_time, FLOAT_TIME_DOC);
@@ -654,4 +1249,16 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         format_time_string,
         FORMAT_TIME_STRING_DOC,
     );
+    into.function(
+        "current-time-string",
+        current_time_string,
+        CURRENT_TIME_STRING_DOC,
+    );
+    into.function("decode-time", decode_time, DECODE_TIME_DOC);
+    into.function("encode-time", encode_time, ENCODE_TIME_DOC);
+    into.function("time-add", time_add, TIME_ADD_DOC);
+    into.function("time-subtract", time_subtract, TIME_SUBTRACT_DOC);
+    into.function("time-less-p", time_less_p, TIME_LESS_P_DOC);
+    into.function("time-equal-p", time_equal_p, TIME_EQUAL_P_DOC);
+    into.function("run-at-time", run_at_time, RUN_AT_TIME_DOC);
 }

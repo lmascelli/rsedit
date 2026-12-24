@@ -6,7 +6,8 @@
 //! Design: `doc/architettura-editor.typ, <movimento>`.
 use super::*;
 use crate::buffer::Mark;
-use crate::primitives::args::movement_count;
+use crate::primitives::args::{self, movement_count};
+use crate::primitives::edits::{edited, insert_text};
 use crate::text::positions::{self, Unit};
 use std::cell::Cell;
 
@@ -563,6 +564,147 @@ primitive!(current_column, _args, _env, ctx, {
 });
 
 // ---------------------------------------------------------------------------
+// Lines and columns as Emacs counts them
+// ---------------------------------------------------------------------------
+
+/// Returns ARG as a position of the whole buffer, from 0 to LEN, rounded
+/// down; `None` outside it, for the caller to answer args-out-of-range with
+/// the arguments it was given, as Emacs does.
+fn position_in<B: BufferTrait>(
+    arg: &ELispExp<B>,
+    len: usize,
+) -> Result<Option<usize>, EvalError<EditorState<B>>> {
+    match arg {
+        ELispExp::Number(n) if n.is_finite() => {
+            let n = n.floor();
+            Ok((n >= 0.0 && n <= len as f64).then_some(n as usize))
+        }
+        other => Err(EvalError::WrongArgumentType {
+            expected: "Number".into(),
+            got: other.clone(),
+        }),
+    }
+}
+
+pub const COUNT_LINES_DOC: &str = "(count-lines START END &optional IGNORE-INVISIBLE-LINES): \
+         Return how many lines the text between START and END has, in either order, as Emacs \
+         counts them: its newlines, and one more when it is not empty and does not end in one. \
+         The part the buffer is narrowed to does not matter; a position outside the buffer is \
+         out of range. IGNORE-INVISIBLE-LINES is accepted and changes nothing.\n\n\
+         Example:\n\
+         (count-lines (point-min) (point-max))";
+
+primitive!(count_lines, args, _env, ctx, {
+    if !(2..=3).contains(&args.len()) {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 2,
+            got: args.len(),
+        });
+    }
+    ctx.with_current_buffer(|buf| {
+        let len = buf.text.len();
+        let (Some(a), Some(b)) = (position_in(&args[0], len)?, position_in(&args[1], len)?) else {
+            return Err(args::out_of_range(&args[..2]));
+        };
+        let (start, end) = (a.min(b), a.max(b));
+        let first = buf.text.cursor_1d_to_2d(start).0;
+        let (last, column) = buf.text.cursor_1d_to_2d(end);
+        let unfinished = usize::from(end > start && column > 0);
+        Ok(ELispExp::number((last - first + unfinished) as f64))
+    })
+});
+
+pub const LINE_NUMBER_AT_POS_DOC: &str = "(line-number-at-pos &optional POSITION ABSOLUTE): Return \
+         the number of the line POSITION is on, point by default, counting from 1 at the start \
+         of the part the buffer is narrowed to, or of the buffer when ABSOLUTE is non-nil. A \
+         POSITION outside the buffer is out of range; one outside the narrowed part counts as \
+         its nearer end.\n\n\
+         Example:\n\
+         (line-number-at-pos (point-max))";
+
+primitive!(line_number_at_pos, args, _env, ctx, {
+    if args.len() > 2 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 2,
+            got: args.len(),
+        });
+    }
+    let absolute = args.get(1).is_some_and(|arg| !arg.is_nil());
+    ctx.with_current_buffer(|buf| {
+        let len = buf.text.len();
+        let pos = match args.first().filter(|arg| !arg.is_nil()) {
+            None => buf.text.cursor_pos_1d(),
+            Some(arg) => position_in(arg, len)?.ok_or_else(|| {
+                args::out_of_range(&[
+                    arg.clone(),
+                    ELispExp::number(0.0),
+                    ELispExp::number(len as f64),
+                ])
+            })?,
+        };
+        let (start, pos) = if absolute {
+            (0, pos)
+        } else {
+            (buf.begv(), pos.clamp(buf.begv(), buf.zv()))
+        };
+        let line = buf.text.cursor_1d_to_2d(pos).0 - buf.text.cursor_1d_to_2d(start).0;
+        Ok(ELispExp::number(line as f64 + 1.0))
+    })
+});
+
+/// Returns ARG as a column, a whole number not below 0, as Emacs's
+/// `wholenump` wants it.
+fn natural<B: BufferTrait>(arg: Option<&ELispExp<B>>) -> Result<usize, EvalError<EditorState<B>>> {
+    match arg {
+        // `as` saturates a column past what a `usize` holds.
+        Some(ELispExp::Number(n)) if n.fract() == 0.0 && *n >= 0.0 => Ok(*n as usize),
+        other => Err(EvalError::WrongArgumentType {
+            expected: "Natural number".into(),
+            got: other.cloned().unwrap_or_else(ELispExp::nil),
+        }),
+    }
+}
+
+pub const MOVE_TO_COLUMN_DOC: &str = "(move-to-column COLUMN &optional FORCE): Move point to \
+         COLUMN of its line, counted from 0 as `current-column' counts, every character one \
+         column, or to the line's end when it is shorter, and return the column reached. When \
+         FORCE is t a shorter line is made long enough with spaces; a COLUMN past a million is \
+         then out of range, and a read-only buffer refuses and says so.\n\n\
+         Example:\n\
+         (move-to-column 40 t)";
+
+primitive!(move_to_column, args, _env, ctx, {
+    if args.is_empty() || args.len() > 2 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    let column = natural(args.first())?;
+    let force = matches!(args.get(1), Some(ELispExp::Symbol(force)) if force.as_str() == "t");
+    let (reached, happened) = ctx.with_current_buffer_mut(|buf| {
+        let line = buf.text.cursor_pos().0;
+        let length = buf.text.line_length(line);
+        let end = buf.text.cursor_2d_to_1d(line, 0) + length;
+        if column <= length || !force {
+            goto_offset(&mut buf.text, end - length + column.min(length));
+            return Ok((column.min(length), true));
+        }
+        let column = args::width::<B>(column as f64)?;
+        if !insert_text(buf, end, &" ".repeat(column - length)) {
+            goto_offset(&mut buf.text, end);
+            return Ok((length, false));
+        }
+        goto_offset(&mut buf.text, end + column - length);
+        Ok((column, true))
+    })?;
+    if !happened {
+        edited(ctx, false);
+    }
+    Ok(ELispExp::number(reached as f64))
+});
+
+// ---------------------------------------------------------------------------
 // Lines and columns in other units
 // ---------------------------------------------------------------------------
 
@@ -714,6 +856,124 @@ primitive!(string_pad, args, _env, _ctx, {
     }))
 });
 
+pub const TRUNCATE_STRING_TO_WIDTH_DOC: &str = "(truncate-string-to-width STR END-COLUMN \
+         &optional START-COLUMN PADDING ELLIPSIS ELLIPSIS-TEXT-PROPERTY): Return the part of STR \
+         on the columns of the screen from START-COLUMN, 0 by default, to END-COLUMN, as \
+         `string-width' counts them. PADDING, a character, fills where a wide character is cut \
+         and the columns STR does not reach. ELLIPSIS, a string, ends a STR cut short, unless STR \
+         is no wider than it; any other non-nil ELLIPSIS is \"…\". ELLIPSIS-TEXT-PROPERTY changes \
+         nothing: there are no text properties.\n\n\
+         Example:\n\
+         (truncate-string-to-width \"abcdef\" 4 nil nil t)   ; \"abc…\"\n\
+         (truncate-string-to-width \"日本語\" 3 nil 120)     ; \"日x\"";
+
+/// Returns ARG as the character `truncate-string-to-width` pads with, or
+/// `None` for nil.
+fn padding_char<B: BufferTrait>(
+    arg: Option<&ELispExp<B>>,
+) -> Result<Option<char>, EvalError<EditorState<B>>> {
+    match arg {
+        None => Ok(None),
+        Some(exp) if exp.is_nil() => Ok(None),
+        Some(ELispExp::Number(n)) if n.fract() == 0.0 && *n >= 0.0 && *n <= u32::MAX as f64 => {
+            char::from_u32(*n as u32)
+                .map(Some)
+                .ok_or_else(|| EvalError::WrongArgumentType {
+                    expected: "Character".into(),
+                    got: ELispExp::number(*n),
+                })
+        }
+        Some(other) => Err(EvalError::WrongArgumentType {
+            expected: "Character".into(),
+            got: other.clone(),
+        }),
+    }
+}
+
+/// Returns ARG as a column: 0 for nil, as `args::width` reads a number.
+fn column_arg<B: BufferTrait>(
+    arg: Option<&ELispExp<B>>,
+) -> Result<usize, EvalError<EditorState<B>>> {
+    match arg {
+        None => Ok(0),
+        Some(exp) if exp.is_nil() => Ok(0),
+        Some(ELispExp::Number(n)) => args::width(*n),
+        Some(other) => Err(EvalError::WrongArgumentType {
+            expected: "Number".into(),
+            got: other.clone(),
+        }),
+    }
+}
+
+primitive!(truncate_string_to_width, args, _env, ctx, {
+    if !(2..=6).contains(&args.len()) {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 2,
+            got: args.len(),
+        });
+    }
+    let text = args::text(args.first())?;
+    let mut end_column = match args.get(1) {
+        Some(ELispExp::Number(n)) => args::width(*n)?,
+        other => {
+            return Err(EvalError::WrongArgumentType {
+                expected: "Number".into(),
+                got: other.cloned().unwrap_or_else(ELispExp::nil),
+            });
+        }
+    };
+    let start_column = column_arg(args.get(2))?;
+    let padding = padding_char(args.get(3))?;
+    let mut ellipsis = match args.get(4) {
+        None => String::new(),
+        Some(exp) if exp.is_nil() => String::new(),
+        Some(ELispExp::String(given)) => given.to_string(),
+        Some(_) => "…".to_string(),
+    };
+    let chars: Vec<char> = text.chars().collect();
+    ctx.consume_fuel(walk_fuel(chars.len()))?;
+    let cells = crate::ui::width::char_cells;
+    let fill =
+        |count: usize| -> String { padding.map_or(String::new(), |p| p.to_string().repeat(count)) };
+
+    // Emacs's algorithm, step by step: past START-COLUMN, then up to
+    // END-COLUMN less the ellipsis, never into the middle of a character.
+    let (mut index, mut column) = (0, 0);
+    while column < start_column && index < chars.len() {
+        column += cells(chars[index]);
+        index += 1;
+    }
+    if column < start_column {
+        return Ok(ELispExp::string(fill(end_column)));
+    }
+    let head = fill(column - start_column);
+    let from = index;
+    let mut tail = String::new();
+    if end_column >= column {
+        let width = crate::ui::width::cells(&text);
+        let ellipsis_width = crate::ui::width::cells(&ellipsis);
+        if end_column < width && width > ellipsis_width {
+            // Emacs goes below zero here, and then answers all of STR
+            // before the ellipsis; this answers the ellipsis alone.
+            end_column = end_column.saturating_sub(ellipsis_width);
+        } else {
+            ellipsis.clear();
+        }
+        let mut last = (index, column);
+        while column < end_column && index < chars.len() {
+            last = (index, column);
+            column += cells(chars[index]);
+            index += 1;
+        }
+        if column > end_column {
+            (index, column) = last;
+        }
+        tail = fill(end_column.saturating_sub(column));
+    }
+    let kept: String = chars[from..index.max(from)].iter().collect();
+    Ok(ELispExp::string(head + &kept + &tail + &ellipsis))
+});
+
 /// Registers the primitives that move point and say where it is.
 ///
 /// Called by [`super::install_primitives`].
@@ -766,6 +1026,13 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     );
     into.function("current-line", current_line, CURRENT_LINE_DOC);
     into.function("current-column", current_column, CURRENT_COLUMN_DOC);
+    into.function("count-lines", count_lines, COUNT_LINES_DOC);
+    into.function(
+        "line-number-at-pos",
+        line_number_at_pos,
+        LINE_NUMBER_AT_POS_DOC,
+    );
+    into.function("move-to-column", move_to_column, MOVE_TO_COLUMN_DOC);
     into.function(
         "position-to-line-column",
         position_to_line_column,
@@ -783,4 +1050,9 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     );
     into.function("string-width", string_width, STRING_WIDTH_DOC);
     into.function("string-pad", string_pad, STRING_PAD_DOC);
+    into.function(
+        "truncate-string-to-width",
+        truncate_string_to_width,
+        TRUNCATE_STRING_TO_WIDTH_DOC,
+    );
 }

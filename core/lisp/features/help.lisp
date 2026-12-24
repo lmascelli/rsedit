@@ -34,22 +34,11 @@ it again: (KIND ARGUMENTS...).")
 ;; Building a page
 ;; ---------------------------------------------------------------------------
 
-(defun help--pad (text width)
-  "TEXT with spaces added until it is WIDTH wide. Longer text is left alone."
-  (let ((out text))
-    (while (< (length out) width)
-      (setq out (concat out " ")))
-    out))
-
-(defun help--lines (text)
-  "TEXT split into its lines."
-  (split-string text "\n"))
-
 (defun help--first-line (text)
   "The first line of TEXT, or an empty string when there is none."
   (if (or (null text) (string= text ""))
       ""
-      (car (help--lines text))))
+      (car (string-lines text))))
 
 (defun help--last-key (sequence)
   "The last key of SEQUENCE."
@@ -106,7 +95,7 @@ its page shows on a line of its own: see `help--call'."
 (defun help--argument (argument)
   "ARGUMENT, a (KIND PROMPT) of `command-args', in words."
   (let ((kind (symbol-name (car argument)))
-        (prompt (help--trim (nth 1 argument))))
+        (prompt (string-trim-right (nth 1 argument) " +")))
     (cond ((string= kind "count") "the prefix count")
           ((string= kind "raw-count") "the raw prefix argument")
           ((string= kind "region") "the region")
@@ -116,12 +105,6 @@ its page shows on a line of its own: see `help--call'."
                            ((string= kind "file") "a file name")
                            (t kind))
                      " (" prompt ")")))))
-
-(defun help--trim (text)
-  "TEXT without the spaces at its end."
-  (if (string-match " +$" text)
-      (substring text 0 (match-beginning 0))
-      text))
 
 (defun help--manual-lines (name)
   "The lines naming the manual page of NAME, or nil."
@@ -149,7 +132,7 @@ its page shows on a line of its own: see `help--call'."
          ""
          "A macro: its arguments are not evaluated before it runs."
          "")
-   (help--lines (or (nth 1 found) "Undocumented macro."))
+   (string-lines (or (nth 1 found) "Undocumented macro."))
    (help--manual-lines name)))
 
 (defun help--function-lines (name)
@@ -182,7 +165,7 @@ its page shows on a line of its own: see `help--call'."
                             "A command. It takes no arguments.")
                         ""))
                 nil)
-            (help--lines (help--doc-body name doc))
+            (string-lines (help--doc-body name doc))
             (help--manual-lines name))))))
 
 (defun help--hook-lines (name declared)
@@ -200,14 +183,14 @@ its page shows on a line of its own: see `help--call'."
                "It runs only the functions added for every mode, with nil."
                "It runs those of the buffer's modes, then those for every mode.")
            "")
-     (help--lines (nth 0 declared))
+     (string-lines (nth 0 declared))
      (if on
          (append (list "" "On it:")
                  (mapcar (lambda (entry)
-                           (concat "  " (help--pad (if (car entry)
-                                                       (help--name (car entry))
-                                                       "every mode")
-                                                   24)
+                           (concat "  " (string-pad (if (car entry)
+                                                         (help--name (car entry))
+                                                         "every mode")
+                                                     24)
                                    (string-join
                                     (mapcar 'help--name (cdr entry)) " ")))
                          on))
@@ -236,7 +219,7 @@ its page shows on a line of its own: see `help--call'."
                    (format "Value: %s" (symbol-value symbol))
                    "Not set. Whatever reads it will fail until something does.")
                "")
-         (help--lines doc)
+         (string-lines doc)
          (help--manual-lines name))))))
 
 (defun help--key-lines (keys target source)
@@ -275,7 +258,7 @@ its page shows on a line of its own: see `help--call'."
         (mode nil)
         (global nil))
     (mapc (lambda (binding)
-            (let ((line (concat "  " (help--pad (nth 0 binding) 14)
+            (let ((line (concat "  " (string-pad (nth 0 binding) 14)
                                 (help--name (nth 1 binding))))
                   (source (nth 2 binding)))
               (cond ((string= source "transient") (setq transient (append transient (list line))))
@@ -323,7 +306,7 @@ its page shows on a line of its own: see `help--call'."
          (list (concat prefix " continues with:") "")
          maps
          (mapcar (lambda (binding)
-                   (concat "  " (help--pad (nth 0 binding) 14)
+                   (concat "  " (string-pad (nth 0 binding) 14)
                            (help--name (nth 1 binding))))
                  onwards)))))
 
@@ -341,11 +324,11 @@ its page shows on a line of its own: see `help--call'."
          (minors (minor-modes buffer)))
     (append
      (list (concat "Mode: " name) "")
-     (if doc (append (help--lines doc) (list "")) nil)
+     (if doc (append (string-lines doc) (list "")) nil)
      (if minors
          (append (list "Minor modes on:")
                  (mapcar (lambda (minor)
-                           (concat "  " (help--pad (help--name minor) 24)
+                           (concat "  " (string-pad (help--name minor) 24)
                                    ;; A mode made with `make-minor-mode' alone
                                    ;; has no command to document it.
                                    (help--first-line
@@ -365,7 +348,7 @@ its page shows on a line of its own: see `help--call'."
             (when (string-match-p pattern name)
               (setq functions
                     (append functions
-                            (list (concat "  " (help--pad name 28)
+                            (list (concat "  " (string-pad name 28)
                                           (help--first-line
                                            (help--doc-body
                                             name
@@ -375,7 +358,7 @@ its page shows on a line of its own: see `help--call'."
             (when (string-match-p pattern name)
               (setq variables
                     (append variables
-                            (list (concat "  " (help--pad name 28)
+                            (list (concat "  " (string-pad name 28)
                                           (help--first-line
                                            (variable-doc (help--symbol name)))))))))
           (all-variables))
@@ -383,7 +366,7 @@ its page shows on a line of its own: see `help--call'."
             (when (string-match-p pattern name)
               (setq hooks
                     (append hooks
-                            (list (concat "  " (help--pad name 28)
+                            (list (concat "  " (string-pad name 28)
                                           (help--first-line
                                            (car (hook-info name)))))))))
           (all-hooks))
@@ -409,15 +392,15 @@ its page shows on a line of its own: see `help--call'."
   (list
    "Help"
    ""
-   (concat "  " (help--pad (concat help-key " f") 10) "describe a function")
-   (concat "  " (help--pad (concat help-key " v") 10) "describe a variable or a hook")
-   (concat "  " (help--pad (concat help-key " k") 10) "describe a key -- press it and be told")
-   (concat "  " (help--pad (concat help-key " w") 10) "where a command is bound")
-   (concat "  " (help--pad (concat help-key " b") 10) "every binding in effect")
-   (concat "  " (help--pad (concat help-key " M") 10) "this buffer's mode")
-   (concat "  " (help--pad (concat help-key " a") 10) "search every name")
-   (concat "  " (help--pad (concat help-key " m") 10) "a manual page")
-   (concat "  " (help--pad (concat help-key " e") 10) "the message log")
+   (concat "  " (string-pad (concat help-key " f") 10) "describe a function")
+   (concat "  " (string-pad (concat help-key " v") 10) "describe a variable or a hook")
+   (concat "  " (string-pad (concat help-key " k") 10) "describe a key -- press it and be told")
+   (concat "  " (string-pad (concat help-key " w") 10) "where a command is bound")
+   (concat "  " (string-pad (concat help-key " b") 10) "every binding in effect")
+   (concat "  " (string-pad (concat help-key " M") 10) "this buffer's mode")
+   (concat "  " (string-pad (concat help-key " a") 10) "search every name")
+   (concat "  " (string-pad (concat help-key " m") 10) "a manual page")
+   (concat "  " (string-pad (concat help-key " e") 10) "the message log")
    ""
    "Half-way through a prefix, the help key says what it continues with:"
    (concat "  C-x " (help--last-key help-key)

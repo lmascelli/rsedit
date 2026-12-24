@@ -240,10 +240,6 @@ no profile for it, as for zsh, the login shell of macOS."
 ;; Text
 ;; ---------------------------------------------------------------------------
 
-(defun eshell--blank-p (text)
-  "Non-nil when TEXT has nothing but blanks."
-  (string-match-p "^[ \\t\\n]*$" text))
-
 (defun eshell--line-start (position)
   "The position of the start of the line POSITION is on."
   (let ((here (point)))
@@ -413,7 +409,7 @@ line the output ends with, when there is one."
       (let ((end (eshell--marker-position)))
         (let ((line (buffer-substring (eshell--line-start end) end)))
           (eshell--send-invisible (current-buffer)
-                                  (if (eshell--blank-p line) "Password: " line)))))))
+                                  (if (string-blank-p line) "Password: " line)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Starting a shell
@@ -649,7 +645,7 @@ one that answers non-nil has opened the shell where it wants."
 (defun eshell--remember (line)
   "Add LINE to the history, as the history settings say."
   (eshell--load-history)
-  (unless (or (eshell--blank-p line)
+  (unless (or (string-blank-p line)
               (and eshell-history-ignore (string-match-p eshell-history-ignore line))
               (and (memq eshell-history-duplicates '(consecutive erase))
                    (equal line (car eshell--history))))
@@ -722,7 +718,7 @@ the newest copy of each, and say how many went."
 (defun eshell--evaluate (source prompt)
   "Evaluate SOURCE, and write its value, then PROMPT again for the next line."
   (let ((buffer (current-buffer))
-        (outcome (if (eshell--blank-p source)
+        (outcome (if (string-blank-p source)
                      (list nil "nothing to evaluate")
                      (eval-string-top-level source))))
     (let ((text (if (car outcome)

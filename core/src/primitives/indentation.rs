@@ -396,6 +396,57 @@ primitive!(indent_line_to, args, _env, ctx, {
     })
 });
 
+/// Returns ARG as a whole number, as Emacs's `fixnump` wants it.
+fn integer<B: BufferTrait>(arg: &ELispExp<B>) -> Result<f64, EvalError<EditorState<B>>> {
+    match arg {
+        ELispExp::Number(n) if n.fract() == 0.0 => Ok(*n),
+        other => Err(EvalError::WrongArgumentType {
+            expected: "Integer".into(),
+            got: other.clone(),
+        }),
+    }
+}
+
+pub const INDENT_TO_DOC: &str = "(indent-to COLUMN &optional MINIMUM): Insert spaces at point \
+         until it is at COLUMN, counted as `current-column' counts, and at least MINIMUM of \
+         them, none by default, then return the column that asks for, as Emacs does: point may \
+         be past it already, and then nothing is inserted. Spaces only, as `indent-line-to' \
+         writes; more than a million is out of range, and a read-only buffer refuses and says \
+         so, answering nil.\n\n\
+         Example:\n\
+         (indent-to 32 1)";
+
+primitive!(indent_to, args, _env, ctx, {
+    if args.is_empty() || args.len() > 2 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    let column = integer(&args[0])?;
+    let minimum = match args.get(1) {
+        Some(minimum) if !minimum.is_nil() => integer(minimum)?,
+        _ => 0.0,
+    };
+    let outcome = ctx.with_current_buffer_mut(|buf| {
+        let from = buf.text.cursor_pos().1 as f64;
+        let target = (from + minimum).max(column);
+        if target <= from {
+            return Ok((target, true));
+        }
+        if target - from > crate::primitives::args::WIDTH_LIMIT as f64 {
+            return Err(crate::primitives::args::out_of_range(&[args[0].clone()]));
+        }
+        let at = buf.text.cursor_pos_1d();
+        let spaces = " ".repeat((target - from) as usize);
+        Ok((target, insert_text(buf, at, &spaces)))
+    });
+    Ok(match outcome? {
+        (target, true) => ELispExp::number(target),
+        (_, false) => edited(ctx, false),
+    })
+});
+
 /// Registers the primitives that read and rewrite indentation.
 ///
 /// Called by [`super::install_primitives`].
@@ -425,4 +476,5 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         PREVIOUS_INDENTATION_DOC,
     );
     into.function("indent-line-to", indent_line_to, INDENT_LINE_TO_DOC);
+    into.function("indent-to", indent_to, INDENT_TO_DOC);
 }

@@ -2,12 +2,15 @@
 //! renaming, walking a tree, keeping an index of one, looking upwards for a
 //! name, reading a file whole. A failure is logged and answered with nil, and nothing here asks
 //! the user anything. The disk itself is reached through the host of each
-//! path, `EditorState::host_of`.
+//! path, `EditorState::host_of`. Emacs's functions on local files,
+//! `directory-files`, `insert-file-contents` and `write-region`, signal
+//! Emacs's file errors instead, and refuse a remote name.
 //!
 //! Design: `doc/architettura-editor.typ, <disco>`.
 use super::*;
 use crate::editor::file_index::{self, Progress};
 use crate::editor::locate::{self, Located, Question};
+use crate::host::local::Placement;
 use crate::host::{Host, Refusal, Rules};
 
 pub const FILE_EXISTS_P_DOC: &str = "(file-exists-p PATH): Return t when something is at PATH, a \
@@ -674,6 +677,301 @@ primitive!(file_index_forget, args, _env, ctx, {
     ))
 });
 
+// ---------------------------------------------------------------------------
+// Emacs's functions on local files, synchronous and with Emacs's errors
+// ---------------------------------------------------------------------------
+
+/// Returns the message of WHY without the number the system gives it:
+/// "No such file or directory", as Emacs writes it.
+fn io_message(why: &std::io::Error) -> String {
+    let text = why.to_string();
+    match text.rfind(" (os error ") {
+        Some(at) => text[..at].to_string(),
+        None => text,
+    }
+}
+
+/// Returns Emacs's error for DOING to the file NAME, which failed with WHY:
+/// `file-missing` when nothing is there, `file-already-exists` when
+/// something is and should not be, `file-error` otherwise; with (DOING
+/// MESSAGE NAME) as data.
+fn file_error<B: BufferTrait>(
+    doing: &str,
+    why: &std::io::Error,
+    name: &str,
+) -> EvalError<EditorState<B>> {
+    let (condition, message) = match why.kind() {
+        std::io::ErrorKind::NotFound => ("file-missing", io_message(why)),
+        std::io::ErrorKind::AlreadyExists => ("file-already-exists", "File exists".into()),
+        _ => ("file-error", io_message(why)),
+    };
+    let name = ELispExp::string(name.into());
+    let data = match condition {
+        "file-already-exists" => vec![ELispExp::string(message), name],
+        _ => vec![
+            ELispExp::string(doing.into()),
+            ELispExp::string(message),
+            name,
+        ],
+    };
+    EvalError::Signal {
+        symbol: ELispExp::symbol(condition.into()),
+        data: ELispExp::proper_list(data),
+    }
+}
+
+/// Refuses a remote NAME: these functions read and write the disk where the
+/// editor runs, at once, which a remote host cannot be asked to do.
+fn local_only<B: BufferTrait>(name: &str, doing: &str) -> Result<(), EvalError<EditorState<B>>> {
+    if crate::paths::split_remote(name).is_none() {
+        return Ok(());
+    }
+    Err(EvalError::Signal {
+        symbol: ELispExp::symbol("file-error".into()),
+        data: ELispExp::proper_list(vec![
+            ELispExp::string(doing.into()),
+            ELispExp::string("Not a local file".into()),
+            ELispExp::string(name.into()),
+        ]),
+    })
+}
+
+/// Fails with `wrong-number-of-arguments` unless ARGS holds from LEAST to
+/// MOST of them.
+fn arity<B: BufferTrait>(
+    args: &[ELispExp<B>],
+    least: usize,
+    most: usize,
+) -> Result<(), EvalError<EditorState<B>>> {
+    if (least..=most).contains(&args.len()) {
+        Ok(())
+    } else {
+        Err(EvalError::WrongNumberOfArguments {
+            expected: least,
+            got: args.len(),
+        })
+    }
+}
+
+/// Returns ARG as a count or an offset, a whole number not below 0; `None`
+/// when it is absent or nil.
+fn natural_or_nil<B: BufferTrait>(
+    arg: Option<&ELispExp<B>>,
+) -> Result<Option<usize>, EvalError<EditorState<B>>> {
+    match arg {
+        None => Ok(None),
+        Some(nil) if nil.is_nil() => Ok(None),
+        // `as` saturates a number past what a `usize` holds.
+        Some(ELispExp::Number(n)) if n.fract() == 0.0 && *n >= 0.0 => Ok(Some(*n as usize)),
+        Some(other) => Err(EvalError::WrongArgumentType {
+            expected: "Natural number".into(),
+            got: other.clone(),
+        }),
+    }
+}
+
+pub const FILE_READABLE_P_DOC: &str = "(file-readable-p FILENAME): Return t when the file or \
+         directory FILENAME can be read, nil otherwise. On a remote host, t when it is there. \
+         A leading ~ is expanded.";
+
+primitive!(file_readable_p, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let (host, path) = ctx.host_of(&path_arg(ctx, args.first())?);
+    Ok(bool_exp(match host {
+        Host::Local => crate::host::local::readable(&path),
+        Host::Remote(_) => host.exists(&path),
+    }))
+});
+
+pub const DIRECTORY_FILES_DOC: &str = "(directory-files DIRECTORY &optional FULL MATCH NOSORT \
+         COUNT): Return the names in the local DIRECTORY, . and .. included, sorted: in full \
+         when FULL is non-nil, only those MATCH matches, in `string-match''s syntax, when it is \
+         given, in the order the system lists them when NOSORT is non-nil, and no more than \
+         COUNT of them. A directory that cannot be listed signals file-error, file-missing when \
+         it is not there.\n\n\
+         Example:\n\
+         (directory-files \"~/notes\" nil \"\\\\.txt$\")";
+
+primitive!(directory_files, args, _env, ctx, {
+    arity(args, 1, 5)?;
+    let directory = path_arg(ctx, args.first())?;
+    local_only(&directory, "Opening directory")?;
+    let full = args.get(1).is_some_and(|full| !full.is_nil());
+    let pattern = match args.get(2) {
+        Some(ELispExp::String(pattern)) => Some(super::match_data::compiled(pattern)?),
+        Some(nil) if nil.is_nil() => None,
+        None => None,
+        Some(other) => {
+            return Err(EvalError::WrongArgumentType {
+                expected: "String".into(),
+                got: other.clone(),
+            });
+        }
+    };
+    let sorted = !args.get(3).is_some_and(|nosort| !nosort.is_nil());
+    let count = natural_or_nil(args.get(4))?;
+    let entries = crate::host::local::entry_names(&directory)
+        .map_err(|why| file_error("Opening directory", &why, &directory))?;
+    let mut names = vec![".".to_string(), "..".to_string()];
+    names.extend(entries);
+    ctx.consume_fuel(u32::try_from(names.len()).unwrap_or(u32::MAX))?;
+    if let Some(pattern) = pattern {
+        names.retain(|name| pattern.is_match(name));
+    }
+    if let Some(count) = count {
+        names.truncate(count);
+    }
+    if sorted {
+        names.sort_unstable();
+    }
+    let base = crate::paths::as_directory(&directory);
+    Ok(ELispExp::proper_list(
+        names
+            .into_iter()
+            .map(|name| ELispExp::string(if full { format!("{base}{name}") } else { name }))
+            .collect(),
+    ))
+});
+
+/// Refuses VISIT: a buffer visits a file through `find-file` and
+/// `write-file`, which keep what visiting a file needs.
+fn no_visit<B: BufferTrait>(
+    function: &str,
+    visit: Option<&ELispExp<B>>,
+    refused: impl Fn(&ELispExp<B>) -> bool,
+) -> Result<(), EvalError<EditorState<B>>> {
+    match visit.filter(|visit| refused(visit)) {
+        Some(_) => Err(EvalError::Signal {
+            symbol: ELispExp::symbol("error".into()),
+            data: ELispExp::proper_list(vec![ELispExp::string(format!(
+                "{function}: VISIT is not taken here; find-file and write-file visit a file"
+            ))]),
+        }),
+        None => Ok(()),
+    }
+}
+
+pub const INSERT_FILE_CONTENTS_DOC: &str = "(insert-file-contents FILENAME &optional VISIT BEG END \
+         REPLACE): Insert the text of the local file FILENAME after point, read as `find-file' \
+         reads it, UTF-8 or else windows-1252 with its line ends made newlines, and return \
+         (ABSOLUTE-NAME CHARACTERS). BEG and END are byte offsets in the file, from 0; with \
+         REPLACE the text replaces the accessible part of the buffer, point kept within it. \
+         VISIT is not taken: find-file visits a file. A file that cannot be read signals \
+         file-error, file-missing when it is not there; a read-only buffer refuses and says \
+         so.\n\n\
+         Example:\n\
+         (insert-file-contents \"~/.signature\")";
+
+primitive!(insert_file_contents, args, _env, ctx, {
+    arity(args, 1, 5)?;
+    let path = path_arg(ctx, args.first())?;
+    no_visit("insert-file-contents", args.get(1), |visit| !visit.is_nil())?;
+    local_only(&path, "Opening input file")?;
+    let begin = natural_or_nil(args.get(2))?;
+    let end = natural_or_nil(args.get(3))?;
+    let replace = args.get(4).is_some_and(|replace| !replace.is_nil());
+    let bytes = crate::host::disk::read(&path)
+        .map_err(|why| file_error("Opening input file", &why, &path))?;
+    let to = end.map_or(bytes.len(), |end| end.min(bytes.len()));
+    let from = begin.unwrap_or(0).min(to);
+    let text = crate::buffer::coding::decode(&bytes[from..to]).0;
+    ctx.consume_fuel(walk_fuel(text.len()))?;
+    let inserted = text.chars().count();
+    let happened = ctx.with_current_buffer_mut(|buf| {
+        let point = buf.text.cursor_pos_1d();
+        if replace {
+            let (begv, zv) = (buf.begv(), buf.zv());
+            if !super::edits::delete_range(buf, begv, zv)
+                || !super::edits::insert_text(buf, begv, &text)
+            {
+                return false;
+            }
+            super::movement::goto_offset(&mut buf.text, point.min(begv + inserted));
+        } else {
+            if !super::edits::insert_text(buf, point, &text) {
+                return false;
+            }
+            super::movement::goto_offset(&mut buf.text, point);
+        }
+        true
+    });
+    if !happened {
+        return Ok(super::edits::edited(ctx, false));
+    }
+    Ok(ELispExp::proper_list(vec![
+        ELispExp::string(path),
+        ELispExp::number(inserted as f64),
+    ]))
+});
+
+/// Returns ARG as a position of the current buffer's text, from 0 to LEN,
+/// rounded down; `None` outside it.
+fn region_bound<B: BufferTrait>(
+    arg: &ELispExp<B>,
+    len: usize,
+) -> Result<Option<usize>, EvalError<EditorState<B>>> {
+    match arg {
+        ELispExp::Number(n) if n.is_finite() => {
+            let n = n.floor();
+            Ok((n >= 0.0 && n <= len as f64).then_some(n as usize))
+        }
+        other => Err(EvalError::WrongArgumentType {
+            expected: "Number".into(),
+            got: other.clone(),
+        }),
+    }
+}
+
+pub const WRITE_REGION_DOC: &str = "(write-region START END FILENAME &optional APPEND VISIT \
+         LOCKNAME MUSTBENEW): Write the current buffer's text from START to END, the whole \
+         buffer when START is nil, narrowed or not, or START itself when it is a string, to the \
+         local file FILENAME, in UTF-8 with newlines, and return nil. APPEND non-nil adds to \
+         the end of the file, a number writes from that byte offset; MUSTBENEW non-nil refuses \
+         a file that exists, with file-already-exists, where Emacs may ask. Wrote FILENAME is \
+         said unless VISIT is non-nil; VISIT t or a string is not taken, write-file visits a \
+         file. LOCKNAME is accepted and changes nothing. A file that cannot be written \
+         signals file-error.\n\n\
+         Example:\n\
+         (write-region (point-min) (point-max) \"/tmp/copy.txt\")";
+
+primitive!(write_region, args, _env, ctx, {
+    arity(args, 3, 7)?;
+    let path = path_arg(ctx, args.get(2))?;
+    no_visit("write-region", args.get(4), |visit| {
+        matches!(visit, ELispExp::String(_))
+            || matches!(visit, ELispExp::Symbol(visit) if visit.as_str() == "t")
+    })?;
+    local_only(&path, "Opening output file")?;
+    let text = match &args[0] {
+        ELispExp::String(text) => text.to_string(),
+        start if start.is_nil() => ctx.with_current_buffer(|buf| buf.text.to_string()),
+        start => ctx.with_current_buffer(|buf| {
+            let len = buf.text.len();
+            match (region_bound(start, len)?, region_bound(&args[1], len)?) {
+                (Some(a), Some(b)) => Ok(buf.text.slice(a.min(b), a.max(b))),
+                _ => Err(super::args::out_of_range(&args[..2])),
+            }
+        })?,
+    };
+    ctx.consume_fuel(walk_fuel(text.len()))?;
+    let at = match args.get(3) {
+        Some(ELispExp::Number(_)) => natural_or_nil(args.get(3))?,
+        _ => None,
+    };
+    let placement = match at {
+        Some(at) => Placement::At(at as u64),
+        None if args.get(3).is_some_and(|append| !append.is_nil()) => Placement::Append,
+        None => Placement::Replace,
+    };
+    let exclusive = args.get(6).is_some_and(|new| !new.is_nil());
+    let written = crate::host::local::write_region(&path, text.as_bytes(), placement, exclusive);
+    written.map_err(|why| file_error("Opening output file", &why, &path))?;
+    if args.get(4).is_none_or(|visit| visit.is_nil()) {
+        ctx.set_echo_message(&format!("Wrote {path}"));
+    }
+    Ok(ELispExp::nil())
+});
+
 /// Registers the primitives that ask the disk and change it.
 ///
 /// Called by [`super::install_primitives`].
@@ -682,6 +980,14 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     // shows what is there and asks about it.
     into.function("file-exists-p", file_exists_p, FILE_EXISTS_P_DOC);
     into.function("file-directory-p", file_directory_p, FILE_DIRECTORY_P_DOC);
+    into.function("file-readable-p", file_readable_p, FILE_READABLE_P_DOC);
+    into.function("directory-files", directory_files, DIRECTORY_FILES_DOC);
+    into.function(
+        "insert-file-contents",
+        insert_file_contents,
+        INSERT_FILE_CONTENTS_DOC,
+    );
+    into.function("write-region", write_region, WRITE_REGION_DOC);
     into.function(
         "directory-entry-count",
         directory_entry_count,

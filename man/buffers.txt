@@ -7,6 +7,9 @@ SYNOPSIS
     (previous-buffer &optional COUNT)
     (next-buffer &optional COUNT)
     (current-buffer)
+    (buffer-name &optional BUFFER)
+    (get-buffer BUFFER-OR-NAME)
+    (get-buffer-create BUFFER-OR-NAME &optional INHIBIT-BUFFER-HOOKS)
     (all-buffer-names)
     (other-buffer &optional BUFFER)
     (recent-buffer-names)
@@ -22,7 +25,9 @@ SYNOPSIS
     (with-current-buffer NAME FUNCTION)
     (buffer-string)
     (buffer-substring START END)
+    (buffer-substring-no-properties START END)
     (clear-buffer)
+    (erase-buffer)
     (read-only-mode &optional ARG)
     (set-buffer-read-only FLAG)
     (buffer-read-only-p &optional BUFFER)
@@ -281,6 +286,18 @@ BUFFERS FROM LISP
     :role names nor derives from it, is an error rather than handed back:
 
         (buffer-create "*listing*" :mode 'occur-mode :role 'view)
+
+    A buffer is its name: `current-buffer' answers a string, and the
+    functions of Emacs that take or answer a buffer take or answer that
+    name. `get-buffer' answers the name when there is a buffer of it, nil
+    otherwise; `get-buffer-create' makes one first, as `buffer-create' does
+    with no mode, and refuses an empty name; `buffer-name' answers nil for
+    a buffer that has gone. `erase-buffer' is `clear-buffer', and
+    `buffer-substring-no-properties' is `buffer-substring', the text having
+    no properties. The function Emacs calls `buffer-list' is
+    `recent-buffer-names' here: `buffer-list' is the command of C-x C-b,
+    which Emacs calls list-buffers.
+
     `with-current-buffer' calls a function with a buffer current, without
     showing it, and makes the other one current again afterwards. It takes
     a function where Emacs takes a body:

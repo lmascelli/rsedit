@@ -342,6 +342,20 @@ primitive!(cancel_timer, args, _env, ctx, {
     }
 });
 
+pub const TIMERP_DOC: &str = "(timerp OBJECT): Return t if OBJECT is the handle of a timer, \
+         from `run-with-timer', `run-with-idle-timer' or `run-at-time', one that has run or \
+         was taken away included, as Emacs answers for a timer it made; nil otherwise. A handle \
+         is a number here.";
+
+primitive!(timerp, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    Ok(ELispExp::boolean(matches!(
+        &args[0],
+        ELispExp::Number(id) if id.fract() == 0.0 && *id >= 1.0 && *id < 9007199254740992.0
+            && ctx.timer_was_set(*id as u64)
+    )))
+});
+
 /// Reads a callback argument: nothing, or something callable.
 fn optional_callback<B: BufferTrait>(
     value: Option<&ELispExp<B>>,
@@ -520,6 +534,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("work-list", work_list, WORK_LIST_DOC);
     into.function("run-with-timer", run_with_timer, RUN_WITH_TIMER_DOC);
     into.function("cancel-timer", cancel_timer, CANCEL_TIMER_DOC);
+    into.function("timerp", timerp, TIMERP_DOC);
     into.function(
         "run-with-idle-timer",
         run_with_idle_timer,

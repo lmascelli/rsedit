@@ -8,7 +8,6 @@
 defun
 defvar
 fiber
-if
 setq
 yield
 
@@ -20,7 +19,6 @@ table-cell-mode
 table-formula-mode
 
 # Symbols a function takes, returns or keeps as a property
-args-out-of-range
 bold
 brackets
 close
@@ -46,7 +44,6 @@ shift
 symbol
 underline
 warning
-wrong-length-argument
 
 # Emacs's names, where the text compares the two
 max-mini-window-height

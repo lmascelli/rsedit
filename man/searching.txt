@@ -12,6 +12,7 @@ SYNOPSIS
     (isearch-exit TYPED)
     (isearch-abort)
     (isearch-active-p)
+    (char-equal C1 C2)
     case-fold-search
     highlight-all-matches
     isearch-lazy-count
@@ -103,7 +104,8 @@ SEARCHING AS YOU TYPE
     Case is ignored unless `case-fold-search' is nil: a search for the
     finds The and THE. A pattern with a capital letter in it matches case
     exactly, so a search for The finds The alone; in a regular expression
-    a letter after a backslash, as in \W, does not count.
+    a letter after a backslash, as in \W, does not count. From Lisp,
+    `char-equal' compares two characters the way the searches do.
 
     The prompt says where the search is among the matches of the whole
     buffer, and how many there are: 3/17 I-search [fold]: foo is the third of

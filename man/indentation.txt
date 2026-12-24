@@ -17,6 +17,8 @@ SYNOPSIS
     (current-indentation &optional LINE)
     (previous-indentation)
     (current-column)
+    (move-to-column COLUMN &optional FORCE)
+    (indent-to COLUMN &optional MINIMUM)
     (indent-width)
     (lisp-indent-line)
     (lisp-indent-under OPEN)
@@ -144,6 +146,15 @@ HOW WIDE A TAB IS
     python-mode, bash-mode, c-mode and cpp-mode use 4. Drawn, a tab is
     between 1 and 64 columns wide.
     `indent-width' is the width in force in the current buffer.
+
+    A column, for `current-column', `move-to-column' and `indent-to', counts
+    characters, a tab one of them, where Emacs counts the screen.
+    `move-to-column' moves point to a column of its line, or to its end when
+    the line is shorter, and with FORCE t makes the line long enough with
+    spaces. `indent-to' inserts spaces at point up to a column, and at
+    least MINIMUM of them; both return the column, as Emacs does:
+
+        (indent-to 32 1)
 
 WRITING A RULE
     A rule is a function of no arguments. It is called with point on the

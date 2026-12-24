@@ -1296,4 +1296,114 @@ mod tests {
                 .contains("still here")
         );
     }
+
+    /// The delay `run-at-time` sets for TIME, read back as the time to the
+    /// next redraw, the timer being the only thing due.
+    fn delay_for(time: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> Option<Duration> {
+        let handle = number(&format!("(run-at-time {time} 60 'ignore)"), env, ctx);
+        let frame = ctx.snapshot(env, 80, 24);
+        let due = ctx.next_redraw_in(env, &frame);
+        run(&format!("(cancel-timer {handle})"), env, ctx);
+        due
+    }
+
+    #[test]
+    fn run_at_time_reads_its_time_as_emacs_does() {
+        let (ctx, env) = editor();
+        run("(setq echo-message-timeout nil)", &env, &ctx);
+        for (time, seconds) in [
+            ("\"2 min\"", 120.0),
+            ("\"2 mins\"", 120.0),
+            ("\"90\"", 90.0),
+            ("\"1123\"", 1123.0),
+            ("\"1 hour 30 minutes\"", 5400.0),
+            ("\"1.5 sec\"", 1.5),
+            ("\"10 millisec\"", 0.01),
+            ("\"sec\"", 1.0),
+            ("30", 30.0),
+            ("nil", 0.0),
+            ("-5", 0.0),
+            ("(time-add nil -60)", 0.0),
+        ] {
+            assert_eq!(
+                delay_for(time, &env, &ctx),
+                Some(Duration::from_secs_f64(seconds)),
+                "{time}"
+            );
+        }
+        // An absolute time, and the next multiple of REPEAT: within a second
+        // of what the clock said when they were read.
+        let ahead = delay_for("(time-add nil 60)", &env, &ctx).expect("due");
+        assert!(ahead <= Duration::from_secs(60) && ahead > Duration::from_secs(58));
+        let beat = delay_for("t", &env, &ctx).expect("due");
+        assert!(
+            beat <= Duration::from_secs(60) && !beat.is_zero(),
+            "{beat:?}"
+        );
+        // A time of today, in local time: within a day either way, and at
+        // once if it has passed.
+        for (time, hour, minute) in [
+            ("\"11:23pm\"", 23, 23),
+            ("\"23:23\"", 23, 23),
+            ("\"7am\"", 7, 0),
+            ("\"12am\"", 0, 0),
+            ("\"12pm\"", 12, 0),
+            ("\"7.05am\"", 7, 5),
+            ("\"0705\"", 0, 0),
+        ] {
+            let due = delay_for(time, &env, &ctx).expect("due");
+            if time == "\"0705\"" {
+                // Digits alone are seconds, as `timer-duration' reads them.
+                assert_eq!(due, Duration::from_secs(705));
+                continue;
+            }
+            let wanted = number(
+                &format!(
+                    "(let ((now (decode-time))) \
+                       (- (float-time (encode-time (list 0 {minute} {hour} (nth 3 now) \
+                                                         (nth 4 now) (nth 5 now)))) \
+                          (float-time)))"
+                ),
+                &env,
+                &ctx,
+            )
+            .max(0.0);
+            let off = (due.as_secs_f64() - wanted).abs();
+            assert!(off < 2.0, "{time}: {due:?} for {wanted}");
+        }
+        for source in [
+            "(run-at-time \"2 bogus\" nil 'ignore)",
+            "(run-at-time \"2 MIN\" nil 'ignore)",
+            "(run-at-time t nil 'ignore)",
+            "(run-at-time 'x nil 'ignore)",
+            "(run-at-time 1 nil)",
+        ] {
+            let form = Parser::new(source).next().expect("test form");
+            assert!(eval(&form, env.clone(), &ctx).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn timerp_knows_a_handle_after_it_has_run_or_been_taken_away() {
+        let (ctx, env) = editor();
+        run(
+            "(setq kept (run-at-time 60 nil 'ignore))\n\
+             (setq idle (run-with-idle-timer 1 nil 'ignore))\n\
+             (setq gone (run-with-timer 1 nil 'ignore))\n\
+             (cancel-timer gone)",
+            &env,
+            &ctx,
+        );
+        for (source, expected) in [
+            ("(timerp kept)", true),
+            ("(timerp idle)", true),
+            ("(timerp gone)", true),
+            ("(timerp 'kept)", false),
+            ("(timerp 0)", false),
+            ("(timerp 1.5)", false),
+            ("(timerp 1e15)", false),
+        ] {
+            assert_eq!(run(source, &env, &ctx).is_truthy(), expected, "{source}");
+        }
+    }
 }

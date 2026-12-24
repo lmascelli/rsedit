@@ -90,6 +90,12 @@ impl<B: BufferTrait> EditorState<B> {
         Some(id)
     }
 
+    /// Answers whether ID is a handle a timer of either kind was given, one
+    /// that has run or was taken away included.
+    pub(crate) fn timer_was_set(&self, id: u64) -> bool {
+        id >= 1 && id < next_timer_id()
+    }
+
     /// Takes away the timer, of either kind, with the handle ID, and answers
     /// whether there was one. A repeating timer's callback can take away its
     /// own timer: the next call is set before the callback runs.

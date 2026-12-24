@@ -36,12 +36,15 @@ SYNOPSIS
     (point-min)
     (point-max)
     (line-number-at-point)
+    (line-number-at-pos &optional POSITION ABSOLUTE)
+    (count-lines START END &optional IGNORE-INVISIBLE-LINES)
     (current-line)
     (position-to-line-column POSITION &optional UNIT)
     (line-column-to-position LINE COLUMN &optional UNIT)
     (string-line-column STRING &optional UNIT)
     (string-width STRING)
     (string-pad STRING LENGTH &optional PADDING START)
+    (truncate-string-to-width STR END-COLUMN &optional START-COLUMN ...)
 
     (self-insert STRING)
     (overwrite-mode &optional ARG)
@@ -382,6 +385,14 @@ LINES
     buffer the lines stay in the part it is narrowed to. Each move is one
     step of undo.
 
+    From Lisp, `line-number-at-pos' numbers the line a position is on, from
+    1 at the start of the part the buffer is narrowed to, or of the whole
+    buffer with ABSOLUTE; `count-lines' counts the lines between two
+    positions as Emacs does, a last line without its newline included, the
+    narrowing aside:
+
+        (count-lines (point-min) (point-max))
+
 SORTING LINES
     M-x sort-lines puts the region's lines in order, and C-u M-x
     sort-lines in the reverse order; with C-x h first, the whole buffer's.
@@ -666,6 +677,18 @@ COLUMNS IN OTHER UNITS
     string as wide already comes back as it is. Emacs's `string-pad'
     counts characters; this one counts columns, so that what it pads lines
     up on screen. The `tables' module pads its cells with it.
+
+    `truncate-string-to-width' keeps the part of a string on columns
+    START-COLUMN to END-COLUMN, and never half of a wide character: PADDING,
+    a character, takes the place of the half, and of the columns the
+    string does not reach. ELLIPSIS, a string, ends a string cut short;
+    t is "…". It answers as Emacs's does, but for an ellipsis wider than
+    END-COLUMN, which comes back alone where Emacs's answers the whole
+    string before it, and for the sixth argument, which changes nothing:
+    text here has no display property to hide the rest with.
+
+        (truncate-string-to-width "abcdef" 4 nil nil t)   ; "abc…"
+        (truncate-string-to-width "日本語" 3 nil 120)     ; "日x"
 
 REPEATING
     C-x z repeats the last command, and pressing z again repeats it again.

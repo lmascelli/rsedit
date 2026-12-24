@@ -1,6 +1,8 @@
-//! The functions on lists and strings of Emacs Lisp the interpreter lacks,
-//! `fboundp`, `regexp-quote` and `replace-regexp-in-string`, with the cases
-//! Emacs's manual gives, and the macros `push`, `pop`, `incf` and `decf`.
+//! The functions on lists and strings of Emacs Lisp that the editor once
+//! defined and the interpreter now has, `fboundp`, `regexp-quote` and
+//! `replace-regexp-in-string`, with the cases Emacs's manual gives, and the
+//! macros `push`, `pop`, `incf` and `decf` of the interpreter's prelude:
+//! tested from the editor, which relies on them.
 //!
 //! Design: `doc/architettura-editor.typ, <liste-stringhe>`.
 #[cfg(test)]
@@ -99,9 +101,11 @@ mod tests {
             ("(plist-put nil :a 1)", "(:a 1)"),
             ("(let ((p '(:a 1))) (plist-put p :a 2) p)", "(:a 1)"),
             (r#"(plist-put '("a" 1) "a" 2 #'equal)"#, r#"("a" 2)"#),
+            // As in Emacs: a key found before the list goes wrong is set.
+            ("(plist-put '(:a 1 :b) :a 2)", "(:a 2 :b)"),
         ]);
         let (ctx, env) = editor();
-        assert!(failure("(plist-put '(:a 1 :b) :a 2)", &env, &ctx).contains("Property list"));
+        assert!(failure("(plist-put '(:a 1 :b) :c 2)", &env, &ctx).contains("Property list"));
     }
 
     #[test]

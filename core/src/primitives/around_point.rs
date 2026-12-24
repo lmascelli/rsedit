@@ -259,6 +259,16 @@ primitive!(looking_at, args, env, ctx, {
     Ok(ELispExp::boolean(true))
 });
 
+pub const LOOKING_AT_P_DOC: &str = "(looking-at-p REGEXP): Like `looking-at', but leave the \
+         match data alone.\n\n\
+         Example:\n\
+         (looking-at-p \"[ \\t]*$\")";
+
+primitive!(looking_at_p, args, env, ctx, {
+    exact_arity(args, 1)?;
+    looking_at(&[args[0].clone(), ELispExp::boolean(true)], env, ctx)
+});
+
 pub const LOOKING_BACK_DOC: &str = "(looking-back REGEXP &optional LIMIT GREEDY): Return t if \
          the text before point matches REGEXP, which has to end at point, and nil otherwise, \
          recording the match for `match-beginning', `match-end' and `match-string'. The match \
@@ -742,6 +752,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("search-forward", search_forward, SEARCH_FORWARD_DOC);
     into.function("search-backward", search_backward, SEARCH_BACKWARD_DOC);
     into.function("looking-at", looking_at, LOOKING_AT_DOC);
+    into.function("looking-at-p", looking_at_p, LOOKING_AT_P_DOC);
     into.function("looking-back", looking_back, LOOKING_BACK_DOC);
     into.function("char-after", char_after, CHAR_AFTER_DOC);
     into.function("char-before", char_before, CHAR_BEFORE_DOC);

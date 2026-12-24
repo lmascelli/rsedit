@@ -45,7 +45,11 @@ SYNOPSIS
     (read-file-to-string PATH)
     (file-exists-p PATH)
     (file-directory-p PATH)
+    (file-readable-p FILENAME)
     (list-dir &optional DIRECTORY ORDER)
+    (directory-files DIRECTORY &optional FULL MATCH NOSORT COUNT)
+    (insert-file-contents FILENAME &optional VISIT BEG END REPLACE)
+    (write-region START END FILENAME &optional APPEND VISIT LOCKNAME ...)
     (file-attributes PATH)
     (directory-files-and-attributes DIRECTORY)
     (format-time-utc SECONDS)
@@ -80,6 +84,12 @@ SYNOPSIS
     (file-name-nondirectory PATH)
     (file-name-as-directory PATH)
     (directory-file-name PATH)
+    (file-name-extension FILENAME &optional PERIOD)
+    (file-name-sans-extension FILENAME)
+    (file-name-base &optional FILENAME)
+    (file-relative-name FILENAME &optional DIRECTORY)
+    (abbreviate-file-name FILENAME)
+    (file-name-concat DIRECTORY &rest COMPONENTS)
     (data-directory &optional KIND)
     (getenv NAME)
     (getenv-names)
@@ -558,6 +568,21 @@ FILES FROM LISP
     directory-files-recursive, which takes its directory as it is given;
     on another machine, it is the home over there.
 
+    Emacs's functions on files are here too, for a file on this machine,
+    and done at once: `directory-files' lists a directory, . and ..
+    included, `insert-file-contents' inserts a file's text after point,
+    read as C-x C-f reads it, and `write-region' writes a region, a string
+    or the whole buffer, in UTF-8, to a file, replacing it or adding to it.
+    A name on another machine is refused, for these wait on the disk; the
+    asynchronous functions above reach it. They signal the errors Emacs
+    signals, file-missing when nothing is there and file-error otherwise,
+    and do not visit a file: VISIT, which would make the buffer the file's,
+    is refused, `find-file' and `write-file' do that. `file-readable-p'
+    says whether a file can be read.
+
+        (directory-files "~/notes" nil "\\.txt$")
+        (write-region nil nil "/tmp/copy.txt")
+
 LOOKING UPWARDS FOR A FILE
     `locate-dominating-file' answers where, above a directory, a file of
     a given name is: it looks in DIRECTORY, then in its parent, and so on
@@ -721,6 +746,20 @@ PATHS
         (file-name-nondirectory "/a/b/c")       "c"
         (file-name-as-directory "/a/b")         "/a/b/"
         (directory-file-name "/a/b/")           "/a/b"
+
+    Emacs's names for the parts of a name are also here, read from the
+    name alone: the extension after the last period, not a leading one,
+    and a backup's ~ or .~1~ left out; the name without it; the base, the
+    last part without it; the name read from another directory, with ..
+    as far as the two share; the name with the home written ~; and names
+    joined with one separator between them:
+
+        (file-name-extension "src/main.rs")     "rs"
+        (file-name-sans-extension "a/b.tar.gz") "a/b.tar"
+        (file-name-base "/a/notes.txt")         "notes"
+        (file-relative-name "/a/b/c" "/a/x")    "../b/c"
+        (abbreviate-file-name "/home/me/x")     "~/x", when /home/me is home
+        (file-name-concat "src" "lib/" "x.rs")  "src/lib/x.rs"
 
     `path-separator' is what goes between the paths of a variable such as
     PATH: ":" on Unix, ";" on Windows. `getenv' and `setenv' read and set

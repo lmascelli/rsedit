@@ -1,7 +1,8 @@
 //! The disk of this machine, for the user's files: whether a path is there
 //! and what it is, deleting, renaming and copying, making a directory,
 //! listing a directory and walking a tree, the walk of an index under its
-//! rules, reading a file whole or to search it; starting a process, or
+//! rules, reading a file whole or to search it, writing to one where
+//! `write-region` asks; starting a process, or
 //! another program in place of this one; the machine's name, the programs
 //! of a `PATH`. The one place they are done, with `disk.rs` for the files
 //! the user visits and `process.rs` for the processes started; what the
@@ -275,6 +276,68 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 /// windows-1252.
 pub(crate) fn read_to_string(path: &str) -> std::io::Result<String> {
     super::disk::read(path).map(|bytes| crate::buffer::coding::decode(&bytes).0)
+}
+
+/// Whether PATH can be read: a file opened, a directory listed. A FIFO or a
+/// device, which opening may wait on, is readable when it is there.
+pub(crate) fn readable(path: &str) -> bool {
+    match std::fs::metadata(path) {
+        Ok(found) if found.is_file() => std::fs::File::open(path).is_ok(),
+        Ok(found) if found.is_dir() => std::fs::read_dir(path).is_ok(),
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+/// Returns the names in DIRECTORY, in the order the directory gives them,
+/// `.` and `..` not among them; a name that is not UTF-8 with its bytes
+/// replaced.
+pub(crate) fn entry_names(directory: &str) -> std::io::Result<Vec<String>> {
+    std::fs::read_dir(directory)?
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect()
+}
+
+/// Where `write_region` puts its bytes in the file.
+pub(crate) enum Placement {
+    /// In place of what the file holds.
+    Replace,
+    /// After it.
+    Append,
+    /// From this byte on, over what is there.
+    At(u64),
+}
+
+/// Writes CONTENTS to the file at PATH, made when it is not there, where
+/// PLACEMENT says; when EXCLUSIVE, only to a file it makes.
+pub(crate) fn write_region(
+    path: &str,
+    contents: &[u8],
+    placement: Placement,
+    exclusive: bool,
+) -> std::io::Result<()> {
+    use std::io::{Seek, Write};
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    if exclusive {
+        options.create_new(true);
+    } else {
+        options.create(true);
+    }
+    match placement {
+        Placement::Replace => {
+            options.truncate(true);
+        }
+        Placement::Append => {
+            options.append(true);
+        }
+        Placement::At(_) => {}
+    }
+    let mut file = options.open(path)?;
+    if let Placement::At(at) = placement {
+        file.seek(std::io::SeekFrom::Start(at))?;
+    }
+    file.write_all(contents)
 }
 
 /// Returns the text of the file at PATH, read in its coding as `find-file`

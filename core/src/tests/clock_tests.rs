@@ -1,6 +1,7 @@
 //! The time of day as Emacs Lisp reads it: the forms of a time, the zones,
 //! and `format-time-string` checked against C's strftime, whose answers for
-//! the dates below were taken from the C library of a Linux system.
+//! the dates below were taken from the C library of a Linux system; and the
+//! arithmetic, decoding and encoding of times against Emacs 29's answers.
 //!
 //! Design: `doc/architettura-editor.typ, <ora-del-giorno>`.
 #[cfg(test)]
@@ -323,5 +324,275 @@ mod tests {
         // The list goes back into the functions that read a time.
         let back = number("(float-time (current-time))", &env, &ctx);
         assert!(back >= floated - 1e-6, "{back}");
+    }
+
+    /// Runs each source and compares what it answers, as Lisp prints it.
+    fn check(cases: &[(&str, &str)]) {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        for (src, expected) in cases {
+            assert_eq!(answer(src, &env, &ctx), *expected, "{src}");
+        }
+    }
+
+    /// Returns the condition SRC signals, as `condition-case` sees it.
+    fn conditions(cases: &[(&str, &str)]) {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        for (src, expected) in cases {
+            let caught = format!("(condition-case e {src} (error (car e)))");
+            assert_eq!(answer(&caught, &env, &ctx), *expected, "{src}");
+        }
+    }
+
+    #[test]
+    fn time_add_and_subtract_answer_in_emacs_29s_forms() {
+        check(&[
+            ("(time-add 1 2)", "3"),
+            ("(time-add 1 2.5)", "(0 3 500000 0)"),
+            ("(time-add '(0 1) 2)", "3"),
+            ("(time-add '(0 1 500000) '(0 2 600000))", "(0 4 100000 0)"),
+            ("(time-add '(1 . 10) '(1 . 4))", "(7 . 20)"),
+            ("(time-add '(0 1 2 3) 1)", "(0 2 2 3)"),
+            ("(time-add 0 2.5)", "(0 2 500000 0)"),
+            ("(time-add '(1 . 3) 0.5)", "(5 . 6)"),
+            (
+                "(time-add 0.5 0.25)",
+                "(6755399441055744 . 9007199254740992)",
+            ),
+            ("(time-add '(1 . 4) '(1 . 4))", "(2 . 4)"),
+            ("(time-add '(2 . 4) 0)", "(1 . 2)"),
+            ("(time-add '(0 0 1) 0)", "(0 0 1 0)"),
+            (
+                "(time-add '(0 0 0 1) '(1 . 3))",
+                "(1000000000003 . 3000000000000)",
+            ),
+            ("(time-add '(0 0 500000) '(0 0 500000))", "(0 1 0 0)"),
+            ("(time-add 0.0 0.5)", "(0 0 500000 0)"),
+            ("(time-add -0.5 0)", "(-1 65535 500000 0)"),
+            ("(time-add '(0 1 0 500000) 0)", "(0 1 0 500000)"),
+            ("(time-subtract 5 7)", "-2"),
+            ("(time-subtract '(0 5) '(0 7))", "-2"),
+            ("(time-subtract '(1 0) 1)", "65535"),
+            ("(time-subtract 1.5 '(0 1))", "(0 0 500000 0)"),
+            ("(time-subtract 0 '(0 0 1))", "(-1 65535 999999 0)"),
+            ("(time-subtract 0 0.5)", "(-1 65535 500000 0)"),
+            ("(time-subtract 0.5 0.5)", "(0 . 9007199254740992)"),
+            (
+                "(< (float-time (time-subtract nil (time-add nil -2))) 3)",
+                "t",
+            ),
+        ]);
+        conditions(&[
+            ("(time-add 1 'x)", "error"),
+            ("(time-add 1)", "wrong-number-of-arguments"),
+            ("(time-subtract \"x\" 1)", "error"),
+        ]);
+    }
+
+    /// Numbers past 2^53 print with the fewest digits that read back the
+    /// same: those answers are compared with `equal`, exactly.
+    #[test]
+    fn the_large_ticks_and_hz_are_exact() {
+        check(&[
+            (
+                "(equal (time-add 0 0.1) '(3602879701896397 . 36028797018963968))",
+                "t",
+            ),
+            (
+                "(equal (time-add 0 0.3) '(5404319552844595 . 18014398509481984))",
+                "t",
+            ),
+            (
+                "(equal (time-add 1e-10 0) '(7737125245533627 . 77371252455336267181195264))",
+                "t",
+            ),
+            (
+                "(equal (decode-time -0.5 t t) \
+                 '((535928355657089024 . 9007199254740992) 59 23 31 12 1969 3 nil 0))",
+                "t",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn time_less_p_and_time_equal_p_compare_exactly() {
+        check(&[
+            ("(time-less-p 1 2)", "t"),
+            ("(time-less-p 2 1)", "nil"),
+            ("(time-less-p '(0 1) 1.5)", "t"),
+            ("(time-less-p 1 1)", "nil"),
+            ("(time-less-p 0.1 '(1 . 10))", "nil"),
+            ("(time-less-p '(1 . 10) 0.1)", "t"),
+            ("(time-less-p nil (time-add nil 10))", "t"),
+            ("(time-less-p 'x 'x)", "nil"),
+            ("(time-equal-p 1 '(0 1))", "t"),
+            ("(time-equal-p '(1 . 2) 0.5)", "t"),
+            ("(time-equal-p nil nil)", "t"),
+            ("(time-equal-p nil 1)", "nil"),
+            ("(time-equal-p 1 2)", "nil"),
+            ("(time-equal-p 0.1 '(1 . 10))", "nil"),
+            ("(time-equal-p 'x 'x)", "t"),
+        ]);
+        conditions(&[("(time-less-p \"x\" 1)", "error")]);
+    }
+
+    #[test]
+    fn current_time_string_and_decode_time_read_a_time_in_a_zone() {
+        check(&[
+            ("(current-time-string 0 t)", r#""Thu Jan  1 00:00:00 1970""#),
+            (
+                "(current-time-string 1000000000 t)",
+                r#""Sun Sep  9 01:46:40 2001""#,
+            ),
+            (
+                "(current-time-string -1 t)",
+                r#""Wed Dec 31 23:59:59 1969""#,
+            ),
+            (
+                "(current-time-string 0 3600)",
+                r#""Thu Jan  1 01:00:00 1970""#,
+            ),
+            (
+                "(current-time-string 86400.5 t)",
+                r#""Fri Jan  2 00:00:00 1970""#,
+            ),
+            (
+                "(current-time-string '(0 1) t)",
+                r#""Thu Jan  1 00:00:01 1970""#,
+            ),
+            (
+                "(current-time-string 0 \"JST-9\")",
+                r#""Thu Jan  1 09:00:00 1970""#,
+            ),
+            (
+                "(current-time-string 253402300800 t)",
+                r#""Sat Jan  1 00:00:00 10000""#,
+            ),
+            ("(decode-time 0 t)", "(0 0 0 1 1 1970 4 nil 0)"),
+            ("(decode-time 1000000000 t)", "(40 46 1 9 9 2001 0 nil 0)"),
+            (
+                "(decode-time 1000000000 3600)",
+                "(40 46 2 9 9 2001 0 nil 3600)",
+            ),
+            ("(decode-time 1000000000.5 t)", "(40 46 1 9 9 2001 0 nil 0)"),
+            (
+                "(decode-time 1000000000.5 t t)",
+                "((339738624 . 8388608) 46 1 9 9 2001 0 nil 0)",
+            ),
+            (
+                "(decode-time 1000000000.5 t 'integer)",
+                "(40 46 1 9 9 2001 0 nil 0)",
+            ),
+            (
+                "(decode-time 1000000000 \"JST-9\")",
+                "(40 46 10 9 9 2001 0 nil 32400)",
+            ),
+            ("(decode-time -1 t)", "(59 59 23 31 12 1969 3 nil 0)"),
+            (
+                "(decode-time 0 '(3600 \"ABC\"))",
+                "(0 0 1 1 1 1970 4 nil 3600)",
+            ),
+            ("(decode-time 1000000000 t t)", "(40 46 1 9 9 2001 0 nil 0)"),
+            (
+                "(decode-time '(1 . 3) t t)",
+                "((1 . 3) 0 0 1 1 1970 4 nil 0)",
+            ),
+            (
+                "(decode-time 2.5 t t)",
+                "((5629499534213120 . 2251799813685248) 0 0 1 1 1970 4 nil 0)",
+            ),
+            (
+                "(decode-time '(5 . 2) t t)",
+                "((5 . 2) 0 0 1 1 1970 4 nil 0)",
+            ),
+            (
+                "(decode-time '(0 2 500000) t t)",
+                "((2500000 . 1000000) 0 0 1 1 1970 4 nil 0)",
+            ),
+            ("(decode-time 253402300800 t)", "(0 0 0 1 1 10000 6 nil 0)"),
+        ]);
+        conditions(&[
+            ("(decode-time 0 t t t)", "wrong-number-of-arguments"),
+            ("(current-time-string 0 'x)", "error"),
+        ]);
+    }
+
+    #[test]
+    fn encode_time_carries_values_over_and_reads_the_zone() {
+        check(&[
+            ("(encode-time '(0 0 0 1 1 1970 nil nil t))", "(0 0)"),
+            ("(encode-time '(40 46 1 9 9 2001 0 nil 0))", "(15258 51712)"),
+            (
+                "(encode-time '(40 46 1 9 9 2001 0 nil 3600))",
+                "(15258 48112)",
+            ),
+            ("(encode-time 40 46 1 9 9 2001 t)", "(15258 51712)"),
+            ("(encode-time 40 46 1 9 9 2001 3600)", "(15258 48112)"),
+            ("(encode-time 0 0 0 1 1 1970 'a 'b t)", "(0 0)"),
+            ("(encode-time '(70 0 0 1 1 1970 nil nil t))", "(0 70)"),
+            (
+                "(encode-time '(0 0 0 31 2 2001 nil nil t))",
+                "(15008 13312)",
+            ),
+            ("(encode-time '(0 0 0 0 1 2001 nil nil t))", "(14926 30464)"),
+            (
+                "(encode-time '(0 0 0 1 13 2001 nil nil t))",
+                "(15408 64512)",
+            ),
+            ("(encode-time '(0 0 0 1 0 2001 nil nil t))", "(14886 59904)"),
+            (
+                "(encode-time '(0 0 0 1 -1 2001 nil nil t))",
+                "(14847 23808)",
+            ),
+            (
+                "(encode-time '(0 0 0 1 25 2001 nil nil t))",
+                "(15890 12160)",
+            ),
+            (
+                "(encode-time '(0 0 0 31 14 2001 nil nil t))",
+                "(15489 26496)",
+            ),
+            ("(encode-time '(-1 0 0 1 1 1970 nil nil t))", "(-1 65535)"),
+            ("(encode-time '(0 -1 0 1 1 1970 nil nil t))", "(-1 65476)"),
+            (
+                "(encode-time '(1.5 0 0 1 1 1970 nil nil t))",
+                "(6755399441055744 . 4503599627370496)",
+            ),
+            (
+                "(encode-time '(0.5 0 0 1 1 1970 nil nil t))",
+                "(4503599627370496 . 9007199254740992)",
+            ),
+            ("(encode-time '((3 . 2) 0 0 1 1 1970 nil nil t))", "(3 . 2)"),
+            (
+                "(encode-time '(0 0 0 1 1 1970 nil nil \"JST-9\"))",
+                "(-1 33136)",
+            ),
+            ("(encode-time '(0 0 0 1 1 1970 nil nil 3600))", "(-1 61936)"),
+            (
+                "(= (float-time (encode-time (decode-time 1234567890 t))) 1234567890)",
+                "t",
+            ),
+            (
+                "(= (float-time (encode-time (decode-time 1234567890 \"JST-9\"))) 1234567890)",
+                "t",
+            ),
+        ]);
+        conditions(&[
+            ("(encode-time '(0 0 0 1 1))", "wrong-type-argument"),
+            ("(encode-time 'x)", "wrong-type-argument"),
+            ("(encode-time 0 0 0 1 1)", "wrong-number-of-arguments"),
+            (
+                "(encode-time '(0 0 0 1 1 1970 0 nil t) 1 2)",
+                "wrong-number-of-arguments",
+            ),
+            (
+                "(encode-time '(0 0.5 0 1 1 1970 nil nil t))",
+                "wrong-type-argument",
+            ),
+            (
+                "(encode-time '((0 1) 0 0 1 1 1970 nil nil t))",
+                "wrong-type-argument",
+            ),
+            ("(encode-time '(0 0 0 1 1 1e20 nil nil t))", "error"),
+        ]);
     }
 }

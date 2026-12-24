@@ -227,10 +227,6 @@ without trailing blanks and indented again, and indents the line it opens; a
 character listed in the mode's electric-indent-chars property indents its line
 when it is the first on it. On in every buffer unless turned off.")
 
-(defun electric-indent--blank-p (text)
-  "Whether TEXT holds nothing but spaces and tabs."
-  (if (string-match-p "^[ \t]*$" text) t nil))
-
 (defun electric-indent--leave-line ()
   "Tidy the line point is on, which Return has just ended, and return the
 column it chose when it was blank, nil otherwise. Modes can preserve the
@@ -238,7 +234,7 @@ blanks with the electric-indent-keep-trailing-space property."
   (beginning-of-line)
   (let ((text (current-line))
         (keep-space (get (major-mode) 'electric-indent-keep-trailing-space)))
-    (if (electric-indent--blank-p text)
+    (if (string-blank-p text)
         ;; Blank: the indentation chosen there, by Tab or a level picked, is
         ;; kept for the next line, column 0 included.
         (let ((column (length text)))
@@ -276,7 +272,7 @@ code."
              (get (major-mode) 'indent-function)
              ;; What is before TYPED on its line, TYPED being the one
              ;; character before point.
-             (electric-indent--blank-p
+             (string-blank-p
               (substring (current-line) 0 (max 0 (- (current-column) 1)))))
         (let ((state (syntax-ppss at)))
           (unless (or (nth 2 state) (nth 3 state))
@@ -308,9 +304,7 @@ code."
 
 (defun prog-indent--trim (text)
   "Return TEXT without horizontal whitespace at either end."
-  (let* ((start (or (string-match-p "[^ \t]" text) (length text)))
-         (end (if (string-match "[ \t]+$" text) (match-beginning 0) (length text))))
-    (substring text start (max start end))))
+  (string-trim text "[ \t]+" "[ \t]+"))
 
 (defun prog-indent--char (at)
   "Return the character at AT as a string, or an empty string at buffer end."

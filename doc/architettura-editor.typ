@@ -8576,8 +8576,8 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
 #ref-table(
   columns: (3.4cm, 0.8cm, 1fr),
   header: ([Modulo], [N.], [Contenuto]),
-  [`movement`], [20], [Movimenti per carattere, riga, parola e paragrafo, ai bordi della riga e del buffer, `goto-line`; il punto come numero (`point`, `goto-char`, `current-column`).],
-  [`buffers`], [18], [Creare, cambiare, chiudere buffer; contenuto; sola lettura; dati appesi (`buffer-put`, `buffer-get`).],
+  [`movement`], [23], [Movimenti per carattere, riga, parola e paragrafo, ai bordi della riga e del buffer, `goto-line`; il punto come numero (`point`, `goto-char`, `current-column`); righe e colonne come le conta Emacs (`count-lines`, `line-number-at-pos`, `move-to-column`).],
+  [`buffers`], [23], [Creare, cambiare, chiudere buffer; contenuto; sola lettura; dati appesi (`buffer-put`, `buffer-get`); i nomi di Emacs `buffer-name`, `get-buffer`, `get-buffer-create`, `erase-buffer`, `buffer-substring-no-properties`.],
   [`window_`#linebreak()`configuration`], [5], [Configurazioni e stato delle finestre (@primitive-finestre).],
   [`tabs`], [15], [Schede, dati temporanei e viste in attesa (@le-tab).],
   [`session`], [7], [Valori per nome, salvataggio e file di stato privati (@memoria).],
@@ -8595,18 +8595,17 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`rectangle`], [12], [Operazioni sui rettangoli.],
   [`syntax_table`], [10], [La tabella sintattica, `syntax-class`, `matching-delimiter` e le domande allo scanner: `syntax-ppss`, `balance-point`, `bounds-of-enclosing-list`.],
   [`region`], [9], [Mark e regione, `keyboard-quit`.],
-  [`workers`], [11], [`define-worker`, `background-call`, `stop-worker`, `running-workers`, `emit-event`, le opzioni dello scheduler, `work-list`, i timer: `run-with-idle-timer`, `run-with-timer`, `cancel-timer` (@callback-dovute).],
+  [`workers`], [12], [`define-worker`, `background-call`, `stop-worker`, `running-workers`, `emit-event`, le opzioni dello scheduler, `work-list`, i timer: `run-with-idle-timer`, `run-with-timer`, `cancel-timer`, `timerp` (@callback-dovute).],
   [`files`], [8], [Aprire, salvare, rileggere e recuperare un file; `write-file`.],
   [`match_data`], [10], [`string-match`, i dati della corrispondenza, `regexp-opt`, `regexp-quote`, `replace-regexp-in-string`.],
   [`around_point`], [17], [Le ricerche nel buffer del Lisp di Emacs, `char-after`, `char-before`, i bordi della riga, `forward-line`, `bolp`, `eolp`, `bobp`, `eobp`, `skip-chars-forward` e `-backward` (@intorno-punto).],
-  [`sequences`], [14], [Le liste e le stringhe del Lisp di Emacs che l'interprete non ha, da `mapconcat` a `string-replace`, e `fboundp` (@liste-stringhe).],
-  [`clock`], [3], [L'ora del giorno: `current-time`, `float-time`, `format-time-string` (@ora-del-giorno).],
+  [`clock`], [11], [L'ora del giorno: `current-time`, `float-time`, `format-time-string`, `current-time-string`, `decode-time`, `encode-time`, l'aritmetica esatta di `time-add`, `time-subtract`, `time-less-p`, `time-equal-p`, e `run-at-time` (@ora-del-giorno).],
   [`completion`], [7], [`completion-at-point`, le sue fonti, `buffer-words`, `bounds-of-thing-at-point`.],
   [`edits`], [7], [Le due porte; `self-insert`, `insert`, l'incolla, `insert-newline`, `delete-region`, `delete-char`, `delete-backward-char`.],
-  [`file_names`], [15], [Percorsi resi assoluti e smontati, `list-dir`, `match-list`, il completamento dei nomi dei file.],
-  [`filesystem`], [7], [Esistenza, cancellazione e rinomina di file, `directory-files-recursive`, `read-file-to-string`.],
+  [`file_names`], [21], [Percorsi resi assoluti e smontati, con i nomi di Emacs per le parti di un nome (`file-name-extension`, `file-relative-name`, `file-name-concat`), `list-dir`, `match-list`, il completamento dei nomi dei file.],
+  [`filesystem`], [11], [Esistenza, cancellazione e rinomina di file, `directory-files-recursive`, `read-file-to-string`; le funzioni di Emacs sui file locali `file-readable-p`, `directory-files`, `insert-file-contents`, `write-region`.],
   [`help`], [7], [Ciò che serve all'aiuto: `key-binding`, `where-is`, `keymap-bindings`, `read-key-sequence`. I comandi `describe-*` sono in `help.lisp`.],
-  [`indentation`], [7], [Lettura e scrittura del rientro, `indent-width`, `indent-line`, Tab con cycling e `newline-and-indent`.],
+  [`indentation`], [8], [Lettura e scrittura del rientro, `indent-width`, `indent-line`, `indent-to`, Tab con cycling e `newline-and-indent`.],
   [`sexp`], [7], [Movimenti e kill per espressioni bilanciate, `up-list`, `down-list`.],
   [`comments`], [6], [Commentare e decommentare.],
   [`keymaps`], [6], [`define-key`, `set-local-keymap`, le keymap transitorie, `define-repeat-key`, `repeat`.],
@@ -9084,14 +9083,27 @@ un'espressione che il motore non sa cercare così la percorre davvero.
 
 === Liste e stringhe del Lisp di Emacs <liste-stringhe>
 
-Il codice scritto per Emacs usa funzioni di lista e di stringa che
-l'interprete non ha. `primitives/sequences.rs` le dà in Rust, come Emacs le
-dà in C o in `subr.el`, sempre presenti senza un `require`: `mapconcat`,
+Le funzioni di lista e di stringa che il codice scritto per Emacs usa, e che
+non hanno bisogno di un buffer, sono dell'interprete: `mapconcat`,
 `plist-get`, `plist-put`, `alist-get`, `nreverse`, `nconc`, `delete`,
 `remove`, `delq`, `remq`, `number-sequence`, `string-search`,
-`string-replace`, e `fboundp`, che risponde t anche per le forme speciali
-dell'interprete, come Emacs per le sue. Le macro `push`, `pop`, `incf` e
-`decf` sono in `commands.lisp` (@mod-commands).
+`string-replace` e `fboundp`, che l'editor definiva per conto suo, e con loro
+`cadr`, `butlast`, `seq-uniq`, `cl-remove-if`, `string-lines`,
+`string-version-lessp`, `user-error`, `gensym` e gli altri della scheda
+RISP-35 di risp. Sono sempre presenti, senza un `require`, con gli argomenti e
+i valori di Emacs 29; il manuale dell'interprete, "Le primitive di base" e
+"Differenze da Emacs Lisp", dice dove non coincidono. Le macro `push`, `pop`,
+`incf` e `decf` sono nel suo preludio.
+
+L'editor aggiunge solo ciò che vuole il buffer, le espressioni regolari o la
+larghezza dei caratteri sullo schermo, e lo registra dopo l'interprete, così
+che un nome che hanno tutti e due sia il suo: `string-trim`,
+`string-trim-left` e `string-trim-right` prendono le espressioni di Emacs,
+nella sintassi di `string-match` (`match_data.rs`); `truncate-string-to-width`
+conta le colonne come `string-pad` e `string-width` (`movement.rs`);
+`char-equal` confronta come le ricerche, secondo `case-fold-search`
+(`characters.rs`); `looking-at-p` è `looking-at` senza i dati della
+corrispondenza (`around_point.rs`).
 
 + *Le funzioni distruttive danno una lista nuova.* Le liste dell'interprete
   non si cambiano sul posto: `nreverse`, `nconc`, `delete`, `delq` e
@@ -9099,21 +9111,21 @@ dell'interprete, come Emacs per le sue. Le macro `push`, `pop`, `incf` e
   manuale di Emacs chiede già di usarne il valore, `(setq l (delete x l))`, e
   il codice che lo fa funziona uguale; non funziona quello che conta sul
   cambiamento della lista che ha passato, come un `nconc` senza `setq`.
-+ *I confronti sono quelli dell'interprete.* `delete`, `remove` e
-  `plist-get` con PREDICATE chiamano `equal`, `eq` o la funzione data, presi
-  dall'ambiente: il carburante è quello che quelle funzioni chiedono, per nodo
-  per `equal`, e la loro risposta è quella dell'interprete, anche per le
-  stringhe, che `eq` confronta per identità.
-+ *Il carburante segue il lavoro.* Un'unità per elemento percorso, come le
-  liste dell'interprete, e per le stringhe quanto una scansione
-  (`walk_fuel`): `number-sequence` verso un TO infinito si ferma quando il
-  carburante del comando finisce.
-+ *`alist-get` legge e basta.* REMOVE è accettato e non vuol dire nulla: serve
-  a `setf`, che qui non c'è.
-
-`fboundp` conosce le forme speciali da una lista in `sequences.rs`, perché
-l'interprete non ne esporta una: un test controlla che nessuna sia una
-funzione o una macro, e una forma che l'interprete aggiunge va aggiunta lì.
++ *I caratteri sono codici.* Gli elementi di una stringa, per `seq-*`,
+  `cl-*` e `mapconcat`, sono numeri, come `char-after` li risponde.
++ *Le espressioni dei `string-trim` si ancorano come in Emacs.* TRIM-LEFT
+  diventa `\A(?:…)`, TRIM-RIGHT `(?:…)\z`, e il taglio a destra parte dal
+  primo punto da cui una corrispondenza arriva alla fine; prima la fine, poi
+  l'inizio di ciò che resta. Senza espressione tolgono lo spazio bianco di
+  Unicode, come quelli dell'interprete, e non solo `[ \t\n\r]` come Emacs.
++ *`truncate-string-to-width` segue l'algoritmo di Emacs 29*, con due
+  eccezioni: un ELLIPSIS più largo di END-COLUMN torna da solo, dove Emacs dà
+  tutta la stringa seguita dall'ellipsis, e ELLIPSIS-TEXT-PROPERTY non cambia
+  nulla, perché il testo non ha la proprietà `display`. Un ELLIPSIS che non è
+  una stringa è "…", che lo schermo sa mostrare.
++ *`sequences_tests.rs` resta.* Prova dall'editor le funzioni che erano sue,
+  con i casi del manuale di Emacs: se l'interprete cambiasse, se ne accorge
+  l'editor che le usa.
 
 === L'ora del giorno <ora-del-giorno>
 
@@ -9148,6 +9160,29 @@ inglesi, quelli della localizzazione C.
   risultato con quello di strftime della libreria C su date scelte per i casi
   difficili: anni bisestili, settimane ISO 53, il 1900, il 2100, prima del
   1970.
++ *L'aritmetica dei tempi è esatta, come in Emacs 29.* `time-add`,
+  `time-subtract`, `time-less-p` e `time-equal-p` leggono un tempo come
+  frazione `TICKS / HZ` in `i128`: un numero intero ha HZ 1, uno decimale la
+  sua frequenza, uno su ULP, una lista 1, 10#super[6] o 10#super[12], adesso
+  10#super[9]. La somma segue `time_arith` di Emacs: lo stesso HZ resta, due
+  diversi danno il minimo comune multiplo ridotto da ciò che la somma ha in
+  comune con esso, mai sotto il più piccolo dei due; la risposta è un numero
+  per i secondi interi, `(TICKS . HZ)` se un addendo era scritto così o HZ
+  non divide 10#super[12], la lista di quattro altrimenti. I numeri
+  dell'interprete sono `f64`: interi e decimali con la stessa cifra sono lo
+  stesso numero, e valgono come interi, e un TICKS oltre 2#super[53] si
+  stampa con le cifre più brevi che lo rileggono uguale. Ciò che non sta in
+  un `i128` è `overflow-error`.
++ *`decode-time` e `encode-time` passano per il calendario dei giorni
+  civili.* Il mese e il giorno fuori misura si riportano, come fa `mktime`;
+  per l'ora locale `encode-time` chiede la distanza da UTC due volte, prima
+  all'ora data letta come UTC e poi al momento che ne risulta, e non legge
+  DST: un'ora che l'ora legale ripete prende la prima distanza. DST di
+  `decode-time` è `tm_isdst` della libreria C, `nil` per ogni altra zona.
++ *`run-at-time` legge TIME come Emacs* e chiama `run-with-timer`: le parole
+  di `timer-duration`, con la stessa espressione e la stessa tabella, poi
+  l'ora del giorno di `diary-entry-time`, poi un tempo assoluto. `timerp`
+  risponde t per un numero che il contatore dei timer ha già dato.
 
 == File, buffer, finestre e domande <primitive-interfaccia>
 
@@ -9203,6 +9238,20 @@ file nascosti solo dopo un punto: lo usa il completamento del codice `f`, in
 `file-name-completions`, perché un prompt scritto in un modulo --- la riga `:`
 di Vim, per esempio --- completi i nomi con la stessa regola e non con una
 copia.
+
+Sopra queste, `file_names.rs` dà i nomi di Emacs per le parti di un nome, letti
+dal solo nome come in `files.el`: `file-name-extension` e
+`file-name-sans-extension` tagliano all'ultimo punto che non sia il primo
+carattere, dopo aver tolto la versione di un backup con
+`file-name-version-regexp` di Emacs; `file-name-base` toglie anche la
+directory. `file-relative-name` segue l'algoritmo di Emacs, non
+`relative_path`: risale con `..` fino alla directory comune, radice compresa,
+e risponde il nome espanso se host o unità sono diversi; l'espansione toglie il
+separatore finale, come `expand-file-name` qui, e `(file-relative-name "/a/b/"
+"/a/b")` è `"."` dove Emacs dà `"./"`. `abbreviate-file-name`
+scrive `~` per la home all'inizio del nome, se la home non è una radice, e
+lascia com'è un nome remoto; `file-name-concat` mette un solo separatore fra le
+parti, salta `nil` e `""` e non toglie i separatori doppi.
 
 Un nome remoto, `/ssh:[UTENTE@]HOST[#PORTA]:PERCORSO`, resta una stringa come
 gli altri: `split_remote` lo divide nel prefisso, fino al secondo `:` (un
@@ -9339,6 +9388,26 @@ cioè, per ora, con `host/local.rs` (@smistamento). `directory-entry-count`,
 rispondono nil e scrivono il motivo nel log. `delete-file` toglie un link
 simbolico e mai ciò a cui punta, e una directory piena solo con RECURSIVE;
 `rename-file` non sostituisce un file che c'è.
+
+`directory-files`, `insert-file-contents` e `write-region` sono le funzioni di
+Emacs, sincrone e solo per i file di questa macchina: un nome remoto è
+`file-error` (`"Not a local file"`), perché aspetterebbero la rete nel thread
+dell'editor, e le funzioni asincrone ci arrivano già. Chiedono `host_of` come le
+altre, e il disco lo toccano `entry_names`, `readable` e `write_region` di
+`host/local.rs` e `disk::read`. Segnalano gli errori di
+Emacs, con i dati `(OPERAZIONE MESSAGGIO NOME)`: `file-missing` per ciò che non
+c'è, `file-already-exists` per MUSTBENEW, `file-error` altrimenti, il messaggio
+di sistema senza il suo numero. `insert-file-contents` legge come `find-file`,
+con `coding::decode`: UTF-8, altrimenti windows-1252, i fine riga resi newline;
+BEG ed END sono byte del file, e il punto resta prima del testo, o dentro il
+testo nuovo con REPLACE, che cancella e inserisce in due passi di undo.
+`write-region` scrive UTF-8 con newline, START nil per tutto il buffer anche
+ristretto, APPEND numero per scrivere da quel byte; MUSTBENEW non nil è sempre
+`excl`, perché la domanda di Emacs qui non può aspettare. VISIT, che farebbe
+del buffer quello del file, è rifiutato in entrambe: lo fanno `find-file` e
+`write-file`. MATCH di `directory-files` ha la sintassi di `string-match`, cioè
+di `regex`; `file-readable-p` apre un file o elenca una directory, e su
+un'altra macchina risponde se il nome c'è.
 
 `walk_files` (`host/local.rs`) visita un albero in profondità, con una pila invece della
 ricorsione, e restituisce i percorsi relativi alla radice. Non entra nelle
@@ -9730,6 +9799,27 @@ leggono il nome del buffer allo stesso modo, quello corrente se manca.
 `adopt_text` incrementano (@due-porte), come numero Lisp: un `f64` tiene esatti
 gli interi fino a 2#super[53]. Salvare e `set-buffer-modified-p` toccano
 `is_modified`, non la versione.
+
+Le funzioni di Emacs sui buffer prendono e rispondono il nome, perché un buffer
+qui è il suo nome: `get-buffer` risponde il nome se il buffer c'è, `nil`
+altrimenti; `get-buffer-create` lo crea prima, come `buffer-create` senza
+modo, e rifiuta il nome vuoto; `buffer-name` accetta anche una stringa, dove
+Emacs vuole un buffer, e risponde `nil` per un buffer chiuso. `erase-buffer` e
+`buffer-substring-no-properties` sono registrate sulle funzioni di
+`clear-buffer` e `buffer-substring`: il testo non ha proprietà, e un buffer di
+sola lettura rifiuta e lo dice, come per ogni modifica, dove Emacs segnala
+`buffer-read-only`. `buffer-list` resta il comando di `C-x C-b`, che Emacs
+chiama `list-buffers`; l'elenco per recente uso è `recent-buffer-names`.
+`insert-char` era già il comando Lisp di `C-x 8 RET`.
+
+`count-lines`, `line-number-at-pos`, `move-to-column` e `indent-to` seguono
+Emacs 29 con le posizioni da 0: `count-lines` conta i newline più la riga
+finale senza newline e ignora il restringimento, `line-number-at-pos` conta
+dall'inizio della parte ristretta, e una posizione fuori dal buffer è
+`args-out-of-range` con gli argomenti di Emacs. Una colonna conta i caratteri,
+un tab compreso, come `current-column`, dove Emacs conta lo schermo;
+`indent-to` scrive solo spazi, come `indent-line-to`, e risponde la colonna
+chiesta anche quando il punto la supera già, come fa Emacs.
 
 ==== Buffer con lo stesso nome di file <nomi-omonimi>
 
@@ -13788,8 +13878,8 @@ altro capitolo descrive già il meccanismo, la sottosezione vi rimanda.
 Il registro dei comandi, la raccolta degli argomenti e `M-x` sono in Rust
 (@comandi); il modulo aggiunge `defcommand`, `define-minor-mode` con
 `minor-mode-wanted-p` e `define-globalized-minor-mode` (@modi-minori),
-`string-prefix-p`, `string-suffix-p`, `push`, `pop`, `incf`, `decf`,
-`save-match-data` e `with-eval-after-load`; e `listed-buffer-names` con
+`string-prefix-p`, `string-suffix-p`, `save-match-data` e
+`with-eval-after-load`; e `listed-buffer-names` con
 `listed-other-buffer`,
 i buffer da offrire secondo `listed-buffers-functions` (@agganci-tab), qui
 perché li usano moduli che non si chiedono l'un l'altro.
@@ -13801,14 +13891,11 @@ perché li usano moduli che non si chiedono l'un l'altro.
 + *`defcommand` passa il nome come stringa e le specifiche con `list`.* Il
   lettore trasforma una forma citata in dati mentre legge, e un unquote dentro
   una citazione (`',name`) è già un dato quando il backquote si espande.
-+ *`save-match-data` senza gensym.* Il Lisp non ne ha: i dati salvati stanno
++ *`save-match-data` senza gensym.* Non ne ha bisogno: i dati salvati stanno
   sotto un nome che un corpo vedrebbe solo nominandolo.
-+ *`push`, `pop`, `incf` e `decf` su una variabile.* In Emacs prendono ogni
-  posto che `setf` sa scrivere; qui `setf` non c'è, e prendono una variabile,
-  ciò che il codice dà loro quasi sempre. Un altro posto è rifiutato quando la
-  macro si espande, con `wrong-type-argument`, e non da un `setq` che
-  nominerebbe il posto nel suo errore. `pop` usa `prog1`, la forma speciale
-  dell'interprete, e non ha bisogno di un nome per il valore tolto.
++ *`string-prefix-p` e `string-suffix-p` restano qui.* Rispondono `nil` per
+  una stringa `nil`, come serve a chi le chiama con `(buffer-file-name)`,
+  che può essere `nil`; quelle dell'interprete la rifiutano.
 + *Nessun `()` in un'espansione.* La lista vuota che un backquote costruisce
   è `nil`, che `defun` e `lambda` non accettano come lista dei parametri: le
   funzioni senza argomenti che `define-globalized-minor-mode` e

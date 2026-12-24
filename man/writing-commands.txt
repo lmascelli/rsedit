@@ -35,6 +35,13 @@ SYNOPSIS
     (current-time)
     (float-time &optional TIME)
     (format-time-string FORMAT &optional TIME ZONE)
+    (current-time-string &optional TIME ZONE)
+    (decode-time &optional TIME ZONE FORM)
+    (encode-time TIME &rest OBSOLESCENT-ARGUMENTS)
+    (time-add A B)
+    (time-subtract A B)
+    (time-less-p A B)
+    (time-equal-p A B)
     (skip-chars-forward STRING &optional LIM)
     (skip-chars-backward STRING &optional LIM)
     this-command
@@ -146,6 +153,13 @@ LISTS AND STRINGS AS EMACS LISP HAS THEM
     `push', `pop', `incf' and `decf' change a variable; Emacs's take any
     place `setf' can set, and there is no `setf' here.
 
+    Most of them are the Lisp interpreter's, and so are many more of
+    Emacs's: `cadr' and `butlast', `seq-uniq' and the other seq-
+    functions, `cl-remove-if' and the other cl- ones with their keywords,
+    `string-lines', `string-blank-p', `string-version-lessp', `user-error'
+    and `gensym'. C-h f on a name says what it takes, and where it answers
+    otherwise than Emacs's.
+
     Lists cannot be changed in place: `nreverse', `nconc', `delete',
     `delq' and `plist-put' answer a new list and leave the one they were
     given as it was. Keep the value, as Emacs's manual asks anyway:
@@ -191,6 +205,22 @@ THE TIME OF DAY
     the editor starts: `setenv' of TZ does not change it. On systems where
     the C library does not give the zone's offset, Windows among them, local
     time is UTC.
+
+    `decode-time' turns a time into its date, the list (SEC MINUTE HOUR
+    DAY MONTH YEAR DOW DST UTCOFF), and `encode-time' turns such a list
+    back into a time, carrying values out of range over, as the 32nd of a
+    month; `current-time-string' writes a time as C's ctime does. They take
+    the ZONE `format-time-string' takes. `time-add' and `time-subtract'
+    add and subtract times exactly, a number of seconds being a time too,
+    and answer in the forms Emacs 29 answers in; `time-less-p' and
+    `time-equal-p' compare them exactly, whatever their forms:
+
+        (decode-time 0 t)                       ; (0 0 0 1 1 1970 4 nil 0)
+        (encode-time '(0 0 12 25 12 2026 nil nil t))
+        (time-less-p deadline nil)              ; t once it has passed
+
+    Numbers are floats in this Lisp: a TICKS past 2^53 keeps its value but
+    prints with the fewest digits that read back the same.
 
 ASKING SOMETHING ELSE
     A question that is not one of the arguments is asked with

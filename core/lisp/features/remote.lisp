@@ -25,10 +25,9 @@ line along rather than being cut.")
 ;; ---------------------------------------------------------------------------
 
 (defun remote-list--pad (text width)
-  "TEXT followed by enough spaces to reach WIDTH, or TEXT if it is longer."
-  (if (>= (length text) width)
-      (concat text " ")
-      (concat text (make-string (- width (length text)) " "))))
+  "TEXT followed by enough spaces to reach WIDTH columns, or by one space if
+it is that wide already."
+  (string-pad text (max width (1+ (string-width text)))))
 
 (defun remote-list--bytes (bytes)
   "BYTES, a count, as a person reads it: B, KiB or MiB."
