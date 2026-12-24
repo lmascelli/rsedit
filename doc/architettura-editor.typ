@@ -14081,6 +14081,12 @@ la storia della finestra con il focus, `window-history` (@primitive-finestre).
   manuale invalida la corrispondenza. Il numero e i segni vivono nel buffer
   di destinazione con `buffer-put`. Restano dopo una rinomina e scompaiono
   alla chiusura. Un buffer aperto con lo stesso nome riceve un nuovo numero.
++ *Un gruppo di progetto ha il nome del progetto.* La chiave del gruppo è la
+  radice (`buffer-list--group`), il titolo è `project-name`
+  (`buffer-list--title`). Due progetti con lo stesso nome restano due
+  gruppi, e solo allora il titolo aggiunge la radice. L'ordine e i gruppi
+  chiusi seguono la radice, quindi non cambiano quando compare un omonimo.
+  Scartato: il nome come chiave, che unirebbe i buffer di progetti diversi.
 + *Azioni sulle righe visibili.* I filtri e i gruppi chiusi restano nella
   vista. Le operazioni collettive prendono le righe visibili all’avvio
   e ricontrollano le identità dopo i salvataggi e le conferme. Se tutte

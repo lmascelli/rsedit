@@ -1385,6 +1385,73 @@ mod tests {
         );
     }
 
+    /// The headings of the buffer list, grouped by project.
+    fn headings(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> Vec<String> {
+        let text = string(run(
+            r#"(buffer-list)
+               (with-current-buffer "*Buffer List*" (lambda () (buffer-string)))"#,
+            env,
+            ctx,
+        ));
+        text.lines()
+            .filter(|line| line.starts_with("[-] ") || line.starts_with("[+] "))
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn the_buffer_list_calls_the_group_of_a_project_by_its_name() {
+        let sandbox = Sandbox::new("list-names");
+        sandbox
+            .file("one/app/Makefile", "")
+            .file("one/app/src/main.c", "")
+            .file("one/app/src/util.c", "")
+            .file("one/tool/Makefile", "")
+            .file("one/tool/tool.c", "")
+            .file("two/app/Makefile", "")
+            .file("two/app/other.c", "")
+            .file("lone/notes.txt", "");
+        let (ctx, env) = editor();
+        run(
+            include_str!("../../lisp/features/buffer-list.lisp"),
+            &env,
+            &ctx,
+        );
+        run(
+            r#"(setq project-markers '("Makefile")) (setq buffer-list-group-by 'project)"#,
+            &env,
+            &ctx,
+        );
+        for file in [
+            "one/app/src/main.c",
+            "one/app/src/util.c",
+            "one/tool/tool.c",
+            "lone/notes.txt",
+        ] {
+            visit(&sandbox, file, &env, &ctx);
+        }
+        let shown = headings(&env, &ctx);
+        assert_eq!(shown[..2], ["[-] app (2)", "[-] tool (1)"], "{shown:?}");
+        assert!(shown[2].starts_with("[-] No project ("), "{shown:?}");
+        assert_eq!(shown.len(), 3, "{shown:?}");
+
+        // Fold the first group, app: it is still that project's, folded, when
+        // another of the same name comes, and each then says where it is.
+        run("(goto-line 3) (buffer-list-toggle-group)", &env, &ctx);
+        assert_eq!(headings(&env, &ctx)[0], "[+] app (2)");
+        visit(&sandbox, "two/app/other.c", &env, &ctx);
+        let shown = headings(&env, &ctx);
+        assert_eq!(
+            shown[..3],
+            [
+                format!("[+] app <{}> (2)", sandbox.root("one/app")),
+                "[-] tool (1)".to_string(),
+                format!("[-] app <{}> (1)", sandbox.root("two/app")),
+            ],
+            "{shown:?}"
+        );
+    }
+
     #[test]
     fn a_file_of_a_project_inside_another_is_in_the_inner_one() {
         let sandbox = Sandbox::new("file-p");

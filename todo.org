@@ -5,7 +5,8 @@
 
 --------------------------------------------------
 * Fixes todo
-- [X] a float window for getting answer with mouse with button like element in mouse mode
+- [ ] project files should get the name of their project as group in buffer list
+- [ ] in dired user and group should be by name and not by id
 
 --------------------------------------------------
 * Macro todo

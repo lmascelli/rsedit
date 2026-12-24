@@ -695,6 +695,7 @@ mod tests {
                (defun visible-names () '("a" "b"))
                (add-hook nil "listed-buffers-functions" 'visible-names)
                (defun project-of-buffer (name) (if (equal name "a") "/src/" nil))
+               (defun project-name (root) (if (equal root "/src/") "source" root))
                (setq buffer-list-sort-key 'recent) (buffer-list)"#,
             &env,
             &ctx,
@@ -707,7 +708,7 @@ mod tests {
         }
         let groups = listing(&env, &ctx);
         assert!(
-            groups.contains("[-] /src/ (1)") && groups.contains("[-] No project (1)"),
+            groups.contains("[-] source (1)") && groups.contains("[-] No project (1)"),
             "{groups}"
         );
         press('G', &env, &ctx);

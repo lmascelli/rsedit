@@ -125,7 +125,8 @@ A function of a buffer name may also return its group label.")
   (null filters))
 
 (defun buffer-list--group (name)
-  "Return the label of NAME's group, or nil in a flat listing."
+  "Return what identifies NAME's group, or nil in a flat listing: the root for
+a project, which two of the same name do not share, and the label otherwise."
   (cond ((null buffer-list-group-by) nil)
         ((eq buffer-list-group-by 'mode) (symbol-name (major-mode name)))
         ((eq buffer-list-group-by 'directory)
@@ -135,6 +136,17 @@ A function of a buffer name may also return its group label.")
          (let ((root (and (functionp 'project-of-buffer) (project-of-buffer name))))
            (cond ((stringp root) root) ((eq root 'timeout) "Pending") (t "No project"))))
         (t (or (funcall buffer-list-group-by name) "Other"))))
+
+(defun buffer-list--title (group groups)
+  "The title of GROUP's heading, GROUPS being all those listed: for a project
+its name, with the root after it when another one listed has the same name."
+  (if (or (not (eq buffer-list-group-by 'project))
+          (member group '("No project" "Pending")))
+      group
+    (let ((name (project-name group)))
+      (cond ((string-empty-p name) group)
+            ((= 1 (seq-count (lambda (other) (equal (project-name other) name)) groups)) name)
+            (t (concat name " <" group ">"))))))
 
 (defun buffer-list--key (name size)
   "Compute the sort key once for NAME, reusing its SIZE."
@@ -189,6 +201,7 @@ A function of a buffer name may also return its group label.")
   (let* ((filters (buffer-get 'buffer-list--filters))
          (closed (buffer-get 'buffer-list--closed))
          (items (buffer-list--entries (listed-buffer-names) filters)) (size-width 9)
+         (groups (seq-uniq (mapcar 'car items)))
          (total (length items)) (lines nil) (rows nil) (at 2) (first nil) (found nil))
     ;; Never abbreviate a count. Widen Size for the whole table if needed.
     (dolist (item items)
@@ -202,7 +215,8 @@ A function of a buffer name may also return its group label.")
           (setq at (+ at 1) rows (cons group rows))
           (when (equal anchor group) (setq found at))
           (setq lines (cons (format "[%s] %s (%d)" (if hidden "+" "-")
-                                    (buffer-list--one-line group) (length members)) lines)))
+                                    (buffer-list--one-line (buffer-list--title group groups))
+                                    (length members)) lines)))
         (unless hidden
           (dolist (item (reverse members))
             (let* ((name (nth 2 item)) (row (cons name (buffer-list--token name))))

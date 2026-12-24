@@ -163,6 +163,11 @@ FILTERS AND GROUPS
     Group counts include folded rows. Refresh if project discovery is
     still pending. Filters and folds last until you close the listing.
 
+    The group of a project has the project's name, the last directory of
+    its root. When two projects listed have the same name, each heading
+    adds its root, as app </home/me/work/app/>. Buffers in no project are
+    under No project.
+
     To choose defaults in Lisp, for example:
 
         (setq buffer-list-sort-key 'size
