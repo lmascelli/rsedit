@@ -149,7 +149,9 @@ pub(crate) fn man_directory() -> PathBuf {
 }
 
 /// Returns every manual page as (name, text), sorted by name: the `.txt`
-/// files of `man/`, which are what the build installs.
+/// files of `man/`, which are what the build installs, and the page of the
+/// modules written in C, which is Risp's own and the home of the functions the
+/// editor loads them with.
 pub(crate) fn man_pages() -> Vec<(String, String)> {
     let dir = man_directory();
     let mut pages: Vec<(String, String)> = std::fs::read_dir(&dir)
@@ -167,6 +169,7 @@ pub(crate) fn man_pages() -> Vec<(String, String)> {
             (name, text)
         })
         .collect();
+    pages.push(("risp-modules".into(), risp::module::MANUAL.into()));
     pages.sort();
     pages
 }

@@ -306,7 +306,8 @@ pub const HOOKS: &[HookSpec] = &[
         scope: HookScope::Global,
         doc: "Run as the editor exits, before the processes still running are stopped: one \
               second for all the functions together, and for the processes they tell to \
-              finish. See the `hooks' page.",
+              finish. `module-unload-all' is on it from the start, and runs after the \
+              others. See the `hooks' page.",
     },
     HookSpec {
         name: "after-make-tab-hook",

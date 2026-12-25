@@ -1,8 +1,10 @@
 //! Loading a module once: `require` and `provide`, what is loaded and from
-//! where, `eval-after-load`, and the plugins found at start.
+//! where, `eval-after-load`, the plugins found at start, and unloading what is
+//! written in C.
 //!
 //! Design: `doc/architettura-editor.typ, <moduli-lisp>`.
 use super::*;
+use crate::editor::c_modules::UNLOAD_ALL;
 use crate::managers::FeatureState;
 
 pub const REQUIRE_DOC: &str = "(require FEATURE &optional FILE): Load FEATURE, a symbol, \
@@ -180,6 +182,20 @@ primitive!(plugin_info, args, _env, ctx, {
     ]))
 });
 
+pub const MODULE_UNLOAD_ALL_DOC: &str = "(module-unload-all): Unload every module written in C \
+         that `module-load' has loaded, the last one first, and return nil. One that cannot be \
+         unloaded, or that fails as it closes, is written in the log, and the others still \
+         go.\n\n\
+         It is on kill-editor-hook from the start, and runs there after the other functions.\n\n\
+         Example:\n\
+         (remove-hook nil \"kill-editor-hook\" 'module-unload-all)";
+
+primitive!(module_unload_all, args, env, ctx, {
+    exact_arity(args, 0)?;
+    ctx.unload_c_modules(&env);
+    Ok(ELispExp::nil())
+});
+
 /// Registers the primitives of loading.
 ///
 /// Called by [`super::install_primitives`].
@@ -189,6 +205,7 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("feature-status", feature_status, FEATURE_STATUS_DOC);
     into.function("featurep", featurep, FEATUREP_DOC);
     into.function("features", features, FEATURES_DOC);
+    into.function(UNLOAD_ALL, module_unload_all, MODULE_UNLOAD_ALL_DOC);
     into.function("plugin-info", plugin_info, PLUGIN_INFO_DOC);
     into.function("plugins", plugins, PLUGINS_DOC);
     into.function("provide", provide, PROVIDE_DOC);

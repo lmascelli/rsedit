@@ -1,6 +1,6 @@
-//! The editor's own data -- its Lisp modules, its themes and its manual pages
-//! -- carried in the executable, and written out into the data directory
-//! when what is there is not this data.
+//! The editor's own data -- its Lisp modules, its themes, its manual pages and
+//! the header of the modules written in C -- carried in the executable, and
+//! written out into the data directory when what is there is not this data.
 //!
 //! The folders written out, [`PARTS`], belong to the editor: each is replaced
 //! whole, whatever is in it, and the person's own modules and themes go in
@@ -32,7 +32,7 @@ pub(crate) use generated::{FILES, STAMP};
 
 /// The folders of the data directory the editor writes out and replaces:
 /// every file in [`FILES`] is in one of them.
-pub(crate) const PARTS: [&str; 3] = ["lisp", "themes", "man"];
+pub(crate) const PARTS: [&str; 4] = ["lisp", "themes", "man", "include"];
 
 /// The file in the data directory that says which data its [`PARTS`] hold.
 pub(crate) const STAMP_FILE: &str = ".shipped-data";

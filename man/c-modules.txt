@@ -1,0 +1,142 @@
+NAME
+    c-modules - functions written in C, loaded into the editor
+
+SYNOPSIS
+    (module-unload-all)
+    module-path
+
+DESCRIPTION
+    A shared library written in C can add functions to the editor's Lisp:
+    to use a library of the system, or to do what Lisp does too slowly.
+    `module-load' loads one while the editor runs, and `module-unload'
+    takes it away again.
+
+    How to write one is on the `risp-modules' page, with examples ready to
+    compile: it is the page of Risp, the editor's Lisp interpreter. This one
+    says where the editor looks for a module, and what becomes of it when
+    the editor exits.
+
+    These are not the modules that `require' loads, which are files of Lisp.
+    `require' never loads a library: where code in C comes in, there is a
+    `module-load' to see.
+
+A FIRST MODULE
+    Take my-add.c from the `risp-modules' page. The file it includes,
+    risp_module.h, is in the include folder of the data directory, where the
+    editor writes the one of its own version. On Linux:
+
+        cd ~/.local/share/rsedit
+        cc -shared -fPIC -O2 -Wall -I include ~/src/my-add/my-add.c \
+            -o modules/my-add.so
+
+    On macOS the library is my-add.dylib, and on Windows my-add.dll. Then,
+    with M-: or in init.lisp:
+
+        (module-load "my-add")
+        (my-add 40 2)
+
+    From then on its functions are like any others: C-h f describes them,
+    and a command or a hook can call them.
+
+WHERE A MODULE IS FOUND
+    `module-load' takes a name, never a path, and looks for the library of
+    that name in these directories, in order:
+
+    - those of `module-path', a list, empty at the start;
+    - modules, in the data directory: the place for your own;
+    - modules, in the folder of each plugin (see plugins).
+
+    The last two are always looked in, whatever `module-path' says. The
+    first library found is the one loaded, and the log says when it shadows
+    another.
+
+    `module-path' is for a directory of your choice, such as the one you
+    compile in:
+
+        (setq module-path (list (expand-file-name "~/src/my-add")))
+
+    Each of its elements must be an absolute path, or `module-load' refuses
+    to load anything. It is the value of setq that counts: a let around
+    `module-load' changes nothing.
+
+    The `configuration' page says where the data directory is. The editor
+    makes its modules folder when it starts, if it is missing.
+
+IN A PLUGIN
+    A plugin keeps its libraries in its modules folder, one for each system
+    it is for:
+
+        ~/.local/share/rsedit/plugins/hello/plugin.lisp
+        ~/.local/share/rsedit/plugins/hello/hello.lisp
+        ~/.local/share/rsedit/plugins/hello/modules/hello-core.so
+        ~/.local/share/rsedit/plugins/hello/modules/hello-core.dll
+
+    Its hello.lisp loads the one it needs, and then goes on as any module of
+    Lisp, so that (require 'hello) is all there is to do in init.lisp:
+
+        (module-load "hello-core")
+        (provide 'hello)
+
+    A library that cannot be loaded is an error, and `require' reports it:
+    the feature is then not loaded. Names are shared by all the plugins, so
+    a library begins its own with the plugin's.
+
+WHEN THE EDITOR EXITS
+    kill-editor-hook has `module-unload-all' on it from the start. It unloads
+    every module, the last one loaded first, so that each can end what it
+    began: RISP_MODULE_CLOSE stops a thread, or writes a file. It runs after
+    all the other functions of the hook, which can still use the modules,
+    and within the second that they have together (see hooks). What goes
+    wrong is written in the log, and does not keep the editor open.
+
+    To leave the modules as they are, in init.lisp:
+
+        (remove-hook nil "kill-editor-hook" 'module-unload-all)
+
+    When the editor exits by a crash the hook does not run, and no module is
+    unloaded.
+
+SAFETY
+    A module is a part of the editor. A mistake in it can close the editor
+    with your changes in it, and one that means harm can do whatever you
+    can: load only what you would run as a program. A library that every
+    user of the system could have written, by its own permissions or by
+    those of its folder, is refused. SAFETY on the `risp-modules' page says
+    what else is checked, and what cannot be.
+
+LIMITS
+    The functions of a module run on the thread of the commands. A thread
+    that spawn started can call only those that the module declares for any
+    thread, and can neither load nor unload a module.
+
+    While C runs the screen is not drawn, and C-g stops it only where it
+    asks: see LONG COMPUTATIONS on the `risp-modules' page.
+
+    The static executable for old Linux systems, the one with musl in its
+    name, can load no library.
+
+EXAMPLES
+    A command that compiles a module again and loads what comes out, while
+    you write it. A library in use must not be written, so it is unloaded
+    first:
+
+        (setq module-path (list (expand-file-name "~/src/my-add")))
+        (defcommand my-reload () nil
+          "Compile my-add again, and load it."
+          (module-unload "my-add")
+          (let ((said (shell-command-to-string
+                       "make -C ~/src/my-add my-add.so 2>&1")))
+            (condition-case why
+                (progn (module-load "my-add")
+                       (message "my-add loaded"))
+              (error (message "%s%s" said why)))))
+
+    Load a module when it is there, and do without it when it is not:
+
+        (condition-case why
+            (module-load "my-add")
+          (error (log (format "Without my-add: %s" why))))
+
+SEE ALSO
+    risp-modules, plugins, configuration, hooks, (module-load),
+    (module-unload), (module-list)

@@ -482,6 +482,7 @@ mod tests {
         for (name, allowed) in [
             ("shell", true),
             ("risp-base-index", true),
+            ("risp-modules", true),
             ("../secret", false),
             ("a/b", false),
             ("..", false),

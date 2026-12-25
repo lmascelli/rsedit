@@ -4,6 +4,7 @@
 //! hears that the work has changed the screen.
 //!
 //! Design: `doc/architettura-editor.typ, <utenti-sfondo>`.
+use super::c_modules::UNLOAD_ALL;
 use super::*;
 use std::cell::Cell;
 use std::sync::Mutex;
@@ -256,13 +257,19 @@ impl<B: BufferTrait> EditorState<B> {
     /// those left then are named in the log and not run. Then waits, within
     /// what is left of LIMIT, for the processes whose input is closed.
     ///
+    /// [`UNLOAD_ALL`] runs last, wherever it is: it is there before all the
+    /// others, and they may still call a function written in C.
+    ///
     /// The time is looked at between one function and the next: one that is
     /// running is not stopped, but by its fuel, since Lisp cannot be
     /// interrupted. The primitives a function would call at the exit, writing
     /// to a process or closing its input, never wait.
     pub(crate) fn run_exit_hook(&self, env: &Arc<Env<Self>>, limit: Duration) {
         let until = Instant::now() + limit;
-        let hooks = self.modes(|modes| modes.hooks_for("", &[], KILL_EDITOR_HOOK));
+        let mut hooks = self.modes(|modes| modes.hooks_for("", &[], KILL_EDITOR_HOOK));
+        hooks.sort_by_key(
+            |hook| matches!(hook, ELispExp::Symbol(name) if name.as_str() == UNLOAD_ALL),
+        );
         for (ran, hook) in hooks.iter().enumerate() {
             if Instant::now() >= until {
                 self.log_diagnostic(&format!(

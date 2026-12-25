@@ -340,6 +340,9 @@ THE GLOBAL HOOKS
     waits for those to end, and for no others. Past the second the
     functions left do not run, and the processes still there are stopped,
     as every other one is. A function that is running is not cut short.
+    `module-unload-all' is on the hook from the start, and runs after the
+    others wherever it is among them: they can still call the functions of
+    a module written in C (see c-modules).
     The hook does not run when the editor exits by a crash, nor
     kill-editor-query-functions on M-x quit-without-saving.
 

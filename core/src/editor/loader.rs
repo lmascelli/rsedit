@@ -66,36 +66,36 @@ impl<'a, B: BufferTrait> Declaration<'a, B> {
 }
 
 impl<B: BufferTrait> EditorState<B> {
-    /// Returns the directories of `lisp-path`, read from ENV: none when it is
-    /// unbound, and `None` when it is not a list. An element that is not a
-    /// string is logged and skipped.
-    fn lisp_path(&self, env: &Arc<Env<Self>>) -> Option<Vec<String>> {
+    /// Returns the directories of the variable NAME, such as `lisp-path`, read
+    /// from ENV: none when it is unbound, and `None` when it is not a list. An
+    /// element that is not a string is logged and skipped.
+    pub(super) fn path_variable(&self, name: &str, env: &Arc<Env<Self>>) -> Option<Vec<String>> {
         let mut dirs = vec![];
-        if let Some(list) = env.get_variable(LISP_PATH) {
-            if !matches!(list, ELispExp::Cons(_)) {
-                self.log_diagnostic("Variable lisp-path is not a list of paths");
+        if let Some(list) = env.get_variable(name) {
+            if !list.is_nil() && !matches!(list, ELispExp::Cons(_)) {
+                self.log_diagnostic(&format!("Variable {name} is not a list of paths"));
                 return None;
             }
             for item in list.iter() {
                 if let ELispExp::String(path) = &item {
                     dirs.push(path.to_string());
                 } else {
-                    self.log_diagnostic(&format!("Element in lisp-path is not a path {item:?}"));
+                    self.log_diagnostic(&format!("Element in {name} is not a path {item:?}"));
                 }
             }
         }
         Some(dirs)
     }
 
-    /// Returns NAME.lisp in the first of DIRS that has it, or `None`.
+    /// Returns FILE in the first of DIRS that has it, or `None`.
     ///
     /// One in a later directory as well is shadowed, and the log says so:
     /// a file of the person's own in place of one the editor ships is what
     /// they meant, but a stale copy is not, and only the log can tell them.
-    fn find_module(&self, name: &str, dirs: &[String]) -> Option<PathBuf> {
+    pub(super) fn first_with(&self, file: &str, dirs: &[impl AsRef<Path>]) -> Option<PathBuf> {
         let mut found = dirs
             .iter()
-            .map(|dir| Path::new(dir).join(format!("{name}.lisp")))
+            .map(|dir| dir.as_ref().join(file))
             .filter(|path| path.is_file());
         let first = found.next()?;
         if let Some(shadowed) = found.next() {
@@ -138,11 +138,11 @@ impl<B: BufferTrait> EditorState<B> {
                     ));
                     return Ok(ELispExp::nil());
                 }
-                let Some(dirs) = self.lisp_path(&env) else {
+                let Some(dirs) = self.path_variable(LISP_PATH, &env) else {
                     return Ok(ELispExp::nil());
                 };
                 match self
-                    .find_module(file, &dirs)
+                    .first_with(&format!("{file}.lisp"), &dirs)
                     .and_then(|path| Some((path.clone(), std::fs::read_to_string(path).ok()?)))
                 {
                     Some(found) => found,
@@ -266,8 +266,8 @@ impl<B: BufferTrait> EditorState<B> {
         }
         let wanted = file.unwrap_or(name);
         let path = if is_bare(wanted) {
-            self.lisp_path(env)
-                .and_then(|dirs| self.find_module(wanted, &dirs))
+            self.path_variable(LISP_PATH, env)
+                .and_then(|dirs| self.first_with(&format!("{wanted}.lisp"), &dirs))
         } else {
             Some(PathBuf::from(wanted)).filter(|path| path.is_file())
         };

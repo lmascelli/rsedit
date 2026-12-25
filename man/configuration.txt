@@ -73,8 +73,9 @@ WHERE THE FILES ARE
     The editor's own modules, themes and pages are carried in the
     executable, which is all there is to install. At its start the editor
     writes them out into the lisp, themes and man folders of the data
-    directory when they are not there, or come from another version. Those
-    three folders are the editor's own and are replaced whole: a module or
+    directory when they are not there, or come from another version, with
+    risp_module.h in include for the modules written in C. Those four
+    folders are the editor's own and are replaced whole: a module or
     a theme of yours goes in the lisp or themes folder of the configuration
     directory, which is searched first. When they are damaged,
 
@@ -91,11 +92,11 @@ WHERE THE FILES ARE
         %LOCALAPPDATA%\rsedit\state
 
     A variable that is set but empty counts as not set. The configuration,
-    the data directory with its plugins folder, the cache and the state
-    are made when they are missing; deleting the cache loses nothing that
-    matters, and deleting the state loses only what the `session' page
-    says is kept there. The `plugins' page says what goes in the data
-    directory.
+    the data directory with its plugins and modules folders, the cache and
+    the state are made when they are missing; deleting the cache loses
+    nothing that matters, and deleting the state loses only what the
+    `session' page says is kept there. The `plugins' and `c-modules' pages
+    say what goes in the data directory.
 
 THE FOUR THINGS YOU WILL WRITE
     A setting:

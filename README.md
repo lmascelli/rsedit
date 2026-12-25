@@ -65,6 +65,10 @@ configuration directory. Inside the editor, `C-h m` followed by `guide` opens
 the manual at its first page; the `configuration` page says where that
 directory is and what to put in the file.
 
+Lisp can load functions written in C, compiled into a shared library, while the
+editor runs: the `c-modules` manual page says where the library goes, and
+`risp-modules` how to write one.
+
 ### With the agents
 
 To work on another machine through ssh, the editor sends it `rsedit-agent`,

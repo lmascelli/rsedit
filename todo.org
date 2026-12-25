@@ -5,8 +5,10 @@
 
 --------------------------------------------------
 * Fixes todo
-- [ ] project files should get the name of their project as group in buffer list
 - [ ] in dired user and group should be by name and not by id
+- [ ] spyglass as a builtin module
+- [ ] spyglass search should let scroll result list with mouse wheel
+- [ ] manual-mode non riconosce i titoli come tali se hanno virgole o -. indagare
 
 --------------------------------------------------
 * Macro todo

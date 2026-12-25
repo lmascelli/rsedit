@@ -64,6 +64,9 @@ at most 78 columns, since a page may be read in a split window.
 - **SEE ALSO**: other pages by name, and functions as `(name)`.
 
 Adding a page is adding a file here and a line to the index in `guide.txt`.
+Two pages are not here: `risp-base-index` and `risp-modules` are Risp's, and
+the build takes them from it. The tests check the second like the others, since
+it is the home of `module-load` and the functions beside it.
 
 ## What the tests check
 

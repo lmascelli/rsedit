@@ -54,6 +54,7 @@ use std::{
 mod background;
 pub(crate) mod boot;
 mod buffers;
+pub(crate) mod c_modules;
 mod call_stack;
 mod change_signals;
 mod commands;

@@ -99,7 +99,7 @@ mod tests {
     // -- what is carried -----------------------------------------------------
 
     #[test]
-    fn every_module_theme_and_page_is_carried_as_it_is_in_the_source() {
+    fn every_module_theme_page_and_header_is_carried_as_it_is_in_the_source() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut expected = BTreeMap::new();
         for kind in MODULE_KINDS {
@@ -111,11 +111,14 @@ mod tests {
         }
         expected.extend(sources(&root.join("../themes"), "themes", "lisp"));
         expected.extend(sources(&root.join("../man"), "man", "txt"));
-        expected.insert(
-            "man/risp-base-index.txt".into(),
-            risp::BASE_FUNCTION_INDEX.as_bytes().to_vec(),
-        );
-        assert!(!risp::BASE_FUNCTION_INDEX.is_empty());
+        for (name, text) in [
+            ("man/risp-base-index.txt", risp::BASE_FUNCTION_INDEX),
+            ("man/risp-modules.txt", risp::module::MANUAL),
+            ("include/risp_module.h", risp::module::HEADER),
+        ] {
+            assert!(!text.is_empty(), "{name}");
+            expected.insert(name.into(), text.as_bytes().to_vec());
+        }
         let carried: BTreeMap<String, Vec<u8>> = FILES
             .iter()
             .map(|(name, bytes)| (name.to_string(), bytes.to_vec()))

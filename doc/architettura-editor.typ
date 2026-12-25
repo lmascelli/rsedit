@@ -183,7 +183,7 @@ lì e nella mappa di `lib.rs`.
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
   [`managers/`], [I compartimenti dello stato: `Buffers`, `Windows`, `Tabs`, `Modes`, `Commands`, `KillYank`, `Macros`, `History`, `Visits`, `KeptValues`, `Findings`, `Log`, `Runtime`, `Loader`.],
-  [`editor/`], [`EditorState` e le porte dei compartimenti (`mod.rs`); la metà della facciata di ogni compartimento, nel file con il suo nome (`buffers.rs`, `windows.rs`, `tabs.rs`, `modes.rs`, `commands.rs`, `kill_yank.rs`, `macros.rs`, `log.rs`, `runtime.rs`, `loader.rs`, `visits.rs`, `findings.rs`); ciò che coordina più cose, nei file che portano il nome di ciò che coordinano (`keys.rs`, `mouse.rs`, `frame.rs`, `boot.rs`, `settings.rs`, `replace.rs`, `results.rs`, `background.rs`, `session.rs`, `work.rs`). Vedi @coppie.],
+  [`editor/`], [`EditorState` e le porte dei compartimenti (`mod.rs`); la metà della facciata di ogni compartimento, nel file con il suo nome (`buffers.rs`, `windows.rs`, `tabs.rs`, `modes.rs`, `commands.rs`, `kill_yank.rs`, `macros.rs`, `log.rs`, `runtime.rs`, `loader.rs`, `visits.rs`, `findings.rs`); ciò che coordina più cose, nei file che portano il nome di ciò che coordinano (`keys.rs`, `mouse.rs`, `frame.rs`, `boot.rs`, `settings.rs`, `replace.rs`, `results.rs`, `background.rs`, `session.rs`, `work.rs`, `c_modules.rs`). Vedi @coppie.],
   [`primitives/`], [Le primitive dell'editor, divise per argomento, e `install_primitives`.],
   [`modes/`], [`MajorMode` (`mod.rs`), la grammatica di colorazione (`grammar.rs`), la tabella sintattica (`syntax_table.rs`) e lo scanner delle espressioni, che la legge (`sexp.rs`) (@modi).],
   [`jobs/`], [I lavori di sfondo dell'editor: `Highlighter`, `Prescanner`, `FileWatcher` e `AutoSaver` (@lavori-editor).],
@@ -375,12 +375,14 @@ c'è.
 + `rsedit-path` riceve il percorso dell'eseguibile. Se il sistema non lo dà
   (`current_exe` fallisce), resta una stringa vuota, e il log e l'area dei
   messaggi dicono perché (@decisioni-avvio).
-+ `set_search_paths` crea, se manca, la cartella `plugins` nella directory dei
-  dati, vi cerca i plugin, li registra in
++ `set_search_paths` crea, se mancano, le cartelle `plugins` e `modules` nella
+  directory dei dati, cerca nella prima i plugin, li registra in
   `Loader`, vi scrive i moduli, i temi e le pagine dell'editor se il timbro
   non è quello di questo eseguibile (@dati-distribuiti) e dà il primo valore
   a `lisp-path` e a `theme-path`, calcolati da `search_paths`: la
   configurazione, poi i plugin, poi l'editor (@percorsi-moduli).
++ `install_c_modules` dà al Lisp `module-load` e mette `module-unload-all` su
+  `kill-editor-hook` (@moduli-c).
 + Se manca, `init.lisp` viene creato con `DEFAULT_INIT_LISP` (vedi sotto).
 + `load_init` valuta `init.lisp` con `eval_file`, e `init.lisp` carica i
   moduli Lisp con `require`. Un errore, di sintassi o di valutazione, ferma il
@@ -400,8 +402,8 @@ c'è.
 
 L'editor tiene cinque directory sue: quella della configurazione, con
 `init.lisp`; quella dei dati, con ciò che si installa per l'editor invece di
-scriverlo: i plugin, e i moduli, i temi e le pagine che l'editor stesso vi
-scrive dall'eseguibile (@dati-distribuiti); quella della cache, con ciò che può rifare, come
+scriverlo: i plugin, i moduli in C, e i moduli, i temi e le pagine che
+l'editor stesso vi scrive dall'eseguibile (@dati-distribuiti); quella della cache, con ciò che può rifare, come
 il file di log: cancellarla non perde nulla che conti; e quella dello stato,
 con ciò che ricorda da un avvio all'altro, oggi la sessione (@memoria):
 cancellarla perde quel ricordo e nient'altro; e, solo su Unix, quella di
@@ -495,10 +497,13 @@ I moduli Lisp, i temi e le pagine del manuale stanno dentro l'eseguibile.
 `build.rs` scrive in `OUT_DIR/shipped_data.rs` la tabella `FILES`: ogni file
 con il percorso a cui va scritto sotto la directory dei dati, `/` tra le
 parti, e i suoi byte presi con `include_bytes!`; più `STAMP`, la versione e
-un hash FNV-1a di ogni percorso e di ogni byte. L'indice delle funzioni
-dell'interprete, `risp::BASE_FUNCTION_INDEX`, diventa
-`man/risp-base-index.txt`. Accanto all'eseguibile non va più nulla: basta
-copiarlo. Gli agenti per le altre macchine, con la feature
+un hash FNV-1a di ogni percorso e di ogni byte. Tre file li dà
+l'interprete, che è anche una dipendenza di `build.rs`, e sono così sempre
+quelli della sua versione: l'indice delle sue funzioni,
+`risp::BASE_FUNCTION_INDEX`, diventa `man/risp-base-index.txt`; la pagina dei
+moduli in C, `risp::module::MANUAL`, `man/risp-modules.txt`; e l'header che
+quei moduli includono, `risp::module::HEADER`, `include/risp_module.h`.
+Accanto all'eseguibile non va più nulla: basta copiarlo. Gli agenti per le altre macchine, con la feature
 `embedded-agents`, stanno anch'essi nell'eseguibile, ma in una tabella del
 front-end, che `main` passa al nucleo, e non si scrivono mai su disco
 (@remoto-distribuzione).
@@ -507,9 +512,9 @@ A ogni avvio `set_search_paths` chiama `shipped_data::ensure_in` sulla
 directory dei dati, che legge soltanto il file del timbro, `.shipped-data`.
 Se manca o dice altro, `write_out` scrive tutto in una cartella
 `.staging-<pid>-<n>`, toglie il timbro, mette ognuna delle cartelle `PARTS`
---- `lisp`, `themes`, `man` --- al posto di quella in uso, spostata prima in
-`.old-<pid>-<n>`, e scrive il timbro per ultimo. Le altre cartelle della
-directory dei dati, `plugins` tra queste, restano come sono. Se la scrittura
+--- `lisp`, `themes`, `man`, `include` --- al posto di quella in uso, spostata
+prima in `.old-<pid>-<n>`, e scrive il timbro per ultimo. Le altre cartelle
+della directory dei dati, `plugins` e `modules`, restano come sono. Se la scrittura
 fallisce il log lo dice, e l'editor usa ciò che c'è. `--restore-data`, sulla
 riga di comando, chiama `restore_data`, che scrive tutto qualunque cosa dica
 il timbro, ed esce prima di costruire un editor.
@@ -9703,6 +9708,7 @@ prima. L'hook ha le sole funzioni globali e, con l'attesa che segue,
 `EXIT_HOOK_LIMIT` (un secondo). Il tempo si guarda tra una funzione e
 l'altra: il Lisp non si interrompe, e una funzione lenta la ferma soltanto il
 suo carburante; quelle rimaste al limite non girano, e il log le nomina.
+Per ultima, ovunque sia nell'elenco, gira `module-unload-all` (@moduli-c).
 Dopo l'hook `wait_for_finishing` aspetta, nel tempo che resta, i processi
 dialoganti con l'input chiuso, cioè quelli a cui l'hook ha detto di finire;
 gli altri, un comando di shell per esempio, non trattengono l'uscita. Poi
@@ -13820,6 +13826,8 @@ che `plugins` e `plugin-info` leggono, e le loro cartelle in `lisp-path` e
 `theme-path`; del loro codice non si carica nulla finché `init.lisp` non fa
 `(require 'hello)`. `:requires` è un dato per chi installa: i moduli del
 plugin chiedono da sé ciò che usano.
+Le librerie in C di un plugin stanno nella sua cartella `modules`
+(@moduli-c).
 `:manuals` elenca i file del manuale con percorsi relativi alla cartella
 del plugin. `plugin-info` espone l'elenco, che `manpage` usa anche per i
 plugin di cui non è stato caricato il codice.
@@ -13828,6 +13836,64 @@ plugin di cui non è stato caricato il codice.
 aggiorna o toglie un plugin, e versione e dipendenze non si controllano. Un
 gestore aggiungerebbe una cartella e il suo descrittore; il caricamento
 c'è già.
+
+== I moduli in C <moduli-c>
+
+Un modulo in C è una libreria condivisa le cui funzioni diventano funzioni
+Lisp. Caricarla, controllarla e scollegarla è compito di risp
+(`risp::module`), che dà `module-load`, `module-unload` e `module-list` a chi
+chiama `install`; l'editor decide dove una libreria può stare e quando va
+via, in `editor/c_modules.rs`. Con un modulo Lisp ha in comune solo il nome:
+`require` non carica mai una libreria.
+
+`install_c_modules`, all'avvio e prima di `init.lisp`, chiama `install` con
+una chiusura che risp interroga a ogni caricamento, con il nome del modulo.
+`c_module_directories` risponde, nell'ordine in cui si cerca:
+
++ le directory di `module-path`, `nil` all'inizio;
++ `modules` nella directory dei dati, che `set_search_paths` crea;
++ `modules` nella cartella di ogni plugin registrato in `Loader`.
+
+Le ultime due ci sono sempre. Un percorso relativo in `module-path` lo rifiuta
+risp, con un errore che lo nomina; una libreria che ne nasconde un'altra è
+scritta nel log, con la stessa `first_with` dei moduli Lisp. La chiusura tiene
+l'ambiente con un riferimento debole, perché le funzioni che risp vi definisce
+tengono lei. È l'ambiente radice, perché risp non le passa quello di chi
+chiama: `module-path` si cambia con `setq`, e un `let` non si vede.
+
+I moduli sono del thread che chiama `install`: il principale, che costruisce
+l'editor e poi esegue i comandi nel terminale, nella finestra e nel server
+delle sessioni. Un `spawn` del Lisp può chiamare solo le funzioni dichiarate
+per ogni thread (`RISP_ANY_THREAD`), e non carica né scollega.
+
+`module-unload-all`, in `primitives/loading.rs`, scollega ogni modulo,
+dall'ultimo caricato, e scrive nel log gli errori invece di fermarsi. È su
+`kill-editor-hook` dall'avvio: così la `RISP_MODULE_CLOSE` di un modulo può
+fermare un thread o scrivere un file, dentro il secondo che l'hook ha in
+tutto. `run_exit_hook` la esegue dopo le altre funzioni, anche se è la prima
+dell'elenco: quelle aggiunte dopo possono ancora chiamare il C.
+
++ *Cartelle fisse e una variabile.* Un plugin funziona senza configurare nulla,
+  e chi scrive un modulo aggiunge a `module-path` la directory in cui lo
+  compila. Scartato: una lista sola che parte con tutte le cartelle, come
+  `lisp-path`, che un `setq` distratto toglierebbe ai plugin.
++ *Nella directory dei dati, non nella configurazione.* La configurazione si
+  copia da una macchina all'altra; una libreria vale per un sistema solo.
++ *Lo scollegamento è una funzione dell'hook.* Si vede con `C-h v`, e si toglie
+  con `remove-hook`. Scartato: farlo sempre in `exit`, che non lascia scegliere;
+  e non farlo, come Emacs, che a un modulo non dà modo di chiudere.
++ *Nessun caricamento con `require`.* Il codice nativo può chiudere l'editor o
+  peggio: il punto in cui entra si deve poter leggere, ed è un `module-load`.
++ *`module-path` si può cambiare dal Lisp.* Non aggiunge un potere: chi valuta
+  Lisp nell'editor esegue già ogni programma, con `shell-command`. Il limite che
+  conta è un altro, e lo tiene risp: rifiuta una libreria che ogni utente del
+  sistema può scrivere, per i suoi permessi o per quelli delle cartelle.
+
+La variante statica della release, quella con musl, non può caricare librerie:
+`module-load` vi risponde con l'errore del sistema. `c_module_tests` compila
+moduli veri con il compilatore del sistema e controlla l'ordine delle
+directory, l'uscita e ciò che resta quando un modulo fallisce; senza un
+compilatore quei test non provano nulla, e lo dicono.
 
 == Come è scritto un modulo <scrivere-moduli>
 
@@ -16568,6 +16634,7 @@ Le variabili che l'editor legge da Lisp:
   [`frame-width`, `frame-height`], [---], [Dimensioni correnti, scritte dal front-end.],
   [`lisp-path`], [vedi @percorsi-moduli], [Dove `require` ed `eval-file` cercano i moduli.],
   [`theme-path`], [vedi @percorsi-moduli], [Dove si cercano i temi.],
+  [`module-path`], [`nil`], [Dove `module-load` cerca un modulo in C prima che nelle cartelle fisse (@moduli-c).],
   [`help-key`], [`"C-h"`], [Il tasto che, dopo un prefisso, chiede che cosa lo segue.],
   [`prefix-hint-function`, `prefix-hint-delay`], [`nil` (`which-key-hint` in `init.lisp`), 1], [Chi dice che cosa mostrare di una sequenza a metà, e dopo quanti secondi (@suggerimento-prefisso).],
   [`worker-fuel`], [200.000], [Passi per turno di un worker.],
@@ -16616,8 +16683,9 @@ docstring e i legami, `doc_pointer_tests` i rimandi dal codice a questo
 manuale, le intestazioni dei moduli Lisp e che nessuno rimandi più a un
 progetto passato nel manuale, `shipped_lisp_tests` i moduli
 distribuiti. `shipped.rs` dice a tutti che cosa è distribuito, letto da dove è
-definito: i moduli che l'`init.lisp` predefinito carica, le pagine di `man/`,
-i nomi che l'editor aggiunge al suo Lisp. L'unica eccezione è
+definito: i moduli che l'`init.lisp` predefinito carica, le pagine di `man/` e
+quella dei moduli in C, che è di risp, i nomi che l'editor aggiunge al suo
+Lisp. L'unica eccezione è
 `doc_exceptions/quoted_elsewhere.txt`: i nomi che le pagine e le docstring
 citano come #raw("`nome'") senza che siano dell'editor, come le forme speciali
 del Lisp; un nome che nessuno cita più fa fallire il test.

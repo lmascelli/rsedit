@@ -273,20 +273,24 @@ jobs:
                       (Path("themes"), Path("themes"), "*.lisp"),
                       (Path("man"), Path("man"), "*.txt"),
                   ]
+                  # Ciò che la compilazione prende da risp.
+                  for name in ["man/risp-base-index.txt",
+                               "man/risp-modules.txt",
+                               "include/risp_module.h"]:
+                      generated = data / name
+                      if (not generated.is_file()
+                              or not generated.stat().st_size):
+                          raise RuntimeError(
+                              "Risorsa generata mancante o vuota: "
+                              + str(generated)
+                          )
                   for source, destination, pattern in groups:
                       expected = {path.name for path in source.glob(pattern)}
                       if not expected:
                           raise RuntimeError("Risorse mancanti: " + str(source))
                       packaged_dir = data / destination
                       if destination == Path("man"):
-                          generated = packaged_dir / "risp-base-index.txt"
-                          if (not generated.is_file()
-                                  or not generated.stat().st_size):
-                              raise RuntimeError(
-                                  "Risorsa generata mancante o vuota: "
-                                  + str(generated)
-                              )
-                          expected.add(generated.name)
+                          expected |= {"risp-base-index.txt", "risp-modules.txt"}
                       found = {path.name for path in packaged_dir.glob(pattern)}
                       if found != expected:
                           raise RuntimeError(

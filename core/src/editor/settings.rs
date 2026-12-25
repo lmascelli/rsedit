@@ -253,6 +253,15 @@ pub const SETTINGS: &[Setting] = &[
               \x20 (setq theme-path (cons (expand-file-name \"~/themes\") theme-path))",
     },
     Setting {
+        name: MODULE_PATH,
+        doc: "The directories where `module-load' looks first for a module written in C, in \
+              order, each an absolute path: such as the one you compile it in. After them it \
+              looks, always, in the modules folder of the data directory and in that of each \
+              plugin. It starts as nil.\n\n\
+              Example:\n\
+              \x20 (setq module-path (list (expand-file-name \"~/src/my-add\")))",
+    },
+    Setting {
         name: AUTO_SAVE,
         doc: "Whether the editor keeps a copy of each file buffer with unsaved changes, for \
               `recover-file' to bring back after a crash: nil turns it off. The copy is #name# \
@@ -749,6 +758,10 @@ pub const LISP_PATH: &str = "lisp-path";
 
 /// The name of the Lisp variable listing where the themes are looked for.
 pub const THEME_PATH: &str = "theme-path";
+
+/// The name of the Lisp variable listing where `module-load` looks for a
+/// module written in C before the folders it always looks in.
+pub const MODULE_PATH: &str = "module-path";
 
 /// The name of the Lisp variable that arms the echo area's timeout.
 pub const ECHO_MESSAGE_TIMEOUT: &str = "echo-message-timeout";

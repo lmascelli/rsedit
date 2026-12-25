@@ -154,7 +154,13 @@ mod tests {
     #[test]
     fn every_page_a_page_points_at_exists() {
         let pages = man_pages();
-        let known: BTreeSet<&str> = pages.iter().map(|(name, _)| name.as_str()).collect();
+        // The index of Risp's functions is a page of the editor too, though
+        // not laid out as these are.
+        let known: BTreeSet<&str> = pages
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .chain(["risp-base-index"])
+            .collect();
         let mut missing = Vec::new();
         for (page, body) in &pages {
             for named in see_also(body) {

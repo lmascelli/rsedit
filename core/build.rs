@@ -1,7 +1,8 @@
-//! Puts the editor's own data -- its Lisp modules, its themes and its manual
-//! pages -- into the executable: a table, in `OUT_DIR/shipped_data.rs`, of
-//! every file by the path it is written out at, its bytes taken with
-//! `include_bytes!`, and the stamp that says which data this is.
+//! Puts the editor's own data -- its Lisp modules, its themes, its manual
+//! pages and the header of the modules written in C -- into the executable: a
+//! table, in `OUT_DIR/shipped_data.rs`, of every file by the path it is written
+//! out at, its bytes taken with `include_bytes!`, and the stamp that says which
+//! data this is.
 //!
 //! Nothing is copied beside the executable: the editor writes the table out
 //! into its data directory itself, when what is there is not this data. See
@@ -50,12 +51,19 @@ fn main() {
         }
     }
 
-    // The index of the interpreter's own functions, which the interpreter
-    // writes: a page like the others once it is a file.
-    let index = out_dir.join("risp-base-index.txt");
-    fs::write(&index, risp::BASE_FUNCTION_INDEX)
-        .unwrap_or_else(|why| panic!("cannot write {}: {why}", index.display()));
-    files.push(("man/risp-base-index.txt".into(), index));
+    // What the interpreter says of itself, of the very version the editor is
+    // built with: the index of its functions and how to write a module in C,
+    // pages like the others once they are files, and the header of a module.
+    for (folder, name, text) in [
+        ("man", "risp-base-index.txt", risp::BASE_FUNCTION_INDEX),
+        ("man", "risp-modules.txt", risp::module::MANUAL),
+        ("include", "risp_module.h", risp::module::HEADER),
+    ] {
+        let file = out_dir.join(name);
+        fs::write(&file, text)
+            .unwrap_or_else(|why| panic!("cannot write {}: {why}", file.display()));
+        files.push((format!("{folder}/{name}"), file));
+    }
 
     // In one order whatever the file system lists them in, so that the stamp
     // is the same for the same data.

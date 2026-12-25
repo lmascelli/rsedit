@@ -767,7 +767,8 @@ PATHS
     `getenv-names' lists the names in it; the editor's own process keeps
     the one it started with, so a ~ in a path is still the home it had.
     `data-directory' is the data directory, where the editor writes out
-    its own modules, pages and themes.
+    its own modules, pages and themes, and the header of the modules
+    written in C.
 
     These answer for this machine. For the machine of the working
     directory, another one when it is remote, `host-getenv',

@@ -3,6 +3,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <avvio>`.
 
+use super::c_modules::C_MODULES;
 use super::*;
 use crate::paths::{AppDir, CACHE_DIR, CONFIG_DIR, DATA_DIR, DirOptions, STATE_DIR, app_dir};
 
@@ -273,8 +274,9 @@ pub fn isolate_config_for_tests() {
 /// Sets `lisp-path` and `theme-path` in ENV, each in the order it is
 /// searched: the person's own folder under CONFIG, then each plugin's, then
 /// the editor's own. The plugins are those under `plugins` in the data
-/// directory, a folder made here when it is missing, so that there is a place
-/// to install one; they are recorded, and nothing of theirs is loaded.
+/// directory; they are recorded, and nothing of theirs is loaded. That folder
+/// and the one of the modules written in C are made here when they are
+/// missing, so that there is a place to install one.
 ///
 /// The editor's own modules, themes and pages are written out into the data
 /// directory first, when what is there is not this executable's
@@ -301,12 +303,14 @@ fn set_search_paths<B: BufferTrait>(
     let plugins = match &data {
         Some(data) => {
             let root = data.join("plugins");
-            // The editor starts without it all the same: with no plugins.
-            if let Err(why) = std::fs::create_dir_all(&root) {
-                editor_state.log_diagnostic(&format!(
-                    "[ERROR] Failed to create the plugins directory {}: {why}",
-                    root.display()
-                ));
+            // The editor starts without them all the same: with none.
+            for folder in [&root, &data.join(C_MODULES)] {
+                if let Err(why) = std::fs::create_dir_all(folder) {
+                    editor_state.log_diagnostic(&format!(
+                        "[ERROR] Failed to create the directory {}: {why}",
+                        folder.display()
+                    ));
+                }
             }
             editor_state.find_plugins(&root)
         }
@@ -347,6 +351,7 @@ fn set_search_paths<B: BufferTrait>(
     };
     env.set_variable(LISP_PATH.into(), list(lisp_path));
     env.set_variable(THEME_PATH.into(), list(theme_path));
+    env.set_variable(MODULE_PATH.into(), ELispExp::nil());
 }
 
 /// Returns `lisp-path` and `theme-path`, each in the order it is searched:
@@ -799,6 +804,7 @@ pub fn create_global_env<B: BufferTrait>()
     // Where the modules and the themes are, the plugins among them, before
     // the configuration that requires them.
     set_search_paths(&editor_state, &env, config_dir.as_deref());
+    editor_state.install_c_modules(&env);
 
     // Written only when missing: from then on the file is the user's. What
     // the editor ships is in `default-configuration`, which the file requires

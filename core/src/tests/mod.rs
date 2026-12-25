@@ -11,6 +11,7 @@ mod buffer_data_tests;
 mod buffer_list_tests;
 mod buffer_role_tests;
 mod bug_fix_tests;
+mod c_module_tests;
 mod capabilities_tests;
 mod cell_tests;
 mod call_stack_tests;
