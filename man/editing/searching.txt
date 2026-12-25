@@ -1,0 +1,385 @@
+NAME
+    searching - finding things, and replacing them
+
+SYNOPSIS
+    (isearch-forward)
+    (isearch-backward)
+    (isearch-forward-regexp)
+    (isearch-backward-regexp)
+    (isearch-repeat-forward)
+    (isearch-repeat-backward)
+    (isearch-update)
+    (isearch-exit TYPED)
+    (isearch-abort)
+    (isearch-active-p)
+    case-fold-search
+    highlight-all-matches
+    isearch-lazy-count
+
+    (query-replace FROM TO)
+    (query-replace-regexp FROM TO)
+    (replace-string FROM TO)
+    (replace-regexp FROM TO)
+    case-replace
+
+    (occur PATTERN)
+    (occur-regexp PATTERN)
+    (grep PATTERN)
+    (grep-regexp PATTERN)
+    (grep-in DIRECTORY)
+    (grep-kill)
+    (occur-goto)
+    (occur-show)
+    occur-window-height
+
+    (next-error)
+    (previous-error)
+    (results-select &optional BUFFER)
+    (results-quit)
+    results-display-location
+    results-visit-same-window
+    results-reuse-buffer
+    results-path-style
+
+DESCRIPTION
+    C-s finds text as you type it, and M-% replaces it, asking at each
+    place. M-s o lists every line of this buffer that matches, M-s g every
+    line of the files under a directory, and M-g n and M-g p go from one
+    listed place to the next while you work. Each has a form that takes a
+    regular expression instead of plain text; the `regexps' page says how
+    one is written.
+
+SEARCHING AS YOU TYPE
+        C-s             search forward
+        C-r             search backward
+        C-M-s  C-M-r    the same, for a regular expression
+
+    C-s opens a prompt, and each character typed into it moves to the
+    first match of what has been typed so far, selected; Backspace takes
+    the last character back. Inside the search:
+
+        C-s  C-r        go on to the next match forward, or backward;
+                        with nothing typed, search again for what the
+                        last search looked for
+        C-y  M-y        put the last kill into the pattern, or the one
+                        before it
+        <ret>           stop, leaving the cursor at the match
+        C-g  Escape     stop, and go back to where the search started
+
+    Return leaves the mark where the search started, so C-x C-x goes back
+    there. Any other key that is not a character stops the search the way
+    Return does, and then does what it always does in the buffer: C-s foo
+    C-n goes to the line after the match, C-e to the end of its line, and
+    M-x asks for a command.
+
+    A search that runs out says No match, and pressing C-s once more
+    starts again from the top of the buffer, C-r from the bottom; Wrapped
+    marks one that did. A regular expression still being typed, such as
+    [a-, reads as Invalid regexp until it is complete.
+
+    C-s C-s searches again for the pattern of the last search that was not
+    abandoned with C-g or Escape, put in the prompt as though typed; the
+    searches for text and for regular expressions each keep their own.
+
+    In a narrowed buffer the search goes through the part alone, and goes
+    round its ends (see narrowing). A match in a fold that is closed opens
+    it, while the search is there: going on to another match closes it
+    again, Return leaves it open, and C-g closes every fold the search
+    opened (see folding).
+
+CAPITAL LETTERS
+    Case is ignored unless `case-fold-search' is nil: a search for the
+    finds The and THE. A capital letter typed in C-s makes that search
+    match case exactly, so a search for The finds The alone; in a regular
+    expression a letter after a backslash, as in \W, does not count. The
+    prompt says which of the two it is doing, with [fold] or [case].
+
+    That is for C-s, C-r and their two regexp forms. Replacing, and the
+    lists of M-s o and M-s g, go by `case-fold-search' alone: M-% of Colour
+    stops at colour too.
+
+    What is put in takes the case of what it replaces: replacing colour
+    with color turns Colour into Color and COLOUR into COLOR, and leaves
+    any other mix of cases as typed. Set `case-replace' to nil to have it
+    put in as typed every time.
+
+WHAT THE SCREEN SHOWS
+    The prompt says where the search is among the matches of the whole
+    buffer, and how many there are: 3/17 I-search [fold]: foo is the third
+    of seventeen, counted from the top. ?/17 is a search that has no match
+    on offer, run out going one way with matches the other way, and 0/0 a
+    pattern that matches nothing. In a buffer of more than a million
+    characters the count is made while you go on typing, and appears a
+    moment after the key; until then the prompt says nothing of it.
+    Setting `isearch-lazy-count' to nil turns the count off.
+
+    While the search is open, every other match on screen is drawn in the
+    face lazy-highlight, in every window showing the buffer, and follows
+    what you type; the one the search is at is drawn as the region, over
+    it, with isearch-current adding bold and underline by default. Only
+    the lines on screen are searched for them, so the drawing costs the
+    same in a short file as in a long one. Setting `highlight-all-matches'
+    to nil draws the current match alone.
+
+REPLACING
+        M-%             replace text, asking at each match
+        M-s %           the same, for a regular expression
+
+    Emacs' key for the second, C-M-%, works in the graphical window. Most
+    terminals send it as M-%, and the pattern would be looked for as it is
+    written.
+
+    M-% asks what to replace and what with, then stops at each match. The
+    question shows the number already changed, the matched text and its
+    replacement after expanding backreferences and adjusting case.
+
+        y               replace this one, and go on
+        n               leave this one, and go on
+        !               replace this one and all the rest
+        ^               take back the last one replaced
+        q               stop here
+
+    The match being asked about is drawn in replace-match, and the matches
+    still ahead of it, in the part of the buffer being replaced, in
+    lazy-highlight, as a search draws them. A match in a closed fold opens
+    it while it is asked about, and the fold closes again when the replace
+    goes on or ends; q leaves open the one around the match it stops at
+    (see folding).
+
+    Any other key stops too, and then does what it always does: Return
+    stops and breaks the line, C-g stops and does nothing more. Each
+    replacement answered with y is a step of undo of its own; those made by
+    ! are undone together.
+
+    Replacing goes from the cursor to the end of the buffer, or through
+    the region when there is one: go to the top first to do a whole
+    buffer. In a narrowed buffer the end is the part's, and a region is
+    kept within the part. A match that would run past the end of the
+    region is looked for within it, so a+ in a region holding aa of aaaa
+    finds aa. M-x replace-string and M-x replace-regexp replace every
+    match there without asking, say how many they replaced, and are undone
+    in one step.
+
+    A pattern that can match nothing, such as x*, matches between every
+    two characters, once each: replacing x* with - in abc gives -a-b-c-.
+
+    In the replacement of M-s %, \1 to \9 stand for what the groups of the
+    pattern matched, \& and \0 for the whole match, and \\ for a
+    backslash. The `regexps' page has a table of patterns and replacements
+    to start from.
+
+EVERY MATCH AT ONCE
+        M-s o           list the lines of this buffer that match
+        M-s g           list the matching lines of every file under the
+                        working directory
+
+    The list goes in a buffer of its own, one line for each match, shown
+    in a strip along the bottom of the frame, and the cursor goes to it:
+
+        TODO in notes.txt
+        notes.txt:1: TODO: ask about the deadline
+        notes.txt:7: TODO later
+        --- 2 matches ---
+
+    In it:
+
+        <ret>           go to the match on this line, in the window the
+                        list was made from
+        o               show the match there, and stay in the list
+        n  p            down and up a line
+        q               close the list's window
+        C-c C-k         stop a search of files that is still going
+
+    A search of files names each file from the working directory it was
+    started in: src/main.rs, or ../other/notes.txt for a file beside it.
+    Set `results-path-style' to absolute to have every file named in full
+    instead. A file that shares nothing with that directory but the root,
+    such as /etc/hosts searched from your home, is named in full either
+    way. The directory is the one of the moment the search starts: a cd
+    while the list fills does not change it, and M-g n opens the right
+    file wherever you are, since each entry keeps the full path. The list
+    of findings and a language server's list of places name their files
+    the same way.
+
+    In a narrowed buffer M-s o lists the lines of the part, numbered from
+    the top of the buffer (see narrowing).
+
+    M-x occur-regexp and M-x grep-regexp take a regular expression, and
+    M-x grep-in asks which directory to search. Each search makes a new
+    list -- *Occur*, *Occur*<2>, *Grep* -- shown in the same strip, and the
+    old ones stay until they are killed.
+
+    A search of files runs while you go on working, and the list fills in
+    as the files are read; its last line says how many matched. A file
+    open with unsaved changes is searched as you have it, not as it is on
+    disk. Files that are not text are left out, and so are seventeen
+    directories that are large and generated, .git, target, build and
+    node_modules among them. The search stops at 20000 files or 10000
+    matches, and its last line says it stopped early; so does C-c C-k,
+    which keeps what was found. Killing the list stops the search as well.
+
+WALKING A LIST
+        M-g n           go to the next place in the list
+        M-g p           go to the place before
+
+    M-g n and M-g p walk the newest list -- a search's or a compilation's
+    -- from wherever you are, opening each place in the window you are in;
+    in the list itself, they open it in the window beside the list. The
+    line is marked in the file, and the entry in the list. A place in a
+    file that is not there is said to be missing. At either end they say
+    so rather than starting again. M-x results-select, in an older list,
+    makes that one the list they walk.
+
+    Once a list has taken you into a buffer, its places in that buffer
+    follow the text: lines added or taken away above a match do not lose
+    it, and M-g n still goes to the match rather than to the line it was
+    on.
+
+WHERE A LIST IS SHOWN
+    The strip along the bottom is `occur-window-height' rows high. A new
+    list of the same kind takes the strip of the last one, and Return opens
+    its places in the window the list was asked from. Three settings change
+    that, for these lists and for a compilation's:
+
+        results-display-location    same-window shows a list in the window
+                                    you are in, rather than in a strip
+        results-visit-same-window   t opens a place in the list's own
+                                    window
+        results-reuse-buffer        t has a new search write over the last
+                                    list of the same kind, and stop the
+                                    search that was filling it
+
+HOOKS
+    isearch-mode-hook runs as a search begins, and isearch-mode-end-hook
+    as it ends, by Return or a key the search does not use, or by C-g:
+    both in the buffer searched, with it current, for the functions of its
+    mode and those for every mode, as `hooks' describes. The prompt is
+    one of `minibuffer-read', so its two hooks run too (see minibuffer).
+
+LIMITS
+    M-s g does not read .gitignore, and the directories it leaves out are
+    fixed: `find-file-recursive-ignore' does not change them. It reads
+    each file in its coding, as C-x C-f does, a file that is not UTF-8 in
+    windows-1252 (see the files page), and leaves out a binary file: one
+    with a zero byte in its first few thousand.
+
+    The matches drawn are looked for in the lines on screen only: a match
+    that begins above the top line, or ends below the bottom one, is not
+    drawn.
+
+    The count does not count matches that overlap: aa in aaa is one match,
+    though C-s stops at both. It stops at 100000, and says 100000+, with ?
+    for a match beyond the last counted. It counts the buffer as it was when
+    the pattern was typed; a buffer changed under the search, such as a
+    command's output still arriving, is counted again at the next key.
+
+EXAMPLES
+    Find the next place the word at the cursor is used, with the cursor at
+    its start, and go on to the one after:
+
+        C-<space> M-f M-w C-s C-y
+        C-s
+
+    Look at something further down, and come back to where you were:
+
+        C-s SEE ALSO <ret>
+        C-x C-x
+
+    Rename something in the whole file, looking at each place; then ! once
+    you trust it:
+
+        M-< M-% old_name <ret> new_name <ret> y n !
+
+    Replace in one function only: narrow the buffer to it first, or select
+    it and replace within the region:
+
+        C-x n d M-< M-% old <ret> new <ret> ! C-x n w
+
+    Go through the TODOs of this file, and then of every file under the
+    directory you work in:
+
+        M-s o TODO <ret> n <ret> M-g n M-g n
+        M-s g TODO <ret>
+
+    Match case exactly when searching and replacing:
+
+        (setq case-fold-search nil)
+
+    Put replacements in exactly as typed:
+
+        (setq case-replace nil)
+
+    Draw only the match a search or a replace is at:
+
+        (setq highlight-all-matches nil)
+
+    Search without counting the matches:
+
+        (setq isearch-lazy-count nil)
+
+    Replace every tab in the buffer with four spaces, and leave the cursor
+    where it is:
+
+        (save-excursion
+          (goto-char (point-min))
+          (replace-string "\t" "    "))
+
+    A command that puts straight quotes in place of curly ones, in a text
+    pasted from a web page:
+
+        (defcommand straight-quotes () nil
+          "Replace curly quotes with straight ones."
+          (dolist (pair '(("“" . "\"") ("”" . "\"") ("‘" . "'") ("’" . "'")))
+            (save-excursion
+              (goto-char (point-min))
+              (replace-string (car pair) (cdr pair)))))
+
+    A key that lists the TODO and FIXME lines of the buffer:
+
+        (define-key nil "C-c o" '(occur-regexp "TODO|FIXME"))
+
+    A taller strip for the lists:
+
+        (setq occur-window-height 20)
+
+    One list of each kind, written over by the next search:
+
+        (setq results-reuse-buffer t)
+
+    Every file of a list named in full, rather than from the working
+    directory:
+
+        (setq results-path-style 'absolute)
+
+KEYS
+    C-s                     isearch-forward
+    C-r                     isearch-backward
+    C-M-s                   isearch-forward-regexp
+    C-M-r                   isearch-backward-regexp
+    M-%                     query-replace
+    M-s %                   query-replace-regexp
+    C-M-%                   query-replace-regexp
+    M-s o                   occur
+    M-s g                   grep
+    M-g n                   next-error
+    M-g p                   previous-error
+
+KEYS IN ISEARCH MODE
+    C-s                     isearch-repeat-forward
+    C-r                     isearch-repeat-backward
+    <ret>                   minibuffer-confirm
+    C-g                     minibuffer-cancel
+    <esc>                   minibuffer-cancel
+
+KEYS IN OCCUR MODE
+    <space>                 occur-show
+    <ret>                   occur-goto
+    o                       occur-show
+    n                       next-line
+    p                       previous-line
+    q                       results-quit
+    C-c C-k                 grep-kill
+
+SEE ALSO
+    regexps, compile, findings, project, narrowing, folding, macros,
+    matching-from-lisp, results-from-lisp

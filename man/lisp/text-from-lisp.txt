@@ -1,0 +1,343 @@
+NAME
+    text-from-lisp - reading and changing a buffer's text from Lisp
+
+SYNOPSIS
+    (point)
+    (point-min)
+    (point-max)
+    (goto-char POS)
+    (bolp)
+    (eolp)
+    (bobp)
+    (eobp)
+    (line-beginning-position &optional N)
+    (line-end-position &optional N)
+    (forward-line &optional N)
+    (skip-chars-forward STRING &optional LIM)
+    (skip-chars-backward STRING &optional LIM)
+    (save-excursion BODY...)
+
+    (char-after &optional POS)
+    (char-before &optional POS)
+    (current-line)
+    (buffer-string)
+    (buffer-substring START END)
+    (buffer-substring-no-properties START END)
+
+    (insert &rest STRINGS)
+    (delete-region FROM TO)
+    (replace-regions REPLACEMENTS)
+    (clear-buffer)
+    (erase-buffer)
+    (undo-boundary)
+    (undo-join)
+
+    (line-number-at-point)
+    (line-number-at-pos &optional POSITION ABSOLUTE)
+    (count-lines START END &optional IGNORE-INVISIBLE-LINES)
+    (position-to-line-column POSITION &optional UNIT)
+    (line-column-to-position LINE COLUMN &optional UNIT)
+    (string-line-column STRING &optional UNIT)
+    (string-width STRING)
+    (string-pad STRING LENGTH &optional PADDING START)
+    (truncate-string-to-width STR END-COLUMN &optional START-COLUMN ...)
+
+    (track-changes-begin &optional KEY SIGNAL)
+    (track-changes-end &optional KEY)
+
+DESCRIPTION
+    What a command written in Lisp does to the text it works on. Every
+    function here acts on the current buffer, at point unless it is given
+    a position; making a buffer current without showing it is on the
+    `buffers-from-lisp' page. Finding text, by a pattern or as it is, is
+    on the `matching-from-lisp' page.
+
+    A position is a number of characters from the start of the buffer:
+    the first character is after position 0, where Emacs starts from 1.
+    (point) is the one the cursor is at, (point-min) and (point-max) are
+    the ends of the text, or of the part the buffer is narrowed to, and
+    `goto-char' moves point. Lines count from 1, as `goto-line' does, and
+    columns from 0.
+
+READING THE TEXT
+        (buffer-string)               the whole text, as a string
+        (buffer-substring FROM TO)    the text between two positions
+        (current-line)                the line point is on, with no newline
+        (char-after)  (char-before)   the character after point, or before
+                                      it, as its code; nil at the ends
+
+    All of them stay in the part a buffer is narrowed to. A character is
+    a number here as in Emacs, and `char-to-string' makes a string of it.
+    `buffer-substring-no-properties' is `buffer-substring', the text
+    having no properties.
+
+MOVING
+    Every command that moves the cursor is a function too, as
+    (forward-word 2): the `moving' page has them. These are for code, and
+    are written as Emacs has them:
+
+        (goto-char POS)               to a position
+        (forward-line N)              to the start of a line, N lines on
+        (skip-chars-forward CHARS)    over the characters in a set
+        (line-beginning-position)     where point's line begins, and ends,
+        (line-end-position)           without moving
+        (bolp) (eolp) (bobp) (eobp)   whether point is at the start or
+                                      the end of a line, or of the buffer
+
+    `forward-line' answers how many lines it could not go, and
+    `skip-chars-forward' and `skip-chars-backward' how far they went. A
+    set is written as " \t", "a-z", "[:alnum:]_", or "^\n" for all but a
+    newline. `line-beginning-position' and `line-end-position' take N as
+    Emacs's do, for the line N - 1 lines away.
+
+    So a loop over the lines of a buffer is:
+
+        (goto-char (point-min))
+        (while (not (eobp))
+          (when (looking-at "TODO") (setq todos (1+ todos)))
+          (forward-line 1))
+
+CHANGING THE TEXT
+    `insert' puts its strings in at point, one after another, and leaves
+    point after them; what is not a string goes in as `message' would
+    write it. `delete-region' deletes between two positions and saves
+    nothing; `kill-region', on the `killing' page, puts the text on the
+    kill ring. `clear-buffer', which Emacs calls `erase-buffer', empties
+    the buffer. A read-only buffer refuses them all.
+
+    What one command changes is one step of undo. `undo-boundary' ends
+    the step there, so that what comes next is undone on its own;
+    `undo-join' makes what comes next part of the step before, for a
+    change that takes several keys.
+
+SEVERAL REPLACEMENTS AT ONCE
+    `replace-regions' takes a list of (START END TEXT) and puts each TEXT
+    in place of the text from START to END. Every offset is read in the
+    buffer as it is before the first replacement, so a list worked out
+    against the text can be handed over as it is, in any order: there is
+    no need to correct the later offsets for the earlier changes.
+
+    Point stays where it was in the text. Before a replacement, or on its
+    start, it does not move; inside one it goes to the start; at its end
+    or after, it moves with the text, so it stays on the same character.
+    An insertion, START equal to END, at point leaves point after the new
+    text. Insertions at one place come out in the order given, and before
+    a replacement that starts there.
+
+    The whole list is one step of undo. Two replacements that overlap, one
+    that reaches outside the buffer, or a read-only buffer are an error,
+    and then nothing has changed. Two that only touch are fine.
+
+GOING AND COMING BACK
+    `save-excursion' runs its body and then puts point back where it was,
+    however the body ends, an error included, and answers what the body
+    answers. It is for code that goes somewhere else to read or change
+    the text, and should leave the cursor where the person typing left
+    it:
+
+        (save-excursion
+          (goto-char (point-min))
+          (insert ";; Generated, do not edit.\n"))
+
+    Point is kept as a marker, as the `markers' page describes, so it
+    moves with the text the body edits. Text inserted or deleted before it
+    carries it along, and it comes back to the same character, not to the
+    same number: above, it comes back after the new line, on the text it
+    was on. Text inserted exactly at point goes after it. Inside a span
+    `replace-regions' replaces, it goes to the start of the span, as point
+    itself does.
+
+    Only point is put back, in the buffer that was current. A buffer the
+    body switches to stays the one shown, and the mark stays where the
+    body left it. Emacs puts the current buffer back as well; here a
+    buffer is current for good only when it is shown, and putting the old
+    one back would undo what the body showed. In a buffer the body kills
+    or renames, nothing is put back.
+
+LINES AND COLUMNS
+    `line-number-at-point' says which line point is on, and
+    `line-number-at-pos' which one a position is on, from 1 at the start
+    of the part the buffer is narrowed to, or of the whole buffer with
+    ABSOLUTE. `count-lines' counts the lines between two positions as
+    Emacs does, a last line without its newline included, the narrowing
+    aside:
+
+        (count-lines (point-min) (point-max))
+
+    The column point is at is `current-column', on the `indentation'
+    page.
+
+COLUMNS IN OTHER UNITS
+    A position counts characters, and so does a column. A program outside
+    the editor may count a column another way: in UTF-8 bytes, or in UTF-16
+    code units, where a character outside the Basic Multilingual Plane,
+    such as most emoji, takes two. `position-to-line-column' turns a
+    position into a line and a column counted in the unit you name, and
+    `line-column-to-position' turns them back. The unit is char, utf-16 or
+    utf-8; without one, a column counts characters, as `current-column'
+    does. Lines count from 1, as `goto-line' does, and columns from 0.
+
+    On the line "è😀x", x is at column 2 in characters, 3 in UTF-16 and 6
+    in UTF-8. A column past the end of its line is the line's end; one
+    that falls inside a character, as column 2 in UTF-16 falls inside 😀,
+    is the position before that character; a line past the last is the end
+    of the buffer. A line ends at a newline only, so a carriage return
+    before it is a character of the line, and is counted. Each conversion
+    reads only the line it is on, however long the buffer is.
+
+    `string-line-column' measures a string the same way, before it is in a
+    buffer or after it has left one: it returns how many newlines the
+    string holds and the column of its end, counted from its last newline,
+    or from its start when it has none. Put at line L and column C, the
+    string ends at line L plus its newlines; its end column is C plus the
+    column it returns when it has no newline, and that column alone when
+    it has. "ab\nè😀" holds one newline and ends at column 2 in
+    characters, 3 in UTF-16 and 6 in UTF-8. Measuring a long string this
+    way costs one pass over it, far less than a loop in Lisp.
+
+COLUMNS OF THE SCREEN
+    A column of the screen is another measure again: an ideogram or an
+    emoji takes two of them, a combining accent none, every other
+    character one, a tab included. `string-width' counts a string that
+    way, as the display draws it, and is what lines text up on screen
+    where `length' counts characters: "città 日本" is 8 characters and 10
+    columns wide. `string-pad' pads a string with spaces to a number of
+    such columns, at its end or, given a fourth argument, at its start; a
+    third argument pads with its first character instead of a space. A
+    string as wide already comes back as it is. Emacs's `string-pad'
+    counts characters; this one counts columns, so that what it pads lines
+    up on screen. The `tables' module pads its cells with it.
+
+    `truncate-string-to-width' keeps the part of a string on columns
+    START-COLUMN to END-COLUMN, and never half of a wide character: PADDING,
+    a character, takes the place of the half, and of the columns the
+    string does not reach. ELLIPSIS, a string, ends a string cut short;
+    t is "…". It answers as Emacs's does, but for an ellipsis wider than
+    END-COLUMN, which comes back alone where Emacs's answers the whole
+    string before it, and for the sixth argument, which changes nothing:
+    text here has no display property to hide the rest with.
+
+        (truncate-string-to-width "abcdef" 4 nil nil t)   ; "abc…"
+        (truncate-string-to-width "日本語" 3 nil 120)     ; "日x"
+
+WATCHING EDITS
+    `track-changes-begin' starts watching the edits to the buffer, and
+    `track-changes-end' stops and says what they changed, as
+    (START REMOVED INSERTED REMOVED-TEXT): from START, the REMOVED
+    characters REMOVED-TEXT became the string INSERTED, or nil when
+    nothing was edited. It keeps the text the edits reached, not a copy of
+    the buffer, so it costs what was typed, not what the file is. A word
+    typed and deleted again is no change but where it was. An undo counts
+    as an edit; one that reaches outside what was edited makes all of it
+    the change, and then REMOVED-TEXT is nil, because what it went over is
+    no longer known. So is it after the file is read again.
+
+    Several can watch the same buffer, each under its own KEY, a symbol
+    given to both calls: beginning again under a KEY forgets only what
+    that KEY watched, and ending it leaves the others watching. Without a
+    KEY, or with nil, the watcher is the one that gives none. vim watches
+    an Insert session that way, for what . repeats, so a KEY of yours
+    leaves it alone.
+
+    Asking after each command misses what changes a buffer between
+    commands: a file read again, a process's output, a timer. Give
+    `track-changes-begin' a SIGNAL, a function, and it is called with the
+    buffer and the KEY once the buffer has changed, after the command that
+    changed it or between two commands, however it changed: once, until
+    `track-changes-begin' is called again for that KEY, as the function
+    usually does once it has looked. `track-changes-end' takes the signal
+    away with the watcher. The language servers are told so of a file
+    read again (see lsp).
+
+EXAMPLES
+    Every line of the buffer that starts with TODO, by its number, with
+    point left where it was:
+
+        (let ((found nil))
+          (save-excursion
+            (goto-char (point-min))
+            (while (not (eobp))
+              (when (looking-at "TODO")
+                (push (line-number-at-point) found))
+              (forward-line 1)))
+          (nreverse found))
+
+    A command that puts a line at the top of the file, from anywhere in
+    it, and leaves the cursor where it is:
+
+        (defcommand insert-heading (text) ("sHeading: ")
+          "Insert TEXT as the first line of the buffer."
+          (save-excursion
+            (goto-char (point-min))
+            (insert "# " text "\n\n")))
+
+    A command that empties the line the cursor is on, and leaves the
+    line itself:
+
+        (defcommand clear-line () nil
+          "Delete the text of the line point is on."
+          (delete-region (line-beginning-position) (line-end-position)))
+
+    What follows the blanks after point, up to the end of the line:
+
+        (progn
+          (skip-chars-forward " \t")
+          (buffer-substring (point) (line-end-position)))
+
+    Two insertions that undo takes back one at a time:
+
+        (insert "one ")
+        (undo-boundary)
+        (insert "two")
+
+    Rename a variable in two places and fix a number, with offsets found
+    on the text as it is. In "let sum = 1 + 1; f(sum);" this leaves "let
+    total = 0 + 1; f(total);":
+
+        (replace-regions '((4 7 "total") (19 22 "total") (10 11 "0")))
+
+    What some edits changed, without copying the buffer:
+
+        (track-changes-begin)
+        (insert "abc")
+        (track-changes-end)       ; (START 0 "abc" "")
+
+    A watcher of your own, which vim's Insert sessions do not disturb:
+
+        (track-changes-begin 'my-log)
+        (delete-char 3)               ; with point before "abc"
+        (track-changes-end 'my-log)   ; (START 3 "" "abc")
+
+    Told when the buffer changes, as often as it does:
+
+        (defun my-changed (buffer key)
+          (message "%s changed" buffer)
+          (with-current-buffer buffer
+            (lambda () (track-changes-begin key 'my-changed))))
+        (track-changes-begin 'my-watch 'my-changed)
+
+    Where point is, with the column in UTF-16 code units, and the way back
+    to the same place:
+
+        (let ((at (position-to-line-column (point) 'utf-16)))
+          (goto-char (line-column-to-position (car at) (nth 1 at) 'utf-16)))
+
+    A string padded with spaces to 12 columns of the screen, so that it
+    lines up with the line above whatever characters it holds, and a
+    number pushed to the right of 6:
+
+        (string-pad "日本" 12)        ; "日本" and 8 spaces
+        (string-pad "42" 6 nil t)    ; "    42"
+
+    Where text just deleted at point used to end, in UTF-8 bytes, from the
+    text itself:
+
+        (let ((at (position-to-line-column (point) 'utf-8))
+              (size (string-line-column "one\ntwo" 'utf-8)))
+          (if (= (car size) 0)
+              (list (car at) (+ (nth 1 at) (nth 1 size)))
+            (list (+ (car at) (car size)) (nth 1 size))))
+
+SEE ALSO
+    writing-commands, matching-from-lisp, buffers-from-lisp, markers,
+    moving, editing, narrowing, indentation, killing

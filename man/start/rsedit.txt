@@ -1,0 +1,190 @@
+NAME
+    rsedit - an editor with an embedded Lisp
+
+SYNOPSIS
+    rsedit [--gui] [--font FILE] [--fallback-font FILE]... [--] [FILE...]
+    rsedit --server NAME [--] [FILE...]
+    rsedit --attach [HOST:]NAME [--gui] [--font FILE] ...
+    rsedit --sessions
+    rsedit --restore-data
+    rsedit --agents
+    rsedit --help
+
+DESCRIPTION
+    rsedit is a text editor whose behaviour is written in its own Lisp. The
+    Rust underneath provides mechanisms that cannot sensibly be swapped --
+    the buffer, the display, the evaluator -- and policy lives in `.lisp`
+    modules that can be read, edited and reloaded.
+
+    A feature that can be written as a module is one, which is why dired,
+    the completion strip, electric-pair and this manual reader are all
+    Lisp.
+
+    This page is about starting the editor, and what it is made of. To
+    learn to use it, read `tutorial', C-h m tutorial <ret>; `index' has the
+    pages by subject, and `getting-help' says how to ask the editor itself.
+
+STARTING IT
+    rsedit with the names of some files opens each in a buffer and shows
+    the last; C-x b goes to the others. A file that is not there yet is an
+    empty buffer until you save it; its directory has to be there. A
+    directory is opened in dired. With no name, the editor starts in
+    *scratch*, a buffer with no file.
+
+        rsedit notes.txt
+        rsedit src/main.rs src/lib.rs
+        rsedit .
+
+    What begins with - is an option, and what follows -- is a name whatever
+    it begins with. With an option it does not know, the editor says so and
+    does not start.
+
+        --gui               a window rather than the terminal
+        --font FILE         the font of the window (see IN A WINDOW)
+        --fallback-font FILE
+                            a font for the characters that one lacks
+        --server NAME       no screen: a session that clients attach to
+        --attach NAME       draw a session, here or on another machine
+        --sessions          list the sessions running, and exit (see
+                            `server' for the three)
+        --restore-data      write the editor's own modules, themes and
+                            pages out again, and exit (see `configuration')
+        --agents            list the agents it carries for other machines,
+                            and exit (see `remote')
+        --help, -h          say all this in short, and exit
+
+MODULES
+    The default init.lisp requires default-configuration, which declares
+    these modules with `use-package' and loads them in this order. Name a
+    module in `default-configuration-skip' to leave it out; it still loads
+    if another one needs it. Plugins, modules written by others, are loaded
+    with `require' in init.lisp: see `plugins'.
+
+    commands             defcommand, and the command registry's Lisp side
+    use-package          declare how to load and configure a module
+    debug                message, and the *Messages* buffer
+    common-keymaps       the default bindings
+    indent               what Tab does; a mode plugs its own rule in
+    minibuffer           the prompt in a floating window
+    rust-mode            colouring for Rust
+    risp-mode            colouring and indentation for rsedit's own Lisp
+    cc-mode              colouring and indentation for C and C++
+    python-mode          colouring and indentation for Python
+    toml-mode            colouring and indentation for TOML
+    bash-mode            colouring and indentation for Bash
+    cmake-mode           colouring and indentation for CMake
+    markdown-mode        headings, links and code in Markdown
+    json-mode            colouring and indentation for JSON
+    yaml-mode            colouring and indentation for YAML
+    zig-mode             colouring and indentation for Zig and ZON
+    matlab-mode          colouring and indentation for MATLAB
+    dired                a directory in a buffer, and C-x C-r
+    dired-details        permissions, file sizes and dates in Dired
+    dired-icons          optional file icons in Dired
+    wdired               edit file names and permissions in Dired
+    completion           the strip that narrows as you type
+    preview              C-x r t shows its replacement before you commit
+    clipboard            kills also reach the system clipboard
+    electric-pair        closing delimiters that type themselves
+    show-paren           the bracket next to the cursor, drawn with its pair
+    hl-line              M-x hl-line-mode, the current line highlighted
+    subword              word movement and killing by identifier parts
+    whitespace           the blanks at the ends of lines, drawn and cleaned
+    overwrite            Insert, and what you type replaces what is there
+    text-scale           C-x C-+, a buffer's text larger or smaller
+    display-line-numbers  M-x display-line-numbers-mode, the lines numbered
+    auto-revert          a file changed on disk is read again
+    fill                 M-q, and lines broken as you type
+    visual-line          M-x visual-line-mode, words wrapped on screen
+    multiple-cursors     edit several occurrences or lines at once
+    folding              C-c @, blocks folded out of sight and back
+    tables               C-c |, and Org's keys, sorting and formulas in tables
+    buffer-list          C-x b, and C-x C-b
+    tabs                 C-x t, layouts of windows, one in view at a time
+    winner               per-tab window configuration history
+    registers            C-x r, registers and named bookmarks
+    characters           insert and describe Unicode characters
+    desktop              save and restore named desktops on request
+    recent-files         M-g r, a file opened before
+    shell                M-! and its output buffer
+    term                 M-x term, a shell in a terminal of its own
+    eshell               M-x eshell, a shell in a buffer, Lisp at its prompt
+    remote               M-x remote-list, the connections to other machines
+    manpage              this
+    help                 C-h f, C-h k, C-h b -- the editor describing itself
+    which-key            the keys that can come next, after a pause in C-x
+    risp-repl            M-x risp-repl, Lisp evaluated as you write it
+    occur                M-s o, M-s g, and the lists M-g n walks
+    compile              C-c c, and jumping to what it complained about
+    project              C-x p, finding, searching and building in a project
+    findings             what tools said about a file, drawn, and M-g f
+    code-inspection      M-g i, current definition and help at point
+    lsp                  language servers, off until lsp-mode is on
+    theme                C-c t, and how faces are drawn
+    menus                F10, the menu bar, and a right click's menu
+    vim                  modal editing, off until M-x vim-mode
+    completion-at-point  where completions come from
+    default-configuration  every module above, and the settings the editor
+                         starts with
+
+IN A WINDOW
+    rsedit runs in the terminal it is started from. With --gui, or when its
+    standard input is not a terminal, it opens a window of its own instead,
+    drawn with the monospace font file --font names, or a built-in one.
+    A character that font has no glyph for is looked for in the fallback
+    fonts: first the files --fallback-font names, which may be given more
+    than once, in the order given; then the fonts for CJK and for symbols
+    that Linux, macOS and Windows are known to have, where they are; then
+    the built-in ones. Only fonts of glyphs in one colour are drawn, so no
+    emoji in colour:
+
+        rsedit --gui --font Iosevka.ttf --fallback-font NotoSansCJK.ttc
+
+    The window is the same editor: keys go through the same keymaps. While
+    `menu-bar-mode' is on, its menu bar holds the menus the `menus' page
+    describes, greyed out while a prompt is open, and the - and + buttons at
+    its right end make the text of the whole window smaller and larger.
+    Ctrl with the wheel, as C-x C-+, scales the text of the buffer under the
+    pointer instead (see text-scale), and Ctrl with +, - and 0 are keys of
+    the editor, not a zoom of the window. A file dropped on the window is
+    opened.
+
+    On Linux and Windows, Ctrl+Shift+C, Ctrl+Shift+X and Ctrl+Shift+V copy,
+    cut and paste; Ctrl+C, Ctrl+X and Ctrl+V keep their bindings, so C-x
+    and C-v still work. On macOS, Cmd+C, Cmd+X and Cmd+V copy, cut and paste,
+    and Cmd+O, Cmd+S, Cmd+Shift+S, Cmd+Q, Cmd+Z and Cmd+Shift+Z open, save,
+    save as, quit, undo and redo. Home, End, Delete, Page Up and Page Down
+    move as they do in other programs, and as vim has them in its normal
+    state; they cannot be bound.
+
+WITHOUT A SCREEN
+    rsedit --server NAME runs the editor with neither a terminal nor a
+    window, as a session that clients attach to and that outlives them;
+    rsedit --sessions lists the sessions running, and rsedit --attach NAME
+    draws one, in the terminal or with --gui in a window. See `server'.
+
+LIMITS
+    A line to go to cannot be given with the file: M-g g goes there once it
+    is open. The editor does not read a text to edit from its standard
+    input: M-! puts the output of a command in a buffer (see `shell'). It
+    cannot be suspended, and C-z undoes: for a shell, M-x term opens one
+    inside it (see `term').
+
+EXAMPLES
+    Edit a file whose name begins with a -:
+
+        rsedit -- -notes.txt
+
+    Write the messages of git's commits in the editor, and with EDITOR, in
+    ~/.bashrc, what any other program asks you to write. Save the text with
+    C-x C-s and leave with C-x C-c, and the program goes on:
+
+        git config --global core.editor rsedit
+        export EDITOR=rsedit
+
+    Start a window from a terminal, and have the terminal back:
+
+        rsedit --gui notes.txt &
+
+SEE ALSO
+    index, tutorial, getting-help, configuration, plugins, server, lisp

@@ -1,6 +1,6 @@
 ;;; markdown-mode --- Markdown headings, links, lists and code.
 ;;;
-;;; User manual: `modes', `indentation' and `lsp'.
+;;; User manual: `languages', `indentation' and `lsp'.
 ;;; Design: `doc/architettura-editor.typ, <mod-linguaggi>`.
 
 (require 'indent)

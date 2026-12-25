@@ -308,7 +308,22 @@ mod tests {
         let man = text_of(&run(r#"(data-directory "man")"#, &env, &ctx));
         let data = crate::paths::shipped_data_dir().expect("the suite's data directory");
         assert_eq!(std::path::PathBuf::from(&man), data.join("man"));
-        assert!(data.join("man").join("buffers.txt").is_file(), "{man}");
+        let page = data.join("man").join("workspace").join("buffers.txt");
+        assert!(page.is_file(), "{man}");
+    }
+
+    #[test]
+    fn a_page_of_any_category_is_listed_by_its_name_alone() {
+        let (ctx, env) = editor();
+        let listed: Vec<String> = run("(mapcar 'car (manpage--read-shipped-files))", &env, &ctx)
+            .iter()
+            .map(|name| text_of(&name))
+            .collect();
+        let mut expected: Vec<String> = man_pages().into_iter().map(|(name, _)| name).collect();
+        // The interpreter's page, which the build puts among the others.
+        expected.push("risp-base-index".to_string());
+        expected.sort();
+        assert_eq!(listed, expected);
     }
 
     #[test]
@@ -367,8 +382,8 @@ mod tests {
 
     #[test]
     fn rsedits_own_page_is_found() {
-        // Shipped in man/, carried in the executable and written out into
-        // the data directory's `man` when the editor starts.
+        // Shipped in a directory of man/, carried in the executable and
+        // written out into the data directory's `man` when the editor starts.
         let (ctx, env) = editor();
         let page = run(r#"(manpage--rsedit-page "buffers")"#, &env, &ctx);
         assert!(!page.is_nil(), "the shipped `buffers` page should be found");
@@ -412,6 +427,93 @@ mod tests {
             before,
             "nothing should have been opened"
         );
+    }
+
+    // ----------------------------------------------------------------
+    // From a page to another
+    // ----------------------------------------------------------------
+
+    /// The page the manual buffer shows, by the name in its NAME section.
+    fn page_shown(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> String {
+        assert_eq!(ctx.get_current_buffer_name(), "*Manual*");
+        let text = text_of(&run("(buffer-string)", env, ctx));
+        let line = text.lines().nth(1).expect("the line of the NAME");
+        line.split_whitespace()
+            .next()
+            .expect("the page's name")
+            .to_string()
+    }
+
+    #[test]
+    fn a_line_of_the_index_leads_to_its_page_and_back_to_the_line() {
+        let (ctx, env) = editor();
+        run(r#"(manpage "index")"#, &env, &ctx);
+        // An entry, the name and what the page is about, and a task, with
+        // its page in the last column: from the start of the line, and from
+        // a word of it that is no page.
+        for (found, word, page) in [
+            ("\n        killing  ", "cutting", "killing"),
+            ("  C-x C-s  ", "save", "files"),
+        ] {
+            run(
+                &format!(r#"(goto-char 0) (re-search-forward "{found}") (beginning-of-line)"#),
+                &env,
+                &ctx,
+            );
+            for to in ["(point)", &format!(r#"(search-forward "{word}")"#)] {
+                let from = run(&format!("(goto-char {to}) (point)"), &env, &ctx);
+                run("(manpage-at-point)", &env, &ctx);
+                assert_eq!(page_shown(&env, &ctx), page);
+                assert_eq!(run("(point)", &env, &ctx), LispExp::number(0.0));
+                run("(manpage-back)", &env, &ctx);
+                assert_eq!(page_shown(&env, &ctx), "index");
+                assert_eq!(run("(point)", &env, &ctx), from);
+            }
+        }
+    }
+
+    #[test]
+    fn the_word_under_the_cursor_comes_before_the_entry_of_its_line() {
+        let (ctx, env) = editor();
+        run(r#"(manpage "index")"#, &env, &ctx);
+        // The last line, names between commas, is no entry: the word decides.
+        run(
+            r#"(goto-char 0) (search-forward "SEE ALSO") (search-forward "rsedit")"#,
+            &env,
+            &ctx,
+        );
+        run("(manpage-at-point)", &env, &ctx);
+        assert_eq!(page_shown(&env, &ctx), "rsedit");
+        run("(manpage-back) (beginning-of-line)", &env, &ctx);
+        run("(manpage-at-point)", &env, &ctx);
+        assert_eq!(page_shown(&env, &ctx), "index");
+        assert_eq!(ctx.get_echo_message(), "No word here");
+    }
+
+    #[test]
+    fn going_back_goes_through_the_pages_and_stops_at_the_first() {
+        let (ctx, env) = editor();
+        run("(manpage-back)", &env, &ctx);
+        assert_eq!(ctx.get_echo_message(), "No earlier page");
+        for page in ["index", "buffers", "windows"] {
+            run(&format!(r#"(manpage "{page}")"#), &env, &ctx);
+        }
+        // A page closed is still one to go back to.
+        run("(close-buffer manpage-buffer-name)", &env, &ctx);
+        run(r#"(manpage "files")"#, &env, &ctx);
+        for page in ["windows", "buffers", "index", "index"] {
+            run("(manpage-back)", &env, &ctx);
+            assert_eq!(page_shown(&env, &ctx), page);
+        }
+        assert_eq!(ctx.get_echo_message(), "No earlier page");
+    }
+
+    #[test]
+    fn the_prompt_with_nothing_typed_opens_the_index() {
+        let (ctx, env) = editor();
+        run("(manpage-prompt)", &env, &ctx);
+        run("(minibuffer-confirm)", &env, &ctx);
+        assert_eq!(page_shown(&env, &ctx), "index");
     }
 
     #[test]

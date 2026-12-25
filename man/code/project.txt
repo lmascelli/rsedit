@@ -1,0 +1,518 @@
+NAME
+    project - the tree a file belongs to, and working on all of it
+
+SYNOPSIS
+    (project-find-file)
+    (project-grep)
+    (project-grep-regexp)
+    (project-find-recent-file)
+    (project-findings)
+    (project-compile)
+    (project-compile-command COMMAND)
+    (project-shell-command)
+    (project-switch)
+    (project-switch-to-buffer)
+    (project-eshell)
+    (project-dired)
+    (project-kill-buffers)
+    (project-claim-mode &optional ARG)
+    (project-tab-mode &optional ARG)
+    (project-lsp-mode &optional ARG)
+    (project-declare-root DIRECTORY)
+    (project-forget)
+    (project-show-root)
+    (project-recompute-root)
+    (project-root &optional DIRECTORY)
+    (project-known-projects)
+    (project-name &optional ROOT)
+    (project-buffers &optional ROOT)
+    (project-buffer-p BUFFER &optional ROOT)
+    (project-of-buffer &optional BUFFER)
+    (project-file-p FILE &optional ROOT)
+    (project-claim-buffer ROOT &optional BUFFER)
+    (project-eshell-buffer-name &optional ROOT)
+    (project-compile-buffer-name &optional ROOT)
+    (project-shell-buffer-name &optional ROOT)
+    (project-with-root ROOT FUNCTION)
+    (project-tab-root &optional TAB)
+    project-markers
+    project-root-strategy
+    project-roots
+    project-buffer-name-rules
+    project-buffer-ignore
+    project-switch-commands
+    project-tab-buffers
+    project-tab-shells
+    project-tab-results
+    project-tab-new-tab
+    project-tab-kill-buffers
+
+DESCRIPTION
+    A project is a directory and everything under it: a repository, a
+    crate, the tree a Makefile builds. Its top directory is its root. The
+    commands on C-x p work on the project of the file you are editing,
+    wherever in the tree the file is, as if you had gone to the root first:
+
+        C-x p f         open a file of the project, by any part of its path
+        C-x p r         open a file of the project you opened recently
+        C-x p g         search every file of the project for a text
+        C-x p G         search every file of the project for a regexp
+        C-x p l         list the findings about the files of the project
+        C-x p c         build at the root
+        C-x p !         run a shell command at the root
+        C-x p p         go to another project, and do one of these there
+        C-x p b         go to another buffer of the project
+        C-x p e         go to the project's shell, started at the root
+        C-x p d         list the root, as dired does
+        C-x p k         kill every buffer of the project
+
+    Nothing moves: the directory of every buffer stays what it was, a
+    file's buffer in its file's folder. The `files' page says what the
+    directory of a buffer is.
+
+    Three modes, off when the editor starts, do more; each has a section
+    below:
+
+        M-x project-claim-mode      claim buffers by name
+        M-x project-tab-mode        a tab for each project
+        M-x project-lsp-mode        a language server in each project
+
+    The modules these keys drive -- dired, grep, the build, M-!, the
+    shell, the findings -- are loaded with the project's, so C-x p works
+    whichever of them your init.lisp loads. Their own keys still work as
+    they did, from the directory of the buffer you are in: M-s g searches
+    from there, C-x p g from the root.
+
+WHERE THE ROOT IS
+    The root is found by looking upwards from the file of the current
+    buffer -- or from the working directory, in a buffer with no file --
+    for one of the names of `project-markers'. Out of the box they are,
+    in this order:
+
+        .git                            a Git repository
+        .hg  .jj  .svn                  the other version control systems
+        Cargo.toml  package.json        a build, of any of these kinds
+        pyproject.toml  go.mod
+        CMakeLists.txt  Makefile
+        .project                        an empty file, to mark one by hand
+
+    The first group with a match decides. By default the nearest match
+    in that group wins. A .git therefore wins over a nearer Cargo.toml.
+
+    `project-root-strategy' controls nested projects.
+
+        inherit    Keep the opening project for files chosen with C-x p f
+                   or C-x p r, and for new files opened in its project
+                   tab. This is the default.
+        nearest    Always use the nearest match in the first group.
+        topmost    Use the outermost match in the first group.
+
+    For example, suppose app/, app/lib/ and app/lib/sub/ each have a
+    CMakeLists.txt and there is no repository. From app/lib/main.cpp,
+    use C-x p f to open sub/inner.cpp. With inherit the project stays
+    app/lib/ as you switch buffers. With nearest it becomes app/lib/sub/.
+    With topmost both files belong to app/.
+
+    The status line shows the buffer project in brackets. An up arrow
+    marks an opening root retained under inherit. File > Project > Show
+    Root (M-x project-show-root) reports the full effective directory,
+    including a project tab fallback. Recompute Root clears inheritance.
+
+    Inheritance stops at the edge of the opening tree and at a nested
+    Git repository. Files opened directly outside project tabs follow
+    the nearest rule when there is no inherited root. The opening root
+    stays with the buffer until you close it, choose it from another
+    project, or run M-x project-recompute-root to check the disk again.
+    Explicit claims and declared roots still apply. To restore the old
+    behavior, put this in init.lisp.
+
+        (setq project-root-strategy 'nearest)
+
+    Each entry of `project-markers' is a name or a list of names; a name
+    may be a file or a directory. A .git that is a file, as in a worktree
+    or a submodule, is a root as a .git directory is.
+
+    The markers are looked for as `locate-dominating-file' looks for them,
+    remembering what it found: after making or deleting one, call
+    `locate-dominating-file-forget'. When the disk is slow to answer, the
+    command says so and does nothing; it works when asked again.
+
+A ROOT DECLARED BY HAND
+    Where the markers give the wrong answer, say which directory is a
+    root. M-x project-declare-root declares one for this run and the next
+    ones; `project-roots', set in init.lisp, declares them in your
+    configuration. A declared root wins over every marker for the files
+    under it, and the nearest declared root wins over one further up.
+
+    M-x project-forget takes a root declared with project-declare-root
+    back; one in `project-roots' stays until you take it out of the list.
+
+THE PROJECTS KNOWN
+    A project is known once a C-x p command has run in it, or once it has
+    been declared. The list is kept in the session, the newest first, so a
+    project you worked on yesterday is still offered today: C-x p p asks
+    for one, completing by any part of its path. A directory that is not
+    in the list can be typed too. M-x project-forget takes a project out
+    of the list, and `project-known-projects' returns it.
+
+    Once the project is chosen, the echo area offers what to do there,
+    one key each:
+
+        rsedit: f find file g grep d dired e eshell b buffer ...
+
+    and the key runs that C-x p command as if you were in the project:
+    f is C-x p f, e goes to its shell, d lists its root. C-g or Escape
+    does nothing, and any other key is not an answer. The keys are those
+    of `project-switch-commands', a list of (KEY COMMAND LABEL); set it to
+    a single command to run that one without asking:
+
+        (setq project-switch-commands 'project-find-file)
+
+THE BUFFERS OF A PROJECT
+    A buffer belongs to the project its directory is in: a file's buffer
+    to the project of its file, a dired listing to the one it lists, the
+    output of C-x p c or C-x p ! to the root it ran at, a buffer made
+    from a file of the project to that file's project. The editor's own
+    buffers -- *scratch*, *log*, *Help*, a prompt -- belong to none:
+    `project-buffer-ignore' names them.
+
+    A buffer can also be claimed by a project, and then belongs to it
+    wherever its directory goes. The project's shell is one: C-x p e
+    goes to *NAME-eshell*, NAME being the last directory of the root,
+    and starts a shell there at the root when none runs; after a cd in
+    it to /tmp it is still the project's, and C-x p f from it still finds
+    the files of the project. Its build is another: C-x p c runs in
+    *NAME-compile*, so the builds of two projects keep their own output.
+    `project-claim-buffer' claims any buffer by hand.
+
+CLAIMING BUFFERS BY NAME
+    M-x project-claim-mode, off when the editor starts, lets the projects
+    claim buffers by their names as well. While it is on, a buffer with
+    no file, made or renamed (M-x rename-buffer) in a buffer of a project,
+    whose name one of `project-buffer-name-rules' matches, is claimed by
+    that project and has its root as directory, wherever in the tree it
+    was made from. The rules are regular expressions in which %p stands
+    for the project's name. Out of the box the one rule claims every
+    buffer whose name starts with *NAME-, so *rsedit-notes* made from any
+    file of rsedit starts at its root. Turned on in init.lisp:
+
+        (project-claim-mode 1)
+
+    It costs nothing to the buffers whose names no rule could match,
+    whatever the project: the name is looked at first, with %p standing
+    for any name, and only a name that could be a project's makes the
+    root be looked for on the disk. The editor's own buffers and the
+    prompts are passed over before that. With the mode off, the rules are
+    not read at all, and a buffer made in a project keeps the directory
+    of the buffer it was made from.
+
+    C-x p b asks for one of the other buffers of the project, by any part
+    of its name. C-x p k asks once, with y or n, and kills them all;
+    those with unsaved changes are asked about once more, together, and a
+    no keeps them. `project-buffers' returns their names, and
+    `project-buffer-p' says whether one is of a project.
+
+FINDING A FILE
+    C-x p f asks for a file, with the paths relative to the root to choose
+    from. It leaves out what C-x C-r leaves out: the directories of
+    `find-file-recursive-ignore', what the .gitignore files say, and the
+    files past `find-file-recursive-limit'. The `dired' page has them. The
+    list is the index of the tree (see `paths-from-lisp'): the prompt opens
+    at once, and Tab offers more while the tree is still being walked.
+
+    C-x p r asks for one of the files M-g r would offer, those under the
+    root only, newest first and written from the root: the `session' page
+    has the recent files.
+
+WORKING AT THE ROOT
+    C-x p g asks for a text and lists the lines that contain it, in every
+    file under the root, as M-s g does under the working directory; C-x p
+    G asks for a regular expression instead, as M-x grep-regexp does. The
+    `searching' page has the list and M-g n.
+
+    C-x p l lists the findings -- what the compilers, the linters and the
+    language servers said -- about every file under the root, as M-x
+    findings-list-under would for the root, the files named from it; M-g
+    n walks them. The `findings' page has the list.
+
+    C-x p c asks for a command and runs it at the root as C-c c would, in
+    the project's own output, *NAME-compile*, and C-x p ! asks for a
+    shell command and runs it there as M-! would, in *NAME-shell*: the
+    commands of two projects keep their own output. The output keeps the
+    root as its directory, so g in a build's output builds there again,
+    and the places a build names are read from the root. The `compile' and
+    `shell' pages have the output.
+
+    project-compile-command runs a command it is given rather than one it
+    asks for, at the root, and returns t; outside a project it says so and
+    returns nil. The Build, Test and Run entries of the menus of the
+    languages call it, as Rust's Build runs cargo build: the `menus' page.
+
+    Each of these prompts keeps its own history: C-p at the prompt gives
+    back what you asked for last, in any project.
+
+DOING SOMETHING IN ANOTHER PROJECT
+    `project-with-root' calls a function as if the project at a root were
+    the current one, wherever you are: `project-root' answers that root,
+    and it is the directory the function runs in. It is how C-x p p runs
+    its commands, and works the same way for one of yours:
+
+        (project-with-root "~/src/app/" 'project-eshell)
+
+    A prompt opened inside is answered after the function has returned:
+    the C-x p commands keep the root for the answer, as C-x p g searches
+    there, but a command of another module that asks first, as M-s g
+    does, runs its answer in the directory of the buffer you are in.
+
+WHICH PROJECT A FILE IS IN
+    `project-of-buffer' returns the root of the project a buffer belongs
+    to, as THE BUFFERS OF A PROJECT says, or nil; asked again, it costs a
+    look at what the buffer keeps, not a climb on the disk.
+    `project-file-p' and `project-root' use an open file's inherited root
+    too. Language servers follow this choice unless they supply their
+    own root through :root or `lsp-root-functions'.
+
+    A module that does something as the project of a file becomes known
+    -- starts a server, reads the project's settings -- adds a function to
+    one of two hooks, rather than asking at the right moment:
+
+        project-file-functions      called in a buffer visiting a file,
+                                    with its root, when the file is
+                                    opened, when the buffer comes to
+                                    visit another file (C-x C-w), and,
+                                    when the disk was slow to answer,
+                                    after the command that follows
+        project-change-functions    called with the root and the one
+                                    before when the selected window comes
+                                    to show a buffer of another project
+
+    The root is nil for a file of no project. The editor's own buffers,
+    *scratch* or *Help*, leave the project where it was: going from a
+    file of rsedit to *Help* and back calls nothing. A function added
+    after a file was opened is not called for it: `project-of-buffer'
+    answers there. The default configuration loads the module with the
+    first file opened, so that the hooks hear of every file: add to them
+    in `with-eval-after-load', as EXAMPLES does.
+
+LANGUAGE SERVERS IN THE PROJECTS
+    M-x project-lsp-mode, off when the editor starts, gives lsp-mode to
+    the files of the projects as they are opened, in the languages whose
+    server is installed: a major mode with an entry in `lsp-servers'
+    whose program `executable-find' finds on the machine of the file. The
+    first file of a project and language starts its server, and the
+    others share it, as the `lsp' page says. Turned on, it gives lsp-mode
+    to the files already open too; turned off, it takes it from those it
+    gave it to, and leaves a buffer where you turned it on by hand as it
+    is. A file of no project, or in a language with no server installed,
+    gets nothing. It needs the lsp module, and says so without it.
+    Turned on in init.lisp:
+
+        (project-lsp-mode 1)
+
+A TAB FOR EACH PROJECT
+    M-x project-tab-mode, off when the editor starts, gives each project a
+    tab of its own (the `tabs' page has the tabs). While it is on, C-x p p
+    goes to the tab of the project chosen, when it has one, and asks
+    nothing more; when it has none, it makes one called after the project
+    -- rsedit, or rsedit<2> if another tab has that name -- and asks there
+    what to do, as above. Several tabs can belong to one project. Turned
+    on in init.lisp:
+
+        (project-tab-mode 1)
+
+    In a tab of a project, the project is the one you work in:
+
+      - C-x b, C-x C-b, the Buffers menu and the completion offer the
+        buffers of the project, those C-x p b offers, and after them the
+        others the windows of the tab show or have shown: *Help*, or a
+        file of another project, opened here can be gone back to. The
+        buffer you were in when C-x p p made the tab is not one of them
+        until you show it in the tab. C-u C-x b offers every buffer. A
+        file of the project opened in another tab is the project's here
+        too.
+      - M-x eshell goes to the project's shell, as C-x p e does, C-c c
+        builds in its output, as C-x p c does, and M-! runs a command at
+        its root into *NAME-shell*, as C-x p ! does, whatever buffer you
+        are in.
+      - M-g n walks the list of this tab: a search or a build in another
+        tab does not take it away. The tabs of no project share one list.
+      - A buffer of no project, as *scratch* or *Help*, works for the
+        project of the tab: C-x p f there finds a file of the project. A
+        file of another project stays that project's.
+      - C-x t 2 makes another tab of the same project, called rsedit<2>,
+        with the list M-g n walks in this one. A tab made with a name, as
+        C-x t RET makes one, keeps its name.
+      - Closing the last tab of a project asks once, as C-x p k does,
+        whether to kill the project's buffers as well; a no keeps them.
+
+    Each of these has a setting of its own, read whenever it is needed,
+    so a change with M-: holds at once: `project-tab-buffers',
+    `project-tab-shells' and `project-tab-results', t or nil;
+    `project-tab-new-tab', project or nil for a tab of no project; and
+    `project-tab-kill-buffers', ask or nil to keep the buffers without
+    asking. With project-tab-mode turned off the tabs of the projects are
+    tabs like the others, and they are the projects' again when it is
+    turned on. `project-tab-root' returns the root of the project a tab
+    belongs to.
+
+ON ANOTHER MACHINE
+    A file of another machine, /ssh:HOST:..., has its root over there: the
+    markers are looked for by that machine, in one question however far
+    up they are, and the root keeps the prefix, as in
+    /ssh:dev:/home/leo/src/app/. The answers are remembered as they are
+    for this machine's disk. While the machine is still being connected,
+    or slow to answer, the command says so and does nothing; it works when
+    asked again.
+
+    At a root over there, C-x p f offers the files of the tree over there,
+    walked by that machine; C-x p g searches them there, and only the
+    lines found come back, the same lines a search here would list; C-x p
+    c builds there, and M-g n opens the places of that machine the build
+    names. The `remote' page has the machines, the `compile' page the
+    names a build prints.
+
+EXAMPLES
+    Open a file by a part of its name, wherever in the project you are; Tab
+    puts in the rest of its path:
+
+        C-x p f parser <tab> <ret>
+
+    Find where a name is used in the whole project, and visit each place:
+
+        C-x p g old_name <ret>
+        M-g n  M-g n
+
+    Leave this project for another, and open a file there:
+
+        C-x p p app <tab> <ret>  f
+        main.rs <tab> <ret>
+
+    Put a project away: all its buffers, after one question:
+
+        C-x p k y
+
+    See the files changed since the last commit, whatever file you are in:
+
+        C-x p ! git status --short <ret>
+
+    Claim buffers by name, those named *notes: NAME* as well:
+
+        (project-claim-mode 1)
+        (setq project-buffer-name-rules
+              '("^\\*%p-" "^\\*notes: %p\\*$"))
+
+    A tab for each project, where C-x t 2 makes a tab of no project and
+    closing the last one keeps the buffers without asking:
+
+        (project-tab-mode 1)
+        (setq project-tab-new-tab nil)
+        (setq project-tab-kill-buffers nil)
+
+    Offer only three things to do in the project C-x p p chooses, and
+    go straight to its shell with s:
+
+        (setq project-switch-commands
+              '(("f" project-find-file "find file")
+                ("g" project-grep "grep")
+                ("s" project-eshell "shell")))
+
+    A language server for every file of a project whose language has one
+    installed:
+
+        (project-lsp-mode 1)
+
+    Say which project a file is in, as it is opened:
+
+        (defun my-project-says (root)
+          (if root
+              (message "%s is in %s" (current-buffer) (project-name root))))
+        (with-eval-after-load 'project
+          (add-hook nil "project-file-functions" 'my-project-says))
+
+    Say when you go to work in another project:
+
+        (defun my-project-changed (root previous)
+          (if root (message "Now in %s" (project-name root))))
+        (with-eval-after-load 'project
+          (add-hook nil "project-change-functions" 'my-project-changed))
+
+    Make a directory with a WORKSPACE file a root, before the others:
+
+        (setq project-markers (cons "WORKSPACE" project-markers))
+
+    Let only version control mark a root, never a build file:
+
+        (setq project-markers '(".git" (".hg" ".jj" ".svn")))
+
+    A monorepo whose subdirectories are projects of their own, though the
+    whole is one repository:
+
+        (setq project-roots '("~/src/mono/server" "~/src/mono/client"))
+
+    The root of the current file, from Lisp, or nil:
+
+        (let ((root (project-root)))
+          (if (stringp root) root nil))
+
+    The root of a file on another machine, which keeps its prefix:
+
+        (project-root "/ssh:dev:/home/leo/src/app/src/main.rs")
+        ;; => "/ssh:dev:/home/leo/src/app/"
+
+    Build with make at the root of the project, from a key of your own:
+
+        (defcommand my-make () nil
+          "Run make -k at the root of the current project."
+          (let ((root (project-root)))
+            (if (stringp root)
+                (with-directory root (lambda () (compile "make -k")))
+                (message "Not in a project"))))
+        (define-key nil "C-c m" 'my-make)
+
+    The same in one line, the message included:
+
+        (define-key nil "C-c m" '(project-compile-command "make -k"))
+
+LIMITS
+    A repository around your home directory, as some keep for their
+    configuration files, is the project of every file under it that is in
+    no other repository: declare the roots you want with
+    project-declare-root, or take ".git" out of `project-markers'.
+
+    The root is found again, from the disk's remembered answers, each time
+    a command runs: it follows the buffer you are in, and there is no
+    current project apart from it, but for the tab's with
+    project-tab-mode. The project of each other buffer, which C-x p b,
+    C-x p k and the lists of a tab of a project ask about, is kept with
+    the buffer. It is found again when the file, directory, buffer name
+    or opening project changes, when `project-root-strategy',
+    `project-markers', `project-roots', the declared roots or
+    `project-buffer-ignore' change, or after
+    `locate-dominating-file-forget'.
+
+    In a tab of a project, M-| still writes to *Shell Output*, as without
+    tabs: it works on the region of the buffer you are in. The tabs of
+    the projects are kept from one run to the next, each with its root,
+    but not their windows: each starts with one window, on the buffer the
+    editor starts in (see tabs).
+
+    A buffer belongs to one project: in a repository holding a declared
+    root, a file under that root is of the inner project only.
+
+KEYS
+    C-x p f                 project-find-file
+    C-x p g                 project-grep
+    C-x p G                 project-grep-regexp
+    C-x p r                 project-find-recent-file
+    C-x p l                 project-findings
+    C-x p c                 project-compile
+    C-x p !                 project-shell-command
+    C-x p p                 project-switch
+    C-x p b                 project-switch-to-buffer
+    C-x p e                 project-eshell
+    C-x p d                 project-dired
+    C-x p k                 project-kill-buffers
+
+SEE ALSO
+    files, dired, searching, findings, compile, shell, eshell, session,
+    remote, tabs, lsp, hooks

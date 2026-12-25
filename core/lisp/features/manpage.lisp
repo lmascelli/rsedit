@@ -43,17 +43,25 @@ places when there is none.")
 
 (setq manpage--rsedit-files 'unindexed)
 
-(defun manpage--read-rsedit-files ()
-  "Collect (NAME . FILE) pairs for the shipped and declared plugin manuals."
+(defun manpage--read-shipped-files ()
+  "The shipped pages as (NAME . FILE) pairs, by name: the .txt files of the
+directories of the manual, one for each category."
   (let ((directory (manpage--rsedit-directory))
         (files nil))
     (when directory
-      (dolist (file (list-dir directory))
-        (when (string-match "^(.+)\\.txt$" file)
-          (let ((name (match-string 1 file)))
-            (when (manpage--rsedit-page-name-p name)
-              (setq files (cons (cons name (concat (file-name-as-directory directory) file))
-                                files)))))))
+      (dolist (category (list-dir directory))
+        (when (string-suffix-p "/" category)
+          (let ((root (concat (file-name-as-directory directory) category)))
+            (dolist (file (list-dir root))
+              (when (string-match "^(.+)\\.txt$" file)
+                (let ((name (match-string 1 file)))
+                  (when (manpage--rsedit-page-name-p name)
+                    (setq files (cons (cons name (concat root file)) files))))))))))
+    (sort files (lambda (a b) (string< (car a) (car b))))))
+
+(defun manpage--read-rsedit-files ()
+  "Collect (NAME . FILE) pairs for the shipped and declared plugin manuals."
+  (let ((files (reverse (manpage--read-shipped-files))))
     (dolist (plugin (plugins))
       (let* ((info (plugin-info plugin))
              (root (file-name-as-directory (cdr (assoc 'directory info)))))
@@ -128,8 +136,29 @@ or the home when there is none."
 (defconst manpage-emphasis-priority 10
   "The priority of the overlays a page's bold and underlining are drawn with.")
 
+(defconst manpage--history-length 50
+  "How many pages `manpage-back' can go back.")
+
+(defvar manpage--history nil
+  "The pages left for another, newest first, each a list (NAME TEXT POINT).")
+
+(defvar manpage--current nil
+  "The page being shown, as (NAME TEXT), or nil before the first.")
+
 (defun manpage--show (name text)
+  "Show TEXT as the page NAME, remembering the one being left."
+  (when manpage--current
+    (let ((left (if (get-buffer manpage-buffer-name)
+                    (with-current-buffer manpage-buffer-name 'point)
+                    0)))
+      (setq manpage--history
+            (take manpage--history-length
+                  (cons (append manpage--current (list left)) manpage--history)))))
+  (manpage--draw name text))
+
+(defun manpage--draw (name text)
   "Put TEXT in the manual buffer as the page for NAME, emphasis and all."
+  (setq manpage--current (list name text))
   (let ((fresh (not (member manpage-buffer-name (all-buffer-names)))))
     (buffer-create manpage-buffer-name :mode 'manpage-mode :role 'document-view)
     (switch-to-buffer manpage-buffer-name)
@@ -180,13 +209,43 @@ or the home when there is none."
   "Show NAME from the system manuals."
   (manpage--open name (manpage--system-page name)))
 
+(defun manpage--page-of-line ()
+  "The page the line under the cursor is an entry for, or nil: the first word of
+it with two blanks or more on each side, or an end of the line, that is the
+name of one of the editor's or a plugin's."
+  (let ((line (concat "  " (current-line) "  "))
+        (start 0)
+        (page nil))
+    (while (and (null page)
+                (string-match "  +([^ ]+)  " line start))
+      (if (assoc (match-string 1 line) (manpage--rsedit-index))
+          (setq page (match-string 1 line))
+          (setq start (match-end 1))))
+    page))
+
 (defcommand manpage-at-point () nil
-  "Show the manual page named by the word under the cursor. K in a manual
+  "Show the manual page named by the word under the cursor; when that is none
+of the editor's or a plugin's, the one the line is an entry for, as in the
+`index' page; else the system's page of that name. <ret> or K in a manual
 page."
-  (let ((bounds (bounds-of-thing-at-point 'symbol)))
-    (if (null bounds)
-        (message "No word here")
-        (manpage (buffer-substring (nth 0 bounds) (nth 1 bounds))))))
+  (let* ((bounds (bounds-of-thing-at-point 'symbol))
+         (word (if bounds (buffer-substring (nth 0 bounds) (nth 1 bounds)) nil)))
+    (cond ((and word (assoc word (manpage--rsedit-index))) (manpage-rsedit word))
+          ((manpage--page-of-line) (manpage-rsedit (manpage--page-of-line)))
+          (word (manpage word))
+          (t (message "No word here")))))
+
+(defcommand manpage-back () nil
+  "Go back to the page before this one, at the place you left it. Bound to `l'
+in a manual page."
+  (if (null manpage--history)
+      (message "No earlier page")
+      (let ((previous (car manpage--history)))
+        (setq manpage--history (cdr manpage--history))
+        ;; `manpage--draw', not `manpage--show': going back does not push the
+        ;; page left, or `l' would only swap the last two.
+        (manpage--draw (nth 0 previous) (nth 1 previous))
+        (goto-char (nth 2 previous)))))
 
 ;; ---------------------------------------------------------------------------
 ;; What pages there are
@@ -322,11 +381,13 @@ in the background first."
   (message "Looking for manual pages..."))
 
 (defcommand manpage-prompt () nil
-  "Find and show a page from the editor or plugin manuals. C-h m."
+  "Find and show a page from the editor or plugin manuals: `index', which lists
+them, with nothing typed. C-h m."
   (minibuffer-read "rsedit manual page:"
                    (lambda (name) (unless (string-empty-p name) (manpage-rsedit name)))
                    'manpage--rsedit-candidates
-                   nil))
+                   nil
+                   :default "index"))
 
 (defcommand manpage-system-prompt () nil
   "Find and show a page from the system manuals."
@@ -402,9 +463,13 @@ string, or nil: the page C-h f and C-h v name."
 (define-key 'manpage-mode "n" 'next-line)
 (define-key 'manpage-mode "p" 'previous-line)
 (define-key 'manpage-mode "K" 'manpage-at-point)
+(define-key 'manpage-mode "<ret>" 'manpage-at-point)
+(define-key 'manpage-mode "l" 'manpage-back)
+(put 'manpage-mode 'double-click-command 'manpage-at-point)
 
 ;; The Manual menu, on the bar of a page of the manual: the `menus' page.
 (menu-bar-add '("Manual" "Page of the Word") 'manpage-at-point nil :mode 'manpage-mode)
+(menu-bar-add '("Manual" "Back") 'manpage-back nil :mode 'manpage-mode)
 (menu-bar-add '("Manual" "Open rsedit Page...") 'manpage-prompt nil :mode 'manpage-mode)
 (menu-bar-add '("Manual" "Open System Page...") 'manpage-system-prompt nil :mode 'manpage-mode)
 (menu-bar-add '("Manual" "Look for Pages Again") 'manpage-reindex nil

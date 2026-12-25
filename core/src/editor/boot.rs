@@ -385,8 +385,16 @@ impl<B: BufferTrait> EditorState<B> {
     /// line, one after another, and runs `editor-startup-hook` once the last
     /// has been opened or has failed to (`startup--open-files`). An error is
     /// said in the echo area.
+    ///
+    /// The names are read in the directory the editor was started in, all of
+    /// them, before the hook and the first file: `init.lisp` and each file
+    /// opened change the one a name is read in.
     pub fn finish_startup(&self, env: &Arc<Env<Self>>, files: &[String]) {
-        let files = ELispExp::proper_list(files.iter().cloned().map(ELispExp::string).collect());
+        let files = files
+            .iter()
+            .map(|file| ELispExp::string(crate::paths::expand_path_from_start(file)))
+            .collect();
+        let files = ELispExp::proper_list(files);
         env.set_variable("startup-files".into(), files.clone());
         self.run_hook_with("after-init-hook", &[], HookRun::All, env);
         let open = ELispExp::form(vec![

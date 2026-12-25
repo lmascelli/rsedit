@@ -203,13 +203,21 @@ impl<B: BufferTrait> EditorState<B> {
         self.modes(|registry| registry.character_binding(&modes))
     }
 
-    /// Offers COMMAND's repeat key, if it has one, as a `Release` keymap that
-    /// binds the key to COMMAND.
+    /// Offers the repeat key of the command TYPED has just run, if it has one,
+    /// as a `Release` keymap that binds the key to the command.
     ///
-    /// Run after every command, so that a command reached by its repeat key
-    /// offers it again.
-    pub(super) fn install_repeat_keymap(&self, command: Option<&str>) {
-        let Some(key) = command.and_then(|name| self.repeat_key(name)) else {
+    /// Run after every key that ran a command, so that a command reached by
+    /// its repeat key offers it again.
+    fn install_repeat_keymap(&self, typed: &KeyEvent) {
+        let command = self.commands(|commands| commands.last_name());
+        let command = command.as_deref().map(String::as_str);
+        // Only when TYPED is the key offered, modifiers aside: `u` after
+        // `C-x u`, `d` after `M-d`. After `C-z`, which is pressed again to undo
+        // again, `u` is the first letter of a word.
+        let Some(key) = command
+            .and_then(|name| self.repeat_key(name))
+            .filter(|key| key.code == typed.code)
+        else {
             // Nothing to offer, and nothing to take down: a `Release` map has
             // gone already, when key resolution handed the key on, which is
             // what ends a run of `C-x o o o`. Taking a map down here would be
@@ -724,6 +732,7 @@ impl<B: BufferTrait> EditorState<B> {
         }
 
         self.run_command_form(ast, env);
+        self.install_repeat_keymap(&event);
     }
 
     /// Inserts TEXT, a bracketed paste, as one command: one undo group, one

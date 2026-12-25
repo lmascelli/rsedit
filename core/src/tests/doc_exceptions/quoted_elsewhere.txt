@@ -5,10 +5,25 @@
 # more is taken out.
 
 # The Lisp's special forms
+and
+cond
+condition-case
 defun
 defvar
+dolist
+dotimes
 fiber
+if
+lambda
+let
+let*
+or
+progn
 setq
+unless
+unwind-protect
+when
+while
 yield
 
 # Modes, named by make-mode
@@ -46,7 +61,9 @@ underline
 warning
 
 # Emacs's names, where the text compares the two
+interactive
 max-mini-window-height
 set-transient-map
+setcar
 setf
 text-scale-mode-amount

@@ -1,7 +1,7 @@
 ;;; cmake-mode --- CMake colouring, bracket arguments and block indentation.
 ;;;
 ;;; For CMakeLists.txt and the files whose names end in .cmake. User manual:
-;;; the `modes' page, and `indentation' for how it indents.
+;;; the `languages' page, and `indentation' for how it indents.
 ;;; Design: `doc/architettura-editor.typ, <mod-linguaggi>`.
 
 (require 'indent)

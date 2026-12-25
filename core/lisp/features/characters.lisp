@@ -1,5 +1,5 @@
 ;;; characters --- Unicode names, insertion and inspection at point.
-;;; User manual: the completion page.
+;;; User manual: the `characters' page.
 ;;; Design: doc/architettura-editor.typ, <mod-characters>.
 
 (require 'commands)

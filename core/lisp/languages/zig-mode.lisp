@@ -1,6 +1,6 @@
 ;;; zig-mode --- Zig source, ZON data and delimiter indentation.
 ;;;
-;;; User manual: `modes', `indentation' and `lsp'.
+;;; User manual: `languages', `indentation' and `lsp'.
 ;;; Design: `doc/architettura-editor.typ, <mod-linguaggi>`.
 
 (require 'indent)

@@ -1,0 +1,122 @@
+NAME
+    results-from-lisp - lists of places that M-g n walks, made in Lisp
+
+SYNOPSIS
+    (results-put PATTERN OVER ENTRIES &optional BUFFER CURRENT)
+    (results-display BUFFER HEIGHT &optional SELECT)
+    (results-visit N &optional BUFFER PREVIEW)
+
+    (results-buffer)
+    (set-results-buffer BUFFER)
+    (results-count &optional BUFFER)
+    (results-entry N &optional BUFFER)
+    (results-state &optional BUFFER)
+    (results-file-name FILE &optional DIRECTORY)
+    occur-header-lines
+
+DESCRIPTION
+    What a search, a compilation and a language server have in common is a
+    list of places: a buffer that shows them, one to a line, and Return,
+    M-g n and M-g p that go to them. Any code can make one, for what a
+    linter found, the entries of a log or the files to look at next, and
+    gets those keys with it.
+
+    Under the text you see there is a list of entries, attached to the
+    buffer: `results-put' attaches them, and that alone is enough for M-g n
+    to walk them, with no list on screen.
+
+AN ENTRY
+    An entry is
+
+        (KIND SOURCE LINE COLUMN OFFSET TEXT MATCH-START MATCH-END)
+
+        KIND          "file" or "buffer"
+        SOURCE        the path of the file, or the name of the buffer
+        LINE          counted from 1
+        COLUMN        counted from 0
+        OFFSET        where the match starts in the whole text
+        TEXT          its line
+        MATCH-START   where the match starts and ends within that line
+        MATCH-END
+
+    All but KIND and SOURCE may be left off. A ninth element is the line of
+    the list the entry is shown on, counting from 1; without it, the
+    entries are taken to follow one header line, one to a line, as a
+    search's do: `occur-header-lines' is how many lines come before the
+    first.
+
+MAKING A LIST
+    `results-put' attaches ENTRIES to BUFFER, the current one when it is
+    left out, and makes it the list M-g n walks. PATTERN and OVER say what
+    was looked for and where. CURRENT is the index of the last entry
+    visited, from 0: leave it out to keep the one there was, or pass nil to
+    start over.
+
+    `results-display' shows the buffer the way the searches show theirs, in
+    a strip HEIGHT rows high, and gives it the focus with SELECT. In
+    occur-mode the buffer has the keys of a search's list.
+    `results-file-name' names a file as the lists do, by
+    `results-path-style', so that yours reads like the others.
+
+    A list that grows while it is walked, as a compilation's does, keeps a
+    function under the buffer property results-refresh, with `buffer-put':
+    it is called with the buffer's name before each step of M-g n.
+
+READING AND WALKING ONE
+    `results-count' says how many entries a list has, and `results-entry'
+    gives one, counted from 0. `results-state' answers what the list is, as
+
+        (PATTERN OVER COUNT DONE TRUNCATED CURRENT)
+
+    where DONE is nil while a search is still filling it, TRUNCATED is t
+    when a limit stopped it, and CURRENT is the entry visited last, or nil.
+    `results-visit' goes to an entry and answers it, or with PREVIEW shows
+    it in another window and stays. Where BUFFER may be left out, nil means
+    the same: the current buffer, or for the questions the list M-g n
+    walks.
+
+    `results-buffer' names the list M-g n walks, and `set-results-buffer'
+    makes another the one, or with nil none: with the two of them a module
+    sets a list aside and puts it back, as when it keeps one list for each
+    tab.
+
+EXAMPLES
+    Put the places a linter reported in a list M-g n walks:
+
+        (results-put "lint" "the project"
+                     '(("file" "src/main.rs" 12 4)
+                       ("file" "src/lib.rs" 3)))
+
+    Walk the lines of this buffer longer than eighty characters with M-g n,
+    and no list on screen: `scan-buffer' answers entries ready to use.
+
+        (results-put "long lines" (current-buffer)
+                     (car (cdr (scan-buffer "^.{81,}$" t))))
+
+    A command that lists the headings of a Markdown file in a strip, where
+    Return goes to the one on the line:
+
+        (defcommand list-headings () nil
+          "List the headings of this buffer, to go to with Return or M-g n."
+          (let ((from (current-buffer))
+                (entries (car (cdr (scan-buffer "^#+ .*$" t)))))
+            (buffer-create "*Headings*" :mode 'occur-mode :role 'view)
+            (with-current-buffer "*Headings*"
+              (lambda ()
+                (set-buffer-read-only nil)
+                (clear-buffer)
+                (insert "Headings of " from "\n")
+                (dolist (entry entries) (insert (nth 5 entry) "\n"))
+                (goto-char (point-min))
+                (set-buffer-modified-p nil)
+                (set-buffer-read-only t)))
+            (results-put "headings" from entries "*Headings*")
+            (results-display "*Headings*" 8 t)))
+
+    Go to the first place of the list again:
+
+        (results-visit 0)
+
+SEE ALSO
+    searching, compile, findings, buffers-from-lisp, matching-from-lisp,
+    processes

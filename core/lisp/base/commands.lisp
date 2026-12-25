@@ -4,8 +4,8 @@
 ;;; `string-prefix-p', `string-suffix-p', `save-match-data' and
 ;;; `with-eval-after-load'; and which buffers are
 ;;; offered to a person, `listed-buffer-names'. User manual: the
-;;; `writing-commands' page, the `modes' page for the minor modes, and the
-;;; `buffers' page for the buffers offered.
+;;; `writing-commands' page, the `writing-minor-modes' page for the minor
+;;; modes, and the `buffers-from-lisp' page for the buffers offered.
 ;;; Design: `doc/architettura-editor.typ, <mod-commands>`.
 
 (defmacro defcommand (name params specs &rest body)

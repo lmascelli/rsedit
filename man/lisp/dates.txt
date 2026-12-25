@@ -1,0 +1,129 @@
+NAME
+    dates - the time of day and the calendar, from Lisp
+
+SYNOPSIS
+    (format-time-string FORMAT &optional TIME ZONE)
+    (current-time)
+    (float-time &optional TIME)
+    (current-time-string &optional TIME ZONE)
+    (decode-time &optional TIME ZONE FORM)
+    (encode-time TIME &rest OBSOLESCENT-ARGUMENTS)
+    (time-add A B)
+    (time-subtract A B)
+    (time-less-p A B)
+    (time-equal-p A B)
+
+DESCRIPTION
+    `format-time-string' writes the date or the time in any form, and is
+    all that most commands want:
+
+        (format-time-string "%Y-%m-%d %H:%M")   ; "2026-12-23 10:15"
+
+    The others are for reckoning with times. A time is one of these,
+    wherever a function takes one:
+
+        nil                       now
+        1798000000                seconds since 1 January 1970, UTC
+        (HIGH LOW USEC PSEC)      a list, as `current-time' answers
+        (TICKS . HZ)              a pair
+
+    Doing something later, or every so often, is `run-at-time' and
+    `run-with-timer', on the `background' page.
+
+WRITING A DATE
+    `format-time-string' writes a time as C's strftime does. The
+    conversions:
+
+        %Y %y %C   year, its last two digits, century
+        %m %d %e   month, day, day padded with a space
+        %H %I %M %S   hour, hour of twelve, minute, second
+        %k %l      hour, hour of twelve, padded with a space
+        %p %P      AM or PM, am or pm
+        %a %A      day's name, short and whole, in English
+        %b %h %B   month's name, short and whole
+        %j %u %w   day of the year, of the week from Monday 1, from Sunday 0
+        %U %W      week of the year from its first Sunday, Monday
+        %V %G %g   ISO week, its year, its last two digits
+        %F %T %R   %Y-%m-%d, %H:%M:%S, %H:%M
+        %D %x %X %r %c   %m/%d/%y, the same, %T, %I:%M:%S %p, the date in full
+        %z %:z %Z  +hhmm, +hh:mm, the zone's name
+        %s %N      seconds since 1970, nanoseconds (%3N milliseconds)
+        %n %t %%   newline, tab, percent sign
+
+    After the %, _ pads with spaces, 0 with zeros, - not at all, ^ writes
+    capitals and # the other case; a width may follow. ZONE is nil for local
+    time, t for UTC, seconds east of it, a list (OFFSET ABBR), or a POSIX
+    rule without summer time, as "JST-9"; a rule with summer time or a name
+    such as "Europe/Rome" is refused. Local time is the system's, read when
+    the editor starts: `setenv' of TZ does not change it. On systems where
+    the C library does not give the zone's offset, Windows among them, local
+    time is UTC.
+
+    `current-time-string' writes a time as C's ctime does.
+
+RECKONING WITH TIMES
+    `current-time' answers the time as Emacs does, and `float-time' turns
+    it, or any time, into seconds since 1970, which is enough for how long
+    something took:
+
+        (- (float-time) (float-time start))     ; seconds since START
+
+    `decode-time' turns a time into its date, the list (SEC MINUTE HOUR
+    DAY MONTH YEAR DOW DST UTCOFF), and `encode-time' turns such a list
+    back into a time, carrying values out of range over, as the 32nd of a
+    month. They take the ZONE `format-time-string' takes. `time-add' and
+    `time-subtract' add and subtract times exactly, a number of seconds
+    being a time too, and answer in the forms Emacs 29 answers in;
+    `time-less-p' and `time-equal-p' compare them exactly, whatever their
+    forms:
+
+        (decode-time 0 t)                       ; (0 0 0 1 1 1970 4 nil 0)
+        (encode-time '(0 0 12 25 12 2026 nil nil t))
+        (time-less-p deadline nil)              ; t once it has passed
+
+    Numbers are floats in this Lisp: a TICKS past 2^53 keeps its value but
+    prints with the fewest digits that read back the same.
+
+EXAMPLES
+    Two commands that insert the date and the time, and a key for the
+    first:
+
+        (defcommand insert-date () nil
+          "Insert today's date, as 2026-12-31."
+          (insert (format-time-string "%Y-%m-%d")))
+        (defcommand insert-time () nil
+          "Insert the time, as 09:05."
+          (insert (format-time-string "%H:%M")))
+        (define-key nil "C-c d" 'insert-date)
+
+    Start an entry of a journal, at the end of its file:
+
+        (defcommand journal () nil
+          "Open the journal and start today's entry."
+          (find-file "~/journal.md")
+          (goto-char (point-max))
+          (insert (format-time-string "\n## %A %-e %B %Y, %H:%M\n\n")))
+
+    The date a week from now, and that of tomorrow in full:
+
+        (format-time-string "%F" (time-add nil (* 7 86400)))
+        (format-time-string "%A %-e %B" (time-add nil 86400))
+
+    How many days there are to a date, the 25th of December 2026:
+
+        (let ((then (encode-time '(0 0 0 25 12 2026 nil nil nil))))
+          (ceiling (/ (float-time (time-subtract then nil)) 86400)))
+
+    How long something takes, in seconds:
+
+        (let ((start (float-time)))
+          (length (buffer-string))
+          (- (float-time) start))
+
+    A time in another zone, five hours behind UTC, and one in UTC:
+
+        (format-time-string "%H:%M" nil (* -5 3600))
+        (format-time-string "%FT%TZ" nil t)
+
+SEE ALSO
+    writing-commands, background, status-line, lisp

@@ -3,7 +3,7 @@
 ;;; Typing an opening delimiter inserts its partner, typing the closing one
 ;;; steps over it, and deleting from the middle of an empty pair deletes both,
 ;;; in the buffers where the minor mode `electric-pair-mode' is on.
-;;; User manual: the `editing' page.
+;;; User manual: the `pairs' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-electric-pair>`.
 
 (require 'commands)

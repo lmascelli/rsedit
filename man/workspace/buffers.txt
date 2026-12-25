@@ -1,0 +1,147 @@
+NAME
+    buffers - where text lives
+
+SYNOPSIS
+    (switch-to-buffer-prompt &optional ARG)
+    (previous-buffer &optional COUNT)
+    (next-buffer &optional COUNT)
+    (kill-buffer &optional BUFFER-OR-NAME)
+    (kill-buffer-without-saving &optional BUFFER-OR-NAME)
+    (rename-buffer NEWNAME &optional UNIQUE)
+    uniquify-buffer-name-style
+    (read-only-mode &optional ARG)
+
+DESCRIPTION
+    A buffer holds text, with its point, its mark, its undo history and its
+    major mode. It may be visiting a file, and it may not: *scratch*,
+    *Messages* and a directory listing are buffers with no file behind them.
+
+    One buffer is current at a time, the one in the window you are typing
+    in, and commands act on it without being told which. A buffer does not
+    need a window: it goes on existing when nothing shows it.
+
+    The *Messages* buffer keeps what the echo area said, and *scratch* is
+    for text that belongs nowhere: neither is a file, and the editor
+    leaves without asking about them.
+
+    C-x C-b lists every buffer, to save, kill or visit several at once:
+    see the `buffer-list' page.
+
+SWITCHING
+    C-x b asks for a buffer by name: type any part of the name, and Tab
+    completes it, or shows the names that fit. Return with nothing typed
+    goes back to the buffer you were in before, which the question shows,
+    as Switch to buffer (default notes.txt):. A name no buffer has makes a
+    new, empty buffer called so, which is why Return on half a name does
+    not go where Tab would. C-u C-x b offers every buffer, even in a tab
+    that offers only its project's (see project).
+
+    C-x <left> shows, in this window, the buffer this window showed
+    before; pressed again it goes further back, through the last sixteen
+    buffers the window showed, and round to where it began. C-x <right>
+    comes back the same way, and with no walk back going on goes to the
+    oldest of them. C-x C-<left> and C-x C-<right> do the same, and a
+    count goes that many at once. Each window has its own: C-x b goes to
+    the buffer you were in last anywhere, C-x <left> to the one this
+    window showed. The walk goes on while the window stays as it left it;
+    showing another buffer there, or closing one it showed, starts it
+    anew from there. `window-history' (see windows) gives the list.
+
+KILLING A BUFFER
+    C-x k asks which buffer to kill; Return with nothing typed kills the
+    one you are in, which the question shows as its default. A buffer
+    with unsaved changes to a file asks first, and wants yes typed in
+    full. A buffer with no file behind it is killed without a question,
+    unless a module asks one of its own, as M-x eshell does while its
+    shell runs (see hooks, close-buffer-query-functions). M-x
+    kill-buffer-without-saving asks nothing.
+
+    A window that showed the buffer, in any tab, goes back to the buffer
+    it showed before, as in Emacs: each window remembers the last sixteen.
+    One that has none of them left shows the buffer you used last; never
+    the minibuffer's. A floating window showing it closes. Killing the
+    last buffer, the minibuffer's aside, leaves a new, empty *scratch*. A
+    command still writing into the buffer, such as a shell command, is
+    stopped.
+
+RENAMING A BUFFER
+    With the default configuration, two files called lib.rs under
+    a/src and b/src get the names lib.rs<a/src> and lib.rs<b/src>.
+    The shortest distinguishing directory suffix is used. Closing a file
+    shortens the other names. An explicit rename is respected.
+
+    Set `uniquify-buffer-name-style' before opening files. The default is
+    'post-forward-angle-brackets. Use 'forward for a/src/lib.rs, or nil
+    for lib.rs and lib.rs<2>. Without the default configuration, names
+    are numbered unless you set the variable. The initial symbol 'default
+    lets the standard configuration choose its style. An explicit nil or
+    'forward set before loading that configuration is kept.
+
+    M-x rename-buffer asks for a new name for the buffer you are in. A
+    name another buffer has is refused; with a prefix argument the first
+    free of NAME<2>, NAME<3>, ... is taken instead. The windows that show
+    it follow.
+
+READ ONLY
+    A read-only buffer refuses every change to its text, from a key or from
+    Lisp, undo and redo included, and saying so is all a key does there;
+    point still moves. A listing is read-only, so what it shows can only
+    change by being drawn again.
+
+    C-x C-q makes the buffer you are in read-only, or writable again: a
+    file you mean only to read, or a listing you want to change after
+    all. Being read-only is the minor mode `read-only-mode', which the
+    status line shows as RO; unlike the other minor modes, a buffer keeps
+    it when its major mode changes.
+
+EXAMPLES
+    Go back to the buffer you were in before, and again to the first:
+
+        C-x b <ret>
+        C-x b <ret>
+
+    Go to the buffer whose name has lib in it, choosing if there are
+    several:
+
+        C-x b lib <tab>
+
+    Start a text that is no file yet, and make it one later:
+
+        C-x b draft <ret>
+        C-x C-w draft.txt <ret>
+
+    See two buffers at once: split the window, go to the other one, and
+    choose what it shows (see windows):
+
+        C-x 2 C-x o C-x b
+
+    Name the buffers of files called alike as a/src/lib.rs, in init.lisp
+    before the modules:
+
+        (setq uniquify-buffer-name-style 'forward)
+
+    Open every file under a directory read-only:
+
+        (defun my-vendor-read-only ()
+          (if (string-match "/vendor/" (buffer-file-name))
+              (read-only-mode 1)))
+        (add-hook nil "find-file-hook" 'my-vendor-read-only)
+
+    A key that kills the current buffer, asking only what it must:
+
+        (defcommand kill-this-buffer () nil
+          "Kill the current buffer."
+          (kill-buffer (current-buffer)))
+        (define-key nil "C-c k" 'kill-this-buffer)
+
+KEYS
+    C-x b                   switch-to-buffer-prompt
+    C-x <left>              previous-buffer
+    C-x <right>             next-buffer
+    C-x C-<left>            previous-buffer
+    C-x C-<right>           next-buffer
+    C-x k                   kill-buffer
+    C-x C-q                 read-only-mode
+
+SEE ALSO
+    files, buffer-list, windows, tabs, modes, buffers-from-lisp

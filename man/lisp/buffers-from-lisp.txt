@@ -1,0 +1,203 @@
+NAME
+    buffers-from-lisp - making, finding and asking about buffers
+
+SYNOPSIS
+    (current-buffer)
+    (buffer-name &optional BUFFER)
+    (get-buffer BUFFER-OR-NAME)
+    (get-buffer-create BUFFER-OR-NAME &optional INHIBIT-BUFFER-HOOKS)
+    (buffer-create NAME &optional MODE &key :mode :role)
+    (with-current-buffer NAME FUNCTION)
+    (switch-to-buffer BUFFER-NAME)
+    (close-buffer &optional BUFFER-OR-NAME)
+
+    (all-buffer-names)
+    (recent-buffer-names)
+    (other-buffer &optional BUFFER)
+    (listed-buffer-names)
+    (listed-other-buffer &optional LISTED)
+    (switch-to-buffer-candidates INPUT &optional NAMES)
+    renamed-buffer-old-name
+
+    (buffer-file-name &optional BUFFER)
+    (buffer-size &optional BUFFER)
+    (buffer-modified-p &optional BUFFER)
+    (set-buffer-modified-p FLAG)
+    (buffer-modified-tick &optional BUFFER)
+    (buffer-read-only-p &optional BUFFER)
+    (set-buffer-read-only FLAG)
+    (major-mode &optional BUFFER)
+    (set-major-mode MODE)
+    (buffer-put KEY VALUE &optional BUFFER)
+    (buffer-get KEY &optional BUFFER)
+
+DESCRIPTION
+    A buffer is its name: `current-buffer' answers a string, and the
+    functions of Emacs that take or answer a buffer take or answer that
+    name. Most of those here take a buffer as their last argument, and
+    mean the current one without it.
+
+    The functions that read and change the text always work on the current
+    buffer: they are on the `text-from-lisp' page. To work on another one,
+    make it current for the time of a call with `with-current-buffer'.
+
+MAKING ONE
+    `buffer-create' makes a buffer without showing it, in a mode of its
+    own if it is given one, after NAME or after :mode; a buffer that exists
+    already is left as it is. :role says what a new buffer is for, editing
+    unless it is given, and stays so as long as the buffer lives: see
+    `writing-minor-modes'. A buffer that exists already, of a role that is
+    not the one :role names nor derives from it, is an error rather than
+    handed back:
+
+        (buffer-create "*listing*" :mode 'occur-mode :role 'view)
+
+    `get-buffer' answers the name when there is a buffer of it, nil
+    otherwise; `get-buffer-create' makes one first, as `buffer-create' does
+    with no mode, and refuses an empty name; `buffer-name' answers nil for
+    a buffer that has gone.
+
+    `switch-to-buffer' shows a buffer in the focused window. To show one
+    in another window, or in one of its own, see `windows-from-lisp'.
+    `kill-buffer', on the `buffers' page, takes a name; `close-buffer' is
+    the same function.
+
+WORKING IN ANOTHER BUFFER
+    `with-current-buffer' calls a function with a buffer current, without
+    showing it, and makes the other one current again afterwards. It takes
+    a function where Emacs takes a body:
+
+        (with-current-buffer "notes.txt" (lambda () (buffer-string)))
+
+    A listing, such as dired's or the buffer list, writes its own text and
+    has nothing to save: `set-buffer-modified-p' with nil, after drawing,
+    keeps it from looking modified, with no ** in its status line and no *
+    in the buffer list. `set-buffer-read-only' turns read-only-mode on and
+    off without running its minor-mode-hook, which is what a module does
+    around drawing its listing again.
+
+ASKING ABOUT ONE
+    `buffer-size' counts characters without changing the current buffer.
+    It and `buffer-read-only-p' accept an optional buffer name. They
+    return nil for a missing buffer. `buffer-file-name' is the file the
+    buffer is visiting, or nil, and `major-mode' its mode, a symbol.
+
+    `buffer-modified-tick' is a number that changes at every change to
+    the text, undo and redo included, and at nothing else: saving and
+    `set-buffer-modified-p' leave it alone. `buffer-modified-p' says
+    whether there is anything to save; the tick says whether the text is
+    still the one you last looked at. A module that keeps something
+    computed from the text, an index or a cache, keeps the tick beside it
+    and computes again when the tick has moved.
+
+    `buffer-put' and `buffer-get' keep values with a buffer, which go when
+    the buffer goes. `set-major-mode' changes the mode, and the hooks that
+    follow are in the `hooks' page. When a buffer has taken another name,
+    after-rename-buffer-hook runs with the buffer current,
+    `renamed-buffer-old-name' holding the name it had; C-x C-w, when the
+    new file gives the buffer a new name, runs it too.
+
+THE LISTS OF BUFFERS
+    `all-buffer-names' gives every buffer there is, by name.
+    `recent-buffer-names' gives them in the order they were current, the
+    most recent first and those never current last, and `other-buffer' the
+    one that was current before. The function Emacs calls `buffer-list' is
+    `recent-buffer-names' here: `buffer-list' is the command of C-x C-b,
+    which Emacs calls list-buffers.
+
+THE BUFFERS OFFERED
+    C-x b, C-x C-b, the Buffers menu and the completion of buffer names
+    and of words (see completion) offer every buffer, unless a module says
+    otherwise: the hook listed-buffers-functions is asked, with no
+    arguments, until a function answers the names to offer.
+    `listed-buffer-names' runs it, or gives `all-buffer-names' when none
+    answers, and `listed-other-buffer' gives the most recently current of
+    those names, or of LISTED when given, but the current buffer: what C-x
+    b goes to with nothing typed. C-x b asks for the names once, as it
+    opens, and each key filters them.
+
+    It is for a module that gives each tab buffers of its own, as the
+    projects do with project-tab-mode (see project): a function that
+    answers nil where it has nothing to say, as in a tab of no project, so
+    that the next is asked, and that answers fast, since C-x b and the
+    menu ask it as they open. What the buffers are, whether one is still
+    there, is asked of `all-buffer-names' all the same.
+
+EXAMPLES
+    Every buffer with unsaved changes:
+
+        (let ((unsaved nil))
+          (mapc (lambda (name)
+                  (if (buffer-modified-p name)
+                      (setq unsaved (cons name unsaved))))
+                (all-buffer-names))
+          unsaved)
+
+    Count the words of the current buffer again only when its text has
+    changed since the last count:
+
+        (defvar word-count--tick nil)
+        (defvar word-count--value 0)
+        (defun word-count ()
+          (if (not (equal word-count--tick (buffer-modified-tick)))
+              (progn
+                (setq word-count--value
+                      (length (split-string (buffer-string))))
+                (setq word-count--tick (buffer-modified-tick))))
+          word-count--value)
+
+    Offer only the buffers that visit a file, and the one you are in:
+
+        (defun my-file-buffers ()
+          (let ((kept nil))
+            (dolist (name (all-buffer-names))
+              (if (or (buffer-file-name name)
+                      (string= name (current-buffer)))
+                  (setq kept (cons name kept))))
+            (reverse kept)))
+        (add-hook nil "listed-buffers-functions" 'my-file-buffers)
+
+    Write a report into a buffer of its own, and show it:
+
+        (buffer-create "*report*")
+        (with-current-buffer "*report*"
+          (lambda () (clear-buffer) (insert "all done\n")))
+        (switch-to-buffer "*report*")
+
+    A command that writes the names of the open files, a line each, into a
+    buffer of its own, which it empties first when it is there already:
+
+        (defcommand list-open-files () nil
+          "Show the paths of the files open, a line each."
+          (let ((paths nil))
+            (dolist (name (all-buffer-names))
+              (when (buffer-file-name name)
+                (push (buffer-file-name name) paths)))
+            (buffer-create "*Files*" :role 'view)
+            (with-current-buffer "*Files*"
+              (lambda ()
+                (set-buffer-read-only nil)
+                (clear-buffer)
+                (dolist (path (nreverse paths)) (insert path "\n"))
+                (set-buffer-modified-p nil)
+                (set-buffer-read-only t)))
+            (switch-to-buffer "*Files*")))
+
+    Keep with a buffer how many times it was saved, and say it:
+
+        (defun my-count-save ()
+          (buffer-put 'my-saves (1+ (or (buffer-get 'my-saves) 0)))
+          (message "Saved %d times" (buffer-get 'my-saves)))
+        (add-hook nil "after-save-hook" 'my-count-save)
+
+    Make the current buffer read-only:
+
+        (set-buffer-read-only t)
+
+    The file a buffer is visiting, or nil:
+
+        (buffer-file-name "notes.txt")
+
+SEE ALSO
+    buffers, text-from-lisp, windows-from-lisp, files-from-lisp,
+    writing-modes, writing-minor-modes, hooks

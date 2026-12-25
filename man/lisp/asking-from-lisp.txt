@@ -1,0 +1,220 @@
+NAME
+    asking-from-lisp - prompts and questions of your own
+
+SYNOPSIS
+    (minibuffer-read PROMPT ON-CONFIRM &optional ON-CHANGE ... &key ...)
+    (y-or-n PROMPT ON-YES &optional ON-NO)
+    (yes-or-no PROMPT ON-YES &optional ON-NO)
+    (ask-confirm PROMPT ON-OK &optional ON-CANCEL)
+    (ask-buttons PROMPT BUTTONS &optional ON-CANCEL)
+
+    (pending-command)
+    (pending-argument-kind)
+    (minibuffer-history KEY)
+    (clear-minibuffer-history KEY)
+    (eval-string-top-level STRING)
+    (eval-expression-confirm INPUT)
+
+    (default-minibuffer-prompt PROMPT ON-CONFIRM ON-CHANGE ON-CANCEL ...)
+    (floating-minibuffer-prompt PROMPT ON-CONFIRM ON-CHANGE ON-CANCEL ...)
+    (minibuffer-cleanup)
+    *minibuffer-read-function*
+    preview-category
+    preview-minibuffer-name
+
+DESCRIPTION
+    A command that needs a file, a number or a word to work on says so in
+    its declaration, and the editor asks before running it: see
+    `writing-commands'. This page is about the other questions, those a
+    command finds it has to ask while it runs.
+
+    They have one thing in common: the function that asks returns at once,
+    before there is an answer, and the answer goes to a function you give
+    it. A prompt does not stop the editor, which goes on drawing and
+    running its timers while you type. So what is to be done with the
+    answer goes inside that function, and not after the call:
+
+        (defcommand greet () nil
+          "Ask for a name and greet it."
+          (minibuffer-read "Name:"
+                           (lambda (name) (message "Hello %s" name))))
+
+        minibuffer-read     any text, with completion if you give it
+        y-or-n              yes or no, with one key
+        yes-or-no           yes typed in full, for what cannot be undone
+        ask-confirm         an OK, for something worth a pause
+        ask-buttons         one of a few answers of your own
+
+ASKING FOR A TEXT
+    `minibuffer-read' opens a prompt and returns at once. What is typed
+    reaches a function of yours later, when Return is pressed:
+
+        (minibuffer-read "Name:" (lambda (name) (message "Hello %s" name))
+                         nil nil)
+
+    ON-CONFIRM is called with the text when Return is pressed, and
+    ON-CANCEL, when it is not nil, with nothing when Escape is. ON-CHANGE,
+    when it is not nil, is what Tab asks for candidates: it is called with
+    the text and returns a list of strings, which replace the whole of it,
+    or (START CANDIDATES), whose candidates replace it from character
+    START on, as the `completion' page describes. MODE is the major mode
+    the prompt is edited in, and so what its keys do -- an incremental
+    search gives its own -- and KEY names the history it keeps, PROMPT
+    itself when it is not given. Either may be nil, which is the same as
+    leaving it out: (minibuffer-read PROMPT ON-CONFIRM nil nil nil KEY)
+    names a history and keeps minibuffer-mode.
+
+    Each of the four may be given after its keyword instead, once the
+    places run out, and the two forms mix: (minibuffer-read PROMPT
+    ON-CONFIRM :key KEY) does what the line above does. One given both in
+    its place and by keyword, a keyword given twice and one the function
+    does not know are errors, and open no prompt.
+
+    :role says what the prompt's buffer is for, prompt when it is not
+    given; it may only be prompt or a role derived from it, since the
+    prompt's buffer is always one. The role decides which minor modes the
+    buffer admits: see `writing-minor-modes'.
+
+    :default is the answer Return gives with nothing typed, a string,
+    shown in the question before its colon: "Name:" with :default "Ada"
+    asks Name (default Ada):, and keeps the history of Name:.
+    :require-match, not nil, takes only one of ON-CHANGE's candidates: any
+    other text leaves the prompt open, saying [No match], or [Incomplete]
+    when several candidates begin with it, and the beginning of only one
+    is completed to it. With no ON-CHANGE it takes anything, and an empty
+    Return with a default is always taken. :initial is text the prompt
+    opens with, the cursor after it, as an answer begun. :category names
+    the kind of candidates, for example 'buffer or 'command. Read
+    (buffer-get 'completion-category) in the prompt buffer, including from
+    the setup hook. Omit :category or pass nil to leave it unset. The
+    title and the history key are independent of this value.
+
+        (minibuffer-read "Fruit:" (lambda (fruit) (message "%s" fruit))
+                         (lambda (typed)
+                           (fuzzy-filter typed '("apple" "pear")))
+                         nil :default "apple" :require-match t)
+
+    The prompt is opened by the function in `*minibuffer-read-function*',
+    called with the arguments in their places, and never fewer than four.
+    The role goes to it as a seventh argument, after KEY, only when it
+    says it takes one, with t under its symbol's minibuffer-reader-role
+    property; `default-minibuffer-prompt' and `floating-minibuffer-prompt'
+    both do. A reader of your own that does not is called as it always
+    was, and gets no :role: given one, `minibuffer-read' says so as an
+    error, before any prompt opens. To take it, end its parameters with
+    &optional MODE KEY ROLE, give ROLE to the buffer it makes, and say so:
+
+        (put 'my-prompt 'minibuffer-reader-role t)
+
+    `minibuffer-read' applies :default, :require-match, :initial and
+    :category to the prompt after the reader opens it. A reader of four
+    arguments receives the same four arguments. The question it receives
+    already includes the default.
+
+    `pending-command' says which command an open prompt is asking for.
+    `pending-argument-kind' returns the current argument kind as in
+    `command-args', or nil. A background job cannot open a prompt.
+    `minibuffer-read' refuses there.
+
+    Two hooks follow a prompt, for what changes while it is answered -- a
+    key of your own, a mode of input. minibuffer-setup-hook runs once the
+    prompt is open, with its buffer current and its initial text, default
+    and history set; minibuffer-exit-hook as it closes, answered,
+    cancelled or closed, with its buffer still current. Each runs the
+    functions added for the prompt's mode, minibuffer-mode,
+    read-passwd-mode or isearch-mode, then those for every mode, as
+    `hooks' describes:
+
+        (defun my-prompt-opened () (message "Answering %s" (pending-command)))
+        (add-hook 'minibuffer-mode "minibuffer-setup-hook" 'my-prompt-opened)
+
+ASKING FOR A YES
+    `y-or-n' and `yes-or-no' ask the questions the editor asks, the first
+    answered with one key and the second with yes typed in full, and call
+    ON-YES or ON-NO with nothing. Both have buttons while the editor reads
+    the mouse, as the `minibuffer' page describes.
+
+    `ask-confirm' has the buttons OK, which Return presses, and Cancel:
+    for something worth a pause, and not for what cannot be undone.
+    `ask-buttons' has the buttons you give it, each a label, a function
+    and, if you want to choose it, a key. A button with no key of its own
+    has the first letter of its label that is free: the question can be
+    answered with a key as well, and with the mouse off it is asked in the
+    echo area, with the key of each answer. In a quoted list a function is
+    given by name; a lambda is not evaluated there, and wants the list
+    made with `list'.
+
+    One question at a time: a command that asks while another question has
+    its window up gets an error, and the first stays. So does a background
+    job that asks one.
+
+HISTORY AND EVALUATION
+    `minibuffer-history' returns the answers kept under a KEY, the newest
+    first, and `clear-minibuffer-history' forgets them.
+    `eval-string-top-level' evaluates a string as M-: does, outside any
+    function, so what it defines is the editor's from then on; it returns
+    (t VALUE), or (nil WHY) when it fails.
+
+REPLACING THE PROMPT
+    `minibuffer-read' hands its arguments to the function
+    `*minibuffer-read-function*' names, and every prompt in the editor
+    goes through it, so a function of yours there replaces them all. The
+    editor's own is `default-minibuffer-prompt', the window at the bottom
+    described here. In it Return runs `minibuffer-confirm', Escape and C-g
+    `minibuffer-cancel' and Tab `minibuffer-complete', and closing it runs
+    `minibuffer-cleanup', which makes the buffer you were in current
+    again.
+
+    minibuffer.lisp has another, written in Lisp:
+    `floating-minibuffer-prompt', a bordered window in the middle of the
+    frame, titled with the question, `minibuffer-width' columns wide and
+    `minibuffer-height' rows tall, its border included, or as much as the
+    frame can hold. Name it in `*minibuffer-read-function*' to have every
+    prompt open that way, or run `toggle-floating-minibuffer' to go from
+    one to the other.
+
+EXAMPLES
+    A question of your own, with Tab completing over three answers:
+
+        (minibuffer-read "Colour:"
+                         (lambda (colour) (message "You chose %s" colour))
+                         (lambda (typed)
+                           (fuzzy-filter typed '("red" "green" "blue")))
+                         nil)
+
+    The same after a word typed first, which the candidates leave alone:
+
+        (minibuffer-read "Paint:"
+                         (lambda (line) (message "You chose %s" line))
+                         (lambda (typed)
+                           (if (string-prefix-p "wall " typed)
+                               (list 5 (fuzzy-filter (substring typed 5)
+                                                     '("red" "green" "blue")))
+                               '("wall ")))
+                         nil)
+
+    Ask for two things, one after the other: the second question goes in
+    the function called with the first answer:
+
+        (defcommand rename-word () nil
+          "Ask for a word and what to put in its place, in the buffer."
+          (minibuffer-read "Replace word:"
+            (lambda (old)
+              (minibuffer-read (concat "Replace " old " with:")
+                (lambda (new)
+                  (save-excursion
+                    (goto-char (point-min))
+                    (replace-regexp (concat "\\b" (regexp-quote old) "\\b")
+                                    new)))))))
+
+    Forget the commands M-x remembers:
+
+        (clear-minibuffer-history "M-x")
+
+    Define a function from Lisp as M-: would:
+
+        (eval-string-top-level "(defun twice (n) (* 2 n))")
+
+SEE ALSO
+    writing-commands, minibuffer, completion-from-lisp, passwords, keymaps,
+    background, hooks

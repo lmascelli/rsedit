@@ -1,0 +1,207 @@
+NAME
+    completion-from-lisp - offering candidates of your own
+
+SYNOPSIS
+    (add-completion-function MODE FUNCTION &optional PRIORITY)
+    (set-completion-functions MODE FUNCTIONS &key :global)
+    (completion-functions &optional MODE)
+    (set-completion-priority FUNCTION PRIORITY)
+    (completion-priority FUNCTION)
+
+    (bounds-of-thing-at-point &optional KIND)
+    (buffer-words &optional BUFFER MINIMUM)
+    (capf-file-candidates TEXT &optional HERE)
+    (completion-offer START END CANDIDATES &optional ON-CHOSEN)
+    (completion-value ITEM)
+    (completion-description ITEM)
+
+    (fuzzy-filter PATTERN CANDIDATES)
+    (fuzzy-match-positions PATTERN VALUE)
+    (command-shortcuts NAMES)
+    (all-commands)
+    (command-completions PREFIX)
+    (completion-commands-fuzzy PATTERN)
+    (execute-extended-command NAME &optional PREFIX)
+
+    (minibuffer-candidates &optional TEXT)
+    (minibuffer-choose-completion VALUE)
+    (completion-at-point-choose VALUE)
+    (completion-invalidate)
+    (completion-reconsider)
+    completion-buffer-name
+    completion-minibuffer-name
+    *completion-read-function*
+    *completion-filter-function*
+    *completion-invalidated-function*
+    *command-completion-function*
+    *command-arg-completion-function*
+    *minibuffer-completion-start*
+
+DESCRIPTION
+    What Tab and C-M-i offer comes from functions, and yours can be among
+    them. There are three places to put one:
+
+        in a buffer, for C-M-i      a source, added for a mode or for all
+        at a prompt of yours        the ON-CHANGE of `minibuffer-read'
+        later, from a program       `completion-offer', when it answers
+
+    A candidate is a string, or a pair (VALUE . DESCRIPTION): the value is
+    what goes in the text, and the description is what the strip shows
+    beside it. `completion-value' and `completion-description' take either
+    form apart. The `completion' page has the using of them.
+
+WRITING A SOURCE
+    A source is a function of no arguments, called with its buffer current
+    and the cursor where it is. It returns nil when it has nothing to offer,
+    or (START END CANDIDATES): the positions of the text it would replace,
+    and a list of strings or of (VALUE . DESCRIPTION) pairs. It offers
+    everything that could go there; what has been typed is matched against
+    the candidates afterwards. A source of words takes START and END from
+    `bounds-of-thing-at-point', so that it agrees with the others on where
+    the word is. `add-completion-function' adds one, for a mode or for every
+    buffer, with PRIORITY when it is given.
+
+    The sources are asked from the highest priority down, and those of one
+    priority in the order of their lists, a mode's before the global ones.
+    A source never given a priority has 0; the five above have -10 to -50,
+    in the order they are listed, so a mode's own come first.
+    `set-completion-priority' gives a source another, in every list it is
+    or will be in, and `completion-priority' says the one it has.
+
+    `capf-file-candidates' is what capf-file-name offers, for a source of
+    another kind of text to offer too: the paths a TEXT can be completed
+    to, over the entries of its directory, and, with HERE, over the working
+    directory when TEXT has none.
+
+MATCHING
+    What is typed is matched against the candidates by `fuzzy-filter',
+    which returns those that match, best first: the letters must appear in
+    order, and count for more at the start of a word and next to each
+    other. To find the positions of the matched letters, counting from
+    zero, use `fuzzy-match-positions': it returns nil on failure or for an
+    empty pattern. To add key hints to a list of command names, use
+    `command-shortcuts'. It pairs each bound name with the keys a menu shows
+    for it, and leaves other names alone.
+
+        (fuzzy-filter "gl" '("goto-line" "global-mode" "kill-line"))
+
+    `all-commands' lists every command there is, as M-x offers them, and
+    `execute-extended-command' runs one by its name, as M-x does.
+
+COMPLETING PART OF A PROMPT
+    A prompt's ON-CHANGE is called with everything typed, and the
+    candidates it returns replace all of it: C-x C-f offers whole paths for
+    that reason. For a line made of parts -- a command and its argument,
+    as at Vim's : -- it can return (START CANDIDATES) instead, and its
+    candidates are then what goes from character START on, the text before
+    it left as typed. The strip shows just that part, Tab without the
+    strip cycles through it, and a candidate chosen goes there:
+
+        (lambda (typed)
+          (if (string-prefix-p "e " typed)
+              (list 2 (file-name-completions (substring typed 2)))
+              '("e ")))
+
+    START counts from 0, and one past the end of the text is its end. It
+    is asked again with every answer, so typing that moves what is being
+    completed -- the space after a command's name -- moves where the
+    candidates go. `minibuffer-candidates' asks the open prompt's ON-CHANGE
+    and returns its candidates, keeping where they go in
+    `*minibuffer-completion-start*', 0 for the whole text; it is what Tab
+    and the strip ask, and what a presenter of your own asks as the text
+    changes. `minibuffer-choose-completion' puts a candidate there.
+
+OFFERING CANDIDATES LATER
+    A source answers at once, inside C-M-i. Candidates that come later --
+    from a program that answers between keys, or a search that takes a
+    while -- are offered with `completion-offer': START and END are the
+    text they would replace in the current buffer, CANDIDATES the same
+    list a source returns. They are matched against what is typed and
+    treated as C-M-i treats what its sources offer: one is put in at once,
+    several open the strip. Positions outside the buffer are an error.
+
+    ON-CHOSEN, when given, is called with the candidate that was put in,
+    as it was offered, (VALUE . DESCRIPTION) pair and all: one put in at
+    once, or the one taken from the strip. It is not called when nothing
+    is chosen -- no match, the strip put away, or no strip and only what
+    the candidates share put in -- nor once a newer completion has
+    started. The buffer and the cursor may have moved on by the time the
+    candidates arrive: checking that they are still the ones asked about
+    is up to whoever calls.
+
+REPLACING THE STRIP
+    The strip is the completion module. Without it, Tab at a prompt puts the
+    first candidate in, and each Tab after it the next one.
+
+    Whatever shows the candidates is the function `*completion-read-function*'
+    names: it is called with the candidates and a function to call with the
+    one chosen, `minibuffer-choose-completion' at a prompt and
+    `completion-at-point-choose' in a buffer. At a prompt it asks
+    `minibuffer-candidates' again as what is typed changes. How they are
+    matched against what is typed is `*completion-filter-function*', which
+    the module sets to `fuzzy-filter'; nil matches the start. M-x asks
+    `*command-completion-function*' for its candidates, and nil asks
+    `command-completions', which matches the start too.
+    `*command-arg-completion-function*', when set, completes every argument
+    a command asks for, called with the kind of argument -- file, buffer,
+    string or number -- and what is typed.
+
+    A list of candidates built in the background calls
+    `completion-invalidate' as it grows, and the strip shows the longer list
+    at once: the list of manual pages works this way.
+
+EXAMPLES
+    A source offering three colours for the word at the cursor:
+
+        (defun capf-colours ()
+          (let ((bounds (bounds-of-thing-at-point)))
+            (if bounds
+                (list (nth 0 bounds) (nth 1 bounds)
+                      '("crimson" "cyan" "cornflower")))))
+        (add-completion-function nil 'capf-colours)
+
+    Offer two candidates for the word at the cursor, and say which one
+    was taken:
+
+        (let ((bounds (bounds-of-thing-at-point)))
+          (if bounds
+              (completion-offer (nth 0 bounds) (nth 1 bounds)
+                                '(("crimson" . "red") ("cyan" . "blue"))
+                                (lambda (item)
+                                  (message (completion-description item))))))
+
+    Complete the tags of a note, as #meeting, from those its buffer
+    already has, in Markdown files only:
+
+        (defun capf-tags ()
+          (let ((end (point)) (start (point)) (tags nil))
+            (save-excursion
+              (skip-chars-backward "[:alnum:]_-")
+              (setq start (1- (point)))
+              (goto-char (point-min))
+              (while (re-search-forward "#[[:alnum:]_-]+" nil t)
+                (push (match-string 0) tags)))
+            (if (and (>= start 0)
+                     (string= (buffer-substring start (1+ start)) "#"))
+                (list start end
+                      (seq-uniq (remove (buffer-substring start end)
+                                        tags))))))
+        (add-completion-function 'markdown-mode 'capf-tags)
+
+    A prompt that completes over the names of your servers, each with what
+    it is for:
+
+        (minibuffer-read "Server:"
+                         (lambda (name) (message "%s chosen" name))
+                         (lambda (typed)
+                           (fuzzy-filter typed
+                                         '(("alpha" . "the web site")
+                                           ("beta" . "the tests")))))
+
+    Complete the buffers of one mode from its own source alone:
+
+        (set-completion-functions 'my-mode '(capf-colours) :global nil)
+
+SEE ALSO
+    completion, asking-from-lisp, matching-from-lisp, writing-modes,
+    processes, lsp

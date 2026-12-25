@@ -1,0 +1,216 @@
+NAME
+    windows - what shows a buffer
+
+SYNOPSIS
+    (split-window-below &optional ROWS)
+    (split-window-right &optional COLUMNS)
+    (delete-window &optional ID)
+    (delete-other-windows)
+    (other-window &optional N)
+    (windmove-left)
+    (windmove-right)
+    (windmove-up)
+    (windmove-down)
+
+    (winner-mode &optional ARG)
+    winner-history-size
+    (winner-undo)
+    (winner-redo)
+
+    (enlarge-window &optional N)
+    (enlarge-window-horizontally &optional N)
+    (shrink-window-horizontally &optional N)
+    (balance-windows)
+
+    (scroll-up-command &optional N)
+    (scroll-down-command &optional N)
+    (scroll-other-window &optional N)
+    (scroll-other-window-down &optional N)
+    (recenter &optional WHERE)
+    scroll-conservatively
+    window-separator
+
+DESCRIPTION
+    A window is a view onto a buffer. Two windows may show one buffer, each
+    with its own place in it: moving in one does not move the other.
+
+    The windows tile the frame: splitting divides one into two, and closing
+    one gives its space back. A floating window -- a prompt, a pop-up --
+    is drawn above the tiling and takes no space from it. Closing a window
+    closes no buffer: the text goes on existing, and C-x b shows it again.
+
+    Each tab has windows of its own, laid out as it left them. Everything
+    here works on the windows of the selected tab: see `tabs'.
+
+SPLITTING AND CLOSING
+        C-x 2           split this window, one above the other
+        C-x 3           split it, side by side
+        C-x 0           close this window
+        C-x 1           close every window but this one
+        C-x o           go to the next window
+
+    A new window shows the same buffer at the same place, and the cursor
+    stays where it was. After C-x o, a plain o goes on to the next window,
+    and C-u 2 C-x o skips one.
+
+    A window remembers the buffers it has shown, the last sixteen. When the
+    buffer it shows is killed it goes back to the one it showed before,
+    so that two windows each go back to their own; see `buffers'. C-x
+    <left> goes back through them by hand, and C-x <right> comes back:
+    see `buffers' too. A window made by a split remembers what the one it
+    was split from did.
+
+MOVING AND RESTORING WINDOWS
+    C-x w followed by an arrow moves to the nearest window on that side.
+    Where two windows share an edge, the nearer centre wins. Movement
+    stops at the frame edge and skips prompts and completion strips.
+
+    C-c <left> undoes a split, deletion, resize or balance in the selected
+    tab. C-c <right> redoes it. Each tab keeps its last 32 layouts by
+    default. Change winner-history-size for another limit. A new change
+    discards the redo history. Closing a buffer makes layouts that show it
+    unavailable. Renaming it keeps them valid. Winner is on by default.
+    (winner-mode -1) disables it and clears its history. (winner-mode 1)
+    enables it.
+
+    Layout changes leave the text and its undo history alone. Dismiss
+    prompts, pop-ups and completion strips before restoring a layout.
+
+    C-x r w and a register name keep the layout of the tab under that
+    name, and C-x r j and the name bring it back: see `registers'. One
+    kept from a run to the next is on the `session' page.
+
+RESIZING
+        C-x ^           make this window a row taller
+        C-x }           make it a column wider
+        C-x {           make it a column narrower
+        C-x +           make the windows the same size
+
+    With a count they go that many rows or columns: after C-x 2, C-u 3
+    C-x ^ makes this window three rows taller and the other three shorter,
+    and a negative count goes the other way. The space comes from the
+    window on the other side of the nearest line between windows that runs
+    that way, and none is left with less than a row of text and its status
+    line, or narrower than four columns: a window goes as far as that
+    allows, and when it cannot move at all the echo area says so. With
+    the mouse, the same is done by dragging a status line or the line
+    between two windows.
+
+    C-x + shares the frame out evenly again, the same number of rows to
+    each window stacked and of columns to each side by side. A window
+    that was given a size of its own -- a strip along the bottom, a split
+    made from Lisp with ROWS or COLUMNS -- keeps it.
+
+SCROLLING
+    C-v, or Page Down, moves the view a screen forward and M-v, or Page Up,
+    a screen back. Two lines of the last screen stay in sight, so you can
+    find your place, and the cursor moves only when its line would leave
+    the window. With a count they move that many lines instead, as in
+    Emacs: C-u 3 C-v, or M-3 C-v, scrolls three lines forward, and M--
+    C-v a screen back.
+
+    C-M-v, or Meta with Page Down, scrolls the next window instead, the one
+    after this in the same order as C-x o, and Meta with Page Up scrolls it
+    back, while the cursor stays here: read the help or the compilation
+    beside the file you are editing without going to it. Counts work as for
+    C-v, a screen being the other window's. With only one window there is
+    nothing to scroll, and it is an error. C-M-S-v scrolls it back too, in
+    the graphical window: a terminal sends it as C-M-v.
+
+    C-l puts the line the cursor is on in the middle of the window, and
+    leaves the cursor where it is; pressed again straight away it puts the
+    line at the top, then at the bottom, then in the middle again, so that
+    you choose what to see around it. Any other command in between starts
+    from the middle.
+
+    Incremental search follows the match in the window that started it.
+    Other windows on the same buffer keep their point and scroll position.
+
+    When the cursor leaves the window, the window follows it. A step past
+    the top or the bottom, as C-n on the last row, scrolls one line, so
+    you go on reading line by line. A jump further -- a search, goto-line,
+    a jump to an error -- puts the cursor's line in the middle of the
+    window, as C-l would, with what comes before and after it in sight.
+    `scroll-conservatively' says how far is a step: 1 unless you change
+    it. 0 centres at every step, as Emacs does by default, and anything
+    above 100 never centres, scrolling only as far as the cursor needs.
+
+EXAMPLES
+    Look at two files side by side:
+
+        C-x 3 C-x o C-x C-f other.rs <ret>
+
+    Look at two places in one file, and drop the window when done:
+
+        C-x 2 C-x o C-s fn main <ret>
+        C-x 0
+
+    Give the whole frame to this window for a while, and then take the
+    others back:
+
+        C-x 1
+        C-c <left>
+
+    Keep a layout under the letter a, and come back to it later:
+
+        C-x r w a
+        C-x r j a
+
+    Read a manual page or a build's output in the next window while the
+    cursor stays in the code:
+
+        C-M-v
+
+    Move between windows with one key less, holding Meta and Shift:
+
+        (define-key nil "M-S-<left>" 'windmove-left)
+        (define-key nil "M-S-<right>" 'windmove-right)
+        (define-key nil "M-S-<up>" 'windmove-up)
+        (define-key nil "M-S-<down>" 'windmove-down)
+
+    Emacs's C-x 4 f, which opens a file in another window, making one when
+    there is none:
+
+        (defcommand find-file-other-window (path) ("fOther window: ")
+          "Open PATH in the next window, splitting a window alone."
+          (when (= (count-windows) 1) (split-window-right))
+          (other-window 1)
+          (find-file path))
+        (define-key nil "C-x 4 f" 'find-file-other-window)
+
+    Scroll line by line however far the cursor goes, never centring:
+
+        (setq scroll-conservatively 101)
+
+    A plain line between windows:
+
+        (setq window-separator "|")
+
+KEYS
+    C-x 2                   split-window-below
+    C-x 3                   split-window-right
+    C-x 0                   delete-window
+    C-x 1                   delete-other-windows
+    C-x w <left>            windmove-left
+    C-x w <right>           windmove-right
+    C-x w <up>              windmove-up
+    C-x w <down>            windmove-down
+    C-c <left>              winner-undo
+    C-c <right>             winner-redo
+    C-x o                   other-window
+    C-x ^                   enlarge-window
+    C-x }                   enlarge-window-horizontally
+    C-x {                   shrink-window-horizontally
+    C-x +                   balance-windows
+    C-v                     scroll-up-command
+    M-v                     scroll-down-command
+    <next>                  scroll-up-command
+    <prior>                 scroll-down-command
+    C-M-v                   scroll-other-window
+    C-M-S-v                 scroll-other-window-down
+    M-<next>                scroll-other-window
+    M-<prior>               scroll-other-window-down
+    C-l                     recenter
+
+SEE ALSO
+    buffers, tabs, mouse, text-scale, registers, session, windows-from-lisp

@@ -370,9 +370,10 @@ impl<B: BufferTrait> Buffer<B> {
         self.undo = history;
         if old != text {
             // A group of its own, not a part of what this command edited
-            // before.
+            // before. The markers have kept their offsets.
+            let markers = self.markers.within(0, old.chars().count());
             self.undo.boundary();
-            self.undo.record_delete(0, old, point);
+            self.undo.record_delete(0, old, markers, point);
             self.undo.record_insert(0, self.text.len(), point);
         }
         self.undo.mark_saved();

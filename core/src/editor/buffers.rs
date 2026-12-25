@@ -518,7 +518,8 @@ impl<B: BufferTrait> EditorState<B> {
         // float showing it goes, since one left would name a buffer that is
         // gone; focus returns to where the first of them took it from, which
         // was opened before the others and so is none of them.
-        let restore_id = self.windows_mut(|windows| {
+        let (edited, restore_id) = self.windows_mut(|windows| {
+            let edited = windows.edited();
             let mut restore = None;
             windows.floating_mut().retain(|f| {
                 if f.window.buffer_name != name {
@@ -533,12 +534,13 @@ impl<B: BufferTrait> EditorState<B> {
             if let Some(return_to) = windows.remove_prompts_showing(name) {
                 restore.get_or_insert(return_to);
             }
-            restore
+            (edited, restore)
         });
 
         // Outside the closure: moving focus makes a buffer current, which takes
         // the windows' lock again.
         if let Some(restore_id) = restore_id {
+            self.keep_point_of(edited);
             self.set_focused_window_id(restore_id);
         }
 

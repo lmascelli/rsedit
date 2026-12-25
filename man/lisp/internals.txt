@@ -1,0 +1,289 @@
+NAME
+    internals - what the editor does around the Lisp you write
+
+SYNOPSIS
+    command-fuel
+
+DESCRIPTION
+    A command of three lines needs nothing of this page. It is for the day
+    two things happen in an order you did not expect, or a function has to
+    run after something and not before it: it says what the editor does when
+    it starts, what a key goes through, what runs with a command and between
+    two of them, how long Lisp may run, what undo takes back, and when the
+    screen is drawn.
+
+    The editor is made of two parts. The core, in Rust, keeps the text of
+    the buffers, reads the keys, runs the commands and draws the screen, and
+    has the functions Lisp does all this with. The modules, in Lisp, make of
+    them what you use: the keys, the modes, completion, dired, this manual.
+    What a module does you can change: see CHANGING WHAT IS THERE.
+
+WHEN THE EDITOR STARTS
+    In this order:
+
+        1. The core makes its functions, its settings, each with the value it
+           starts from, and the *scratch* buffer.
+        2. The editor's modules, themes and pages are written in the data
+           directory, if they are not there or come from another version.
+        3. init.lisp is evaluated, and the modules it requires with it. An
+           error stops it there, and what follows here goes on.
+        4. The session of the last run is read.
+        5. after-init-hook runs, and the files named on the command line
+           begin to be read.
+        6. The screen is taken, and frame-width and frame-height are set:
+           before, they have no value.
+        7. The files are opened as they arrive, one by one, each running
+           find-file-hook.
+        8. editor-startup-hook runs. When no file was named, it runs before
+           6.
+
+    So init.lisp is where functions, settings and keys are defined, and
+    editor-startup-hook is where they are used on the files opened. What
+    needs the size of the screen has to wait for it: a timer of 0 seconds
+    set in init.lisp runs as soon as the editor is waiting for a key, as in
+    EXAMPLES below.
+
+    Not every module is loaded at the start. That of a language is when the
+    first file of it is opened, and others when one of their commands is
+    first run: `use-package' says how a module asks for it. A setting made
+    before the module is loaded holds, since a defvar leaves alone a
+    variable that has a value; a function of the module defined again
+    before then does not.
+
+ONE THING AT A TIME
+    One thread runs the commands, the functions on the hooks and those called
+    back, one after another. Two of them never run together, so a function
+    never finds a buffer half changed by another. The editor waits for a
+    key, the mouse, a paste, or work that has ended elsewhere; runs what
+    that asks for; draws the screen; and waits again.
+
+    It follows that while a function runs no key is read and nothing is
+    drawn: of three messages shown one after the other only the last is
+    seen, and an answer cannot be waited for. `minibuffer-read', `y-or-n'
+    and the other questions open and return at once, and what is done with
+    the answer is a function they are given: see `asking-from-lisp'.
+
+    What can take long goes on elsewhere, in threads that run no Lisp of
+    yours: the files C-x C-f reads and C-x C-s writes, the programs, the
+    searches through a project, the other machines. When it has ended, the
+    function given for that is called between two commands. A function that
+    has the file or the program's answer ready when it returns, as
+    `find-file' called from Lisp, `read-file-to-string' and
+    `shell-command-to-string', has waited for it, and the editor with it.
+
+    The steps of a job of `background-call' or `define-worker' do run Lisp
+    in a thread of their own, while you type. They are for computing, and
+    leave showing the result to a function called between commands: the
+    `background' page has the rules.
+
+FROM A KEY TO A COMMAND
+    A key is offered, in turn, to:
+
+        1. a command that has asked for a key, as C-h k and M-z do with
+           `read-key-sequence'
+        2. the prefix argument: C-u, and the digits and the - after it
+        3. the keymaps, from the one a question puts up to the global one,
+           in the order the `keymaps' page has
+
+    A key that begins a longer sequence waits for the next. One that does
+    nothing is said to be undefined. In neither case has a command run, so
+    no hook runs either.
+
+    Typing a letter is a command as well, `self-insert', and so is a paste:
+    all that is said below holds for them.
+
+WHAT RUNS WITH A COMMAND
+    From the key to the next one:
+
+        1. the message in the echo area is cleared
+        2. a new undo step begins, and `this-command' is set
+        3. pre-command-hook runs
+        4. the arguments are collected, and the command's function is called
+        5. an error is reported, and the prefix argument is forgotten
+        6. post-self-insert-hook runs, after a character or a Return
+        7. post-command-hook runs, after an error too
+        8. the functions given to `track-changes-begin' run, for the buffers
+           that have changed
+        9. first-change-hook runs in a buffer changed for the first time
+           since it was saved, and activate-mark-hook and
+           deactivate-mark-hook where the region has come or gone
+       10. the hooks of the windows run
+       11. the screen is drawn
+
+    A command that asks for its arguments ends, for the editor, when its
+    first question opens: post-command-hook runs then, in the buffer of the
+    prompt. Each key of the answer is a command, and the Return that gives
+    it calls the function, in the buffer the command was run from, with
+    `this-command' naming it again. A function on post-command-hook that is
+    about text and not about prompts looks at `buffer-role', which is
+    editing in a buffer of text and prompt in a prompt.
+
+    Called from Lisp, a command is a function: (forward-word 2) moves point,
+    and nothing of the above happens. A macro played is one command after
+    another, each with its hooks.
+
+BETWEEN COMMANDS
+    When no key is waiting, the editor calls what is due: the functions of
+    the timers, those of the jobs that have ended or gone on a step, those
+    given for a file, a program or a question to a language server that has
+    answered. The hooks of 8, 9 and 10 above run after them, as after a
+    command.
+
+    An error in one is written in the log and stops nothing else. The
+    current buffer is the one you happen to be in, perhaps a prompt, and
+    the buffer the work was for may be closed by then. So a function called
+    back says which buffer it means, and asks whether it is there:
+
+        (defun my-show (name text)
+          (when (get-buffer name)
+            (with-current-buffer name (lambda () (insert text)))))
+
+HOW LONG LISP MAY RUN
+    Lisp has fuel, and each expression evaluated uses some. A command has
+    `command-fuel' to spend, 10000000 unless you set it, with
+    pre-command-hook and all it calls. What needs more is an error, "The
+    command ran too long, and was stopped", and that is what ends a loop
+    that would never end. It is a great deal: a million turns of a
+    `dotimes' with a sum in it fit, three million do not. The command that
+    plays a macro has the same for all it plays, and init.lisp for itself
+    and the modules it loads.
+
+    Each function of post-command-hook, or of any hook that runs apart from
+    a command, and each function called back, has as much again of its own.
+    A step of a background job has `worker-fuel'. Set in init.lisp,
+    command-fuel holds from the first command; set by a command, from the
+    next. Anything but a number from 1 up counts as 10000000.
+
+    When the fuel runs out, and when C-g stops a command, as the `editing'
+    page says it can, no `condition-case' can carry the command on. The
+    cleanups of `unwind-protect' run all the same, with a reserve kept for
+    them: it is where to put back what must be put back.
+
+WHAT UNDO TAKES BACK
+    All a command changes in a buffer is one step, however many functions
+    it calls, with these exceptions. Characters typed one after another go
+    together, some twenty to a step. A playing of a macro is one step. And
+    what is changed between commands, by a timer or by a job, joins the step
+    of the command before it, when that one changed the same buffer: one
+    undo would take back both. To keep them apart, end the step first:
+
+        (undo-boundary)
+        (insert text)
+
+    `undo-boundary' in the middle of a command makes two steps of it. Undo
+    gives back the text and the place of point. Overlays and markers move
+    with the text as it changes, and one that was removed does not return.
+
+HOW LISP NAMES THINGS
+    What Lisp holds of a buffer or of a window is not the thing but its
+    name:
+
+        a buffer                a string, its name: "notes.md"
+        a window                a number
+        an overlay, a marker    a number
+        a timer                 a number
+        a mode, a command       a symbol: rust-mode, forward-word
+        a hook                  a string: "after-save-hook"
+        a key                   a string, as it is written: "C-x C-f"
+        a place in the text     a number of characters, from 0
+        a line, a column        a number, from 1 and from 0
+
+    The thing may go and leave you its name, so a name kept for later is
+    checked before it is used, as above. A place does not move when the text
+    before it changes; a marker does. A buffer renamed answers to its new
+    name only, and after-rename-buffer-hook tells it.
+
+    A mode has one keymap, one syntax and one set of hooks, whatever the
+    number of its buffers. A buffer has of its own its text, point, mark and
+    overlays, a keymap if `set-local-keymap' has given it one, and the
+    values `buffer-put' keeps in it. There are no variables local to a
+    buffer: a variable has one value in the whole editor.
+
+WHEN THE SCREEN IS DRAWN
+    After each command, and after what is called between two of them, the
+    screen is made again from what is there at that moment, and there is no
+    function to ask for it: a buffer changed, an overlay made, a window
+    split are seen as soon as Lisp has finished.
+
+    The colours of a language come a moment later in a long file. A job in
+    the background goes through the text, the part in view first, and again
+    from the line that changed. So a function cannot ask the colours what a
+    place is in; `syntax-ppss' and the others of `writing-modes' read the
+    text itself, and are never behind.
+
+CHANGING WHAT IS THERE
+    C-h f says where a function of a module is defined, once the module is
+    loaded, and <ret> on that line opens the file. The modules are in the
+    lisp directory of the data directory; `configuration' says where that
+    is. They are there to be read: what you change in one is written over
+    by the next version of the editor.
+
+    To change one, define its function again. A function is looked up by
+    name each time it is called, so the new one takes the place of the old
+    for all who call it, keys and modules included, provided it is defined
+    after the module is loaded. For the modules loaded at the start, that
+    is anywhere in init.lisp below the line that requires
+    default-configuration. For one loaded later, put the definitions in a
+    file of yours, and have it loaded right after:
+
+        (with-eval-after-load 'dired
+          (require 'my-dired))
+
+    A defun written in the place of that require would be lost: `lisp'
+    says why, under FUNCTIONS. Often there is a smaller way than a new
+    definition: a setting, a hook, or a variable that names the function to
+    use, as `*minibuffer-read-function*' does.
+
+    A name with two dashes, as manpage--show, is a module's own: no page
+    has it, and in the next version it may be another.
+
+    The core is described from the inside, for who changes the Rust, in
+    doc/architettura-editor.pdf among the sources, in Italian.
+
+EXAMPLES
+    Write in the log what runs, and in which buffer, to see in what order
+    things happen; C-h e shows it:
+
+        (defun my-before ()
+          (log (format "before %s in %s" this-command (current-buffer))))
+        (defun my-after ()
+          (log (format "after %s in %s" this-command (current-buffer))))
+        (add-hook nil "pre-command-hook" 'my-before)
+        (add-hook nil "post-command-hook" 'my-after)
+
+    Stop writing it:
+
+        (remove-hook nil "pre-command-hook" 'my-before)
+        (remove-hook nil "post-command-hook" 'my-after)
+
+    Two windows side by side at the start, where there is room for them:
+
+        (defun my-start ()
+          (when (> frame-width 160) (split-window-right)))
+        (run-with-timer 0 nil 'my-start)
+
+    Write the time at the end of a buffer every minute, while there is that
+    buffer, each time with an undo step of its own:
+
+        (defun my-write-time ()
+          (goto-char (point-max))
+          (undo-boundary)
+          (insert (format-time-string "%H:%M\n")))
+        (defun my-every-minute ()
+          (when (get-buffer "times.txt")
+            (with-current-buffer "times.txt" 'my-write-time)))
+        (run-with-timer 60 60 'my-every-minute)
+
+    Allow the commands that work on very large files ten times as much:
+
+        (setq command-fuel 100000000)
+
+    Say which command failed before saying why, by defining again the
+    function that says it, below default-configuration in init.lisp:
+
+        (defun report-error (text frames detail)
+          (message "%s: %s" this-command text))
+
+SEE ALSO
+    lisp, writing-commands, hooks, keymaps, background, text-from-lisp,
+    buffers-from-lisp, asking-from-lisp, configuration, diagnostics

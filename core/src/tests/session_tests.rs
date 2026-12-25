@@ -769,6 +769,29 @@ mod tests {
     }
 
     #[test]
+    fn a_desktop_file_read_while_a_prompt_is_open_is_found_at_its_place() {
+        // The window behind the prompt gets its file, and the prompt keeps the
+        // keyboard; closed, it leaves point where the desktop had it.
+        let sandbox = Sandbox::new("desk-prompt");
+        let a = sandbox.file("a.txt", "one\ntwo\nthree\n");
+        {
+            let (ctx, env) = desktop(&sandbox);
+            open(&a, &env, &ctx);
+            run("(goto-char 8) (desktop-save)", &env, &ctx);
+        }
+        let (ctx, env) = desktop(&sandbox);
+        run("(setq save-place nil) (desktop-read)", &env, &ctx);
+        assert!(ctx.get_current_buffer_name().starts_with("*Desktop "));
+        run(r#"(minibuffer-read "P:" nil nil nil)"#, &env, &ctx);
+        crate::tests::file_io_tests::settle(&ctx, &env);
+        assert_eq!(ctx.get_current_buffer_name(), "*Minibuffer*");
+
+        run("(minibuffer-cancel)", &env, &ctx);
+        assert_eq!(ctx.get_current_buffer_name(), "a.txt");
+        assert_eq!(point(&ctx), 8);
+    }
+
+    #[test]
     fn desktop_confirmation_and_legacy_import_preserve_modified_buffers() {
         let sandbox = Sandbox::new("desk-legacy");
         std::fs::write(

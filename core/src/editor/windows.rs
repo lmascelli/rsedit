@@ -157,6 +157,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// Moves focus COUNT windows on, round the end; a negative count goes the
     /// other way, so that one command serves `C-x o` both ways.
     pub(crate) fn focus_other_window(&self, count: isize) -> bool {
+        self.keep_point_of(self.windows(|windows| windows.edited()));
         // As in `delete_window_by_id`: the compartment moves focus, and the
         // buffer's half of the move comes once the lock is back.
         let Some(landed) = self.windows_mut(|windows| windows.focus_other(count)) else {
@@ -331,6 +332,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// Gives window ID focus, makes what it shows the current buffer, and
     /// puts point back where that window left it.
     pub(crate) fn set_focused_window_id(&self, id: WindowId) {
+        self.keep_point_of(self.windows(|windows| windows.edited()));
         // The window that has focus now, which is ID unless ID is gone.
         let focused = self.windows_mut(|windows| {
             windows.set_focused(id);
@@ -340,7 +342,8 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// The buffer's half of a move of focus: makes what window ID shows the
-    /// current buffer, and puts point back where that window left it.
+    /// current buffer, and puts point back where the window edited now left
+    /// it.
     ///
     /// Apart from [`EditorState::set_focused_window_id`] because
     /// `Windows::focus_other` and `Windows::remove` move focus themselves,
@@ -349,27 +352,72 @@ impl<B: BufferTrait> EditorState<B> {
     pub(super) fn follow_focus(&self, id: WindowId) {
         if let Some(name) = self.window_buffer(id) {
             self.set_current_buffer_name(&name);
-            self.restore_window_point(id, &name);
+        }
+        self.restore_edited_point();
+    }
+
+    /// Records in window ID, the one being edited, where point is, as a marker
+    /// in the buffer it shows: before focus moves, and when a prompt or a popup
+    /// has closed, ID read while it was there to say what it was opened from.
+    /// Does nothing when there is no such tiled window.
+    ///
+    /// A frame records it too, but the keys of a macro and the forms of a
+    /// function have no frame between them: where the last one had point is
+    /// not where it is.
+    pub(crate) fn keep_point_of(&self, id: WindowId) {
+        let Some((buffer, marker)) = self.windows(|windows| {
+            let window = windows.root().window(id)?;
+            Some((window.buffer_name.clone(), window.point))
+        }) else {
+            return;
+        };
+        // Read first, as a frame does: a prompt opening does not wait for a
+        // reader on another thread to change nothing.
+        let moved_to = self.with_buffer(&buffer, |buf| {
+            let at = buf.text.cursor_pos_1d();
+            (marker.and_then(|marker| buf.markers.get(marker)) != Some(at)).then_some(at)
+        });
+        let Some(at) = moved_to.flatten() else {
+            return;
+        };
+        let kept = self.with_buffer_mut(&buffer, |buf| match marker {
+            Some(marker) if buf.markers.set(marker, at) => marker,
+            _ => buf.markers.add_window(at),
+        });
+        if kept.is_some() && kept != marker {
+            self.windows_mut(|windows| {
+                if let Some(window) = windows.root_mut().window_mut(id) {
+                    window.point = kept;
+                }
+            });
         }
     }
 
-    /// Puts point in BUFFER_NAME back where window ID last had it, where its
-    /// marker has been moved to by the edits made since, in any window. Only a
-    /// tiled window remembers one: a float answers `None`, and a prompt's point
-    /// is the prompt's own.
-    fn restore_window_point(&self, id: WindowId, buffer_name: &str) {
-        let remembered = self.windows(|windows| windows.root().window(id).and_then(|w| w.point));
-        let Some(marker) = remembered else {
+    /// Puts point back where the window being edited left it, where its marker
+    /// has been moved to by the edits made since, in any window. That is where
+    /// point is already when the window is the one edited before focus moved:
+    /// a prompt opening or closing moves nothing, and what a search has found
+    /// stays found.
+    ///
+    /// Only a tiled window remembers one: a float answers `None`, and a
+    /// prompt's point is the prompt's own.
+    fn restore_edited_point(&self) {
+        let Some((buffer_name, marker)) = self.windows(|windows| {
+            let window = windows.root().window(windows.edited())?;
+            Some((window.buffer_name.clone(), window.point?))
+        }) else {
             return;
         };
         // The windows are let go before the buffer is written. Holding both
         // would keep to the order, windows before buffers, but every other
         // path here copies out and lets go.
-        self.with_buffer_mut(buffer_name, |buf| {
-            if let Some(offset) = buf.markers.get(marker) {
-                goto_offset(&mut buf.text, offset);
-            }
+        let left_at = self.with_buffer(&buffer_name, |buf| {
+            let offset = buf.markers.get(marker)?;
+            (offset != buf.text.cursor_pos_1d()).then_some(offset)
         });
+        if let Some(offset) = left_at.flatten() {
+            self.with_buffer_mut(&buffer_name, |buf| goto_offset(&mut buf.text, offset));
+        }
     }
 
     /// Returns what window ID shows, tiled or floating: a prompt is a float,

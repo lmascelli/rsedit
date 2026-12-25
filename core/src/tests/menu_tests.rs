@@ -298,6 +298,24 @@ mod tests {
     }
 
     #[test]
+    fn keys_a_terminal_cannot_send_are_shown_only_when_there_are_no_others() {
+        let (ctx, env) = editor(3);
+        run(
+            r#"(define-key nil "C-?" 'redo)
+               (define-key nil "C-x U" 'redo)
+               (define-key nil "C-/" 'undo)
+               (menu-bar-add '("M" "Redo") 'redo)
+               (menu-bar-add '("M" "Undo") 'undo)"#,
+            &env,
+            &ctx,
+        );
+        let bar = ctx.menu_bar(&env);
+        let menu = submenu(&bar, "M");
+        assert_eq!(keys_of(menu, "Redo"), "C-x U");
+        assert_eq!(keys_of(menu, "Undo"), "C-/");
+    }
+
+    #[test]
     fn generated_entries_are_asked_for_each_time_the_menu_opens() {
         let (ctx, env) = editor(3);
         run(
@@ -382,7 +400,7 @@ mod tests {
                (define-minor-mode one "1" "A minor mode for the test.")
                (define-minor-mode two "2" "Another.")
                (menu-bar-add '("File" "Open") 'find-file)
-               (menu-bar-add '("Help" "Guide") '(manpage "guide"))
+               (menu-bar-add '("Help" "Index") '(manpage "index"))
                (menu-bar-add '("Major" "Act") '(insert "major") nil :mode 'my-mode)
                (menu-bar-add '("One" "Act") '(insert "one") nil :mode 'one)
                (menu-bar-add '("Two" "Act") '(insert "two") nil :mode 'two)
@@ -716,7 +734,7 @@ mod tests {
         let (ctx, env) = editor(3);
         run(
             r#"(menu-bar-add '("File" "Open") 'find-file)
-               (menu-bar-add '("Help" "Guide") '(manpage "guide"))"#,
+               (menu-bar-add '("Help" "Index") '(manpage "index"))"#,
             &env,
             &ctx,
         );

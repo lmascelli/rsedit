@@ -361,9 +361,9 @@ pub(crate) fn ensure_private_dir(path: PathBuf, create: bool) -> Result<PathBuf,
 
 /// Returns PATH as an absolute, normalised path, read in the directory the
 /// editor was started in: for a setting, such as `auto-save-directory`, whose
-/// meaning must not move with `cd`. A name the user types is read in the
-/// working directory instead, by
-/// [`crate::editor::EditorState::expand_path`].
+/// meaning must not move with `cd`, and for a file named on the command line.
+/// A name the user types in the editor is read in the working directory
+/// instead, by [`crate::editor::EditorState::expand_path`].
 pub(crate) fn expand_path_from_start(path: &str) -> String {
     expand_path_in(path, &starting_directory())
 }

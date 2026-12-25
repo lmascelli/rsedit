@@ -2,7 +2,7 @@
 ;;;
 ;;; The minor mode `show-paren-mode', on in every buffer unless turned off:
 ;;; where it is on, the editor draws the pair in the window with the keyboard.
-;;; User manual: the `editing' page.
+;;; User manual: the `pairs' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-show-paren>`.
 
 (require 'commands)
@@ -16,8 +16,9 @@ turned off.
 Example:
   (show-paren-mode -1)")
 
-;; The rules of the roles: see the `modes' page, BUFFER ROLES. A prompt shows
-;; the pairs of what is typed at it, an expression for M-: above all.
+;; The rules of the roles: see the `writing-minor-modes' page, BUFFER ROLES.
+;; A prompt shows the pairs of what is typed at it, an expression for M-:
+;; above all.
 (minor-mode--distributed-policy 'show-paren-mode 'allow 'prompt)
 
 (define-globalized-minor-mode global-show-paren-mode show-paren-mode nil

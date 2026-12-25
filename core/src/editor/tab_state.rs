@@ -223,7 +223,7 @@ impl<B: BufferTrait> EditorState<B> {
             let mut current = false;
             let old = self.windows_mut_with_buffers(|windows, buffers| {
                 let mut old = Vec::new();
-                let focus = windows.focused();
+                let edited = windows.edited();
                 windows.each_tiled_window_mut(&mut |w| {
                     if w.buffer_name != placeholder {
                         return;
@@ -242,7 +242,7 @@ impl<B: BufferTrait> EditorState<B> {
                         w.followed = Some(at);
                         w.scroll_x = view.x;
                         w.scroll_y = view.y;
-                        current |= focus == w.id;
+                        current |= edited == w.id;
                     }
                 });
                 old

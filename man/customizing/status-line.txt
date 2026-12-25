@@ -1,0 +1,140 @@
+NAME
+    status-line - what the line under a window says, and changing it
+
+SYNOPSIS
+    mode-line-format
+    mode-line-directory-style
+
+DESCRIPTION
+    The line under each window is about the buffer the window shows. As it
+    comes:
+
+        ** notes.md  [journal] │ markdown Fill      W1 utf-8 │ L37 C3   31%
+
+        **           there are changes not saved; -- when there are none.
+                     (DOS) or (Mac) follows when the lines of the file do
+                     not end as on Unix
+        notes.md     the buffer; words in brackets before it are something
+                     to know about its file, as [File missing]: see
+                     `recovery'
+        [journal]    the project the file is in: see `project'
+        markdown     the major mode
+        Fill         the minor modes that say they are on, RO in a buffer
+                     that is read-only, Narrow in a narrowed one
+        W1           what a compiler or a language server found, here one
+                     warning; E is for errors: see `findings'
+        utf-8        the coding of the file
+        L37 C3       the line and the column of the cursor
+        31%          how far down the buffer the window begins: All when it
+                     shows it whole, Top and Bot at the ends
+
+    A module can add its own: Vim says which state it is in, and the
+    `code-inspection' page tells of the function the cursor is in.
+
+    When the window is too narrow the less important parts are shortened,
+    and then left out, the position and the name last.
+
+A LINE OF YOUR OWN
+    `mode-line-format' is a text in which each of these is replaced:
+
+        %b    the name of the buffer
+        %f    the path of its file, or its name when it has none
+        %d    its directory
+        %P    its project
+        %*    ** or --, and the ends of its lines when not Unix's
+        %i    what there is to know about its file: see `recovery'
+        %e    the coding of its file
+        %m    the major mode                     %M    without -mode
+        %n    the minor modes, the text scale    %N    by their initials
+              and Narrow
+        %s    what a module says of the buffer, as Vim's state
+        %C    the function or the section the cursor is in
+        %!    the findings about the file, counted by severity
+        %l    the line of the cursor, from 1
+        %c    its column, from 0
+        %p    All, Top, Bot, or how far down the window begins
+        %%    a percent sign
+
+    Any other letter after a % is shown as it is written.
+
+    `mode-line-directory-style' is how %d writes the directory: the whole
+    path with the home directory as ~ unless you say otherwise; 'full
+    writes it as it is; a number N, only its last N directories. The status
+    line shows no directory until the format has %d. The `files' page says
+    which directory a buffer has.
+
+A LINE THAT FITS
+    A text is written as it is, however narrow the window. To say what goes
+    when there is no room, make `mode-line-format' a list of fields:
+
+        (FORMAT PRIORITY FACE)
+        (FORMAT PRIORITY FACE SHORT)
+
+    FORMAT is a text as above, and FACE the face it is drawn in, or nil for
+    the window's own. When the line does not fit, the fields with a SHORT
+    form take it, those of the lowest PRIORITY first; then fields are left
+    out, lowest PRIORITY first again. A long buffer name may end in an
+    ellipsis. The symbol mode-line-format-right-align between two fields
+    puts those after it at the right end. A field with nothing to say takes
+    no room.
+
+    A format that is neither is the same as the default one.
+
+FROM LISP
+    %s and %P show what was kept with the buffer under mode-line-state and
+    mode-line-project, two strings, with `buffer-put'. Vim uses the first
+    and the project module the second.
+
+    %C shows the text of the smallest part of the buffer the cursor is in,
+    among those kept under mode-line-context: (cons TICK PARTS), where TICK
+    is the `buffer-modified-tick' they were worked out at, and PARTS a
+    vector of vectors, [START END TEXT], END being just past the part. A
+    change to the text hides them until they are worked out again.
+
+    The colours are the faces `mode-line' and `mode-line-inactive', and
+    those the fields name: `mode-line-buffer', `mode-line-project',
+    `mode-line-mode', `mode-line-findings' and `mode-line-position'. See
+    `themes'.
+
+EXAMPLES
+    A shorter line: the buffer, then the line and the column:
+
+        (setq mode-line-format " %b  L%l C%c ")
+
+    The directory of each buffer after its name, as its last two
+    directories:
+
+        (setq mode-line-directory-style 2)
+        (setq mode-line-format " %*%i %b  %d   %m%n %s%!  L%l C%c   %p ")
+
+    The position on the right, and the major mode the first to go:
+
+        (setq mode-line-format
+              '((" %*" 90 nil)
+                (" %b" 100 mode-line-buffer)
+                ("   %m" 20 mode-line-mode " %M")
+                mode-line-format-right-align
+                (" L%l C%c " 90 mode-line-position)))
+
+    A clock at the end of the line, set again every minute:
+
+        (defun my-clock ()
+          (setq mode-line-format
+                (concat " %*%i %b  %m%n %s%!  L%l C%c  "
+                        (format-time-string "%H:%M") " ")))
+        (my-clock)
+        (run-with-timer 60 60 'my-clock)
+
+    A word of your own on one buffer, and then none:
+
+        (buffer-put 'mode-line-state "DRAFT")
+        (buffer-put 'mode-line-state nil)
+
+    The line of the window you are in, and of the others, in other colours:
+
+        (set-face 'mode-line "black" "cyan")
+        (set-face 'mode-line-inactive "white" "black")
+
+SEE ALSO
+    configuration, themes, modes, visual-aids, recovery, findings,
+    code-inspection, project

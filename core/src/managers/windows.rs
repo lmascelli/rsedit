@@ -431,6 +431,24 @@ impl Windows {
         false
     }
 
+    /// Returns the window being edited, whose point is its buffer's: the one
+    /// with focus or, when a prompt or a popup has it, the one behind them,
+    /// which the first of them was opened from.
+    pub fn edited(&self) -> WindowId {
+        let mut id = self.focused;
+        // A prompt and a popup are opened from a window that was there
+        // already: each step goes back to an older one, and the walk ends.
+        loop {
+            let float = self.floating.iter().find(|float| float.window.id == id);
+            let prompt = self.root.window(id).and_then(|w| w.prompt.as_ref());
+            id = match (float, prompt) {
+                (Some(float), _) => float.previous_focused_window_id,
+                (None, Some(prompt)) => prompt.return_to,
+                (None, None) => return id,
+            };
+        }
+    }
+
     /// Takes the id the next window gets.
     pub fn next_id(&mut self) -> WindowId {
         let id = self.next_id;

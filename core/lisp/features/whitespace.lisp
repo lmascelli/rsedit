@@ -3,7 +3,7 @@
 ;;; Two minor modes: `whitespace-mode' draws the spaces and Tabs that end a
 ;;; line, on in every buffer unless turned off, and `whitespace-cleanup-mode'
 ;;; deletes them each time the buffer is saved, off unless turned on.
-;;; User manual: the `editing' page.
+;;; User manual: the `visual-aids' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-whitespace>`.
 
 (require 'commands)

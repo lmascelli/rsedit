@@ -9,7 +9,7 @@ mod tests {
     use crate::buffer::BufferTrait;
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
-    use crate::ui::layout::Layout;
+    use crate::ui::layout::{LONG_LINE, Layout};
     use risp::{Env, LispExp, Parser, eval};
     use std::sync::Arc;
 
@@ -107,6 +107,38 @@ mod tests {
         run(r#"(make-virtual-text 3 "  <- here")"#, &env, &ctx);
         assert_eq!(rows(&ctx, &env)[0], "one  <- here");
         assert_eq!(rows(&ctx, &env)[1], "two", "and the next line is its own");
+    }
+
+    #[test]
+    fn text_at_the_end_of_the_buffer_is_drawn_once() {
+        // On the last line, the empty one after a final newline included, and
+        // on none of the rows below it: with a long line in the window too,
+        // whose rows are composed one at a time, with lines wrapped, and in a
+        // buffer narrowed to its end.
+        let long = format!("{}\ntwo", "x".repeat(LONG_LINE + 1));
+        let wrapped = ["commands", "debug", "common-keymaps", "visual-line"]
+            .map(crate::tests::shipped::module_source)
+            .join("\n")
+            + "(visual-line-mode 1)";
+        for (body, setting, drawn_on) in [
+            ("one\ntwo", "", "two<- end"),
+            ("one\ntwo\n", "", "<- end"),
+            (long.as_str(), "", "two<- end"),
+            ("one\ntwo", wrapped.as_str(), "two<- end"),
+            ("one\ntwo", "(narrow-to-region 4 (point-max))", "two<- end"),
+        ] {
+            let (ctx, env) = editor();
+            with_text(body, &ctx);
+            run(setting, &env, &ctx);
+            run(r#"(make-virtual-text (point-max) "<- end")"#, &env, &ctx);
+            let rows = rows(&ctx, &env);
+            let drawn: Vec<&str> = rows
+                .iter()
+                .map(|row| row.trim_end())
+                .filter(|row| row.contains("<- end"))
+                .collect();
+            assert_eq!(drawn, [drawn_on], "{body:.9?}: {rows:?}");
+        }
     }
 
     #[test]

@@ -1,0 +1,178 @@
+NAME
+    recovery - auto-save copies, slow disks, and what went wrong
+
+SYNOPSIS
+    (recover-file)
+    auto-save
+    auto-save-interval
+    auto-save-directory
+
+    (file-io-status)
+    (auto-save-status)
+    file-io-timeout
+
+DESCRIPTION
+    Text you have not saved is only in the editor. So that a crash, a
+    closed terminal or a flat battery does not take it away, the editor
+    copies it aside every half minute; and so that a disk that does not
+    answer does not freeze it, files are opened and saved in the
+    background, and the status line says how that is going.
+
+    When something has gone wrong, in short:
+
+        the editor died with changes unsaved
+                        open the file again, and M-x recover-file
+        a save says it failed
+                        the text is still in the buffer: M-x file-io-status
+                        says why, C-x C-w saves it somewhere else
+        a network disk stopped answering
+                        keep working: the save goes through when it answers,
+                        or C-x C-w to a local file
+
+AUTO SAVING
+    Every half minute, each file buffer with changes not yet copied is
+    copied into the autosave directory, four at most each time and the rest
+    at the next. The copy is for the editor stopping without being asked
+    -- a crash, a lost terminal -- and saving the buffer deletes it.
+    Opening a file that has a copy says so.
+
+    M-x recover-file puts the copy in the buffer, after asking. It comes in
+    unsaved: C-x C-s keeps it, and M-x revert-buffer goes back to the file.
+
+    `auto-save' turns it off, and `auto-save-interval' is how many seconds
+    pass between one round of copies and the next.
+
+    `auto-save-directory' is where the copies go: autosave, in the
+    platform's cache directory, or in RSEDIT_CACHE_DIR when that is set.
+    Choose a local path if your home or cache is on a network mount. Every
+    copy goes there, the file's path flattened into its name, so that two
+    files called main.rs keep a copy each: /home/me/notes.txt has
+    #!home!me!notes.txt#, and a !, a % or a : in a path is written %21, %25
+    or %3A, so that no two paths share a name. A ~ in it is the home
+    directory, and the directory is made when the first copy is written.
+
+    A copy that cannot be written is tried again at the next round; the
+    echo area, the log and the status line report errors. A cache that is
+    not available never sends the copies to the file's own directory
+    without a word: for that, set auto-save-directory to nil, and each copy
+    is made beside its file.
+
+SLOW OR DISCONNECTED MOUNTS
+    C-x C-f, C-x C-s, C-x C-w, M-x revert-buffer, the saves offered and
+    C-x C-c do not make you wait for the disk: the work goes on behind you,
+    and the editor stays yours. Edits made during a save remain modified;
+    edits made during a revert prevent its result from replacing the
+    buffer.
+
+    A file operation still out after `file-io-timeout' seconds, 10 unless
+    you set it, gives a warning. Set it to another number, at least 0.1, or
+    to nil for no warnings. A warning is not cancellation: the operating
+    system may still finish a write later, and until then the file is
+    kept reserved for it.
+
+    There are at most four saves, two opens or reverts, two watcher checks
+    and one recovery job in progress on each machine: this one, and each
+    other machine reached through a connection, so that a slow machine
+    holds up its own files only. Busy requests are refused; no growing
+    queue of blocked threads is created. C-x C-w to a different local
+    destination remains available while a remote write is pending, subject
+    to the save limit. A late result for the old path cannot point the
+    buffer back to it.
+
+    A recovery copy precedes each manual write. Recovery work is isolated
+    from remote I/O, and a copy is removed after a verified successful save
+    only when no newer unsaved edits depend on it. Cache errors are visible;
+    the requested manual save is still attempted. Closing a buffer or normal
+    quitting waits for pending writes; quit-without-saving forces exit and
+    cannot promise that a write already in the kernel will be cancelled.
+
+    Directory browsing, the completion of file names, the functions on
+    files that answer at once and your own hooks can still block on their
+    own access to the disk, and the timeout does not report them. For an
+    unresponsive mount, keep working in memory or save to a different local
+    file; do not force quit while a remote write is pending unless you
+    accept its uncertain outcome.
+
+A SAVE AND THE FILE ON DISK
+    A save compares modification time and size before preparing the write
+    and immediately before replacement, and asks on a conflict. Confirmation
+    applies to the buffer version and disk stamp shown then; a later change
+    needs another confirmation. This reduces conflicts; it is not a server
+    lock, an atomic compare-and-swap, or a content-hash comparison. Network
+    filesystem caching and another writer can still race these checks.
+    In-place fallbacks for hard links or ownership cannot guarantee atomic
+    replacement. A return from write does not guarantee server durability.
+
+WHAT THE STATUS LINE SAYS
+    The status line says how the buffer's file is doing where %i stands in
+    `mode-line-format', as it does by default. It distinguishes File
+    missing, Access denied, Network unavailable, I/O timed out, Read-only
+    filesystem, No space left, I/O busy, Invalid path, configuration
+    errors and Outcome uncertain. Unknown errors are I/O error. These are
+    what the filesystem answered, not a separate test of the network. A
+    slow operation stays pending; a warning alone does not declare the
+    connection lost or cancel the call. Known stale NFS handles and
+    Windows unavailable-share errors count as network failures.
+
+    M-x file-io-status shows the full recorded error and recovery report;
+    M-x auto-save-status shows the last completed recovery attempt, its
+    UTC date and time, destination, buffer version and last successful
+    attempt. Both return that text from Lisp and touch no disk.
+
+    The status line says nothing of recovery while it works, and warns
+    while the last attempt has failed, for example [Auto-save failed:
+    denied]; when, and the rest, are for the two commands. History lasts
+    for the buffer's life, and includes the recovery copies made before
+    manual saves.
+
+    Completion time is recorded when the local write returns,
+    independently of a delayed callback or a pending remote save. A failed
+    attempt keeps the last-success date. A skipped older snapshot does not
+    invent another write or replace its timestamp. Removing a copy after a
+    successful save preserves this history, with the removal stated in the
+    detailed report. The report describes past attempts; it does not
+    promise that newer edits are already copied, or that a recovery file
+    still exists on disk.
+
+EXAMPLES
+    Get back what was not saved when the editor stopped: open the file,
+    put the copy in the buffer, look at it, and keep it:
+
+        C-x C-f notes.txt <ret>
+        M-x recover-file <ret>
+        C-x C-s
+
+    Copy every ten seconds rather than every thirty:
+
+        (setq auto-save-interval 10)
+
+    Save the files themselves, and not only a copy, once you have touched
+    nothing for half a minute:
+
+        (defun my-save-files ()
+          (dolist (name (all-buffer-names))
+            (when (and (buffer-modified-p name) (buffer-file-name name))
+              (with-current-buffer name 'save-buffer-async))))
+        (defun my-save-later ()
+          (run-with-idle-timer 30 nil 'my-save-files))
+        (add-hook nil "first-change-hook" 'my-save-later)
+
+    Keep the copies in a directory of your own, on a local disk:
+
+        (setq auto-save-directory "/var/tmp/rsedit-autosave")
+
+    Keep each copy beside its file, as Emacs does:
+
+        (setq auto-save-directory nil)
+
+    Make no copies at all:
+
+        (setq auto-save nil)
+
+    Be warned after three seconds that a disk is not answering:
+
+        (setq file-io-timeout 3)
+
+SEE ALSO
+    files, session, remote, status-line, diagnostics, files-from-lisp,
+    background, hooks

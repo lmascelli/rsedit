@@ -228,9 +228,10 @@ jobs:
           def check_data(program):
               # I moduli, i temi e le pagine stanno nell'eseguibile:
               # --restore-data li scrive in una directory dei dati sua, che
-              # deve contenere ciò che c'è nei sorgenti. I moduli in lisp,
-              # una sottodirectory per tipo (base, features, languages), come
-              # in core/lisp; i temi e le pagine piatti.
+              # deve contenere ciò che c'è nei sorgenti. I moduli in lisp e
+              # le pagine in man, una sottodirectory per tipo (base, features,
+              # languages) o per categoria (start, editing, ...), come in
+              # core/lisp e in man; i temi piatti.
               with tempfile.TemporaryDirectory() as scratch:
                   data = Path(scratch) / "data"
                   subprocess.run(
@@ -242,42 +243,47 @@ jobs:
                   if not (data / ".shipped-data").is_file():
                       raise RuntimeError("Timbro mancante: " + str(data))
 
-                  kinds = sorted(
-                      kind for kind in Path("core/lisp").iterdir()
-                      if kind.is_dir()
-                  )
-                  if not kinds:
-                      raise RuntimeError("Risorse mancanti: core/lisp/*/")
-                  packaged_kinds = sorted(
-                      kind.name
-                      for kind in (data / "lisp").iterdir()
-                      if kind.is_dir()
-                  )
-                  if packaged_kinds != [kind.name for kind in kinds]:
-                      raise RuntimeError(
-                          "Tipi di moduli diversi in lisp: "
-                          + ", ".join(packaged_kinds)
-                      )
-                  stray = sorted((data / "lisp").glob("*.lisp"))
-                  if stray:
-                      raise RuntimeError(
-                          "Moduli fuori dalle sottodirectory: "
-                          + ", ".join(str(path) for path in stray)
-                      )
-
-                  groups = [
-                      (kind, Path("lisp") / kind.name, "*.lisp")
-                      for kind in kinds
-                  ]
-                  groups += [
-                      (Path("themes"), Path("themes"), "*.lisp"),
+                  groups = [(Path("themes"), Path("themes"), "*.lisp")]
+                  for source, destination, pattern in [
+                      (Path("core/lisp"), Path("lisp"), "*.lisp"),
                       (Path("man"), Path("man"), "*.txt"),
-                  ]
+                  ]:
+                      kinds = sorted(
+                          kind.name for kind in source.iterdir()
+                          if kind.is_dir()
+                      )
+                      if not kinds:
+                          raise RuntimeError(
+                              "Risorse mancanti: " + str(source) + "/*/"
+                          )
+                      packaged_kinds = sorted(
+                          kind.name
+                          for kind in (data / destination).iterdir()
+                          if kind.is_dir()
+                      )
+                      if packaged_kinds != kinds:
+                          raise RuntimeError(
+                              "Sottodirectory diverse in " + str(destination)
+                              + ": " + ", ".join(packaged_kinds)
+                          )
+                      stray = sorted((data / destination).glob(pattern))
+                      if stray:
+                          raise RuntimeError(
+                              "Risorse fuori dalle sottodirectory: "
+                              + ", ".join(str(path) for path in stray)
+                          )
+                      groups += [
+                          (source / kind, destination / kind, pattern)
+                          for kind in kinds
+                      ]
                   # Ciò che la compilazione prende da risp.
-                  for name in ["man/risp-base-index.txt",
-                               "man/risp-modules.txt",
-                               "include/risp_module.h"]:
-                      generated = data / name
+                  built = {
+                      Path("man/reference"): "risp-base-index.txt",
+                      Path("man/lisp"): "risp-modules.txt",
+                      Path("include"): "risp_module.h",
+                  }
+                  for folder, name in built.items():
+                      generated = data / folder / name
                       if (not generated.is_file()
                               or not generated.stat().st_size):
                           raise RuntimeError(
@@ -289,8 +295,8 @@ jobs:
                       if not expected:
                           raise RuntimeError("Risorse mancanti: " + str(source))
                       packaged_dir = data / destination
-                      if destination == Path("man"):
-                          expected |= {"risp-base-index.txt", "risp-modules.txt"}
+                      if destination in built:
+                          expected.add(built[destination])
                       found = {path.name for path in packaged_dir.glob(pattern)}
                       if found != expected:
                           raise RuntimeError(

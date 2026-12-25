@@ -18,9 +18,10 @@ Example:
 ;; where this mode is on. A mode that binds those keys for something else, as
 ;; a prompt's history or a list of candidates does, keeps them.
 
-;; The rules of the roles: see the `modes' page, BUFFER ROLES. A text to read
-;; wraps; a prompt and a list of candidates do not, and a view that is not a
-;; document neither, unless the user's configuration says otherwise.
+;; The rules of the roles: see the `writing-minor-modes' page, BUFFER ROLES.
+;; A text to read wraps; a prompt and a list of candidates do not, and a view
+;; that is not a document neither, unless the user's configuration says
+;; otherwise.
 (minor-mode--distributed-policy 'visual-line-mode 'allow 'document-view)
 
 (defun visual-line--turn-on ()

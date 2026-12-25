@@ -126,7 +126,8 @@ primitive!(pending_argument_kind, args, _env, ctx, {
 
 pub const COMMAND_SHORTCUTS_DOC: &str = "(command-shortcuts NAMES): Return the command names \
     in NAMES with their shortest active keys in this buffer, as (NAME . KEYS) pairs of strings. \
-    Leave commands without a binding as plain names.";
+    Keys that a terminal does not send are given only for a command that has no others. Leave \
+    commands without a binding as plain names.";
 
 primitive!(command_shortcuts, args, _env, ctx, {
     exact_arity(args, 1)?;

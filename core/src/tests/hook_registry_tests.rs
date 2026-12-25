@@ -731,6 +731,39 @@ mod tests {
     }
 
     #[test]
+    fn the_files_of_the_command_line_are_read_where_the_editor_was_started() {
+        // Neither a `cd` of init.lisp nor the folder of the file opened before
+        // moves them. The tests start in the crate's directory, whose files
+        // these are, but the last, which is not there.
+        let start = std::env::current_dir().expect("a directory");
+        let names = ["src/lib.rs", "Cargo.toml", "src/no-such-file.txt"];
+        let (ctx, env) = editor();
+        run(
+            r#"(setq told nil)
+               (cd "/" t)
+               (defun probe-startup () (setq told t))
+               (add-hook nil "editor-startup-hook" 'probe-startup)"#,
+            &env,
+            &ctx,
+        );
+        ctx.finish_startup(&env, &names.map(String::from));
+        tick_until("told", &env, &ctx);
+        let absolute = names.map(|name| start.join(name).display().to_string());
+        assert_eq!(
+            run(
+                "(mapcar 'buffer-file-name '(\"lib.rs\" \"Cargo.toml\" \"no-such-file.txt\"))",
+                &env,
+                &ctx
+            ),
+            LispExp::proper_list(absolute.iter().cloned().map(LispExp::string).collect())
+        );
+        assert_eq!(
+            run("startup-files", &env, &ctx),
+            LispExp::proper_list(absolute.into_iter().map(LispExp::string).collect())
+        );
+    }
+
+    #[test]
     fn startup_with_no_files_runs_both_hooks_at_once() {
         let (ctx, env) = editor();
         run(

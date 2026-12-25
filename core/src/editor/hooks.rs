@@ -88,21 +88,21 @@ pub const HOOKS: &[HookSpec] = &[
         scope: HookScope::Buffer,
         doc: "Run before a manual save copies the text, in the buffer saved: what its \
               functions change is saved. The first that fails stops the others and the \
-              save. See the `files' page.",
+              save. See the `files-from-lisp' page.",
     },
     HookSpec {
         name: "after-save-hook",
         arguments: &[],
         scope: HookScope::Buffer,
         doc: "Run once a manual save has written the file, C-x C-w included, in the buffer \
-              saved; not after a save that wrote nothing. See the `files' page.",
+              saved; not after a save that wrote nothing. See the `files-from-lisp' page.",
     },
     HookSpec {
         name: "after-revert-hook",
         arguments: &[],
         scope: HookScope::Buffer,
         doc: "Run in a buffer that has read its file again: after M-x revert-buffer, or on \
-              its own when the file changed. See the `files' page.",
+              its own when the file changed. See the `files-from-lisp' page.",
     },
     HookSpec {
         name: "after-set-visited-file-name-hook",
@@ -122,7 +122,7 @@ pub const HOOKS: &[HookSpec] = &[
         arguments: &[],
         scope: HookScope::Buffer,
         doc: "Run in a buffer whose own directory `cd' or `set-buffer-directory' has just \
-              changed, with it current. See the `files' page.",
+              changed, with it current. See the `paths-from-lisp' page.",
     },
     HookSpec {
         name: "minibuffer-setup-hook",
@@ -131,14 +131,14 @@ pub const HOOKS: &[HookSpec] = &[
         doc: "Run as a prompt of `minibuffer-read' opens, with its buffer current and its \
               initial text, default and history set: the functions of its mode, \
               minibuffer-mode or read-passwd-mode, then those for every mode. See the \
-              `minibuffer' page.",
+              `asking-from-lisp' page.",
     },
     HookSpec {
         name: "minibuffer-exit-hook",
         arguments: &[],
         scope: HookScope::Buffer,
         doc: "Run as a prompt closes, answered, cancelled or closed, with its buffer still \
-              current. See the `minibuffer' page.",
+              current. See the `asking-from-lisp' page.",
     },
     HookSpec {
         name: "close-buffer-query-functions",
@@ -203,7 +203,7 @@ pub const HOOKS: &[HookSpec] = &[
         scope: HookScope::Global,
         doc: "Run for each window that shows another buffer than at the last look, or is new, \
               with the window: once a command has ended, and between commands for what \
-              changed there. See the `windows' page.",
+              changed there. See the `windows-from-lisp' page.",
     },
     HookSpec {
         name: "window-selection-change-functions",
@@ -211,20 +211,20 @@ pub const HOOKS: &[HookSpec] = &[
         scope: HookScope::Global,
         doc: "Run when another window is selected than at the last look, with it and the one \
               selected before, nil at first; a prompt taking the focus does not count. See \
-              the `windows' page.",
+              the `windows-from-lisp' page.",
     },
     HookSpec {
         name: "window-layout-change-functions",
         arguments: &["previous"],
         scope: HookScope::Global,
-        doc: "Run just after a permanent layout operation changes the selected tab, with the previous live configuration. See the `windows' page.",
+        doc: "Run just after a permanent layout operation changes the selected tab, with the previous live configuration. See the `windows-from-lisp' page.",
     },
     HookSpec {
         name: "window-configuration-change-hook",
         arguments: &[],
         scope: HookScope::Global,
         doc: "Run when windows have been made, closed or resized since the last look: once a \
-              command has ended, and between commands. See the `windows' page.",
+              command has ended, and between commands. See the `windows-from-lisp' page.",
     },
     HookSpec {
         name: "after-focus-change-functions",
@@ -232,7 +232,7 @@ pub const HOOKS: &[HookSpec] = &[
         scope: HookScope::Global,
         doc: "Run when the terminal, the editor's window or a client of the session gains the \
               focus, with t, or loses it, with nil. A terminal that does not say is never \
-              told. See the `windows' page.",
+              told. See the `windows-from-lisp' page.",
     },
     HookSpec {
         name: "before-session-save-hook",
@@ -336,7 +336,7 @@ pub const HOOKS: &[HookSpec] = &[
         scope: HookScope::Global,
         doc: "Run when the terminal has been resized, with its new width and height in \
               columns and rows, once `frame-width' and `frame-height' hold them. See the \
-              `windows' page.",
+              `windows-from-lisp' page.",
     },
 ];
 

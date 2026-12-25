@@ -1,0 +1,228 @@
+NAME
+    moving - getting the cursor to where you want to work
+
+SYNOPSIS
+    (forward-char &optional N)
+    (backward-char &optional N)
+    (next-line &optional N)
+    (previous-line &optional N)
+    (move-next-line &optional N)
+    (move-previous-line &optional N)
+    (forward-word &optional N)
+    (backward-word &optional N)
+    (forward-paragraph &optional N)
+    (backward-paragraph &optional N)
+    (forward-sexp &optional N)
+    (backward-sexp &optional N)
+    (up-list)
+    (backward-up-list)
+    (down-list)
+    (beginning-of-line)
+    (end-of-line)
+    (move-beginning-of-line)
+    (move-end-of-line)
+    (beginning-of-buffer)
+    (end-of-buffer)
+    (goto-line N)
+
+    (subword-mode &optional ARG)
+    subword-separators
+
+DESCRIPTION
+    Point is the place in the text where you are: what you type goes in
+    there, and most commands act there. The cursor is drawn on the
+    character after it. This page is about moving it by units of text, and
+    about the count that does a command several times over.
+
+    The commands are built out of two halves: a unit of text and something
+    to do to it. Learn the units and the rest follows, because the same
+    letter means the same thing wherever it appears.
+
+        f  b            forward, backward
+        n  p            next, previous
+        a  e            start, end
+        d  k            delete, kill
+        Control         a character, or a line
+        Meta            a word, or a paragraph
+        Control-Meta    a balanced expression
+
+    So C-f is a character forward, M-f a word forward, C-M-f an expression
+    forward. C-d deletes a character, M-d kills a word, C-M-k kills an
+    expression, and C-k kills to the end of the line. The `editing' page is
+    about deleting, typing and changing the text, and the `killing' page
+    about killing, which is cutting, and about the region.
+
+BY UNITS OF TEXT
+        C-f  C-b        a character
+        M-f  M-b        a word
+        C-n  C-p        a line, keeping the column
+        C-a  C-e        to the start or the end of the line; also Home, End
+        M-}  M-{        a paragraph
+        M-<  M->        to the start or the end of the buffer; also C-Home,
+                        C-End
+        C-M-f  C-M-b    a balanced expression
+        M-g g           to a line, by number
+
+    The arrows, C-n, C-p, C-a, C-e, Home and End run the move- commands:
+    move-next-line, move-previous-line, move-beginning-of-line and
+    move-end-of-line. Where the buffer wraps its long lines, with
+    visual-line-mode, they move by the rows on the screen; elsewhere by
+    lines. The Lisp commands next-line, previous-line, beginning-of-line
+    and end-of-line always move by lines, whatever the buffer shows: code
+    that works on a file's lines keeps using them. The `wrapping' page says
+    more. A mode that binds those keys for something else keeps them: at a
+    prompt the arrows, C-p and C-n go through the history, and in a list of
+    candidates they choose one.
+
+    A word is a run of letters, digits and underscores. A paragraph ends
+    at a blank line. A balanced expression is a list, a string or an atom
+    such as a name or a number, with any prefix in front of it, such as the
+    quote in 'foo.
+
+    What counts as a bracket, a string or a comment comes from the mode,
+    which says it as the `writing-modes' page describes; one that says
+    nothing still gets the three kinds of bracket, double quotes and
+    backslash. A bracket inside a string or a comment is text, so C-M-f
+    steps over (message "a )") in one move. A comment, of either kind, is
+    passed over as a space is: C-M-f goes over it and the expression after
+    it. From inside a name, C-M-f goes to its end.
+
+    C-M-f stops at the end of the list it is in, and does not move when the
+    list ends before the count does; C-M-k there kills nothing. C-M-u goes
+    up out of the list, to its opening bracket, and C-M-d down into the next
+    list inside it. M-x up-list goes up and out the other way, past the
+    closing bracket.
+
+GOING FURTHER
+    For a place further away than a few lines, one of these is quicker.
+    Each is on the page named beside it.
+
+        C-s  C-r        to a text you type, on or back      searching
+        M-g g           to a line, by its number
+        C-v  M-v        a screen on, or back                windows
+        C-l             the line you are on, to the middle  windows
+        M-m             to the first text of the line       indentation
+        C-x C-x         to the other end of the region      killing
+        C-x r <space>   keep this place under a letter,     registers
+        C-x r j         and come back to it
+        M-g n  M-g p    to the next match or error listed   searching
+        C-x ]  C-x [    to the next page break, or back     narrowing
+        M-g r           to a file opened before             session
+
+    A search is the one to learn first: C-s, a few letters of what you are
+    looking at, and Return is often the shortest way to a place you can
+    see.
+
+COUNTS
+    A number before a command means "do it that many times": C-u 20 C-f
+    goes forward twenty characters, and C-u 3 M-d kills three words. C-u
+    on its own means four, and C-u C-u sixteen. As in Emacs, a digit typed
+    with Meta or Control held starts a count too, and plain digits after
+    it go on: M-3 C-f goes forward three characters, and M-1 2 C-f twelve.
+    M-- or C-- starts a negative one. Terminals send only some of those
+    with Control (see `keymaps').
+
+    A count reaches the commands that take one: the motions by character,
+    word, line, paragraph and expression, the kills by word, by line and
+    by expression, Backspace, C-d and Delete, C-o, M-u, M-l and M-c,
+    C-x e, and a character you type: C-u 3 x types xxx, and C-u 5 C-d
+    deletes five characters. The others happen once.
+
+    For the motions and the deletions a negative count goes the other way:
+    C-u - 2 C-n goes up two lines, as (next-line -2) does, and C-u - M-d
+    kills the word before point. M-- M-u upcases the word before point,
+    and leaves point where it is. Zero goes nowhere.
+
+    C-k with a count kills that many whole lines from point, newlines and
+    all: C-u 3 C-k takes three. C-u 0 C-k kills back to the start of the
+    line, and a negative count kills back over the lines above. C-v and
+    M-v with a count scroll that many lines rather than a screen: see the
+    `windows' page.
+
+    C-u, M-3 and M-- start a count only before a command's keys: after
+    C-c, C-u is the second key of C-c C-u, as a mode may bind it.
+
+PARTS OF AN IDENTIFIER
+    M-x subword-mode makes M-f and M-b move by parts of an identifier, and
+    M-d and M-Backspace kill the same parts. It is a minor mode, off until
+    you turn it on in a buffer; the status line then shows Subword.
+    Counts, including zero and negative counts, work as for whole words.
+
+    Parts meet where lower case becomes upper case, before the last
+    capital of an acronym followed by lower case, and between letters and
+    digits: camel|Case, HTTP|Server, item|42. Positions count Unicode
+    characters. Casing and transposing commands still use whole words.
+
+    `subword-separators' is a string of literal characters, initially "_":
+    snake_case has two parts. A hyphen stays inside an identifier unless
+    you include it. Other punctuation and whitespace separate words as
+    usual. For both snake_case and dash-case:
+
+        (require 'subword)
+        (setq subword-separators "_-")
+        (subword-mode 1)
+
+    For a different choice in just the current buffer:
+
+        (buffer-put 'subword-separators "_-:")
+
+    A string in that buffer property overrides the global value; nil
+    removes the override. An empty string keeps underscores and hyphens
+    inside identifiers. Runs of separators are crossed on the way to the
+    next part, as spaces are with ordinary word movement and killing.
+
+EXAMPLES
+    Go to line 120, and put it in the middle of the window:
+
+        M-g g 120 <ret> C-l
+
+    Go five lines down, or five up:
+
+        C-u 5 C-n
+        C-u - 5 C-n
+
+    Leave the call the cursor is somewhere inside, as sum(items, 3): up to
+    its opening bracket, then over the whole of it:
+
+        C-M-u C-M-f
+
+    Select the expression after the cursor, and the one after that:
+
+        C-<space> C-M-f C-M-f
+
+    Two keys of your own, for five lines at a time:
+
+        (define-key nil "M-n" '(next-line 5))
+        (define-key nil "M-p" '(previous-line 5))
+
+    Move by the parts of identifiers in every Rust file:
+
+        (minor-mode-enable 'subword-mode 'rust-mode)
+
+KEYS
+    C-f                     forward-char
+    C-b                     backward-char
+    C-n                     move-next-line
+    C-p                     move-previous-line
+    M-f                     forward-word
+    M-b                     backward-word
+    C-a                     move-beginning-of-line
+    C-e                     move-end-of-line
+    <home>                  move-beginning-of-line
+    <end>                   move-end-of-line
+    M-}                     forward-paragraph
+    M-{                     backward-paragraph
+    M-<                     beginning-of-buffer
+    M->                     end-of-buffer
+    C-<home>                beginning-of-buffer
+    C-<end>                 end-of-buffer
+    C-M-f                   forward-sexp
+    C-M-b                   backward-sexp
+    C-M-u                   backward-up-list
+    C-M-d                   down-list
+    M-g g                   goto-line
+    M-g M-g                 goto-line
+
+SEE ALSO
+    editing, killing, searching, windows, registers, narrowing, wrapping,
+    text-from-lisp

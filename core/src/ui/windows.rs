@@ -139,8 +139,8 @@ pub struct Window {
 
     /// Its point: a marker in the buffer it shows, which the edits move as
     /// they move the text, in this window or another, given back to the
-    /// buffer when it is focused again; `None` until it has been composed,
-    /// as a window just made by a split or one shown another buffer.
+    /// buffer when it is focused again; `None` until it has been composed, or
+    /// left, as a window just made by a split or one shown another buffer.
     pub point: Option<u64>,
 
     /// Where point was when its view last followed point: the view follows

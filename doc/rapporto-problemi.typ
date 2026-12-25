@@ -170,6 +170,14 @@
     commit: "4a65c0e",
     titolo: [Elencare i buffer di un progetto chiede la radice di ogni buffer a ogni elenco],
   ),
+  (
+    id: "BUF-6",
+    gravita: "media",
+    verificato: true,
+    stato: "risolto",
+    commit: "COMMIT-BUF-6",
+    titolo: [Un testo che `undo` o `redo` rimette non riporta i suoi marcatori: in `eshell` l'output rimesso va alla shell come comandi],
+  ),
   // ------------------------------------------------------------------ CMD
   (
     id: "CMD-1",
@@ -280,6 +288,14 @@
     stato: "risolto",
     commit: "4a65c0e",
     titolo: [In una tab di progetto `C-x b` non offre i buffer di nessun progetto che la tab mostra],
+  ),
+  (
+    id: "CMD-14",
+    gravita: "media",
+    verificato: true,
+    stato: "risolto",
+    commit: "COMMIT-CMD-14",
+    titolo: [In una macro, un prompt che si chiude riporta il punto dov'era quando la macro è partita],
   ),
   // ------------------------------------------------------------------ MIN
   (
@@ -452,6 +468,14 @@
     stato: "risolto",
     commit: "53e4662",
     titolo: [Un percorso della configurazione che non è UTF-8, o un eseguibile senza percorso, mandano l'editor in panic all'avvio],
+  ),
+  (
+    id: "AVV-10",
+    gravita: "media",
+    verificato: true,
+    stato: "risolto",
+    commit: "COMMIT-AVV-10",
+    titolo: [Dalla riga di comando, un nome relativo dopo il primo si legge dalla cartella del file aperto prima],
   ),
   // ------------------------------------------------------------------ BKG
   (
@@ -760,6 +784,22 @@
     commit: "b5046e0",
     titolo: [La TUI non usa lo schermo alternativo],
   ),
+  (
+    id: "TUI-9",
+    gravita: "bassa",
+    verificato: true,
+    stato: "risolto",
+    commit: "COMMIT-TUI-9",
+    titolo: [Il testo virtuale ancorato alla fine del buffer si ripete su ogni riga vuota sotto il testo],
+  ),
+  (
+    id: "TUI-10",
+    gravita: "media",
+    verificato: true,
+    stato: "risolto",
+    commit: "COMMIT-TUI-10",
+    titolo: [In un terminale Unix `C-/` arriva come `C-7`, e comincia un argomento invece di annullare],
+  ),
   // ------------------------------------------------------------------ GUI
   (
     id: "GUI-1",
@@ -793,6 +833,22 @@
     stato: "risolto",
     commit: "4a65c0e",
     titolo: [Due client sulla stessa sessione vedono la stessa tab scelta (chiusa per scelta di progetto: una vista per sessione, vedi `architettura-editor.typ`)],
+  ),
+  (
+    id: "REM-4",
+    gravita: "bassa",
+    verificato: true,
+    stato: "aperto",
+    titolo: [Due macchine Windows a cui si manda l'agente insieme si tolgono a vicenda il file da copiare],
+    breve: [Aperte insieme, due macchine Windows che non hanno ancora l'agente usano lo stesso file temporaneo, e una delle due connessioni può fallire],
+    dove: [`host/remote/bootstrap.rs` (`copy`)],
+    verifica: [Riprodotto sulla revisione `69d21bd`, con i test: 7 volte su 15.],
+    cosa: [`copy` dà a `sftp` l'agente in un file della directory temporanea, `rsedit-agent-PID-HASH.exe`, che toglie prima di scriverlo e dopo averlo copiato. Il nome è lo stesso per ogni macchina che riceve lo stesso agente: di due connessioni aperte insieme, una toglie il file dell'altra prima che `sftp` lo legga.],
+    riproduzione: [
+      `cargo test -p rsedit_core --lib -- a_machine_whose`, più volte, con l'agente compilato accanto ai test. Quando fallisce, uno dei due test che copiano l'agente dice «sftp could not copy the agent to dev: cp: cannot stat '/tmp/rsedit-agent-PID-HASH.exe'».
+    ],
+    effetto: [La connessione fallisce con «could not copy the agent», e riesce riprovando; i test falliscono ogni tanto senza che nulla sia cambiato. Dal codice, `sftp` può anche leggere il file mentre l'altra connessione lo riscrive: la macchina terrebbe un agente troncato, che non parte finché non lo si toglie a mano.],
+    correzione: [Un nome diverso per ogni copia, con un contatore accanto al pid.],
   ),
   // ------------------------------------------------------------------ HOOK
   (
@@ -1021,6 +1077,8 @@ Delle 51 schede di rsedit, 11 sono risolte. Sette lo sono in parte e restano ape
 
 Le schede HOOK vengono da un'analisi degli hook sulla revisione `93b48f4`, confrontata con ciò che Emacs offre: tutte dalla lettura del codice. HOOK-1 è stata risolta nello stesso commit che le ha aperte, perché era la sola pagina della documentazione in contrasto con il codice; HOOK-2…HOOK-5 sono la prima fase del piano degli hook, HOOK-6…HOOK-10 la seconda, le schede di gravità media, HOOK-11…HOOK-16 la terza: tutte risolte.
 
+AVV-10, CMD-14, TUI-9 e TUI-10 sono state trovate provando nell'editor, in un terminale, gli esempi delle pagine del manuale e i passi di `tutorial`. Sono risolte, ciascuna con un test che la riproduce. BUF-6 è stata trovata allo stesso modo, annullando e rifacendo l'output di `eshell`, e risolta nello stesso commit che l'ha scritta. REM-4 viene da un test che a volte falliva.
+
 == Riepilogo
 
 #let n-alta = conta("alta")
@@ -1029,13 +1087,16 @@ Le schede HOOK vengono da un'analisi degli hook sulla revisione `93b48f4`, confr
 
 #if aperti.len() == 0 [
   #key[Non è aperto *nessun problema*: tutti i #risolti.len() trovati sono stati risolti dopo l'analisi, e sono nell'appendice.]
+] else if aperti.len() == 1 [
+  #let p = aperti.first()
+  #key[È aperto *un problema*, di gravità #p.gravita#if p.verificato [, riprodotto eseguendo il codice]. Gli altri #risolti.len() sono stati risolti dopo l'analisi, e sono nell'appendice.]
 ] else [
   #key[Sono aperti *#aperti.len() problemi*: *#n-alta di gravità alta*, #n-media di gravità media e #n-bassa di gravità bassa; #aperti.filter(p => p.verificato).len() sono stati riprodotti eseguendo il codice. Altri #risolti.len() sono stati risolti dopo l'analisi, e sono nell'appendice.]
 ]
 
 Non restano problemi di gravità alta: dei quattro trovati, due riguardavano il terminale, che un file poteva comandare (#link(<TUI-1>)[TUI-1]) e che un panic o un errore lasciavano in raw mode (#link(<TUI-2>)[TUI-2]), e due facevano perdere lavoro senza dirlo, un salvataggio fallito (#link(<FIL-1>)[FIL-1]) e due prompt aperti insieme (#link(<MIN-1>)[MIN-1]). Le tre correzioni trasversali che l'analisi proponeva ci sono, nell'editor: nel WorkManager un panic ritira solo il lavoro che l'ha causato (#link(<BKG-1>)[BKG-1]), una guardia ripristina il terminale (#link(<TUI-2>)[TUI-2]), e le larghezze guidate dall'utente hanno un limite, mentre i conteggi si fermano al bordo del buffer (#link(<CMD-3>)[CMD-3]). Il limite manca ancora nell'interprete (INT-2 e INT-13, nel rapporto di risp).
 
-#if aperti.len() > 0 [La tabella seguente elenca i problemi aperti, dal più grave; l'identificativo rimanda alla scheda.]
+#if aperti.len() > 1 [La tabella seguente elenca i problemi aperti, dal più grave; l'identificativo rimanda alla scheda.]
 
 #if aperti.len() > 0 {
   set text(size: 8.5pt)
@@ -1112,6 +1173,7 @@ Alcuni comportamenti differiscono da Emacs per scelta, o comunque senza produrre
 
 - Le espressioni regolari usano la sintassi del crate `regex` di Rust, non quella di Emacs. `\(` è una parentesi letterale e i gruppi si scrivono `( )`. Non esistono lookaround né riferimenti all'indietro, ed è proprio ciò che garantisce un tempo lineare.
 - Le liste di risultati, le ricerche e le sostituzioni non tornano mai all'inizio da sole: quando la lista finisce lo dicono, come scelta esplicita di progetto.
+- `C-z` annulla, invece di sospendere l'editor, e `C-M-z` rifà. I tasti di Emacs, `C-/` e `C-?`, ci sono anch'essi, ma da un terminale non arrivano.
 
 == Parti esaminate e trovate solide
 

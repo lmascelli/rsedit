@@ -1,5 +1,5 @@
 ;;; subword --- word motion and killing at identifier boundaries.
-;;; User manual: the `editing' page.
+;;; User manual: the `moving' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-subword>`.
 (require 'commands)
 

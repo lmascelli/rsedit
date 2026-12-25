@@ -1,7 +1,7 @@
 ;;; bash-mode --- shell colouring and indentation, including literal heredocs.
 ;;;
 ;;; For the files whose names end in .sh and .bash, and for .bashrc, .profile
-;;; and Bash's other startup files. User manual: the `modes' page, and
+;;; and Bash's other startup files. User manual: the `languages' page, and
 ;;; `indentation' for how it indents.
 ;;; Design: `doc/architettura-editor.typ, <mod-linguaggi>`.
 

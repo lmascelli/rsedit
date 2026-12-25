@@ -2,7 +2,7 @@
 ;;;
 ;;; Colours the Lisp this editor evaluates, indents it, and tells the editor
 ;;; its brackets, strings and comments, in the files whose names end in .lisp
-;;; and .risp. User manual: the `modes' page.
+;;; and .risp. User manual: the `languages' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-linguaggi>`.
 
 (require 'commands)

@@ -1,0 +1,182 @@
+NAME
+    modes - what a buffer is being edited as, and what is on in it
+
+SYNOPSIS
+    (minor-mode-enable MODE &optional MAJOR)
+    (minor-mode-disable MODE &optional MAJOR)
+    (minor-mode-on MODE &optional BUFFER)
+    (minor-mode-off MODE &optional BUFFER)
+    (minor-mode-p MODE &optional BUFFER)
+    (minor-modes &optional BUFFER)
+
+DESCRIPTION
+    Every buffer has one major mode, and the mode says what the buffer is
+    edited as: how its text is coloured, what its brackets, strings and
+    comments are, how Tab indents a line, which words C-M-i offers, and
+    which keys do something of their own in it. The status line shows the
+    mode's name, and C-h M describes it, with the keys it binds.
+
+    A file gets its mode from its name, as the `languages' page says, and a
+    buffer that is not a file -- a directory listing, a manual page, a list
+    of matches -- from whatever made it.
+
+    On top of its major mode a buffer can have minor modes on: features
+    turned on and off in that buffer alone, such as auto-fill-mode, which
+    breaks lines as you type. The status line shows each after the major
+    mode's name, as fundamental-mode Fill.
+
+    This page is about turning them on and off. Making a major mode is
+    `writing-modes', and making a minor one `writing-minor-modes'.
+
+TURNING A MINOR MODE ON AND OFF
+    M-x and a minor mode's name turn it on in the buffer you are in, or
+    off when it is on already; with C-u 1 before it, on, and with C-u -1,
+    off. C-h M lists the minor modes on in a buffer, and C-h b the keys
+    each of them binds.
+
+    A minor mode can bind keys and run hooks of its own, which hold only
+    in the buffers where it is on. Its keys come before those of the
+    buffer's major mode and after a local keymap, such as vim's: the
+    `keymaps' page has the whole order. Of two minor modes that bind the
+    same key, the one turned on last wins.
+
+    `minor-mode-on' and `minor-mode-off' turn one on and off from Lisp, in
+    BUFFER or in the current buffer, `minor-mode-p' says whether it is on,
+    and `minor-modes' lists those on, in the order they came on.
+
+THE MINOR MODES THAT SHIP
+        minor mode                  what it does               page
+
+        auto-fill-mode              breaks lines as you type   filling
+        auto-revert-mode          * reads a changed file again files
+        display-line-numbers-mode   numbers the lines          visual-aids
+        electric-indent-mode      * indents as you type        indentation
+        electric-pair-mode        - closes brackets and quotes pairs
+        eldoc-mode                  says what a call takes     code-inspection
+        findings-mode             * shows what a build found   findings
+        hl-line-mode                lights the line you are on visual-aids
+        lsp-mode                    talks to a language server lsp
+        overwrite-mode              types over what is there   editing
+        read-only-mode              refuses changes            buffers
+        show-paren-mode           * shows the paired bracket   pairs
+        subword-mode                stops inside camelCase     moving
+        table-mode                  keeps a table aligned      tables
+        vim-mode                    gives Vim's keys           vim
+        visual-line-mode            wraps long lines           wrapping
+        which-function-mode         names the function around  code-inspection
+        whitespace-mode           * shows blanks at line ends  visual-aids
+        whitespace-cleanup-mode     removes them on saving     visual-aids
+
+    Those with * are on in every buffer from the start; the one with -
+    in plain text and in Rust, until you ask for it elsewhere. The others
+    are off until you turn them on.
+
+ON FROM THE START
+    To have a minor mode on whenever a file of some language is opened,
+    ask for it in init.lisp:
+
+        (minor-mode-enable 'auto-fill-mode 'markdown-mode)
+
+    turns auto-fill-mode on in every buffer that gets markdown-mode from
+    then on, and with no major mode in every buffer. Buffers in that mode
+    already are left as they are.
+
+    Many have a second command, their name after global-, which turns them
+    on in every buffer at once, those open and those to come, and off in
+    all of them: M-x global-hl-line-mode. From Lisp, 1 turns it on and -1
+    off:
+
+        (global-hl-line-mode 1)
+
+    Those that start on do so through theirs: global-show-paren-mode,
+    global-whitespace-mode, global-auto-revert-mode and
+    global-findings-mode. So
+
+        (global-show-paren-mode -1)
+
+    in init.lisp, after the modules, turns show-paren-mode off everywhere.
+    While a global mode is on, a buffer can still turn the mode off for
+    itself, and has it back with its next major mode, or the next time the
+    global mode is turned on.
+
+    `minor-mode-disable' takes back what `minor-mode-enable' asked for with
+    the same arguments, and leaves the buffers where the mode is on as they
+    are:
+
+        (minor-mode-disable 'whitespace-mode)
+
+    in init.lisp, after the modules, keeps whitespace-mode off in every
+    buffer but the first *scratch*, which is made before init.lisp is
+    read. To keep a mode off in the buffers of one major mode only, turn
+    it off from that mode's after-change-major-mode-hook, which runs once
+    the minor modes asked for are on: the EXAMPLES have one.
+
+    A buffer that gets a new major mode loses its minor modes, as in
+    Emacs, all but read-only-mode, and gets those asked for in the new
+    one. An editing minor mode is not turned on in a listing, the help or
+    a prompt: asking says why in the echo area. `writing-minor-modes' has
+    the rules, under BUFFER ROLES, and says how to change them.
+
+HOOKS
+    A mode is also what a hook's functions are added for:
+
+        (add-hook 'rust-mode "find-file-hook" 'my-rust-setup)
+
+    calls my-rust-setup when a Rust file is opened, and nil in place of
+    the mode whatever the mode. In a buffer the functions of its major
+    mode run first, then those of each minor mode on in it, in the order
+    they were turned on, then those for every mode. major-mode-hook and
+    after-change-major-mode-hook run when a buffer gets its mode, and
+    minor-mode-hook when a minor mode is turned on or off. The `hooks'
+    page says the rest: when each hook runs, what its functions are told,
+    and how a module declares and runs hooks of its own.
+
+LIMITS
+    A minor mode is on in one buffer at a time. One that holds everywhere,
+    asked for with `minor-mode-enable' or made global with
+    `define-globalized-minor-mode', is still turned on buffer by buffer:
+    a buffer that turns it off gets it back with its next major mode. A
+    global mode does not remember which buffers had the mode on before
+    it: turned off, it turns the mode off in all of them. A minor mode's
+    command called from Lisp with no argument turns the mode the other
+    way, where Emacs would turn it on: write (auto-fill-mode 1). A buffer
+    losing its minor modes to a new major mode runs none of their hooks.
+
+EXAMPLES
+    Break lines as you type in the comments of C++, and in all of a
+    Markdown text:
+
+        (minor-mode-enable 'auto-fill-mode 'cpp-mode)
+        (minor-mode-enable 'auto-fill-mode 'markdown-mode)
+
+    Number the lines and light the current one in every buffer:
+
+        (global-display-line-numbers-mode 1)
+        (global-hl-line-mode 1)
+
+    Draw no paired brackets in the buffers of one mode, where
+    show-paren-mode is otherwise on:
+
+        (defun my-no-parens () (minor-mode-off 'show-paren-mode))
+        (add-hook 'help-mode "after-change-major-mode-hook" 'my-no-parens)
+
+    Settings of your own for one language, all in one function, called as
+    each of its buffers gets the mode:
+
+        (defun my-python-setup ()
+          (set-fill-column 72)
+          (minor-mode-on 'auto-fill-mode)
+          (minor-mode-on 'subword-mode))
+        (add-hook 'python-mode "after-change-major-mode-hook"
+                  'my-python-setup)
+
+    A key only while auto-fill-mode is on:
+
+        (define-key 'auto-fill-mode "C-c q" 'fill-paragraph)
+
+KEYS
+    C-h M                   describe-mode
+
+SEE ALSO
+    languages, writing-modes, writing-minor-modes, hooks, keymaps,
+    configuration, use-package

@@ -355,10 +355,10 @@ primitive!(clear_transient_keymap, _args, _env, ctx, {
     Ok(ELispExp::t())
 });
 
-pub const DEFINE_REPEAT_KEY_DOC: &str = "(define-repeat-key COMMAND KEY): Offer KEY, a single \
-         key, after COMMAND runs: pressing it runs COMMAND again, and offers it again. The offer \
-         shows in the echo area, and any other key ends it and does what it always does. Return \
-         t.\n\n\
+pub const DEFINE_REPEAT_KEY_DOC: &str = "(define-repeat-key COMMAND KEY): Have KEY, a single \
+         key, run COMMAND again right after keys that ran it and end with KEY, modifiers aside. \
+         The offer shows in the echo area, and any other key ends it and does what it always \
+         does. Return t.\n\n\
          Example:\n\
          (define-repeat-key 'kill-word \"d\")   ; M-d d d kills three words";
 

@@ -112,7 +112,7 @@ impl BarLayout {
 /// what each of its actions runs, in the order of their ids.
 struct Resolution<B: BufferTrait> {
     generation: u64,
-    /// The shortest keys that run each command in the current buffer.
+    /// The keys shown for each command: see `EditorState::menu_keys`.
     keys: HashMap<String, String>,
     actions: Vec<(ELispExp<B>, bool)>,
 }
@@ -169,20 +169,19 @@ impl<B: BufferTrait> EditorState<B> {
 
     /// Returns the shortest keys that run each command in the current buffer,
     /// fewest keys first, then the shortest to write: what a menu shows
-    /// beside an entry, as Emacs' menus do.
+    /// beside an entry, as Emacs' menus do. Keys that a terminal cannot send
+    /// come after all the others, since the same menu opens there.
     pub(crate) fn menu_keys(&self) -> HashMap<String, String> {
-        let mut keys: HashMap<String, (usize, String)> = HashMap::new();
+        let mut keys: HashMap<String, ((bool, usize, usize), String)> = HashMap::new();
         for binding in self.key_bindings() {
             let Some(command) = bound_command(&binding.target) else {
                 continue;
             };
             let written = binding.described();
-            let rank = (binding.keys.len(), written.len());
-            let shorter = keys
-                .get(&command)
-                .is_none_or(|(count, old)| rank < (*count, old.len()));
-            if shorter {
-                keys.insert(command, (binding.keys.len(), written));
+            let window_only = !binding.keys.iter().all(KeyEvent::arrives_from_a_terminal);
+            let rank = (window_only, binding.keys.len(), written.len());
+            if keys.get(&command).is_none_or(|(old, _)| rank < *old) {
+                keys.insert(command, (rank, written));
             }
         }
         keys.into_iter()

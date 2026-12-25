@@ -1,0 +1,238 @@
+NAME
+    buffer-list - every buffer in one list, to visit, save or kill
+
+SYNOPSIS
+    (buffer-list)
+    (ibuffer)
+    (buffer-list-jump)
+    (buffer-list-show-name)
+    (buffer-list-other-window)
+    (buffer-list-filter-by-name REGEXP)
+    (buffer-list-filter-by-mode REGEXP)
+    (buffer-list-filter-by-file REGEXP)
+    (buffer-list-filter-modified)
+    (buffer-list-filter-files)
+    (buffer-list-filter-read-only)
+    (buffer-list-filter-special)
+    (buffer-list-filter-larger SIZE)
+    (buffer-list-filter-smaller SIZE)
+    (buffer-list-pop-filter)
+    (buffer-list-clear-filters)
+    (buffer-list-cycle-sort)
+    (buffer-list-invert-sort)
+    (buffer-list-cycle-group)
+    (buffer-list-toggle-group)
+    (buffer-list-mark-all)
+    (buffer-list-toggle-marks)
+    (buffer-list-mark-modified)
+    (buffer-list-mark-unsaved)
+    (buffer-list-mark-read-only)
+    (buffer-list-mark-special)
+    (buffer-list-mark-by-name REGEXP)
+    (buffer-list-mark-by-mode REGEXP)
+    (buffer-list-mark-by-file REGEXP)
+    buffer-list-sort-key
+    buffer-list-reverse-sort
+    buffer-list-group-by
+    (buffer-list-select)
+    (buffer-list-mark)
+    (buffer-list-flag-kill)
+    (buffer-list-flag-save)
+    (buffer-list-unmark)
+    (buffer-list-unmark-backward)
+    (buffer-list-unmark-all)
+    (buffer-list-execute)
+    (buffer-list-kill)
+    (buffer-list-save)
+    (buffer-list-refresh)
+    buffer-list-buffer-name
+    buffer-list-name-column
+    buffer-list-name-width
+    buffer-list-mode-width
+
+DESCRIPTION
+    C-x C-b, M-x buffer-list and M-x ibuffer open a list of the buffers
+    there are, a line each. It is a buffer like the others, read-only,
+    where the keys act on the buffer of the line the cursor is on, or on
+    all those you have marked.
+
+        n  p            down and up
+        <ret>           go to this buffer; o shows it in another window
+        j               go to a line by the name of its buffer
+        m  d  s         mark it; flag it to be killed; to be saved
+        D  S  x         kill or save the marked ones; do what the flags say
+        / and a letter  show only some of the buffers
+        ,  G            sort them another way; group them
+        g               read the list again
+        q               put it away
+
+    To go to one buffer whose name you know, C-x b is quicker: see the
+    `buffers' page.
+
+WHAT A LINE SAYS
+    The first line of the list shows how many buffers match, the order,
+    grouping and active filters. On each line three flags precede the
+    name: the mark, the flag to save, and *, which means there are unsaved
+    changes. Size counts characters in the whole buffer, even if narrowed.
+    The listing omits its own size. RO means read-only. Mode and File show
+    the major mode and visited path.
+
+    Buffer and Mode take 24 and 20 screen columns, including a space.
+    Long values keep both ends with … in the middle. Press = for the
+    full name and mode. Jump, filters, sorting and actions always use
+    the complete names. Size widens for the largest count. File shows
+    the full path. The EXAMPLES change the widths; the smallest are 7 for
+    Buffer and 5 for Mode.
+
+    g reads the list again, keeping the same buffer when possible: what
+    changed since it was drawn, or a setting, shows then.
+
+FILTERS AND GROUPS
+    Each filter narrows the current list. For example, type / m and
+    enter rust-mode, then / i to see modified Rust buffers. Use / p to
+    remove the last condition and / / to clear filters and expand groups.
+    These choices leave C-x b and the tab's own list of buffers alone.
+
+        / n   name regexp         / m   mode regexp
+        / f   file path regexp    / v   buffers visiting files
+        / i   modified            / r   read-only
+        / *   names starting *    / >   larger than a character count
+        / <   smaller than a character count
+
+    Press , to cycle through name, size (largest first), mode, file,
+    most recent and the supplied order. Press i to reverse. G groups by
+    mode, directory, project and then returns to a flat list. Tab folds
+    or unfolds the current group. Return on a heading does the same.
+    Group counts include folded rows. Refresh if project discovery is
+    still pending. Filters and folds last until you close the listing.
+
+    The group of a project has the project's name, the last directory of
+    its root. When two projects listed have the same name, each heading
+    adds its root, as app </home/me/work/app/>. Buffers in no project are
+    under No project.
+
+    What the list opens with is `buffer-list-sort-key', one of name, size,
+    mode, file, recent and nil; `buffer-list-reverse-sort'; and
+    `buffer-list-group-by', which is mode, directory, project or nil, or a
+    function taking a buffer name and returning a group label.
+
+MARKING BUFFERS
+        m               mark the buffer with >, for D and S
+        d  k            flag it with D, to be killed by x
+        s               flag it with S, to be saved by x
+        u               take its marks off
+        <backspace>     take the marks off the line above
+        U               take every mark off
+        x               save the S buffers, then kill the D ones
+        D               kill the > buffers, or this one
+        S               save the > buffers, or this one
+
+    Mark visible rows together with * * or invert the selection with t.
+    Use * m for modified buffers, * u for modified file buffers, * r for
+    read-only buffers and * s for names starting with an asterisk. Use
+    % n, % m and % f to mark by a name, mode or path regexp. These
+    commands skip the listing and preserve deletion and save flags.
+
+    The first column holds > or D. The second holds S. The keys m, d,
+    s and u move on to the next buffer. A buffer visiting no file cannot
+    be flagged for saving. Marks follow a buffer through renames and
+    redraws, including filtering and folding.
+
+    D, S and x act only on visible rows. If every > mark is hidden,
+    D and S do nothing. When no > marks exist, D and S use the row at
+    point. U clears all marks, even those hidden by a filter or fold.
+    Try / i, * u and S to save all visible modified file buffers.
+
+    Killing asks once, when some of the buffers have unsaved changes, with
+    `yes-or-no': yes kills them all, files too, with no second question
+    for each, and no keeps those and kills the others. A module may still
+    ask about a buffer of its own, as M-x eshell does while its shell
+    runs: that buffer stays, flagged, until you answer. The listing never
+    kills itself.
+
+EXAMPLES
+    Save every visible modified file buffer: show only the modified ones,
+    mark those that visit a file, and save:
+
+        / i   * u   S
+
+    Kill every buffer visiting a file under old/:
+
+        % f /old/ <ret>   D
+
+    Kill the listings and outputs, whose names begin with an asterisk:
+
+        * s   D
+
+    See the buffers of each project together, and fold one away:
+
+        G G G   <tab>
+
+    Find what takes the most room: sort by size, the second order that ,
+    gives, the largest first, and show only what is over a million
+    characters:
+
+        , ,   / > 1000000 <ret>
+
+    Open the list grouped by project, the most recent buffers first, with
+    room for longer names:
+
+        (setq buffer-list-group-by 'project
+              buffer-list-sort-key 'recent
+              buffer-list-name-width 32
+              buffer-list-mode-width 18)
+
+    Group the buffers in two, those of files and the others:
+
+        (defun my-buffer-group (name)
+          (if (buffer-file-name name) "Files" "Others"))
+        (setq buffer-list-group-by 'my-buffer-group)
+
+KEYS
+    C-x C-b                 buffer-list
+
+KEYS IN BUFFER LIST MODE
+    <ret>                   buffer-list-select
+    m                       buffer-list-mark
+    d                       buffer-list-flag-kill
+    k                       buffer-list-flag-kill
+    s                       buffer-list-flag-save
+    u                       buffer-list-unmark
+    <backspace>             buffer-list-unmark-backward
+    U                       buffer-list-unmark-all
+    x                       buffer-list-execute
+    D                       buffer-list-kill
+    S                       buffer-list-save
+    g                       buffer-list-refresh
+    =                       buffer-list-show-name
+    j                       buffer-list-jump
+    o                       buffer-list-other-window
+    ,                       buffer-list-cycle-sort
+    i                       buffer-list-invert-sort
+    G                       buffer-list-cycle-group
+    <tab>                   buffer-list-toggle-group
+    / n                     buffer-list-filter-by-name
+    / m                     buffer-list-filter-by-mode
+    / f                     buffer-list-filter-by-file
+    / i                     buffer-list-filter-modified
+    / v                     buffer-list-filter-files
+    / r                     buffer-list-filter-read-only
+    / *                     buffer-list-filter-special
+    / >                     buffer-list-filter-larger
+    / <                     buffer-list-filter-smaller
+    / p                     buffer-list-pop-filter
+    / /                     buffer-list-clear-filters
+    t                       buffer-list-toggle-marks
+    * *                     buffer-list-mark-all
+    * m                     buffer-list-mark-modified
+    * u                     buffer-list-mark-unsaved
+    * r                     buffer-list-mark-read-only
+    * s                     buffer-list-mark-special
+    % n                     buffer-list-mark-by-name
+    % m                     buffer-list-mark-by-mode
+    % f                     buffer-list-mark-by-file
+    n                       next-line
+    p                       previous-line
+
+SEE ALSO
+    buffers, files, windows, project, tabs

@@ -1,0 +1,200 @@
+NAME
+    minibuffer - the questions, how to answer them, and their history
+
+SYNOPSIS
+    (minibuffer-confirm)
+    (minibuffer-cancel)
+    (history-previous)
+    (history-next)
+    history-length
+    use-short-answers
+    use-dialog-box
+
+    (eval-expression-prompt)
+    preview-commands
+
+    minibuffer-lines
+    (toggle-floating-minibuffer)
+    minibuffer-width
+    minibuffer-height
+
+DESCRIPTION
+    A command that needs something from you -- a file name, a string to
+    search for, a command's name -- asks for it in a prompt: as in Emacs, a
+    row across the bottom of the frame, just above the echo area, with the
+    question in front of where you type. The windows above give it the row
+    and have it back when the prompt closes, so the text you are searching
+    or editing stays in sight. Type the answer and press Return; Escape or
+    C-g closes the prompt without answering.
+
+    Tab completes what you have typed, as the `completion' page describes,
+    and the arrow keys bring back what you answered at the same prompt
+    before. A password is asked for in a prompt of its own, which shows a
+    * for each character and keeps the password out of the buffer and
+    the history: see `passwords'.
+
+ANSWERING
+        <ret>           answer with what is typed
+        <esc>  C-g      close the prompt, answering nothing
+        <tab>           complete what is typed
+        <backspace>     delete the character before the cursor
+        C-p  M-p  <up>  the answer given before this one
+        C-n  M-n  <down>
+                        the one after it
+
+    The keys that move and edit in a buffer work in a prompt as well: C-a,
+    C-e, C-f, C-b, C-k and C-y among them. While the strip of completions
+    is showing, the first C-g puts it away and the second closes the
+    prompt.
+
+    A question may offer an answer of its own, shown in it as (default
+    NAME): Return with nothing typed gives that one. C-x b offers the
+    buffer you were in before, C-x k the one you are in. C-x C-f, and every
+    question for a file, opens with the directory of the buffer you are
+    in, for the name to be typed after it. A second / starts the name
+    again from the root, and a ~ after a / from your home, as in Emacs:
+    /home/me/src//etc/hosts is /etc/hosts, so the directory never has to
+    be deleted first.
+
+    M-x takes only a command's name. Return on one that is no command
+    leaves the prompt open, saying [No match]; on the beginning of a name,
+    as goto-li, it runs the one command that begins so, goto-line, and
+    when several do it says [Incomplete] and waits for more.
+
+QUESTIONS WITH A YES OR A NO
+    The editor asks in two ways. A question answered with one key, y or n,
+    takes only its keys. A question about something that cannot be undone
+    wants yes or no typed in full and Return; Escape closes it, which
+    counts as no.
+
+    With `use-short-answers' set, as in Emacs, the questions that want yes
+    or no typed are answered with one key as well: y or n, and C-g or
+    Escape for no. It is nil unless you set it.
+
+    While the editor reads the mouse (see mouse), both kinds are asked in
+    a window in the middle of the screen, with a button for each answer:
+
+        ┌────────────────────────────────┐
+        │ a.txt is unsaved. Quit anyway? │
+        │                                │
+        │        [ Yes ]  [ No ]         │
+        └────────────────────────────────┘
+
+    A click on a button gives its answer, and a click anywhere else does
+    nothing. Tab and the left and right arrows select another button, and
+    Return presses the one selected: No, to begin with, so that a Return
+    typed before the question was read changes nothing. y and n answer the
+    first kind at once, as they do with no window, and Space presses as
+    Return does. The second kind wants yes or no in full and Return there
+    too: the word selects its button once it is whole, and Return after
+    anything else asks for it again. C-g and Escape are a no. Each file to
+    save on the way out has five buttons, and Cancel is what C-g does. A
+    frame too small for the window asks in the echo area, and the keys are
+    the same.
+
+    `use-dialog-box' set to nil, it is t unless you set it, keeps the
+    questions in the echo area and in the minibuffer, mouse or not.
+
+HISTORY
+    Each prompt remembers the answers given to it, under its own question:
+    M-x the commands you ran, C-x C-f the files you opened, M-: the
+    expressions you evaluated. Two prompts that ask in the same words share
+    one history. An empty answer is not remembered, and neither is the same
+    answer twice running; the default an empty answer gave is remembered
+    in its place.
+
+    C-p goes back one answer at a time and C-n forward again; one step past
+    the newest brings back what you had half typed. A prompt keeps
+    `history-length' answers, a hundred unless you change it, and 0 keeps
+    none. The history is written when the editor quits and read back when
+    it starts, unless `save-history' is nil: see `session'.
+
+EVALUATING AN EXPRESSION
+    M-: asks for a Lisp expression, evaluates it, and shows it in the echo
+    area with its value, as (+ 1 2) => 3. One that fails shows !! and the
+    error in place of => and the value. Both stay in the log, where C-h e
+    finds them.
+
+    The expression is evaluated as init.lisp is, outside any function, so
+    what it defines -- a function, a variable, a command -- is the
+    editor's from then on, and a function defined again works the new way
+    at once.
+
+    To evaluate a few expressions at a time, and keep them where they can
+    be changed and evaluated again, use a buffer: see `repl'.
+
+PREVIEWS
+    While C-x r t asks for its string, what you type is drawn on every line
+    of the block, and goes when you answer or close the prompt. It is drawn
+    over the buffer, not put in it, so closing the prompt leaves the file as
+    it was. `preview-commands' names the commands shown this way.
+
+THE WINDOW OF THE PROMPT
+    The prompt's window is `minibuffer-lines' rows high, one unless you
+    change it, and the question is drawn in the `minibuffer-prompt' face.
+    While it is open the other windows follow their point, as an incremental
+    search needs. C-x o goes in and out of it; it cannot be split or closed
+    with C-x 2, C-x 3 or C-x 0, C-x 1 in another window leaves it where it
+    is.
+
+    M-x toggle-floating-minibuffer has every prompt open in a bordered
+    window in the middle of the frame instead, titled with the question,
+    `minibuffer-width' columns wide and `minibuffer-height' rows tall, its
+    border included, or as much as the frame can hold; and back again.
+
+EXAMPLES
+    Run the last command run with M-x again, and the one before it:
+
+        M-x M-p <ret>
+        M-x M-p M-p <ret>
+
+    Open a file from the root, or from your home, without deleting the
+    directory the question begins with:
+
+        C-x C-f /etc/hosts <ret>
+        C-x C-f ~/notes.txt <ret>
+
+    Compute something without leaving the text:
+
+        M-: (* 24 60 60) <ret>
+
+    Answer every yes-or-no question with y or n:
+
+        (setq use-short-answers t)
+
+    Ask in the echo area and the minibuffer, with the mouse on too:
+
+        (setq use-dialog-box nil)
+
+    Every prompt in a floating window, and a narrower one:
+
+        (setq *minibuffer-read-function* 'floating-minibuffer-prompt)
+        (setq minibuffer-width 40)
+
+    A minibuffer two rows high, its question in yellow:
+
+        (setq minibuffer-lines 2)
+        (set-face 'minibuffer-prompt "yellow" nil '("bold"))
+
+    A longer history at every prompt:
+
+        (setq history-length 500)
+
+KEYS
+    M-:                     eval-expression-prompt
+
+KEYS IN MINIBUFFER MODE
+    <ret>                   minibuffer-confirm
+    <esc>                   minibuffer-cancel
+    C-g                     minibuffer-cancel
+    <tab>                   minibuffer-complete
+    <backspace>             delete-backward-char
+    C-p                     history-previous
+    M-p                     history-previous
+    <up>                    history-previous
+    C-n                     history-next
+    M-n                     history-next
+    <down>                  history-next
+
+SEE ALSO
+    completion, passwords, keymaps, mouse, repl, session, asking-from-lisp

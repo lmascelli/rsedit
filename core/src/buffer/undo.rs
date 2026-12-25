@@ -5,6 +5,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <undo>`.
 use crate::buffer::BufferTrait;
+use crate::buffer::markers::Markers;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -116,8 +117,13 @@ fn current_command() -> Command {
 pub enum Change {
     /// `len` characters were inserted at `at`. Undoing deletes them.
     Inserted { at: usize, len: usize },
-    /// `text` was deleted from `at`. Undoing puts it back.
-    Deleted { at: usize, text: String },
+    /// `text` was deleted from `at`, with `markers` in it, as
+    /// [`Markers::within`] gives them. Undoing puts it back, and them in it.
+    Deleted {
+        at: usize,
+        text: String,
+        markers: Vec<(u64, usize)>,
+    },
 }
 
 impl Change {
@@ -172,7 +178,8 @@ pub struct Applied {
 
 /// One change an undo or a redo is about to make to the text, told before the
 /// text moves, so that what is anchored to offsets -- overlays, virtual text
-/// -- can move with it, as the doors move it for an edit.
+/// -- can move with it, as the doors move it for an edit. Not the markers: the
+/// history moves them itself, since it keeps where in a deleted text they were.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     /// LEN characters are about to go in at AT.
@@ -268,10 +275,17 @@ impl UndoHistory {
         self.push(Change::Inserted { at, len }, point);
     }
 
-    /// Records that TEXT was deleted from AT. POINT is as for
+    /// Records that TEXT was deleted from AT, with MARKERS in it, as
+    /// [`Markers::within`] gives them. POINT is as for
     /// [`Self::record_insert`].
-    pub fn record_delete(&mut self, at: usize, text: String, point: usize) {
-        self.push(Change::Deleted { at, text }, point);
+    pub fn record_delete(
+        &mut self,
+        at: usize,
+        text: String,
+        markers: Vec<(u64, usize)>,
+        point: usize,
+    ) {
+        self.push(Change::Deleted { at, text, markers }, point);
     }
 
     /// Adds CHANGE to the open group, closing that first when the edit
@@ -358,15 +372,16 @@ impl UndoHistory {
             .unwrap_or(0)
     }
 
-    /// Undoes the most recent group, telling FOLLOW each change before it is
-    /// made. Returns where point should go and where the text began to change,
-    /// or `None` when there is nothing left to undo.
+    /// Undoes the most recent group, moving MARKERS and telling FOLLOW each
+    /// change before it is made. Returns where point should go and where the
+    /// text began to change, or `None` when there is nothing left to undo.
     ///
     /// Not called directly: `edits::replay`, the door undo and redo go
     /// through, refuses a read-only buffer and moves what FOLLOW is told of.
     pub fn undo<B: BufferTrait>(
         &mut self,
         text: &mut B,
+        markers: &mut Markers,
         follow: &mut dyn FnMut(Step),
     ) -> Option<Applied> {
         self.boundary();
@@ -378,7 +393,7 @@ impl UndoHistory {
             point: group.point,
             from: group.earliest(),
         };
-        let inverse = self.apply_inverse(text, group, follow);
+        let inverse = self.apply_inverse(text, markers, group, follow);
         self.undone.push(inverse);
         Some(applied)
     }
@@ -407,7 +422,7 @@ impl UndoHistory {
                         from: *at,
                         to: at + len,
                     },
-                    Change::Deleted { at, text } => Step::Insert {
+                    Change::Deleted { at, text, .. } => Step::Insert {
                         at: *at,
                         len: text.chars().count(),
                     },
@@ -416,11 +431,12 @@ impl UndoHistory {
         })
     }
 
-    /// Redoes the most recently undone group, telling FOLLOW each change as
-    /// [`Self::undo`] does, and returns what it returns.
+    /// Redoes the most recently undone group, moving MARKERS and telling FOLLOW
+    /// each change as [`Self::undo`] does, and returns what it returns.
     pub fn redo<B: BufferTrait>(
         &mut self,
         text: &mut B,
+        markers: &mut Markers,
         follow: &mut dyn FnMut(Step),
     ) -> Option<Applied> {
         let group = self.undone.pop()?;
@@ -428,15 +444,15 @@ impl UndoHistory {
             point: group.point,
             from: group.earliest(),
         };
-        let inverse = self.apply_inverse(text, group, follow);
+        let inverse = self.apply_inverse(text, markers, group, follow);
         self.bytes += inverse.changes.iter().map(Change::weight).sum::<usize>();
         self.done.push(inverse);
         Some(applied)
     }
 
-    /// Applies the inverse of GROUP to the text, telling FOLLOW each change
-    /// before it is made, and returns the group that would in turn undo what
-    /// was just done.
+    /// Applies the inverse of GROUP to the text, moving MARKERS and telling
+    /// FOLLOW each change before it is made, and returns the group that would
+    /// in turn undo what was just done.
     ///
     /// Changes are inverted in reverse order: a group's later edits are
     /// described in terms of the text its earlier edits produced, so they have
@@ -449,6 +465,7 @@ impl UndoHistory {
     fn apply_inverse<B: BufferTrait>(
         &mut self,
         text: &mut B,
+        markers: &mut Markers,
         group: Group,
         follow: &mut dyn FnMut(Step),
     ) -> Group {
@@ -461,6 +478,8 @@ impl UndoHistory {
                     // the corresponding redo possible without having stored a
                     // copy in advance.
                     let removed = text.slice(*at, at + len);
+                    let places = markers.within(*at, at + len);
+                    markers.adjust_for_delete(*at, at + len);
                     follow(Step::Delete {
                         from: *at,
                         to: at + len,
@@ -469,10 +488,16 @@ impl UndoHistory {
                     inverse.push(Change::Deleted {
                         at: *at,
                         text: removed,
+                        markers: places,
                     });
                 }
-                Change::Deleted { at, text: content } => {
+                Change::Deleted {
+                    at,
+                    text: content,
+                    markers: places,
+                } => {
                     let len = content.chars().count();
+                    markers.adjust_for_return(*at, len, places);
                     follow(Step::Insert { at: *at, len });
                     apply_insert(text, *at, content);
                     inverse.push(Change::Inserted { at: *at, len });

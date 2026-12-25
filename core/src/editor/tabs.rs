@@ -156,55 +156,32 @@ impl<B: BufferTrait> EditorState<B> {
         open
     }
 
-    /// Brings tab ID into view: the floats close, giving focus back as they
-    /// do, the window with focus keeps point as a marker, the windows switch
-    /// trees, the tabs select ID, and the buffer of the window with focus in
-    /// the tree arrived becomes current, point where that window left it.
-    /// One lock at a time.
+    /// Brings tab ID into view: the floats close, the window that was being
+    /// edited keeps point as a marker, focus goes back to where the floats took
+    /// it from, the windows switch trees, the tabs select ID, and the buffer of
+    /// the window with focus in the tree arrived becomes current, point where
+    /// that window left it. One lock at a time.
     fn bring_tab_into_view(&self, id: TabId) {
-        let restore = self.windows_mut(|windows| {
+        let (edited, restore) = self.windows_mut(|windows| {
+            let edited = windows.edited();
             let first = windows
                 .floating()
                 .first()
                 .map(|float| float.previous_focused_window_id);
             windows.floating_mut().clear();
-            first
+            (edited, first)
         });
+        // Hidden with its tab, the window keeps its place while the other
+        // tabs edit the buffer.
+        self.keep_point_of(edited);
         if let Some(restore) = restore {
             self.set_focused_window_id(restore);
         }
-        self.keep_focused_point();
         // A tab just made shows the current buffer.
         let current = self.get_current_buffer_name();
         let focused = self.windows_mut(|windows| windows.switch_tab(id, &current));
         self.tabs_mut(|tabs| tabs.select(id));
         self.follow_focus(focused);
-    }
-
-    /// Gives the window with focus a marker at its buffer's point, as a
-    /// window has one when it is not focused: hidden with its tab, it keeps
-    /// its place while the other tabs edit the buffer.
-    fn keep_focused_point(&self) {
-        let Some((id, buffer, marker)) = self.windows(|windows| {
-            let window = windows.root().window(windows.focused())?;
-            Some((window.id, window.buffer_name.clone(), window.point))
-        }) else {
-            return;
-        };
-        let kept = self.with_buffer_mut(&buffer, |buf| {
-            let at = buf.text.cursor_pos_1d();
-            match marker {
-                Some(marker) if buf.markers.set(marker, at) => marker,
-                _ => buf.markers.add_window(at),
-            }
-        });
-        if let Some(kept) = kept.filter(|kept| marker != Some(*kept)) {
-            self.windows_mut(|windows| {
-                if let Some(window) = windows.root_mut().window_mut(id) {
-                    window.point = Some(kept);
-                }
-            });
-        }
     }
 
     /// Runs HOOK, the functions added to it for every mode, with VARIABLE

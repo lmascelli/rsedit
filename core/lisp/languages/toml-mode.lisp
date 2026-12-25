@@ -1,7 +1,7 @@
 ;;; toml-mode --- TOML strings, keys, tables and continuation indentation.
 ;;;
 ;;; For the files whose names end in .toml, and Cargo.lock. User manual: the
-;;; `modes' page, and `indentation' for how it indents.
+;;; `languages' page, and `indentation' for how it indents.
 ;;; Design: `doc/architettura-editor.typ, <mod-linguaggi>`.
 
 (require 'indent)

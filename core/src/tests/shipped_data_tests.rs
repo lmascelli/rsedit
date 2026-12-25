@@ -9,6 +9,7 @@ mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, MODULE_KINDS, create_global_env};
     use crate::shipped_data::{FILES, PARTS, STAMP, STAMP_FILE, ensure_in, is_current, restore_in};
+    use crate::tests::shipped::{man_categories, man_directory};
     use risp::{Env, LispExp, Parser, eval};
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
@@ -110,10 +111,19 @@ mod tests {
             ));
         }
         expected.extend(sources(&root.join("../themes"), "themes", "lisp"));
-        expected.extend(sources(&root.join("../man"), "man", "txt"));
+        for category in man_categories() {
+            expected.extend(sources(
+                &man_directory().join(&category),
+                &format!("man/{category}"),
+                "txt",
+            ));
+        }
         for (name, text) in [
-            ("man/risp-base-index.txt", risp::BASE_FUNCTION_INDEX),
-            ("man/risp-modules.txt", risp::module::MANUAL),
+            (
+                "man/reference/risp-base-index.txt",
+                risp::BASE_FUNCTION_INDEX,
+            ),
+            ("man/lisp/risp-modules.txt", risp::module::MANUAL),
             ("include/risp_module.h", risp::module::HEADER),
         ] {
             assert!(!text.is_empty(), "{name}");

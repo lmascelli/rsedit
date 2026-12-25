@@ -1,0 +1,237 @@
+NAME
+    writing-minor-modes - a feature to turn on and off in a buffer
+
+SYNOPSIS
+    (define-minor-mode NAME LIGHTER DOC &rest BODY)
+    (define-globalized-minor-mode GLOBAL MODE TURN-ON DOC &optional ON)
+    (make-minor-mode NAME &optional LIGHTER)
+    (minor-mode-wanted-p MODE ARG)
+    (minor-mode-refusal MODE &optional BUFFER)
+
+    (buffer-role &optional BUFFER)
+    (buffer-role-derived-p ROLE ANCESTOR)
+    (define-buffer-role NAME &key :parent)
+    (set-minor-mode-policy MODE POLICY :role ROLE)
+    (minor-mode-allowed-p MODE &optional BUFFER &key :role)
+
+DESCRIPTION
+    A minor mode is keys, hooks and drawing that hold in the buffers where
+    it is on, and nowhere else. Write one for a feature you want in some
+    buffers only: M-x and its name turn it on and off, the status line says
+    when it is on, and init.lisp can ask for it in the buffers of a major
+    mode. The `modes' page has the using of them; this page has the
+    making, and the rules that say which buffers admit one.
+
+DEFINING ONE
+    `define-minor-mode' makes a minor mode, with a command of the same
+    name:
+
+        (define-minor-mode shout-mode "Shout"
+          "Upcase the words typed in this buffer.")
+
+    LIGHTER, here Shout, is what the status line shows while it is on, and
+    DOC documents the command; BODY, when there is one, runs after each
+    time the command turns the mode on or off. The keys and the hooks are
+    given as a major mode's, with the minor mode's name:
+
+        (define-key 'shout-mode "C-c u" 'upcase-word)
+        (add-hook 'shout-mode "post-self-insert-hook" 'my-shout)
+
+    `make-minor-mode' makes one with no command; `minor-mode-wanted-p' is
+    how the command reads its argument.
+
+    minor-mode-hook runs in the buffer each time a minor mode is turned on
+    or off there: a mode that draws something puts it up and takes it
+    away from there, as the last of the EXAMPLES does.
+
+A MINOR MODE IN EVERY BUFFER
+    `define-globalized-minor-mode' makes a command that turns a minor
+    mode on in every buffer at once, those open and those to come, and
+    off in all of them:
+
+        (define-globalized-minor-mode global-auto-fill-mode
+          auto-fill-mode nil
+          "Break lines as you type in every buffer.")
+
+    M-x global-auto-fill-mode then turns auto-fill-mode on everywhere, and
+    off again when it is on already; C-u 1 and C-u -1 before it mean on
+    and off, as for a minor mode's own command. From Lisp,
+    (global-auto-fill-mode 1) in init.lisp does the same, and the
+    variable of the same name says whether it is on. DOC documents both.
+
+    ON, when it is not nil, starts the global mode on: the mode is on in
+    every buffer as soon as it is defined, without a word in the echo
+    area. show-paren, whitespace, auto-revert and findings define their
+    global modes that way, global-show-paren-mode, global-whitespace-mode,
+    global-auto-revert-mode and global-findings-mode, and
+    (global-show-paren-mode -1) in init.lisp, after the modules, turns
+    show-paren-mode off everywhere.
+
+    With TURN-ON nil, as above, the mode is asked for in every buffer with
+    `minor-mode-enable', and taken back with `minor-mode-disable' when the
+    global mode is turned off: it is on before a major mode's
+    after-change-major-mode-hook runs, which can still turn it off in the
+    buffers of that mode.
+
+    Otherwise TURN-ON chooses the buffers. It names a function of no
+    arguments, which is called with each buffer current and turns the
+    mode on there, or leaves it off; the EXAMPLES have one that takes
+    only the buffers visiting a file. It runs after the major mode's
+    hooks, for every buffer made. Write it with `minor-mode-on' and
+    not with the mode's own command, which says in the echo area what it
+    did, for every buffer made. It is the name of a function, as for a
+    hook: a lambda is refused.
+
+    Off means off everywhere: turning the global mode off turns the mode off
+    in the buffers that had it on by hand, or from `minor-mode-enable', as
+    well. What `minor-mode-enable' asked for one major mode stays, for the
+    buffers of that mode made from then on. While it is on, a buffer can still
+    turn the mode off for itself, and has it back with its next major mode, or
+    the next time the global mode is turned on.
+
+BUFFER ROLES
+    Besides its major mode, every buffer has a role, which says what the
+    buffer is for: editing, for a file or *scratch*; prompt, for the line a
+    question is answered on; completion, for the list of candidates; view,
+    for something to look at; document-view, for a text to read, which is
+    a view; and terminal, for a program in a terminal, which takes the
+    keys. A buffer gets its role when it is made, before any of its
+    hooks runs, and keeps it whatever its major mode becomes. (buffer-role)
+    says which it is, and `buffer-role-derived-p' whether a role is another
+    or derives from it.
+
+    The role is given where the buffer is made: :role to `buffer-create'
+    and `make-floating-window', editing when it is not given, and to
+    `minibuffer-read', prompt when it is not. What the editor makes has
+    the role it is for: a file, *scratch* and the *risp* buffer are
+    editing; the prompt, floating or not and whatever its major mode, an
+    incremental search's included, is prompt; the list of candidates, at a
+    prompt or in a buffer, is completion; the help and the manual pages are
+    document-view; Dired, the buffer list, the theme list, the findings
+    list, the results of occur and grep, a build's output and a shell
+    command's, the logs and locations of LSP, *Messages* and *Backtrace*
+    are view; the buffer of `term-start' is terminal, as the term page
+    says.
+
+    The role decides which minor modes the buffer admits. An editing
+    buffer admits every one; the other roles admit only those permitted
+    for them, and document-view, where it has no rule of its own, those
+    permitted for view. Of two rules for the same role, the one in your
+    configuration wins over the one the editor ships with. read-only-mode
+    goes in every role, and vim-mode in no terminal, whatever the rules
+    say: it would take the keys the program waits for.
+
+    The editor ships with three permissions: show-paren-mode in prompt, so
+    that the brackets of an expression typed at M-: pair; visual-line-mode
+    in document-view, so that the help and the manual pages wrap under
+    global-visual-line-mode; and vim-mode in view, so that M-x vim-mode
+    gives Vim's keys to a listing or the help, as the `vim' page says. Every
+    other minor mode it ships -- electric-indent-mode, electric-pair-mode,
+    whitespace-mode, auto-revert-mode, findings-mode, hl-line-mode,
+    display-line-numbers-mode, auto-fill-mode, overwrite-mode, subword-mode,
+    lsp-mode and the others -- has no rule, and so goes in editing buffers
+    only. lsp-mode asks, besides, for a file and a server for its major
+    mode, as before.
+
+    A minor mode the role does not admit is not turned on: its command
+    says why in the echo area and does nothing else, `minor-mode-on'
+    returns nil, as it does for a mode on already, and
+    `minor-mode-refusal' returns the reason, or nil where the mode is
+    admitted. A rule of `minor-mode-enable' and a global mode pass such a
+    buffer over without a word, and a global mode does not call its
+    TURN-ON there. A mode permitted later is admitted from the next time
+    it is asked for; one no longer admitted is turned off in the buffers
+    where it was on, running its hook as for any other way off.
+
+YOUR OWN ROLES AND RULES
+    (define-buffer-role NAME :parent ROLE) makes a role of your own,
+    deriving from ROLE, and returns NAME. A buffer of it answers for a
+    minor mode as the nearest role of its lineage with a rule for that
+    mode, its own first; with no rule anywhere, a role that derives from
+    editing admits the mode and any other does not. Without :parent the
+    role is a root of its own, open to nothing that is not permitted for
+    it. Defining a role again the same way changes nothing, and so does
+    loading the same configuration twice; defining it with another
+    parent is an error, the roles the editor ships included, since a
+    buffer keeps its role for life. A parent that is no role, a keyword
+    given twice or one it does not take is an error too, and nothing is
+    defined.
+
+    (set-minor-mode-policy MODE POLICY :role ROLE) is your rule for MODE
+    in ROLE, and in the roles that derive from it and have none of their
+    own. POLICY is allow, deny or inherit: inherit takes your rule for
+    ROLE back, so that the one the editor ships for ROLE, if any, or else
+    the role ROLE derives from, decides. For the same role your rule wins
+    over the editor's. An allow turns nothing on: the mode is admitted
+    from the next time it is asked for. A deny turns MODE off, with its
+    hook, wherever it is on and no longer admitted. MODE must be a minor
+    mode and ROLE a role; a call wrong anywhere changes nothing.
+    (minor-mode-allowed-p MODE) says whether the current buffer admits
+    MODE, of another buffer when it is given one, and of a role with
+    :role.
+
+    Suppose your logs are read in a mode of your own, and you want the
+    line under the cursor lit there, as in no other view. Give the log
+    buffers a role of their own, deriving from view, so that whatever
+    view admits they admit too, and permit hl-line-mode in it alone:
+
+        ;; init.lisp
+        (define-buffer-role 'log-view :parent 'view)
+        (set-minor-mode-policy 'hl-line-mode 'allow :role 'log-view)
+        (make-mode 'log-mode)
+        (minor-mode-enable 'hl-line-mode 'log-mode)
+
+        (defcommand open-log () nil
+          "Show the log buffer."
+          (switch-to-buffer
+           (buffer-create "*log*" :mode 'log-mode :role 'log-view)))
+
+    (minor-mode-allowed-p 'hl-line-mode :role 'log-view) is then t, and
+    with :role 'view nil: the rule is log-view's, and a view has none of
+    its parent's. hl-line-mode comes on in *log* with log-mode, since
+    log-view admits it, and not in a buffer of log-mode made with :role
+    'view. A rule given to view later reaches log-view as well,
+    wherever log-view has none of its own. Taking the permission back,
+    with (set-minor-mode-policy 'hl-line-mode 'deny :role 'log-view),
+    turns hl-line-mode off in *log* at once.
+
+EXAMPLES
+    A command that numbers the lines of every buffer visiting a file,
+    and of no other, and that command run at startup:
+
+        (defun my-number-files ()
+          (if (buffer-file-name)
+              (minor-mode-on 'display-line-numbers-mode)))
+        (define-globalized-minor-mode my-number-files-mode
+          display-line-numbers-mode my-number-files
+          "Number the lines of every buffer visiting a file.")
+        (my-number-files-mode 1)
+
+    A minor mode that draws: it lights every TODO of the buffer while it
+    is on, again at each save, and takes the marks off when turned off.
+    The two functions work whoever turns the mode on, a command or
+    init.lisp:
+
+        (define-minor-mode todo-mode "Todo"
+          "Show the word TODO in the face of a warning in this buffer.")
+
+        (defun todo-mode-show ()
+          (remove-overlays 'todo-mode)
+          (save-excursion
+            (goto-char (point-min))
+            (while (re-search-forward "\\bTODO\\b" nil t)
+              (make-overlay (match-beginning 0) (match-end 0)
+                            'warning 10 'todo-mode))))
+
+        (defun todo-mode-changed ()
+          (if (minor-mode-p 'todo-mode)
+              (todo-mode-show)
+            (remove-overlays 'todo-mode)))
+
+        (add-hook 'todo-mode "minor-mode-hook" 'todo-mode-changed)
+        (add-hook 'todo-mode "after-save-hook" 'todo-mode-show)
+        (minor-mode-enable 'todo-mode 'markdown-mode)
+
+SEE ALSO
+    modes, writing-modes, writing-commands, hooks, keymaps, overlays,
+    buffers-from-lisp

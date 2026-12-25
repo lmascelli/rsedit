@@ -2,7 +2,7 @@
 ;;;
 ;;; c-mode is for the files whose names end in .c and .h, cpp-mode for .cpp,
 ;;; .hpp, .cc, .hh, .cxx, .hxx, .c++, .h++, .C, .H, .ipp, .tpp, .ixx and
-;;; .cppm. User manual: the `modes' page, and `indentation' for how they
+;;; .cppm. User manual: the `languages' page, and `indentation' for how they
 ;;; indent.
 ;;; Design: `doc/architettura-editor.typ, <mod-linguaggi>`.
 

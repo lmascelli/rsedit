@@ -644,14 +644,14 @@ pub const CLOSE_FLOATING_WINDOW_DOC: &str = "(close-floating-window): Close the 
 primitive!(close_floating_window, _args, _env, ctx, {
     // TODO(improve): only the newest floating window can be closed, not one
     // named by its id.
-    let restore_id = ctx.windows_mut(|windows| {
-        windows
-            .floating_mut()
-            .pop()
-            .map(|f| f.previous_focused_window_id)
+    let closed = ctx.windows_mut(|windows| {
+        let edited = windows.edited();
+        let float = windows.floating_mut().pop()?;
+        Some((edited, float.previous_focused_window_id))
     });
     // With none open, nothing happens: there is no focus to give back.
-    if let Some(restore_id) = restore_id {
+    if let Some((edited, restore_id)) = closed {
+        ctx.keep_point_of(edited);
         ctx.set_focused_window_id(restore_id);
     }
     Ok(ELispExp::nil())

@@ -9,11 +9,11 @@ mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, SETTINGS, create_global_env};
     use crate::tests::shipped::{
-        default_modules, editor_functions, is_private, load_default_modules, man_pages,
-        module_variables,
+        BUILT_PAGE, BUILT_PAGE_CATEGORY, categorized_man_pages, default_modules, editor_functions,
+        is_private, load_default_modules, man_directory, man_page, man_pages, module_variables,
     };
     use risp::{Env, LispExp, Parser, VARIABLE_DOCUMENTATION, eval};
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
 
     type Ctx = EditorState<GapBuffer>;
@@ -98,6 +98,54 @@ mod tests {
         Some((keys.to_string(), command.to_string()))
     }
 
+    /// The name of the command KEYS run in a buffer in MODE.
+    fn command_of(keys: &str, mode: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> String {
+        // The mode of the buffer the keys would be typed into is what
+        // decides the walk, so a claim about a mode is checked in one.
+        ctx.with_current_buffer_mut(|buf| buf.current_mode = mode.to_string());
+        // A bare symbol from Rust, a one-element form from `define-key'.
+        let found = run(
+            &format!(
+                r#"(let ((target (nth 1 (key-binding "{}"))))
+                     (if (listp target) (car target) target))"#,
+                // `M-\` is a real binding, and a backslash in a Lisp string
+                // literal is an escape -- so the key has to be written the
+                // way the reader of the string will take it.
+                keys.replace('\\', "\\\\")
+            ),
+            env,
+            ctx,
+        );
+        match found {
+            LispExp::Symbol(name) => name.to_string(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_page_is_in_one_category() {
+        // The reader and SEE ALSO know a page by its name alone, so two
+        // categories cannot both have one; and the build installs what is in
+        // the categories' directories, so a page beside them goes nowhere.
+        let mut categories: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for page in categorized_man_pages() {
+            categories.entry(page.name).or_default().push(page.category);
+        }
+        assert!(categories.len() > 50, "{} pages", categories.len());
+        categories.retain(|_, found| found.len() > 1);
+        assert!(
+            categories.is_empty(),
+            "in several categories: {categories:?}"
+        );
+        let dir = man_directory();
+        let beside: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|why| panic!("{}: {why}", dir.display()))
+            .map(|entry| entry.expect("a directory entry").path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "txt"))
+            .collect();
+        assert!(beside.is_empty(), "in no category: {beside:?}");
+    }
+
     #[test]
     fn every_key_a_page_teaches_runs_what_it_says() {
         let (ctx, env) = editor();
@@ -115,27 +163,8 @@ mod tests {
         );
         let mut wrong = Vec::new();
         for claim in &claims {
-            // The mode of the buffer the keys would be typed into is what
-            // decides the walk, so a claim about a mode is checked in one.
             let mode = claim.mode.as_deref().unwrap_or("fundamental-mode");
-            ctx.with_current_buffer_mut(|buf| buf.current_mode = mode.to_string());
-            // A bare symbol from Rust, a one-element form from `define-key'.
-            let found = run(
-                &format!(
-                    r#"(let ((target (nth 1 (key-binding "{}"))))
-                         (if (listp target) (car target) target))"#,
-                    // `M-\` is a real binding, and a backslash in a Lisp
-                    // string literal is an escape -- so the key has to be
-                    // written the way the reader of the string will take it.
-                    claim.keys.replace('\\', "\\\\")
-                ),
-                &env,
-                &ctx,
-            );
-            let found = match found {
-                LispExp::Symbol(name) => name.to_string(),
-                other => format!("{other:?}"),
-            };
+            let found = command_of(&claim.keys, mode, &env, &ctx);
             if found != claim.command {
                 wrong.push(format!(
                     "{}: {} is {found}, not {}",
@@ -154,13 +183,8 @@ mod tests {
     #[test]
     fn every_page_a_page_points_at_exists() {
         let pages = man_pages();
-        // The index of Risp's functions is a page of the editor too, though
-        // not laid out as these are.
-        let known: BTreeSet<&str> = pages
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .chain(["risp-base-index"])
-            .collect();
+        let mut known: BTreeSet<&str> = pages.iter().map(|(name, _)| name.as_str()).collect();
+        known.insert(BUILT_PAGE);
         let mut missing = Vec::new();
         for (page, body) in &pages {
             for named in see_also(body) {
@@ -250,37 +274,73 @@ mod tests {
         }
     }
 
+    // ----------------------------------------------------------------
+    // The index
+    // ----------------------------------------------------------------
+
     #[test]
-    fn the_guide_lists_every_page_there_is() {
+    fn the_index_lists_every_page_under_its_category() {
         // So that a page written and not listed is a test failure rather than
-        // a page nobody finds.
-        let pages = man_pages();
-        let guide = &pages
-            .iter()
-            .find(|(name, _)| name == "guide")
-            .expect("the guide")
-            .1;
-        // The index entries, not the whole text: the SEE ALSO at the foot is
-        // not the reader finding a page.
-        let listed: BTreeSet<&str> = guide
-            .lines()
-            .filter(|line| line.starts_with("        "))
-            .filter_map(|line| line.split_whitespace().next())
-            .collect();
-        let mut unlisted = Vec::new();
-        for (page, _) in &pages {
-            if page == "guide" {
-                continue;
-            }
-            if !listed.contains(page.as_str()) {
-                unlisted.push(page.as_str());
-            }
+        // a page nobody finds, and one moved is moved in the index too.
+        let mut categories: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for page in categorized_man_pages() {
+            categories
+                .entry(page.category)
+                .or_default()
+                .insert(page.name);
         }
-        assert!(
-            unlisted.is_empty(),
-            "the guide does not mention: {}",
-            unlisted.join(", ")
-        );
+        categories
+            .entry(BUILT_PAGE_CATEGORY.to_string())
+            .or_default()
+            .insert(BUILT_PAGE.to_string());
+        let index = man_page("index");
+        for (category, pages) in categories {
+            // An entry is a page's name eight spaces in, and what it is about.
+            let listed: BTreeSet<String> = section(&index, &category.to_uppercase())
+                .lines()
+                .filter_map(|line| line.strip_prefix("        "))
+                .filter_map(|line| line.split_whitespace().next())
+                .map(str::to_string)
+                .collect();
+            assert_eq!(listed, pages, "the entries under {category} in the index");
+        }
+    }
+
+    #[test]
+    fn the_index_says_which_key_does_a_task_and_which_page_has_it() {
+        let (ctx, env) = editor();
+        let synopses = synopses(&env, &ctx);
+        let mut count = 0;
+        let mut wrong = Vec::new();
+        for line in section(&man_page("index"), "WHAT DO YOU WANT TO DO").lines() {
+            // A task, a key or M-x and a command, and a page, two spaces or
+            // more between them.
+            let Some(entry) = line.strip_prefix("        ") else {
+                continue;
+            };
+            let fields: Vec<&str> = entry
+                .split("  ")
+                .map(str::trim)
+                .filter(|field| !field.is_empty())
+                .collect();
+            let [task, keys, page] = fields[..] else {
+                panic!("not a task, a key and a page: {line:?}");
+            };
+            let command = match keys.strip_prefix("M-x ") {
+                Some(command) => command.to_string(),
+                None => command_of(keys, "fundamental-mode", &env, &ctx),
+            };
+            let home = synopses
+                .iter()
+                .find(|(_, names)| names.contains(&command))
+                .map(|(page, _)| page.as_str());
+            if home != Some(page) {
+                wrong.push(format!("{task}: {keys} runs {command}, on {home:?}"));
+            }
+            count += 1;
+        }
+        assert!(count > 30, "the tasks are not being found: {count}");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     // ----------------------------------------------------------------
@@ -309,11 +369,7 @@ mod tests {
     fn the_module_list_is_the_one_init_lisp_loads() {
         // A list line is a module name, two spaces or more, and what it adds;
         // the prose above the list has single spaces between its words.
-        let rsedit = man_pages()
-            .into_iter()
-            .find(|(name, _)| name == "rsedit")
-            .expect("the rsedit page")
-            .1;
+        let rsedit = man_page("rsedit");
         let listed: Vec<String> = section(&rsedit, "MODULES")
             .lines()
             .filter_map(|line| {
@@ -436,11 +492,7 @@ mod tests {
             .iter()
             .flat_map(|(page, names)| names.iter().map(move |name| (name.as_str(), page.as_str())))
             .collect();
-        let index = man_pages()
-            .into_iter()
-            .find(|(name, _)| name == "editing-index")
-            .expect("the editing index")
-            .1;
+        let index = man_page("editing-index");
         // An entry is a name eight spaces in; the page it is on is the one
         // the last line ending in "page:" named, within the same section.
         let mut page: Option<String> = None;
@@ -475,7 +527,20 @@ mod tests {
         let missing: Vec<String> = synopses
             .iter()
             .filter(|(page, _)| {
-                ["editing", "killing", "rectangles", "indentation"].contains(&page.as_str())
+                [
+                    "moving",
+                    "editing",
+                    "lines",
+                    "pairs",
+                    "visual-aids",
+                    "killing",
+                    "rectangles",
+                    "indentation",
+                    "narrowing",
+                    "folding",
+                    "text-from-lisp",
+                ]
+                .contains(&page.as_str())
             })
             .flat_map(|(_, names)| names)
             .filter(|name| env.get_function(name).is_some() && !listed.contains(*name))

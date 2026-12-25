@@ -338,7 +338,7 @@ mod tests {
         assert_says(&page, "(save-match-data &rest body)");
         assert_says(&page, "A macro");
         assert_says(&page, "Run BODY, then put the match data back");
-        assert_says(&page, "Manual: regexps");
+        assert_says(&page, "Manual: matching-from-lisp");
         assert!(!page.contains("is not a function"), "{page}");
     }
 
@@ -917,9 +917,10 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("rsedit-help-manual-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("the pages directory");
+        let category = dir.join("category");
+        std::fs::create_dir_all(&category).expect("the pages directory");
         std::fs::write(
-            dir.join("demo.txt"),
+            category.join("demo.txt"),
             "NAME\n    demo - a page for the test\n\nSYNOPSIS\n    (insert &rest STRINGS)\n    \
              help-key\n\nDESCRIPTION\n    Nothing more.\n",
         )
@@ -1108,7 +1109,7 @@ mod tests {
             r#"
         (make-keymap 'tools-map)
 
-        (define-prefix nil "C-z" 'tools-map)
+        (define-prefix nil "C-q" 'tools-map)
 
         (define-map-key 'tools-map "a" 'forward-char)
         "#,
@@ -1116,15 +1117,15 @@ mod tests {
             &ctx,
         );
 
-        press('z', true, &ctx, &env);
+        press('q', true, &ctx, &env);
         press('h', true, &ctx, &env);
 
         let page = page(&ctx);
 
-        assert_says(&page, "C-z continues with:");
+        assert_says(&page, "C-q continues with:");
         assert_says(&page, "Named keymap: tools-map");
-        assert_says(&page, "Prefixes: C-z");
-        assert_says(&page, "C-z a");
+        assert_says(&page, "Prefixes: C-q");
+        assert_says(&page, "C-q a");
         assert_says(&page, "forward-char");
     }
 
@@ -1136,7 +1137,7 @@ mod tests {
             r#"
         (make-keymap 'tools-map)
 
-        (define-prefix nil "C-z" 'tools-map)
+        (define-prefix nil "C-q" 'tools-map)
         (define-prefix nil "<f8>" 'tools-map)
 
         (define-map-key 'tools-map "a" 'forward-char)
@@ -1145,13 +1146,13 @@ mod tests {
             &ctx,
         );
 
-        press('z', true, &ctx, &env);
+        press('q', true, &ctx, &env);
         press('h', true, &ctx, &env);
 
         let page = page(&ctx);
 
         assert_says(&page, "Named keymap: tools-map");
-        assert_says(&page, "Prefixes: <f8>, C-z");
+        assert_says(&page, "Prefixes: <f8>, C-q");
     }
 
     #[test]

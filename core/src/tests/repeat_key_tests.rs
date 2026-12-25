@@ -132,11 +132,48 @@ mod tests {
         press(&ctx, &env, 'u', false);
         assert_eq!(contents(&ctx), "a");
 
-        run("(redo)", &env, &ctx);
-        // Through the keyboard so the offer is installed.
-        let before = contents(&ctx);
-        press(&ctx, &env, 'r', false);
-        assert_ne!(contents(&ctx), before, "r should have redone something");
+        press(&ctx, &env, 'x', true);
+        press(&ctx, &env, 'U', false);
+        assert_eq!(contents(&ctx), "ab");
+        press(&ctx, &env, 'U', false);
+        assert_eq!(contents(&ctx), "abc");
+    }
+
+    #[test]
+    fn u_after_c_z_is_the_first_letter_of_a_word() {
+        // C-z is pressed again to undo again, and offers nothing.
+        let (ctx, env) = editor();
+        typed(&ctx, &env, "abc");
+        press(&ctx, &env, 'z', true);
+        press(&ctx, &env, 'z', true);
+        assert_eq!(contents(&ctx), "a");
+        press(&ctx, &env, 'u', false);
+        assert_eq!(contents(&ctx), "au");
+    }
+
+    #[test]
+    fn a_key_offers_its_letter_whatever_is_held_with_it() {
+        // M-d d d, the example of `define-repeat-key'.
+        let (ctx, env) = editor();
+        run(
+            r#"(define-repeat-key 'kill-word "d")
+               (insert "one two three four") (goto-char 0)"#,
+            &env,
+            &ctx,
+        );
+        ctx.handle_key_event(
+            KeyEvent {
+                code: KeyCode::Char('d'),
+                modifiers: KeyModifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+            },
+            &env,
+        );
+        press(&ctx, &env, 'd', false);
+        press(&ctx, &env, 'd', false);
+        assert_eq!(contents(&ctx), " four");
     }
 
     #[test]

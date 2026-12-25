@@ -62,8 +62,9 @@ applicate.
 #ref-table(
   columns: (3.4cm, 4.4cm, 1fr),
   header: ([Chi], [Dove guarda], [Che cosa cerca]),
+  [Chi non conosce l'editor], [la pagina `tutorial`, poi `index`], [una cosa alla volta da provare; dove si legge il resto],
   [Chi usa l'editor], [i manpage: `C-h m`, `M-x manpage`], [come si fa una cosa, con esempi da copiare; i tasti; i limiti],
-  [Chi configura l'editor o scrive moduli Lisp], [i manpage e le docstring: `C-h f`, `C-h v`], [in più, la firma esatta di una funzione e il nome di una variabile],
+  [Chi configura l'editor o scrive moduli Lisp], [i manpage della categoria `lisp` e le docstring: `C-h f`, `C-h v`], [in più, la firma esatta di una funzione, il nome di una variabile, che cosa gira quando],
   [Chi sviluppa il Rust], [il manuale in `doc/`, il rustdoc, i commenti], [come è fatto il codice, perché, dove intervenire],
   [Chi indaga un difetto], [`doc/rapporto-problemi.typ`, `git log`], [che cosa è già noto, quando un comportamento è cambiato],
 )
@@ -74,10 +75,12 @@ applicate.
   columns: (5.1cm, 4.3cm, 1fr),
   header: ([Informazione], [Casa], [Altrove]),
   [Che cosa fa una funzione, un comando o una variabile: firma, argomenti, valore], [la sua docstring], [la SYNOPSIS della sua pagina la elenca; `C-h f` aggiunge il rimando alla pagina],
+  [Quali funzioni e variabili ci sono], [le SYNOPSIS e le docstring], [la pagina `functions`, che un test scrive e controlla],
   [Come si usa una funzionalità: concetti, combinazioni, esempi, limiti], [il manpage del suo argomento], [nessuna copia nelle docstring],
+  [Come l'editor esegue il Lisp: che cosa gira quando, in che ordine, su quale thread], [la pagina `internals`], [il manuale per sviluppatori spiega i meccanismi in Rust e le ragioni],
   [I tasti], [i keymap dei moduli Lisp], [le sezioni KEYS delle pagine, controllate da un test; `C-h b` li calcola],
   [I moduli caricati e il loro ordine], [`DEFAULT_INIT_LISP` in `editor/boot.rs`], [la sezione MODULES di `rsedit.txt`, controllata; `build.rs` e i test non ne tengono una propria],
-  [L'elenco delle pagine], [la directory `man/`], [l'indice di `guide.txt`, controllato; i test leggono la directory],
+  [L'elenco delle pagine e le loro categorie], [la directory `man/`, una cartella per categoria], [l'indice di `index.txt`, controllato; i test leggono le cartelle],
   [Dove l'editor tiene i suoi file: configurazione, cache, log], [il codice, `paths.rs`], [la pagina `configuration`, per l'utente],
   [La struttura: moduli, tipi principali, thread, lock, flussi], [il manuale per sviluppatori, `doc/architettura-editor.typ`], [la documentazione di modulo: poche righe e il rimando],
   [Perché il codice è fatto così], [le decisioni del capitolo del manuale], [nel codice, al più una riga e il rimando],
@@ -110,7 +113,7 @@ applicate.
 
 #figure(
   canvas(height: 6.3cm)[
-    #node(2.0cm, 1.3cm, 3.4cm, 1.3cm, [*manpage* \ `man/*.txt` \ l'uso completo, gli esempi], fill: user-fill)
+    #node(2.0cm, 1.3cm, 3.4cm, 1.3cm, [*manpage* \ `man/*/*.txt` \ l'uso completo, gli esempi], fill: user-fill)
     #node(6.1cm, 1.3cm, 3.4cm, 1.3cm, [*docstring* \ `C-h f`, `C-h v` \ firma ed esempio breve], fill: user-fill)
     #node(10.2cm, 1.3cm, 3.4cm, 1.3cm, [*rustdoc* \ `///`, `//!` \ il contratto di ogni elemento])
     #node(14.2cm, 1.3cm, 3.4cm, 1.3cm, [*git* \ i messaggi di commit \ la storia], fill: paper)
@@ -150,16 +153,40 @@ per chi usa l'editor: ogni nome pubblico --- funzione, comando, variabile,
 modo --- ha una pagina-casa che lo elenca nella SYNOPSIS e ne spiega l'uso.
 Una docstring non contiene niente che manchi alla pagina.
 
+Le pagine stanno in cartelle, una per categoria, e l'indice, `index`, le
+elenca sotto la loro categoria nell'ordine in cui un lettore le incontra: da
+ciò che serve per cominciare a ciò che si consulta soltanto. Una pagina si
+chiede con il suo nome, senza la cartella, e un nome non si ripete. Un
+argomento che ha da dire sia a chi scrive testo sia a chi scrive Lisp ha due
+pagine, come `windows` e `windows-from-lisp`: nella prima i comandi e i loro
+tasti, nella seconda le funzioni, e ciascuna rimanda all'altra. Tre pagine non
+seguono un argomento:
+
+- *`tutorial`* è per chi non conosce l'editor: una cosa da provare alla volta,
+  a partire da uno schermo vuoto. Non spiega niente per intero, e ogni sezione
+  finisce con la pagina che lo fa.
+- *`internals`* dice i meccanismi come li vede il Lisp: che cosa succede
+  all'avvio, da un tasto al suo comando, tra un comando e l'altro. Le
+  strutture del Rust restano nel manuale per sviluppatori.
+- *`functions`* ha una voce per ogni nome pubblico, con la prima frase della
+  sua docstring. La scrive un test, `functions_page_tests`: dopo una modifica a
+  una SYNOPSIS, a una docstring, a un tasto o all'indice, si esegue con
+  `MAN_BLESS=1` e la pagina entra nello stesso commit. Non si modifica a mano.
+
+Le sezioni di una pagina:
+
 - *SYNOPSIS* elenca i nomi di cui la pagina è la casa: `(nome ARGOMENTI)` per
   funzioni e comandi, il nome da solo per le variabili. Ogni nome pubblico
   compare nella SYNOPSIS di una sola pagina. Da qui `C-h f` e `C-h v`
   ricavano il rimando «Manual:», che quindi non si scrive a mano.
-- *EXAMPLES* c'è in ogni pagina: esempi completi, che si possono incollare in
-  `init.lisp` o in `M-:`, ciascuno preceduto da una frase che dice a che cosa
-  serve.
+- *EXAMPLES* c'è in ogni pagina che è la casa di qualche nome: esempi
+  completi, ciascuno preceduto da una frase che dice a che cosa serve. Prima
+  ciò che fa chi usa l'editor, come tasti da premere; poi ciò che si incolla in
+  `init.lisp` o in `M-:`; poi il Lisp per chi scrive moduli. Il Lisp è
+  rientrato di otto spazi, e un nome che sceglie il lettore comincia con `my-`.
 - *KEYS* e *KEYS IN … MODE* elencano i tasti: le controlla `guide_tests`.
 - Le sezioni intermedie seguono ciò che il lettore vuole fare, non la
-  struttura del codice. Il funzionamento interno va nel manuale per
+  struttura del codice. Il funzionamento interno del Rust va nel manuale per
   sviluppatori; la pagina dice ciò che l'utente vede e può fare, limiti
   compresi.
 - In inglese, righe entro 78 colonne, intestazioni in maiuscolo a colonna 0 e
@@ -338,7 +365,11 @@ che cosa c'era prima e quale scheda chiude.
   header: ([Copia], [Fonte], [Test]),
   [le sezioni KEYS], [i keymap], [`guide_tests`],
   [i SEE ALSO], [la directory `man/` e le funzioni], [`guide_tests`],
-  [l'indice di `guide.txt`], [la directory `man/`], [`guide_tests`],
+  [l'indice di `index.txt`: le pagine per categoria e la tabella dei compiti], [le cartelle di `man/`, i keymap], [`guide_tests`],
+  [la pagina `editing-index`], [le SYNOPSIS], [`guide_tests`],
+  [la pagina `functions`], [le SYNOPSIS, le docstring, i keymap], [`functions_page_tests`, che con `MAN_BLESS=1` la riscrive],
+  [il Lisp degli esempi delle pagine], [le funzioni definite], [`manual_examples_tests`: che si legga, e che ciò che chiama ci sia],
+  [la tabella dei tasti che un terminale non manda, in `keymaps`], [`KeyEvent::arrives_from_a_terminal`], [`terminal_keys_tests`],
   [la prima riga delle docstring delle primitive], [il nome della primitiva], [`doc_faithfulness_tests`],
   [la sezione MODULES di `rsedit.txt`], [`DEFAULT_INIT_LISP`], [`guide_tests`],
   [le SYNOPSIS], [i nomi definiti], [`guide_tests`],
@@ -349,18 +380,21 @@ che cosa c'era prima e quale scheda chiude.
   [gli estratti del manuale], [i file sorgente], [`doc_pointer_tests` (che il file esista)],
 )
 
-Un test non ammette eccezioni, tranne una: i nomi che pagine e docstring
-citano e che non sono funzioni né variabili dell'editor, e non devono esserlo
---- le forme speciali del Lisp, gli hook, i simboli che una funzione prende o
-restituisce, i nomi di Emacs dove il testo confronta i due ---, elencati in
-`core/src/tests/doc_exceptions/quoted_elsewhere.txt`. Un nome che nessuno cita
-più si toglie dall'elenco.
+Un test non ammette eccezioni, tranne due elenchi. Il primo ha i nomi che
+pagine e docstring citano e che non sono funzioni né variabili dell'editor, e
+non devono esserlo --- le forme speciali del Lisp, gli hook, i simboli che una
+funzione prende o restituisce, i nomi di Emacs dove il testo confronta i due
+---, ed è `core/src/tests/doc_exceptions/quoted_elsewhere.txt`. Il secondo ha
+le poche liste degli esempi che non sono chiamate, ed è in
+`manual_examples_tests`. Un nome che nessuno cita più si toglie dall'elenco.
 
 == La lista di controllo di ogni patch <lista>
 
 #key[
   - Comportamento visibile cambiato → la pagina, con i suoi esempi.
   - Nome pubblico nuovo → la docstring e la SYNOPSIS della sua pagina.
+  - Docstring, SYNOPSIS o tasto cambiati → la pagina `functions`, riscritta con
+    `MAN_BLESS=1`.
   - Struttura, thread o lock cambiati → il capitolo del manuale e il suo
     diagramma.
   - Una scelta non ovvia → una voce tra le decisioni.

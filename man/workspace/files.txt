@@ -1,0 +1,310 @@
+NAME
+    files - opening, saving, and leaving
+
+SYNOPSIS
+    (find-file PATH)
+    (save-buffer)
+    (write-file PATH)
+    (save-some-buffers &optional AFTER)
+    (revert-buffer)
+    (auto-revert-mode &optional ARG)
+    (global-auto-revert-mode &optional ARG)
+    watch-file-interval
+
+    (buffer-file-coding)
+    (set-buffer-file-coding CODING)
+    (revert-buffer-with-coding CODING)
+    (set-buffer-file-eol EOL)
+
+    (pwd)
+    (cd DIRECTORY &optional GLOBAL)
+
+    (quit)
+    (quit-without-saving)
+    confirm-kill-processes
+
+DESCRIPTION
+    Opening a file reads it into a buffer. From then on you are editing the
+    buffer, and the file on disk stays as it was until you save.
+
+        C-x C-f         open a file, or make one
+        C-x C-s         save this buffer
+        C-x C-w         save it under another name, and edit that
+        C-x C-c         quit, asking about anything unsaved
+
+    What the editor keeps for the day it stops without being asked, and
+    what it does while a disk does not answer, is on the `recovery' page.
+    Browsing a directory is on the `dired' page, and finding a file by a
+    part of its name, anywhere in a project, on the `project' page.
+
+OPENING
+    C-x C-f asks for a path, and Tab completes it; after a directory, Tab
+    lists what is in it. The question starts in the directory of the file
+    you are in, so a file beside it is only its name away; a path from the
+    root or from ~ can be typed after it, and takes its place. The buffer
+    is named after the file. Two files with the same name in different
+    directories get different buffers: see `buffers' for what tells them
+    apart. Opening a file already visited goes back to its buffer.
+
+    A file opened before opens where point was when it was left, and M-g r
+    opens one of the files opened before, chosen from a list: the `session'
+    page says how both are remembered from one run to the next.
+
+    A path that does not exist gives an empty buffer that remembers where it
+    belongs, and the echo area says "(New file)". Nothing is written until
+    you save, so killing the buffer instead leaves no trace. The directory
+    has to be there by the time you save: M-! mkdir -p and its name makes
+    it, or + in the directory's listing (see `dired').
+
+    A directory is shown by dired: see the `dired' page.
+
+    A name such as /ssh:dev:~/notes.txt is a file on another machine: see
+    the `remote' page. C-x C-f connects to it first when it is not
+    connected, saying "Connecting to /ssh:dev:...", and opens the file once
+    the connection is open; you can go on working meanwhile. Its ~ is the
+    home over there, and the buffer visits the name with the home written
+    out.
+
+    Tab completes the machine too: after /ssh:, the hosts ~/.ssh/config
+    names and ~/.ssh/known_hosts knows, each as /ssh:HOST:, and after
+    that, the names in the home over there. Completion asks the machine
+    at the first Tab and not at the next: what it was told is kept for a
+    moment, as the `remote' page says under QUESTIONS ANSWERED AT ONCE.
+
+SAVING
+    C-x C-s writes the buffer to its file. C-x C-w writes it to another
+    path and visits that from then on: the buffer takes the new file's
+    name, its mode is chosen again from that name, and the old file is left
+    as it was. C-x C-w refuses a path another buffer is already visiting.
+
+    A save is whole or not at all: the new text is written beside the file,
+    with its permissions, and only then takes its place, so a save that
+    stops halfway -- a full disk, the power gone -- leaves the file as it
+    was. A symbolic link stays a link, and a file with other names, or
+    owned by somebody else, is written in place so that it stays so.
+
+    A file on another machine is saved there in the same way, the checks
+    made by that machine's clock; its recovery copy stays on this one. C-x
+    C-s and C-x C-w connect first when the machine is not connected, as C-x
+    C-f does. When the connection ends while a file is being written,
+    nobody can say whether it was: the save says the file may or may not
+    have been written, the status line shows Outcome uncertain, the buffer
+    stays modified and its recovery copy is kept. Save again once
+    connected.
+
+    In a buffer with `whitespace-cleanup-mode' on, a save first takes away
+    the spaces at the ends of lines: see the `visual-aids' page. To have
+    something of your own done before each save, or after it, add it to
+    before-save-hook or to after-save-hook, as the EXAMPLES do; what the
+    two may do is on the `files-from-lisp' page.
+
+SAVING MORE THAN ONE BUFFER
+    M-x save-some-buffers offers each buffer with unsaved changes that is
+    visiting a file:
+
+        y               save this one
+        n               leave it
+        !               save this one and every one left
+        q               stop asking
+        C-g, Escape     stop everything and say "Quit"
+
+    The question takes only those keys: anything else does nothing while
+    it is up. q goes on to what was asked for after the questions, and C-g
+    does not: C-g at one of the questions of C-x C-c stays in the editor.
+
+WHEN THE FILE CHANGES UNDER YOU
+    Something else writing a file you have open -- a build, a branch
+    switch, another editor -- is noticed within a few seconds. A buffer
+    with no unsaved changes is read again on its own, and the log says so.
+    A buffer with unsaved changes is left alone and marked: the next C-x C-s
+    asks before writing over what is on disk now.
+
+    M-x revert-buffer reads the file again on purpose, asking first when
+    there is something unsaved to lose. The undo history and the mark go
+    with the old text.
+
+    The watching is the minor mode `auto-revert-mode', on in every buffer: M-x
+    auto-revert-mode turns it off in the buffer you are in, and on again, and
+    M-x global-auto-revert-mode off in every buffer, those open and those to
+    come, and on again. A buffer with it off is not looked at: it is neither
+    read again nor marked, whatever happens to its file. Saving it still
+    compares the file with what was read, and stops when they differ. The
+    `modes' page says how to keep a minor mode off in the buffers of one major
+    mode, or of every one.
+
+    `watch-file-interval' is how many seconds pass between looks, 3 to
+    begin with. Checks run on separate workers, at most two at once,
+    rotating through the buffers. An access error is shown as File
+    unavailable; the buffer is preserved. Checks resume when the mount
+    answers.
+
+    A file on another machine is looked at over there: the first look
+    asks the machine's agent to watch it every `watch-file-interval'
+    seconds, and the agent says when it changes. While nothing changes,
+    nothing goes over the network; a change is read back as for a file of
+    this machine, and closing the buffer ends the watch. A new
+    `watch-file-interval' reaches the agent at the next look.
+
+CODINGS
+    A file is read in UTF-8 when it is UTF-8, and in windows-1252 when it
+    is not: the coding of older files written on Windows in a western
+    language, where è or € is a single byte. Any file opens this way, and
+    the echo area says so and where, as in "Not UTF-8 at line 3, column 12:
+    read as windows-1252": the first byte that is not, with the line
+    counted from one and the column from zero. The buffer keeps the coding,
+    and saving writes the file in it, so a file opened and saved unchanged
+    comes back exactly as it was. M-s g searches such a file in the same
+    coding.
+
+    A character the coding does not have, such as ā in windows-1252, cannot
+    be saved in it: the save is refused, saying which character, and the
+    file is left alone. M-x set-buffer-file-coding writes the file in
+    another coding from the next save on, utf-8 for any character; M-x
+    buffer-file-coding says which one the buffer has, and M-x
+    revert-buffer-with-coding reads the file again in another, for a guess
+    that was wrong; a file that is not UTF-8 is not read in utf-8, and the
+    echo area says where. A UTF-8 file that begins with the signature some
+    Windows programs write is read without it, as utf-8-with-signature, and
+    saved with it again.
+
+    Lines that end in CR LF, as on Windows, or in CR alone, as on the old
+    Macintosh, are read as lines that end in a newline, and saving puts
+    their ends back; the mode line shows (DOS) or (Mac) after the
+    modified flag. The line end most of the first lines have is the one
+    kept, and a CR alone in a CR LF file stays in the text. M-x
+    set-buffer-file-eol writes the lines with another from the next save
+    on: unix, dos or mac.
+
+THE WORKING DIRECTORY
+    Every buffer has a directory, as in Emacs, and a relative path typed
+    at C-x C-f or given to a function is read in the current buffer's:
+    the working directory. Shell commands and builds start in it, and M-x
+    grep searches under it. M-x pwd says which it is.
+
+    Which directory a buffer has follows from what it is, so it never
+    changes behind your back:
+
+        a file's buffer     the folder of its file; written to another
+                            folder, with C-x C-w, it follows the file
+        a dired listing     the directory it lists
+        a command's output  the directory the command ran in
+        a shell             the directory the shell is in
+        any other buffer    the directory of the buffer it was made from,
+                            as a prompt, a list or *notes* made from a file
+        *scratch*           the directory the editor was started in
+
+    M-x cd moves the current buffer's directory and no other: the other
+    buffers, and those made from them, stay where they are, and the
+    buffers made from this one from then on start there. In a file's
+    buffer it holds until the buffer visits another file.
+
+    C-u M-x cd, or (cd DIRECTORY t), moves the editor's directory as well:
+    the one *scratch* and every buffer with neither a file nor a directory
+    of its own go by. The buffers that have one stay where they are.
+
+    The status line can show each buffer's directory: %d in
+    `mode-line-format', as the `status-line' page says.
+
+    A buffer of a project is no exception: its directory is its file's
+    folder, and the C-x p commands are the ones that work at the root.
+    The `project' page has them, and the buffers that take the root as
+    their directory.
+
+    Moving it changes nothing that has started already: a command still
+    running stays where it began, and the output of a command or a build
+    keeps the directory it ran in, so g runs a build again there.
+
+LEAVING
+    C-x C-c asks about each buffer with unsaved changes, as
+    save-some-buffers does. If any are still unsaved after that, quitting
+    has to be confirmed by typing yes. Buffers with no file behind them,
+    such as *scratch* and the listings, are never asked about: there is
+    nowhere to save them.
+
+    Then, when something is still running -- a shell, a build, a command
+    of M-!, a program a module started -- quitting stops it, and has to be
+    confirmed by typing yes; the question names what runs. A process
+    started with :query nil, as the language servers are, is not asked
+    about (see processes), and with `confirm-kill-processes' set to nil
+    none is. Last, the functions on the hook kill-editor-query-functions
+    are asked, with no arguments, until one answers nil: one that does
+    keeps the editor open, and should say why. The EXAMPLES have one.
+
+    M-x quit-without-saving asks nothing, and asks no function.
+
+EXAMPLES
+    Open a file beside the one you are in, and make one in a directory
+    that is not there yet:
+
+        C-x C-f notes.txt <ret>
+        M-! mkdir -p doc/draft <ret>
+        C-x C-f doc/draft/plan.txt <ret>
+
+    Throw away everything changed since the last save, answering the
+    question that asks whether you mean it:
+
+        M-x revert-buffer <ret> yes <ret>
+
+    Turn the line ends of a file from Windows into Unix ones, and write a
+    file from an old program in UTF-8:
+
+        M-x set-buffer-file-eol <ret> unix <ret> C-x C-s
+        M-x set-buffer-file-coding <ret> utf-8 <ret> C-x C-s
+
+    Read a file again in the coding it was really in:
+
+        M-x revert-buffer-with-coding <ret> windows-1252 <ret>
+
+    Say in the echo area which file each manual save wrote:
+
+        (defun my-saved () (message "Saved %s" (buffer-file-name)))
+        (add-hook nil "after-save-hook" 'my-saved)
+
+    Refuse to save an empty note, in text files:
+
+        (defun check-note-before-save ()
+          (if (= (point-min) (point-max))
+              (error "The note is empty")))
+        (add-hook 'fundamental-mode "before-save-hook"
+                  'check-note-before-save)
+
+    Say in the echo area that a file changed under you and was read
+    again:
+
+        (defun my-reverted () (message "%s was read again" (current-buffer)))
+        (add-hook nil "after-revert-hook" 'my-reverted)
+
+    Look for changes on disk every second:
+
+        (setq watch-file-interval 1)
+
+    Or not at all, in any buffer:
+
+        (global-auto-revert-mode -1)
+
+    Leave one buffer as it is while its file is rewritten under it, from
+    Lisp:
+
+        (minor-mode-off 'auto-revert-mode "build.log")
+
+    Do not leave the editor while something of yours is under way:
+
+        (defvar my-recording nil)
+        (defun my-not-while-recording ()
+          (or (not my-recording)
+              (progn (message "Stop the recording first") nil)))
+        (add-hook nil "kill-editor-query-functions" 'my-not-while-recording)
+
+    Open a file from Lisp, in the home directory:
+
+        (find-file (expand-file-name "~/notes.txt"))
+
+KEYS
+    C-x C-f                 find-file
+    C-x C-s                 save-buffer
+    C-x C-w                 write-file
+    C-x C-c                 quit
+
+SEE ALSO
+    recovery, buffers, dired, project, session, minibuffer, remote,
+    files-from-lisp

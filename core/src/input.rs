@@ -129,6 +129,24 @@ impl KeyEvent {
                     ..KeyModifiers::default()
                 }
     }
+
+    /// Returns whether a terminal sends this key too, and not another in its
+    /// place: with Control, the letters, the space and the named keys but
+    /// Return, Tab, Escape and Backspace. The table in the `keymaps' manual
+    /// page says what arrives instead of the others.
+    ///
+    /// C-i and C-m, which arrive as Tab and Return, count as sent: what is
+    /// bound to one is bound to the key it arrives as too.
+    pub(crate) fn arrives_from_a_terminal(&self) -> bool {
+        if !self.modifiers.ctrl {
+            return !(self.modifiers.shift && self.code == KeyCode::Enter);
+        }
+        match self.code {
+            KeyCode::Char(c) => c == ' ' || c.is_ascii_lowercase(),
+            KeyCode::Enter | KeyCode::Tab | KeyCode::Esc | KeyCode::Backspace => false,
+            _ => true,
+        }
+    }
 }
 
 /// Returns KEYS as a binding writes them and the echo area shows them:

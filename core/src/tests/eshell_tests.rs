@@ -272,6 +272,24 @@ mod tests {
     }
 
     #[test]
+    fn output_that_undo_or_redo_puts_back_is_not_input() {
+        // What Return sends is the text from the marker on: with the marker in
+        // front of the output put back, the shell would run it.
+        let (ctx, env) = editor();
+        shell_buffer("$ ", &env, &ctx);
+        run(
+            r#"(undo-boundary) (eshell--output "rm old\n$ ") (undo-boundary) (undo) (redo)"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(contents(&ctx, "*eshell*"), "$ rm old\n$ ");
+        assert_eq!(run("(eshell--input)", &env, &ctx), string(""));
+        run("(delete-region 0 (point-max)) (undo)", &env, &ctx);
+        assert_eq!(contents(&ctx, "*eshell*"), "$ rm old\n$ ");
+        assert_eq!(run("(eshell--input)", &env, &ctx), string(""));
+    }
+
+    #[test]
     fn output_leaves_point_alone_when_it_is_up_in_what_was_printed() {
         let (ctx, env) = editor();
         shell_buffer("first\n$ ", &env, &ctx);

@@ -3,7 +3,8 @@
 //! the places of a list of results, which `next-error` goes back to after
 //! the lines above them have moved, and the markers of Lisp, `make-marker`.
 //!
-//! Moved by the three doors, as overlays and virtual text are.
+//! Moved by the three doors, as overlays and virtual text are; and taken back
+//! into a text that an undo or a redo puts back, to where they were in it.
 //!
 //! Design: `doc/architettura-editor.typ, <risultati>`.
 use std::collections::HashMap;
@@ -111,6 +112,38 @@ impl Markers {
             if marker.at > at || (marker.at == at && marker.advances) {
                 marker.at += n;
             }
+        }
+    }
+
+    /// Returns the markers from FROM to TO, both included, that the text
+    /// between, deleted and put back, would leave on the wrong side of some of
+    /// it: the id of each, and how far into the text it is. What
+    /// [`Self::adjust_for_return`] takes when the text comes back.
+    pub fn within(&self, from: usize, to: usize) -> Vec<(u64, usize)> {
+        self.at
+            .iter()
+            .filter(|(_, marker)| {
+                // Where an insertion alone leaves it: see `adjust_for_insert`.
+                let left_at = if marker.advances { to } else { from };
+                (from..=to).contains(&marker.at) && marker.at != left_at
+            })
+            .map(|(&id, marker)| (id, marker.at - from))
+            .collect()
+    }
+
+    /// Moves the markers for N characters that come back at AT, where they
+    /// were deleted: those of PLACES, which were [`Self::within`] them, to
+    /// where they were, unless something has moved them since; the others as
+    /// [`Self::adjust_for_insert`] does.
+    pub fn adjust_for_return(&mut self, at: usize, n: usize, places: &[(u64, usize)]) {
+        let still_there: Vec<(u64, usize)> = places
+            .iter()
+            .copied()
+            .filter(|&(id, _)| self.get(id) == Some(at))
+            .collect();
+        self.adjust_for_insert(at, n);
+        for (id, offset) in still_there {
+            self.set(id, at + offset);
         }
     }
 

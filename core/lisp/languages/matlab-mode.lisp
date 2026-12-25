@@ -1,6 +1,6 @@
 ;;; matlab-mode --- MATLAB scripts, functions and classes.
 ;;;
-;;; User manual: `modes', `indentation' and `lsp'.
+;;; User manual: `languages', `indentation' and `lsp'.
 ;;; Design: `doc/architettura-editor.typ, <mod-linguaggi>`.
 
 (require 'indent)

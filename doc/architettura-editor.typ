@@ -301,7 +301,12 @@ con `start_log_file`, legge la sessione lasciata dall'avvio precedente con
 esegue `after-init-hook`, apre i file della riga di comando uno dopo l'altro
 con `startup--open-files`, che chiama `find-file-async` e passa al file dopo
 nella sua risposta, o subito se la richiesta è rifiutata, ed esegue
-`editor-startup-hook` dopo l'ultimo (@hook). Poi entra
+`editor-startup-hook` dopo l'ultimo (@hook). I nomi li rende assoluti tutti
+prima di cominciare, dalla directory in cui l'editor è partito: `init.lisp` e
+ogni file che si apre spostano la directory di lavoro
+(@directory-di-lavoro). Senza file l'hook gira qui, prima
+che un front-end dica quanto è grande lo schermo: `frame-width` e
+`frame-height` non valgono ancora niente. Poi entra
 nel ciclo di un front-end: con `--server`, scelto prima di guardare lo
 standard input, `Listening::run`, il server delle sessioni, senza terminale né
 finestra; altrimenti `tui_main`, il terminale, se lo standard input è un
@@ -497,13 +502,16 @@ I moduli Lisp, i temi e le pagine del manuale stanno dentro l'eseguibile.
 `build.rs` scrive in `OUT_DIR/shipped_data.rs` la tabella `FILES`: ogni file
 con il percorso a cui va scritto sotto la directory dei dati, `/` tra le
 parti, e i suoi byte presi con `include_bytes!`; più `STAMP`, la versione e
-un hash FNV-1a di ogni percorso e di ogni byte. Tre file li dà
-l'interprete, che è anche una dipendenza di `build.rs`, e sono così sempre
-quelli della sua versione: l'indice delle sue funzioni,
-`risp::BASE_FUNCTION_INDEX`, diventa `man/risp-base-index.txt`; la pagina dei
-moduli in C, `risp::module::MANUAL`, `man/risp-modules.txt`; e l'header che
-quei moduli includono, `risp::module::HEADER`, `include/risp_module.h`.
-Accanto all'eseguibile non va più nulla: basta copiarlo. Gli agenti per le altre macchine, con la feature
+un hash FNV-1a di ogni percorso e di ogni byte. I moduli e le pagine stanno in
+cartelle, una per genere e una per categoria, le stesse nei sorgenti e nella
+directory dei dati; una pagina messa direttamente in `man/` non viene presa.
+Tre file li dà l'interprete, che è anche una dipendenza di `build.rs`, e sono
+così sempre quelli della sua versione: l'indice delle sue funzioni,
+`risp::BASE_FUNCTION_INDEX`, diventa `man/reference/risp-base-index.txt`; la
+pagina dei moduli in C, `risp::module::MANUAL`, `man/lisp/risp-modules.txt`; e
+l'header che quei moduli includono, `risp::module::HEADER`,
+`include/risp_module.h`. Accanto all'eseguibile non va più nulla: basta
+copiarlo. Gli agenti per le altre macchine, con la feature
 `embedded-agents`, stanno anch'essi nell'eseguibile, ma in una tabella del
 front-end, che `main` passa al nucleo, e non si scrivono mai su disco
 (@remoto-distribuzione).
@@ -971,8 +979,10 @@ evento del mouse arriva al core con la riga meno `top`; uno sulla riga della
 barra delle tab diventa una `TabBarAction`. Mentre un menu è aperto (`OpenMenus`, @menu), i tasti e il mouse
 vanno a lui e non all'editor. `translate_key` traduce anche Canc,
 Ins, Inizio, Fine, PagSu, PagGiù e i tasti funzione; un tasto che non sa
-tradurre, come Stamp, viene soltanto registrato nel log. Shift con un carattere diventa la maiuscola; `BackTab`
-diventa `Tab` con Shift. Gli altri eventi del terminale, come il focus, si
+tradurre, come Stamp, viene soltanto registrato nel log. Shift con un
+carattere diventa la maiuscola; `BackTab` diventa `Tab` con Shift. Un tasto che
+nel terminale non ha un carattere suo arriva come un altro, e la pagina
+`keymaps` dice quale. Gli altri eventi del terminale, come il focus, si
 ignorano.
 
 Il terminale è preso da una guardia, TakenTerminal, che entra nello schermo
@@ -1436,7 +1446,10 @@ fuori dal thread dell'interfaccia è il prezzo, che qui non si paga.
   dichiarato.
 + *I tasti di ripetizione si dichiarano.* La regola che verrebbe in mente,
   «dopo una sequenza che finisce con K, un K da solo ripete», farebbe di `f`
-  dopo `C-x C-f` un altro `find-file`.
+  dopo `C-x C-f` un altro `find-file`. Dichiarato, un tasto si offre solo
+  dopo sé stesso, modificatori a parte, come in Emacs (`repeat-check-key`):
+  `u` dopo `C-x u`, e non dopo `C-z`, che si ripete da sé e dopo il quale
+  `u` è la prima lettera di una parola.
 + *`Runtime` raggruppa per durata, non per un'invariante.* Gli altri
   compartimenti tengono insieme un fatto in più pezzi; questi campi no: nessuna
   operazione ne tocca due, e metterli insieme non chiude nessuna finestra di
@@ -1545,7 +1558,9 @@ fuori dal thread dell'interfaccia è il prezzo, che qui non si paga.
   `set_focused_window_id` sposta il focus e rende corrente ciò che la finestra
   mostra, e ogni spostamento del focus finisce in `follow_focus`, anche quando
   è il compartimento a spostarlo. Se i due andassero alla deriva, l'editor
-  disegnerebbe il cursore in una finestra e scriverebbe in un'altra.
+  disegnerebbe il cursore in una finestra e scriverebbe in un'altra. Con loro
+  cambia il punto: la finestra lasciata tiene il suo, quella a cui si arriva
+  riprende il proprio (@finestre).
 + *In un buffer in sola lettura si scrive sotto il suo lock.* Una trascrizione
   --- l'uscita di un comando di shell, i risultati di una ricerca --- è in sola
   lettura perché nessuno ci scriva. `append_to_buffer` scrive con
@@ -1648,8 +1663,8 @@ risoluzione) e, per una domanda con i pulsanti, i pulsanti (`Dialog`,
 @domande). La installano le domande a un tasto (`y-or-n`,
 `save-some-buffers`), la vista predefinita di `query-replace`, la striscia dei
 completamenti e la ripetizione: `TransientKeymap::repeating` costruisce la
-mappa `[o]`, che `install_repeat_keymap` rimette dopo ogni comando con un tasto
-di ripetizione.
+mappa `[o]`, che `install_repeat_keymap` rimette dopo ogni `o` che ha eseguito
+il comando.
 
 Da Lisp le keymap si cambiano con le primitive di `primitives/keymaps.rs`:
 `define-key`, `set-local-keymap`, `set-transient-keymap` e
@@ -1846,6 +1861,7 @@ pub fn handle_key_event(&self, event: KeyEvent, env: &Arc<Env<EditorState<B>>>) 
         ast = ELispExp::form(vec![ELispExp::symbol("funcall"), ast]);
     }
     self.run_command_form(ast, env);
+    self.install_repeat_keymap(&event);                     // C-x o o o
 }
 ```
 ]
@@ -1955,21 +1971,22 @@ meccanismo di ripetizione e dice che cosa fare di un tasto che non conosce:
   [`Release`], [Il tasto prosegue; la mappa viene tolta.], [La ripetizione (`C-x o o o`): un'offerta che si può ignorare. Anche la vista predefinita di `query-replace`, la cui sessione si chiude con lei.],
 )
 
-Dopo ogni comando, `install_repeat_keymap` controlla se il comando ha un
-#emph[tasto di ripetizione] dichiarato (`define-repeat-key`) e in tal caso
-installa una mappa `Release` che lo associa al comando stesso.
+Dopo ogni tasto che ha eseguito un comando, `install_repeat_keymap` controlla
+se il comando ha un #emph[tasto di ripetizione] dichiarato
+(`define-repeat-key`) e se è quello appena premuto, modificatori a parte; in
+tal caso installa una mappa `Release` che lo associa al comando stesso.
 
 == `run_command_form`: l'esecuzione di un comando <esecuzione>
 
 Tutto ciò che il tasto, l'incolla, il mouse, la cattura e la riproduzione di
 macro fanno eseguire passa da qui.
 
-#canvas(height: 10.9cm)[
-  #lane(1.5cm, 0cm, 10.8cm, [`run_command_form`], w: 2.9cm)
-  #lane(5.3cm, 0cm, 10.8cm, [undo / kill])
-  #lane(8.6cm, 0cm, 10.8cm, [`eval`])
-  #lane(11.7cm, 0cm, 10.8cm, [`Commands`])
-  #lane(14.6cm, 0cm, 10.8cm, [`Modes`])
+#canvas(height: 10.3cm)[
+  #lane(1.5cm, 0cm, 10.2cm, [`run_command_form`], w: 2.9cm)
+  #lane(5.3cm, 0cm, 10.2cm, [undo / kill])
+  #lane(8.6cm, 0cm, 10.2cm, [`eval`])
+  #lane(11.7cm, 0cm, 10.2cm, [`Commands`])
+  #lane(14.6cm, 0cm, 10.2cm, [`Modes`])
 
   #msg(1.5cm, 5.3cm, 1.2cm, [`undo::begin_command(self-insert?)`])
   #msg(1.5cm, 5.3cm, 1.7cm, [`roll_over_command_flags`])
@@ -1984,9 +2001,8 @@ macro fanno eseguire passa da qui.
   #msg(1.5cm, 14.6cm, 6.9cm, [`hooks_for(modo, "post-command-hook")`])
   #msg(1.5cm, 8.6cm, 7.4cm, [ogni hook, con il suo scope])
   #msg(1.5cm, 11.7cm, 8.0cm, [`set_last_form(ast)` (non per `repeat`)])
-  #msg(1.5cm, 14.6cm, 8.6cm, [`install_repeat_keymap`])
-  #msg(1.5cm, 11.7cm, 9.2cm, [`set_last_command(nome)`])
-  #seq-note(1.65cm, 9.5cm)[`post-self-insert-hook` solo se il comando è `self-insert`]
+  #msg(1.5cm, 11.7cm, 8.6cm, [`set_last_command(nome)`])
+  #seq-note(1.65cm, 8.9cm)[`post-self-insert-hook` solo se il comando è `self-insert`]
 ]
 
 #estratto("editor/commands.rs")[
@@ -2021,7 +2037,6 @@ pub(super) fn run_command_form(&self, mut ast: ELispExp<B>, env: &Arc<Env<Editor
     self.run_command_hook(&mode, "post-command-hook", env);  // chi fallisce è tolto
     self.run_window_change_hooks(env);                       // @hook
     if this_command != Some("repeat") { self.commands_mut(|c| c.set_last_form(Some(ast))); }
-    self.install_repeat_keymap(this_command);
     self.set_last_command(this_command);
 }
 ```
@@ -2067,9 +2082,9 @@ pub(super) fn run_command_form(&self, mut ast: ELispExp<B>, env: &Arc<Env<Editor
   lock; una funzione che fallisce non ferma le altre, e in `pre-command-hook`
   e `post-command-hook` (`run_command_hook`) viene anche tolta dall'hook,
   con un messaggio e l'errore nel log (@hook).
-+ #emph[Memoria.] La forma eseguita diventa quella di `repeat`; si offre il
-  tasto di ripetizione; `last-command` riceve il nome. Anche per un comando
-  fallito.
++ #emph[Memoria.] La forma eseguita diventa quella di `repeat`;
+  `last-command` riceve il nome, dal quale chi ha ricevuto il tasto offre
+  quello di ripetizione. Anche per un comando fallito.
 
 == La cattura di una sequenza <cattura>
 
@@ -2192,7 +2207,8 @@ dimentichi il testo.
 + *Dopo un comando senza tasto di ripetizione non si toglie nulla.* Una mappa
   `Release` l'ha già tolta la risoluzione, passando il tasto oltre; una
   `Refuse`, una domanda, risponde con i suoi comandi, e `install_repeat_keymap`
-  gira dopo ognuno: toglierla lì la toglierebbe appena ha avuto risposta.
+  gira dopo il tasto di ognuno: toglierla lì la toglierebbe appena ha avuto
+  risposta.
 
 // ===========================================================================
 = Comandi e argomenti <comandi>
@@ -2358,7 +2374,8 @@ restano almeno 20 colonne, o metà finestra se è più stretta: una domanda più
 lunga si accorcia al centro con `…` e tiene la coda, il `(yes or no)` che dice
 come rispondere. Un valore senza
 senso in `minibuffer-lines` vale 1 (`sized`): un prompt si apre sempre.
-Chiudere il buffer chiude la finestra e ridà il focus a quella che lo aveva.
+Chiudere il buffer chiude la finestra e ridà il focus a quella che lo aveva,
+con il punto e lo scorrimento dov'erano (@finestre).
 Il prompt flottante al centro del frame è un'altra funzione, in Lisp,
 `floating-minibuffer-prompt` (@mod-minibuffer), che usa le stesse variabili
 e le stesse primitive. Ogni prompt usa lo stesso
@@ -2832,10 +2849,11 @@ Undo e redo passano da una terza porta, `edits::replay`: rifiuta un buffer in
 sola lettura (`Replayed::Refused`, che chi chiama riferisce con `edited`), fa
 applicare a `UndoHistory` l'inverso del gruppo e, per ogni modifica che la
 storia sta per fare, sposta overlay e testo virtuale come le due porte, con gli
-stessi `adjust_for_insert` e `adjust_for_delete`; poi disattiva il mark, segna
-il buffer modificato e chiama `changed` da `Applied::from`. Non registra nulla:
-l'inverso lo scrive la storia stessa (@undo). Ne passano `undo`, `redo` e il
-passo indietro di `query-replace` (`replace_back`).
+stessi `adjust_for_insert` e `adjust_for_delete` (i marcatori li sposta la
+storia, che ricorda dove stavano nel testo che torna, @undo); poi disattiva il
+mark, segna il buffer modificato e chiama `changed` da `Applied::from`. Non
+registra nulla: l'inverso lo scrive la storia stessa (@undo). Ne passano `undo`,
+`redo` e il passo indietro di `query-replace` (`replace_back`).
 
 Le tre porte dicono ogni modifica, prima che il testo si muova, anche a chi la
 guarda: `Buffer::touched`, un `Watchers`, la piccola lista di chi guarda, ognuno
@@ -2871,10 +2889,11 @@ guarda le modifiche, invece, è cambiato tutto.
 == Undo <undo>
 
 La storia registra #emph[modifiche], non fotografie: un inserimento è
-`Inserted { at, len }`, una cancellazione `Deleted { at, text }`. Un gruppo
-è l'insieme delle modifiche di un comando, con la posizione del punto prima
-della prima modifica. Disfare applica l'inverso del gruppo e produce il
-gruppo che lo rifarebbe; rifare è la stessa operazione sull'altra pila.
+`Inserted { at, len }`, una cancellazione `Deleted { at, text, markers }`, con
+i marcatori che stavano nel testo tolto. Un gruppo è l'insieme delle modifiche
+di un comando, con la posizione del punto prima della prima modifica. Disfare
+applica l'inverso del gruppo e produce il gruppo che lo rifarebbe; rifare è la
+stessa operazione sull'altra pila.
 
 #canvas(height: 5.6cm)[
   #node(2.6cm, 0.5cm, 4.8cm, 0.8cm, [`run_command_form`], fill: paper)
@@ -2937,20 +2956,24 @@ che è ancorato agli offset (@due-porte).
 #estratto("buffer/undo.rs")[
 ```rust
 fn apply_inverse<B: BufferTrait>(
-    &mut self, text: &mut B, group: Group, follow: &mut dyn FnMut(Step),
+    &mut self, text: &mut B, markers: &mut Markers, group: Group,
+    follow: &mut dyn FnMut(Step),
 ) -> Group {
     let mut inverse = Vec::with_capacity(group.changes.len());
     for change in group.changes.iter().rev() {
         match change {
             Change::Inserted { at, len } => {
-                // si toglie, ricordando che cosa
+                // si toglie, ricordando che cosa, e i marcatori che ci stavano
                 let removed = text.slice(*at, at + len);
-                follow(Step::Delete { from: *at, to: at + len });  // prima che il testo si muova
-                apply_delete(text, *at, at + len);
-                inverse.push(Change::Deleted { at: *at, text: removed });
+                let places = markers.within(*at, at + len);
+                markers.adjust_for_delete(*at, at + len);
+                follow(Step::Delete { from: *at, to: at + len });
+                apply_delete(text, *at, at + len);             // e solo ora il testo si muove
+                inverse.push(Change::Deleted { at: *at, text: removed, markers: places });
             }
-            Change::Deleted { at, text: content } => {
+            Change::Deleted { at, text: content, markers: places } => {
                 let len = content.chars().count();
+                markers.adjust_for_return(*at, len, places);   // di nuovo dove stavano
                 follow(Step::Insert { at: *at, len });
                 apply_insert(text, *at, content);              // si rimette il testo salvato
                 inverse.push(Change::Inserted { at: *at, len });
@@ -2965,6 +2988,15 @@ fn apply_inverse<B: BufferTrait>(
 `undo` chiude il gruppo aperto, toglie l'ultimo da `done`, lo applica al
 contrario e mette l'inverso in `undone`; `redo` fa l'operazione simmetrica.
 Restituiscono la posizione in cui riportare il punto.
+
+Un testo che torna riporta i suoi marcatori, come in Emacs. Una cancellazione
+li raccoglie tutti dove stava il testo, e un inserimento lì li lascerebbe
+davanti, o dietro se avanzano: perciò `Deleted` tiene quelli che un inserimento
+metterebbe dalla parte sbagliata (`Markers::within`), ciascuno con la sua
+distanza dall'inizio, e `Markers::adjust_for_return` li rimette lì, tranne
+quelli che intanto qualcuno ha spostato. Serve all'undo di una cancellazione e
+al redo di un inserimento: la fine dell'output di una shell torna dopo l'output,
+e ciò che Invio manda alla shell resta quello che si è scritto (@mod-eshell).
 
 - #emph[Il confine è pigro.] Chiamare `boundary` a ogni tasto costava un lock
   di scrittura sul buffer anche per i tasti che non modificano nulla (circa 120
@@ -3009,8 +3041,9 @@ ciò che si scrive dopo di essa (@mod-eshell). Anche il punto di una finestra
 senza focus è un marcatore, che resta davanti al testo scritto da un'altra;
 `add_window` lo distingue dagli altri, perché dove si digita vada con l'output
 (@term-righe). Un marcatore non sparisce con il
-testo che lo contiene: finisce dove era la cancellazione, e se ne va solo con
-`delete-marker` o con il suo buffer.
+testo che lo contiene: finisce dove era la cancellazione, torna al suo posto se
+l'undo rimette il testo (@undo), e se ne va solo con `delete-marker` o con il
+suo buffer.
 Il #emph[testo virtuale] è ancorato a un punto, non a un intervallo, ed è per
 questo una tabella a parte: il layout delle righe lo inserisce nel testo
 mostrato (`ui/layout.rs`), e un clic su di esso viene riportato alla posizione
@@ -6690,10 +6723,20 @@ disegnata, e allora un clic non la trova), le righe di testo (`text_height`,
 nelle sue celle), le righe del frame che il testo occupa (`text_frame_rows`),
 la misura delle sue celle in quelle del frame (`scale`, @zoom) e la larghezza
 del margine, in colonne del frame (`gutter_width`). Li leggono i comandi di
-scorrimento e il mouse, tra un frame e l'altro. `point` è il punto della finestra quando
-non ha il focus, `None` per una finestra nuova, che adotta quello del buffer;
-`show_mode_line` è falso per le strisce, che mostrano le righe chieste e non
-una di meno.
+scorrimento e il mouse, tra un frame e l'altro. `show_mode_line` è falso per
+le strisce, che mostrano le righe chieste e non una di meno.
+
+`point` è il punto della finestra, un marcatore nel suo buffer; `None` per una
+finestra nuova, che adotta quello del buffer. Il punto del buffer è quello
+della finestra che si modifica (`Windows::edited`): quella con il focus o,
+quando il focus è di un prompt o di un popup, quella da cui si è aperto il
+primo di loro, che si trova risalendo `return_to` e
+`previous_focused_window_id`. Il marcatore di quella finestra lo aggiornano
+ogni frame e, prima di ogni spostamento del focus, `keep_point_of`: tra i tasti
+di una macro, o tra le forme di una funzione, un frame non c'è. Dopo lo
+spostamento il buffer riprende il punto dal marcatore della finestra che si
+modifica ora. Un prompt che si apre o si chiude non la cambia, e perciò non
+muove il punto: ciò che una ricerca ha trovato resta trovato.
 
 Ogni finestra affiancata ricorda anche i buffer che ha mostrato prima, in
 `history`: dal più recente, senza ripetizioni e senza quello che mostra, al più
@@ -6835,10 +6878,10 @@ in vista da `Windows`.
 
 + è rifiutato mentre il prompt del minibuffer è aperto (`minibuffer_is_open`),
   e un messaggio lo dice;
-+ le flottanti si chiudono, restituendo il focus come fanno chiudendosi: la
-  finestra a cui lo restituirebbero è nell'albero che se ne va;
-+ la finestra con il focus prende come marcatore il punto del suo buffer
-  (`keep_focused_point`), come lo ha una finestra senza focus;
++ le flottanti si chiudono, e la finestra che si modificava tiene il punto del
+  suo buffer (`keep_point_of`), come ogni finestra che si lascia;
++ il focus torna alla finestra a cui la prima di loro lo aveva preso, che è
+  nell'albero che se ne va;
 + `windows_mut`: `switch_tab(nuova)`;
 + `tabs_mut`: `select(nuova)`;
 + `follow_focus` sulla finestra con il focus dell'albero arrivato: il suo
@@ -7592,10 +7635,13 @@ un tab o di un carattere largo risponde con la sua colonna. Il testo virtuale
 ancorato a una colonna si disegna prima di lei, così il punto non cade mai
 dentro il testo virtuale; una cella dentro il testo virtuale risponde con la
 colonna dell'ancora, e un clic su un suggerimento mette il punto sul carattere
-davanti a cui sta. Oltre la fine della linea le due funzioni vanno una colonna
-per cella, senza fermarsi: una selezione che continua sulla linea dopo mostra
-selezionato l'a capo. Lo scorrimento orizzontale segue il punto in modo che
-tutte le celle del suo carattere si vedano.
+davanti a cui sta. Le righe della finestra sotto l'ultima linea sono vuote, e il
+testo virtuale non lo chiedono: `cursor_2d_to_1d` a una linea che non c'è
+risponde la fine del buffer, e ciò che è ancorato lì è dell'ultima. Oltre la
+fine della linea le due funzioni vanno una colonna per cella, senza fermarsi:
+una selezione che continua sulla linea dopo mostra selezionato l'a capo. Lo
+scorrimento orizzontale segue il punto in modo che tutte le celle del suo
+carattere si vedano.
 
 `place` è il solo punto in cui un'evidenziazione in colonne del buffer
 (`BufferHighlight`) diventa una in colonne dello schermo (`Highlight`): la
@@ -8220,7 +8266,8 @@ le altre, o al posto di quella con la stessa etichetta. Risolvere è della
 facciata (`editor/menus.rs`): copia fuori le voci, rilascia il lock, apre un
 budget di comando e valuta le condizioni, chiama le funzioni delle voci
 generate, cerca per ogni comando i tasti più corti nelle keymap del buffer
-corrente e numera le azioni; poi rimette nel compartimento le azioni, con il
+corrente, tra quelli che un terminale manda se ce ne sono (`menu_keys`), e
+numera le azioni; poi rimette nel compartimento le azioni, con il
 loro numero. Un menu contestuale mette in fila i gruppi del modo maggiore, dei
 modi minori accesi, nell'ordine in cui si sono accesi, e di ogni buffer, con un
 separatore tra due gruppi; `tidy` toglie i separatori in testa, in coda e
@@ -8284,6 +8331,11 @@ egui, come dice @gui.
 + *Un menu si risolve quando si apre, non a ogni frame.* Le condizioni e le
   voci generate sono Lisp, e la fotografia non valuta Lisp: porta solo le
   etichette della barra, che non costano nulla.
++ *I tasti mostrati arrivano anche da un terminale.* Lo stesso menu si apre in
+  una finestra e in un terminale, e in una sessione in tutti e due insieme:
+  accanto a Redo c'è `C-M-z`, che arriva ovunque, e non `C-?`, che è più corto
+  e in un terminale cancella. Lo dice `KeyEvent::arrives_from_a_terminal`.
+  Costo: anche in una finestra si legge `C-x t o` e non `C-<tab>`.
 + *Una voce si esegue per id, e l'id scade.* Il front-end non tiene Lisp: un
   `MenuItemId` torna all'editor, che sa che cosa esegue. Un id vale finché il
   suo genere di menu non si risolve di nuovo; la barra e il menu contestuale
@@ -8407,9 +8459,10 @@ egui, come dice @gui.
   non ancora disegnata, che nessun clic trova.
 + *Un punto per finestra.* Due finestre sullo stesso buffer sono due viste, e
   ognuna resta dove la si è lasciata. Il punto si scrive nella composizione,
-  per le finestre che lo seguono, e non si salva all'uscita da ogni comando, che
-  avrebbe troppi posti da cui uscire. Mostrare un altro buffer dimentica punto e
-  scorrimento: l'offset 4000 di un file non dice nulla di un altro.
+  per le finestre che lo seguono, e quando il focus lascia la finestra, come fa
+  `select-window` in Emacs; non all'uscita da ogni comando, che avrebbe troppi
+  posti da cui uscire. Mostrare un altro buffer dimentica punto e scorrimento:
+  l'offset 4000 di un file non dice nulla di un altro.
 + *Le divisioni fisse.* `FirstFixed` tiene larga la lista di dired mentre la
   finestra cresce; `SecondFixed` tiene la striscia aggiunta in basso, come
   `split-window-right` con una dimensione in Emacs. `SplitPath` esiste perché
@@ -9227,8 +9280,8 @@ directory di lavoro (@directory-di-lavoro): ne passano `find-file`,
 `write-file`, `eval-file`, le primitive del disco, `list-dir`, la ricerca nei
 file, la visita dei risultati e `expand-file-name`, anche per il suo secondo
 argomento. `expand_path_from_start` la chiama con la directory in cui l'editor
-è partito, per un'impostazione che non deve spostarsi con `cd`: la directory
-del salvataggio automatico.
+è partito, per ciò che non deve spostarsi con `cd`: un'impostazione, come la
+directory del salvataggio automatico, e i file della riga di comando.
 
 Le altre funzioni smontano un nome senza toccare il disco: `as_directory`
 aggiunge il separatore finale, `without_trailing_separator` lo toglie (una
@@ -10112,7 +10165,7 @@ dell'utente li descrive.
   espressioni di Rust; e un modello che comincia già con un gruppo di spazi,
   senza GROUP, si allinea come prima, perché il primo gruppo prende tutti gli
   spazi. C-u, che in Emacs chiede il resto, qui non c'è: chi vuole REPEAT si fa
-  il suo comando, come mostra la pagina `editing`.
+  il suo comando, come mostra la pagina `lines`.
 + *La regione resta sulle righe spostate.* Ogni modifica la termina, come in
   Emacs; `move-line-up` e `move-line-down` la rimettono, perché spostare un
   blocco è premere il tasto più volte, e senza la regione la seconda volta
@@ -12200,8 +12253,9 @@ login. Windows ha un avvio suo.
   `%LOCALAPPDATA%\rsedit\agent\VERSIONE\rsedit-agent.exe`, se c'è, con lo
   stdin e lo stdout del canale; se no scrive `RSEDIT-NEED windows ARCH`, con
   `%PROCESSOR_ARCHITECTURE%`, che `need` legge come `x86_64` o `aarch64`.
-  Allora l'apertura scrive l'agente in un file temporaneo e lo copia con
-  l'sftp accanto a `remote-ssh-program` (`sftp_program`), in un processo a
+  Allora l'apertura scrive l'agente in un file temporaneo, che ha lo stesso
+  nome per ogni macchina #rapporto("REM-4"), e lo copia con l'sftp accanto a
+  `remote-ssh-program` (`sftp_program`), in un processo a
   parte con le stesse domande di ssh, con i comandi di `sftp_commands`, e
   riavvia il comando. `Settings::windows`, la variabile
   `remote-host-systems` e poi il valore della sessione, fa partire da lì.
@@ -14041,9 +14095,15 @@ accanto al comando che esegue.
   dove un tasto è spiegato trova la pagina in testa al gruppo, e `guide_tests`
   controlla le sezioni KEYS delle pagine contro questi legami. Nessun tasto è
   legato due volte, così l'ordine delle sezioni non cambia nulla.
-+ *Due tasti dove i terminali ne mandano uno.* `C-/` e `C-_`, `C-M-i` e
-  `M-<tab>` arrivano come lo stesso tasto su molti terminali: si legano
-  entrambi.
++ *Ogni comando con un tasto ne ha uno che un terminale manda.* Dove il tasto
+  di Emacs vi arriva come un altro, si lega anche quello: `M-<tab>` per
+  `C-M-i`, `C-x ;` per `C-x C-;`, `C-x C-k <tab>` per `C-x C-k C-i`. Dove
+  l'altro ha già il suo mestiere, il comando ha un tasto in più: `C-z` e
+  `C-M-z` per `undo` e `redo`, che in Emacs sono `C-/` e `C-?`, `M-s %` per
+  `C-M-%`, `M-<prior>` per `C-M-S-v`. Restano senza `text-scale-adjust`, che in
+  un terminale non si vede, e `backward-kill-sexp`, che è anche `M-- C-M-k`:
+  `terminal_keys_tests` lo controlla su tutta la keymap globale. Costo: `C-z`
+  non è più libero per un prefisso.
 + *I numeri di riga senza tasto.* Costano colonne;
   `M-x display-line-numbers-mode` li accende, in un buffer
   (@mod-display-line-numbers).
@@ -14699,7 +14759,7 @@ Le complicazioni, comuni o di una shell sola:
 - *Niente controllo dei lavori.* Senza terminale non c'è gruppo in primo
   piano: tutti i processi della shell restano nel gruppo che `process-start`
   le ha dato, ed è per questo che `INT` al gruppo raggiunge il comando in
-  corso. `C-z`, `fg` e `bg` non hanno senso.
+  corso. `fg` e `bg` non hanno senso, e `C-z` annulla, come altrove.
 - *La fine dell'input è una sola.* La pipe dello stdin è della shell: chiuderla
   dà la fine dell'input al comando che la legge, ma anche alla shell, che
   finisce. Un terminale lo distingue (`C-d` alla riga vuota di `cat`), una
@@ -15455,10 +15515,14 @@ che va.
 
 === `manpage` <mod-manpage>
 
-`C-h m` completa sulle pagine dell'editor e su quelle dichiarate dai plugin.
-`manpage-system-prompt` completa sulle pagine di sistema. `K` apre la pagina
-nominata dalla parola sotto il cursore, cercando prima nei manuali dell'editor
-e dei plugin. `man` formatta le pagine del sistema, con `manpage-path` come
+`C-h m` completa sulle pagine dell'editor e su quelle dichiarate dai plugin, e
+senza scrivere nulla apre `index`, che le elenca.
+`manpage-system-prompt` completa sulle pagine di sistema. `<ret>`, `K` e il
+doppio clic aprono la pagina nominata dalla parola sotto il cursore, cercando
+prima nei manuali dell'editor e dei plugin; se la parola non è una di quelle
+pagine ma la riga ne è la voce, come in `index`, quella della riga. `l` torna
+alla pagina di prima, dov'era il cursore: la pila, `manpage--history`, ne tiene
+cinquanta. `man` formatta le pagine del sistema, con `manpage-path` come
 `MANPATH`.
 Il nome arriva alla shell tra apici, con `shell-quote-argument`, e
 `printf(3)` diventa la sezione e il nome, `3 printf`, come in Emacs: un nome
@@ -15488,10 +15552,21 @@ che non può uscire dalla directory delle pagine.
 + *Il catalogo dell'editor usa i file dichiarati.* Include i file distribuiti
   dall'editor e risolve i percorsi dei manuali rispetto alla cartella di
   ciascun plugin. Il prompt di sistema avvia l'indice di sistema quando serve.
++ *La categoria è una cartella, e non fa parte del nome.*
+  `manpage--read-shipped-files` cerca in ogni cartella di `man`, e una pagina si
+  chiede sempre con il suo nome: spostarla in un'altra categoria non rompe i
+  rimandi di chi la nomina, nelle altre pagine, nelle docstring e nei plugin.
+  Il prezzo è che due pagine non possono avere lo stesso nome, e
+  `guide_tests` lo controlla. Scartata: una riga `CATEGORY` nella pagina, che
+  l'elenco dei file non mostra e che si dimentica quando la pagina si divide.
++ *La pila tiene il testo della pagina.* Tornare indietro da una pagina di
+  sistema non rilancia `man`, che per molte pagine costa secondi. Come in
+  `help`, tornare indietro non spinge la pagina lasciata.
 
 === `menus` <mod-menus>
 
-Riempie la barra con File, Edit, Buffers e Help e il menu contestuale di ogni
+Riempie la barra con File, Edit, Buffers e Help, che comincia dal tutorial e
+dall'indice del manuale, e il menu contestuale di ogni
 buffer con Undo, Redo, Cut, Copy, Paste e Select All, lega `<f10>` a `menu-bar-open`
 e `S-<f10>` a `context-menu-open`, e definisce le facce `menu`,
 `menu-selected` e `menu-disabled` con cui la TUI disegna (@menu).
@@ -16683,25 +16758,30 @@ tempi reali ed è esclusa dalla suite ordinaria: si esegue da sola, come dice
 == I test della documentazione <test-documentazione>
 
 Una parte dei test controlla ciò che l'editor dice di sé contro l'editor che
-gira: `guide_tests` le pagine del manuale utente, `doc_faithfulness_tests` le
+gira: `guide_tests` le pagine del manuale utente, `functions_page_tests` la
+pagina che ne elenca tutti i nomi, `manual_examples_tests` il Lisp dei loro
+esempi, `doc_faithfulness_tests` le
 docstring e i legami, `doc_pointer_tests` i rimandi dal codice a questo
 manuale, le intestazioni dei moduli Lisp e che nessuno rimandi più a un
 progetto passato nel manuale, `shipped_lisp_tests` i moduli
 distribuiti. `shipped.rs` dice a tutti che cosa è distribuito, letto da dove è
-definito: i moduli che l'`init.lisp` predefinito carica, le pagine di `man/` e
-quella dei moduli in C, che è di risp, i nomi che l'editor aggiunge al suo
-Lisp. L'unica eccezione è
-`doc_exceptions/quoted_elsewhere.txt`: i nomi che le pagine e le docstring
+definito: i moduli che l'`init.lisp` predefinito carica, le pagine di `man/`
+con la loro categoria, più quella dei moduli in C, che è di risp,
+i nomi che l'editor aggiunge al suo Lisp. Le eccezioni sono due elenchi:
+`doc_exceptions/quoted_elsewhere.txt`, i nomi che le pagine e le docstring
 citano come #raw("`nome'") senza che siano dell'editor, come le forme speciali
-del Lisp; un nome che nessuno cita più fa fallire il test.
+del Lisp, e `NOT_THERE` in `manual_examples_tests`, le parole con cui comincia
+in un esempio una lista che non è una chiamata; una voce che non serve più fa
+fallire il test.
 
 + *Una pagina che sbaglia è peggio di nessuna.* Chi preme un tasto che la
   pagina promette e riceve «undefined» smette di credere anche alle parti
   vere; e nulla impedisce da sé che succeda, perché un tasto spostato o un
   comando rinominato non fanno pensare alla prosa di un'altra directory.
   `guide_tests` risolve ogni riga delle sezioni KEYS come l'editor risolve i
-  tasti, e controlla le pagine nominate da SEE ALSO, l'indice della guida, i
-  moduli di `rsedit` e i nomi delle SYNOPSIS.
+  tasti, e controlla le pagine nominate da SEE ALSO, l'indice --- ogni pagina
+  sotto la sua categoria, e nella tabella dei compiti il tasto e la pagina che
+  lo insegna ---, i moduli di `rsedit` e i nomi delle SYNOPSIS.
 + *La prosa non si controlla.* Un tasto citato in una frase non si verifica:
   per questo i tasti che una pagina insegna stanno anche nella sua sezione
   KEYS, dove un test li legge. È un limite vero, la parte della deriva che si
@@ -16711,9 +16791,22 @@ del Lisp; un nome che nessuno cita più fa fallire il test.
   chiamata, che ogni comando e ogni funzione dei moduli abbiano una docstring,
   che ogni nome registrato come comando abbia una funzione, che ogni tasto sia
   legato a qualcosa che esiste, che ogni variabile dei moduli sia documentata
-  e che i nomi citati fra un apice inverso e un apostrofo esistano. Gli esempi e lo stile no: un esempio non
-  può essere sbagliato come una firma che nomina un'altra funzione, e un test
-  con un'opinione sullo stile verrebbe aggirato.
+  e che i nomi citati fra un apice inverso e un apostrofo esistano. Lo stile
+  no: un test con un'opinione sullo stile verrebbe aggirato.
++ *Un esempio si legge e chiama ciò che c'è; che cosa fa lo prova chi lo
+  scrive.* `manual_examples_tests` legge ogni blocco di Lisp delle pagine e
+  controlla che le funzioni che chiama, e i comandi che lega o mette su un
+  hook, esistano, o siano definiti nella pagina, o comincino con `my-`: è ciò
+  che un nome cambiato rompe senza che nessuno riapra la pagina. Eseguirli
+  tutti vorrebbe un buffer, dei file e a volte un'altra macchina per ciascuno.
++ *La pagina `functions` si scrive da sola.* Ogni nome pubblico, sotto la
+  categoria e la pagina che è la sua casa, con la firma della SYNOPSIS, il suo
+  tasto e la prima frase della docstring: quattromila righe, che a mano
+  divergerebbero in una settimana. `functions_page_tests` la calcola e la
+  confronta con il file, e con `MAN_BLESS=1` la riscrive. Sta in git come le
+  altre, e non la fa `build.rs`: per scriverla serve l'editor avviato con i suoi
+  moduli, e `build.rs` gira prima che ci sia; e così una revisione vede che
+  cosa cambia per chi legge.
 + *Un elenco solo.* I test prendono da `shipped.rs` ciò che è distribuito,
   invece di tenerne elenchi propri, che si allontanano dal vero.
 + *I moduli si caricano come in `init.lisp`, ma con gli errori.* Nell'editor
@@ -16741,6 +16834,8 @@ del Lisp; un nome che nessuno cita più fa fallire il test.
 + Registra con `into.function` o, per un comando, con `into.command` e le
   specifiche degli argomenti.
 + Aggiungi i test in `core/src/tests/` e aggiorna la tabella di @primitive.
++ Metti il nome nella SYNOPSIS della sua pagina, spiegalo lì, e riscrivi la
+  pagina `functions` (@test-documentazione).
 
 == Un comando in Lisp
 
@@ -16807,7 +16902,21 @@ l'intestazione con la pagina e il rimando a una sottosezione nuova di
 fondo. Aggiungi una dichiarazione `(use-package nome)` a
 `core/lisp/features/default-configuration.lisp` e la riga del modulo nella
 sezione MODULES della pagina `rsedit`, nello stesso ordine. Aggiungi un test
-che lo carichi. `build.rs` lo copia da solo.
+che lo carichi. `build.rs` lo copia da solo. La sua pagina è la ricetta che
+segue.
+
+== Una pagina del manuale
+
+Scrivi `man/<categoria>/nome.txt` come dice `man/README.md`, e la sua riga
+nell'indice, `man/start/index.txt`, sotto la stessa categoria; se insegna un
+compito comune, anche la riga nella tabella in cima. Prova ogni esempio
+nell'editor prima di lasciarlo nella pagina. Poi riscrivi `functions` e lancia
+i test della documentazione:
+
+```sh
+MAN_BLESS=1 cargo test -p rsedit_core --lib functions_page_tests
+cargo test -p rsedit_core --lib
+```
 
 == Un nuovo front-end
 
@@ -16861,6 +16970,7 @@ nell'ordine giusto (@front-end).
 / Lessico: uno dei due modi in cui un modo legge il testo: la grammatica, che colora, e la tabella sintattica, che dice che cosa il testo è (@lessici).
 / Modulo: un file Lisp di `core/lisp/` che fornisce una feature con `provide` e si carica con `require`.
 / Feature: il nome con cui un modulo si fornisce e si chiede; `features` elenca quelle caricate.
+/ Pagina, categoria: un file di testo di `man/` su un argomento, letto con `C-h m`, e la cartella in cui sta, il gruppo sotto cui l'indice la elenca (@mod-manpage).
 / Plugin: una cartella di moduli scritti da altri, nella directory dei dati, con un descrittore letto come dati (@plugin).
 / Front-end: il programma che legge gli eventi e disegna la fotografia: la TUI o la finestra grafica; o il server delle sessioni, che passa gli uni e l'altra ai suoi client.
 
@@ -16885,6 +16995,8 @@ Quando il codice cambia:
   → la tabella di @moduli-lisp.
 - Nuovo file sorgente → la sua documentazione rimanda alla sezione che lo
   spiega; nuova sezione → un'etichetta, che poi non cambia.
+- Docstring, SYNOPSIS o tasto cambiati → la pagina `functions`, riscritta dal
+  suo test (@test-documentazione).
 - Difetto corretto → aggiorna la descrizione e togli il rimando al rapporto;
   la scheda passa tra le risolte.
 

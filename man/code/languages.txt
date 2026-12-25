@@ -1,0 +1,261 @@
+NAME
+    languages - the kinds of file the editor knows, and their modes
+
+SYNOPSIS
+    (add-auto-mode PATTERN MODE &optional FEATURE)
+    (auto-mode-for PATH)
+    (risp-refresh-vocabulary)
+    (cpp-add-raw-string-delimiter DELIMITER)
+    (bash-add-heredoc-delimiter DELIMITER)
+
+    risp-special-forms
+    risp-constants
+    rust-keywords
+    rust-constants
+    rust-types
+    c-keywords
+    c-constants
+    c-types
+    cpp-keywords
+    cpp-constants
+    cpp-types
+    python-keywords
+    python-constants
+    python-builtins
+    python-types
+    toml-constants
+    bash-keywords
+    bash-builtins
+    cmake-keywords
+    cmake-commands
+    cmake-constants
+    cmake-operators
+    json-constants
+    yaml-constants
+    zig-keywords
+    zig-constants
+    zig-types
+    matlab-keywords
+    matlab-constants
+
+DESCRIPTION
+    A file gets a major mode from its name, and the mode of a language
+    colours it, indents it, and knows its comments, strings and brackets.
+    The `modes' page says what a mode is; this one lists those there are,
+    how a file finds its own, and what each does.
+
+    Each mode is a module, loaded with the others. What turns a mode into
+    a place to program in is on other pages: `indentation' has the rule of
+    each language, `compile' runs the build and goes to its errors, `lsp'
+    has the language servers, and `code-inspection' finds the definitions
+    of a file.
+
+WHICH MODE A FILE GETS
+        rust-mode           .rs
+        c-mode              .c .h
+        cpp-mode            .cpp .hpp .cc .hh .cxx .hxx .c++ .h++ .C .H
+                            .ipp .tpp .ixx .cppm
+        risp-mode           .lisp .risp
+        python-mode         .py .pyw .pyi
+        toml-mode           .toml, and Cargo.lock
+        bash-mode           .sh .bash .bashrc .bash_profile .bash_login
+                            .bash_logout .profile
+        cmake-mode          CMakeLists.txt .cmake
+        markdown-mode       .md .markdown .mdown .mkd
+        json-mode           .json .geojson
+        yaml-mode           .yaml .yml
+        zig-mode            .zig .zon
+        matlab-mode         .m
+        fundamental-mode    any other name
+
+    `add-auto-mode' adds a name to these. PATTERN is a regular expression
+    matched against the file's whole path, so it can name a directory as
+    well as an extension. The first pattern declared that matches is the
+    one that counts, and the modules declare theirs as they load: a pattern
+    of yours that takes a name from one of them goes at the top of
+    init.lisp, before the modules. A rule may be registered before its
+    mode is defined.
+
+    Give FEATURE to load a module when the pattern wins. The buffer is
+    current during loading. The feature must provide itself and define
+    MODE before rsedit sets the mode and runs its hooks. If loading fails
+    or the major mode is missing, the log says why. A new buffer starts
+    in fundamental-mode and an existing buffer keeps its mode.
+
+    `auto-mode-for' says which rule a path would get, without opening
+    anything or loading anything: (MODE FEATURE), FEATURE nil for a rule
+    that loads none, or nil when no pattern claims the path. A module
+    that shows a file's text in a buffer of its own, as a preview does,
+    requires FEATURE and sets MODE there.
+
+        (auto-mode-for "src/main.rs")   ; => (rust-mode rust-mode)
+
+    The mode is chosen when the file is opened, and again when C-x C-w
+    writes the buffer under a name that another pattern claims. A name no
+    pattern claims leaves the mode as it was.
+
+    The mode of the buffer you are in is changed by hand with
+    `set-major-mode', at M-: for once. A script whose name says nothing is
+    one case:
+
+        (set-major-mode 'bash-mode)
+
+THE LANGUAGES
+    Each language mode colours the keywords, strings and comments of its
+    language, and tells the editor its brackets, strings and comments,
+    which C-M-f and M-; go by. Each colours more of its own:
+
+        rust-mode     numbers, types, functions, doc comments, attributes
+        c-mode        numbers, types, functions, doc comments, the
+                      preprocessor
+        cpp-mode      what c-mode does, and attributes
+        python-mode   numbers, types, functions, decorators
+        risp-mode     numbers, functions and macros, the names defined
+        toml-mode     numbers, dates, keys, table headers
+        bash-mode     builtins, variables, functions, heredocs
+        cmake-mode    commands, variables, generator expressions,
+                      bracket arguments and bracket comments
+        markdown-mode headings, links, lists, emphasis and fenced code
+        json-mode     object keys, string values, numbers and literals
+        yaml-mode     keys, anchors, aliases, tags and scalar markers
+        zig-mode      types, builtins, functions, doc comments and
+                      multiline string lines
+        matlab-mode   numbers, function calls, section comments and
+                      character vectors
+
+    Each language mode has an indentation rule described in
+    `indentation'.
+
+    A file is coloured from the top down, in the background, since each
+    line is coloured in what the lines above it opened. In a large file
+    the part a window shows far below is coloured first, at once, from a
+    little above it: a comment or a string opened long before the window
+    can be missing from that colour for the few seconds until the rest
+    gets there.
+
+    Their words are lists you can read: `rust-keywords', `rust-constants'
+    and `rust-types'; `c-keywords', `c-constants' and `c-types';
+    `cpp-keywords', `cpp-constants' and `cpp-types'; `python-keywords',
+    `python-constants', `python-builtins' and `python-types';
+    `toml-constants'; `bash-keywords' and `bash-builtins';
+    `cmake-keywords', `cmake-commands', `cmake-constants' and
+    `cmake-operators'; `risp-special-forms' and `risp-constants';
+    `json-constants' and `yaml-constants'; `zig-keywords', `zig-constants'
+    and `zig-types'; `matlab-keywords' and `matlab-constants'. C-M-i
+    offers them as keywords. The colours and completions use the lists
+    the module reads when it loads.
+
+    risp-mode does not list the functions and macros it colours: it asks
+    the interpreter, which knows every one there is, yours included. It
+    asks when it loads, so a function defined since is coloured once M-x
+    risp-refresh-vocabulary has asked again. C-M-i asks every time, and
+    needs nothing.
+
+ONE LANGUAGE AT A TIME
+    A language's own settings and limits, where it has any.
+
+    C and C++ include C11/C23 and modern C++ vocabulary, preprocessor
+    directives, attributes, numeric suffixes and character literals. C++
+    raw strings with an empty tag or raw, tag, json, xml, sql and glsl are
+    recognized. Register another literal delimiter with:
+
+        (cpp-add-raw-string-delimiter "shader")
+
+    Python f-strings and shell strings are coloured uniformly, including
+    interpolation. Python match and case are treated as keywords
+    everywhere.
+
+    Bash heredocs ending in EOF, EOT and END are coloured across lines.
+    Another literal marker can be added with:
+
+        (bash-add-heredoc-delimiter "SCRIPT")
+
+    The Bash indenter recognizes literal word heredoc markers whether or
+    not they are registered so, quoted markers and <<- included.
+
+    CMake commands are coloured in any case, IF( as if(, and only where a
+    call follows: in set(if 1) the if is an argument. `cmake-keywords' are
+    the commands of blocks, `cmake-commands' the others most written, and
+    any other name before a ( is coloured as a function of your own.
+    `cmake-constants' and `cmake-operators' are coloured in capitals only,
+    as CMake writes them in a condition.
+
+    Markdown's colouring follows top-level backtick and tilde fences.
+    Fences of six or more characters share the same closing rule.
+
+    The .m pattern of MATLAB also catches Objective-C file names: a rule
+    of yours before the modules gives them to another mode.
+
+MODES THAT SHOW SOMETHING
+    The editor's own buffers have modes too, and their keys are on the
+    page of what they show:
+
+        dired-mode          a directory listing
+        buffer-list-mode    the list of buffers
+        compilation-mode    the output of a build
+        occur-mode          a list of matches
+        shell-output-mode   what a shell command printed
+        help-mode           an answer from C-h
+        manpage-mode        a page of this manual
+        theme-list-mode     the list of themes
+        backtrace-mode      where an error came from
+        minibuffer-mode     a prompt
+        isearch-mode        the prompt of an incremental search
+        completion-mode     the strip of candidates
+
+    In the buffers the editor makes to show you something -- the listings,
+    the help, the manual -- n and p go down and up, a line at a time or in a
+    build's output a complaint at a time, and q puts the buffer away. g
+    reads dired, the buffer list and the theme list again, and runs a build
+    again. A key a mode does not bind does what it does everywhere else, so
+    C-x C-f works in a directory listing.
+
+LIMITS
+    Colouring uses regular expressions, not a compiler or a full parser.
+    Arbitrary C++ raw-string tags and Bash heredoc markers need the explicit
+    colouring registrations above: the regexp engine has no backreferences.
+    The Bash structural scanner treats # as a comment opener even inside an
+    unquoted word or parameter expansion; the indenter has its own shell
+    lexer and does not have that limitation. Shebangs are not mode selectors.
+    CMake bracket arguments and bracket comments are recognized with up to
+    two = between their brackets, [==[ ... ]==]; one with more is read as
+    ordinary arguments, by the colouring and by C-M-f alike.
+
+EXAMPLES
+    Open headers as C++ rather than C, at the top of init.lisp, before
+    the modules, since the first pattern declared wins:
+
+        (add-auto-mode "\\.h$" 'cpp-mode 'cc-mode)
+
+    Give a mode to names that have none, at the top of init.lisp too:
+
+        (add-auto-mode "\\.ino$" 'cpp-mode)
+        (add-auto-mode "/Dockerfile$" 'bash-mode)
+        (add-auto-mode "/etc/.*\\.conf$" 'toml-mode)
+
+    Colour a pasted text as Python, in the buffer you are in:
+
+        (set-major-mode 'python-mode)
+
+    Know which mode a file would get:
+
+        (auto-mode-for "src/main.rs")   ; => (rust-mode rust-mode)
+
+    Leave out the modules of languages you never write, before the line
+    that loads the modules in init.lisp:
+
+        (setq default-configuration-skip '(matlab-mode zig-mode))
+
+    Colour the Lisp functions defined since risp-mode loaded:
+
+        (risp-refresh-vocabulary)
+
+    How many keywords rust-mode knows. The first Rust file opened loads the
+    module, and so does `require':
+
+        (require 'rust-mode)
+        (length rust-keywords)
+
+SEE ALSO
+    modes, indentation, compile, lsp, code-inspection, project, themes,
+    writing-modes

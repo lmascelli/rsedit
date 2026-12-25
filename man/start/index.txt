@@ -1,0 +1,221 @@
+NAME
+    index - the pages of the manual, and the way to the one you want
+
+DESCRIPTION
+    The manual is a page for each thing the editor does. This one lists
+    them all, first by what you may want to do, then by the group each
+    belongs to:
+
+        START           what the editor is, and how to begin
+        EDITING         working on the text of a buffer
+        WORKSPACE       files, buffers, windows, and what is on the screen
+        CODE            working on a program
+        SYSTEM          shells, other programs, and other machines
+        CUSTOMIZING     settings, keys, modes, colours and plugins
+        LISP            writing Lisp for the editor
+        REFERENCE       functions by the hundred, to look things up in
+
+    Here n and p go down and up a line, and <ret> opens the page the line
+    names; l comes back here. From anywhere, C-h m asks for a page by its
+    name, and with none typed opens this one.
+
+WHERE TO BEGIN
+    New to the editor: read `tutorial' at the keyboard. In half an hour
+    you can work. Then take the pages of the first groups one at a time,
+    when you need what they are about; `moving', `killing', `editing',
+    `searching', `files' and `completion' repay it soonest.
+
+    Coming from Emacs: the keys are its keys, and most names are its names.
+    `rsedit' says what the editor is made of, `configuration' where its
+    init.lisp is, and `lisp' what differs from Emacs Lisp.
+
+    Coming from Vim: M-x vim-mode gives you its keys in the buffer you are
+    in, and `vim' says how to have them everywhere.
+
+    Making it yours: `configuration', and then `modes', `keymaps' and
+    `themes'.
+
+    Writing Lisp for it: `lisp' starts from the beginning. Then come
+    `writing-commands', `text-from-lisp' and `hooks', and the others when
+    you need them. `internals' is about what the editor does between
+    your functions, and `functions' lists all it gives them.
+
+WHAT DO YOU WANT TO DO
+    A key to do it with, and the page that says the rest:
+
+        open a file, or begin one         C-x C-f             files
+        save it                           C-x C-s             files
+        open one by part of its name      C-x C-r             dired
+        open one you had open before      M-g r               session
+        look into a directory             C-x d               dired
+        go to another buffer              C-x b               buffers
+        see two buffers at once           C-x 3               windows
+
+        undo                              C-z                 editing
+        copy a piece of text              M-w                 killing
+        cut it                            C-w                 killing
+        paste it                          C-y                 killing
+        select everything                 C-x h               killing
+        find a word                       C-s                 searching
+        find it in every file             M-s g               searching
+        replace it                        M-%                 searching
+        change it in many places at once  C-c m a             multiple-cursors
+        repeat the same keys many times   C-x (               macros
+        come back to this place later     C-x r <space>       registers
+
+        go to a line by its number        M-g g               moving
+        delete a line                     C-k                 killing
+        write a line twice                M-x duplicate-line  lines
+        move a line up                    M-<up>              lines
+        put lines in order                M-x sort-lines      lines
+        break a paragraph into lines      M-q                 filling
+        comment code out                  M-;                 editing
+        put its indentation right         M-x indent-region   indentation
+        type an accent or a symbol        C-x 8 <ret>         characters
+
+        build a project, see the errors   C-x p c             project
+        run a linter on this file         C-c c               compile
+        go to the next error              M-g n               searching
+        go to a definition                M-g i               code-inspection
+        run a shell command               M-!                 shell
+        have a shell                      M-x eshell          eshell
+
+        change the colours                C-c t               themes
+        know what a key does              C-h k               getting-help
+        read again what the editor said   C-h e               diagnostics
+
+START
+    What the editor is, and how to begin.
+
+        index                 this page
+        tutorial              learning by doing, from an empty screen
+        getting-help          asking the editor about itself, and this manual
+        rsedit                what the editor is made of, and starting it
+
+EDITING
+    Working on the text of a buffer.
+
+        moving                by words, lines, paragraphs and brackets
+        editing               typing, deleting, small changes, comments, undo
+        lines                 opening, joining, moving, sorting, aligning them
+        killing               cutting, copying, pasting, and the region
+        searching             finding a text, in one file or all; replacing it
+        regexps               patterns: writing one, and replacing with it
+        indentation           what Tab and Return do
+        filling               paragraphs and comments broken at a column
+        pairs                 brackets and quotes, closed for you and matched
+        visual-aids           line numbers, the current line, stray blanks
+        wrapping              long lines wrapped on screen, not in the file
+        folding               blocks hidden behind their first line
+        narrowing             a part of the buffer, and nothing else
+        characters            those no key types, by name or by code
+        rectangles            blocks of text cut by column
+        multiple-cursors      typing in several places at once
+        registers             texts and places kept under a letter or a name
+        macros                keys recorded, and played back
+        tables                kept aligned, sorted and calculated
+        vim                   the keys of Vim, in one buffer or in all
+
+WORKSPACE
+    Files, buffers and windows, and what is on the screen.
+
+        files                 opening, saving, directories, and leaving
+        recovery              copies kept as you type, and saves gone wrong
+        buffers               going from one text to another
+        buffer-list           all of them in a list, to visit, save or close
+        windows               several texts in view, or one text twice
+        tabs                  arrangements of windows, one in view at a time
+        session               what is remembered from one run to the next
+        dired                 a directory: open, copy, rename, delete files
+        wdired                renaming files by editing their names in a list
+        completion            Tab, M-x, and the list of what could follow
+        minibuffer            questions, how to answer them, their history
+        mouse                 clicking, dragging and the wheel
+        menus                 the menu bar, the right button, items of yours
+        text-scale            the text of a buffer drawn larger or smaller
+
+CODE
+    Working on a program.
+
+        languages             those the editor knows, and what each one has
+        project               finding, searching and building in all of it
+        compile               running a build, and going to its errors
+        findings              errors and warnings, in the text and in a list
+        code-inspection       going to a definition, and to its documentation
+        lsp                   language servers: errors as you type, renaming
+
+SYSTEM
+    Other programs, and other machines.
+
+        shell                 one command, and what it printed
+        eshell                a shell in a buffer, with Lisp at its prompt
+        term                  a terminal, for the programs that want one
+        remote                files, shells and builds elsewhere, through ssh
+        server                an editor that goes on running, to come back to
+        passwords             how one is asked for, and kept
+
+CUSTOMIZING
+    Making the editor yours.
+
+        configuration         init.lisp: one to start from, settings, files
+        modes                 what a buffer is edited as, and what is on in it
+        keymaps               how a key becomes a command, and changing one
+        which-key             the keys that can follow, listed after a pause
+        themes                colours: choosing them, and changing one
+        status-line           what the line under a window says
+        use-package           when a module is loaded, and how it is set up
+        plugins               modules written by others
+        diagnostics           what the editor has said, its log, its failures
+
+LISP
+    Writing Lisp for the editor. The pages whose names end in -from-lisp
+    are each about one thing a command works on.
+
+        lisp                  the language, from the beginning
+        repl                  a buffer to try it in
+        writing-commands      commands of your own, and what they ask for
+        text-from-lisp        reading and changing the text of a buffer
+        matching-from-lisp    searching with patterns, in buffers and strings
+        buffers-from-lisp     making them, finding them, keeping values there
+        windows-from-lisp     windows, their layouts, and floating ones
+        files-from-lisp       reading, writing, listing, copying, deleting
+        paths-from-lisp       names of files, directories, the environment
+        asking-from-lisp      questions, and what to do with the answers
+        completion-from-lisp  candidates of your own, for Tab and for prompts
+        results-from-lisp     lists of places that M-g n walks
+        dates                 the time and the calendar
+        hooks                 functions run when something happens
+        writing-minor-modes   a feature to turn on and off in a buffer
+        writing-modes         a language: its colours, brackets and comments
+        overlays              colours put on a span of text by hand
+        markers               places that move with the text around them
+        virtual-text          text drawn in a window and not in the buffer
+        processes             programs that keep running, and talking to them
+        background            long work done while you type
+        c-modules             functions written in C, loaded into the editor
+        risp-modules          how to write one, with examples to compile
+        internals             what runs when: the start, keys, hooks; limits
+
+REFERENCE
+    To look things up in.
+
+        functions             every function, command and setting, by page
+        editing-index         the functions that edit, by what they do
+        risp-base-index       the functions of the language itself
+
+HOW A PAGE IS MADE
+    A page says first what a thing is and how it is used. Then come the
+    EXAMPLES, keys to press and Lisp to evaluate: the Lisp can be written in
+    init.lisp as it is, or tried at once with M-:. At the end are the KEYS,
+    each with the command it runs.
+
+    Many pages begin with a SYNOPSIS, the names they document as Lisp uses
+    them: (goto-line LINE) is a command that takes a number, and tab-width,
+    without brackets, a setting. Pass over it until you write Lisp. C-h f
+    and C-h v describe any of those names, and say which page it is on.
+
+    A name in quotes, as `goto-line', is one the editor can be asked about:
+    a command, a setting, or a page.
+
+SEE ALSO
+    tutorial, rsedit, getting-help

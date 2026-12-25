@@ -1,0 +1,160 @@
+NAME
+    pairs - brackets and quotes, closed as you type and shown together
+
+SYNOPSIS
+    (electric-pair-mode &optional ARG)
+    (global-electric-pair-mode &optional ARG)
+    (electric-pair-enable MODE)
+    (electric-pair-post-self-insert)
+    (electric-pair-delete-backward &optional N)
+    (electric-pair-delete-forward &optional N)
+    (electric-pair-delete-char &optional N)
+    electric-pair-skip-self
+    electric-pair-open-newline-between-pairs
+    electric-pair-blanks
+
+    (show-paren-mode &optional ARG)
+    (global-show-paren-mode &optional ARG)
+
+DESCRIPTION
+    Two things help with the brackets and quotes of a text. Typing one
+    puts in its partner as well, in the modes that ask for it; and the
+    bracket next to the cursor is drawn with the one it pairs with, in
+    every buffer you edit.
+
+    Moving over what a pair encloses, and killing it, is C-M-f, C-M-u and
+    C-M-k: see the `moving' and `killing' pages.
+
+TYPING A PAIR
+    Typing an opening bracket inserts the closing one too, with point
+    between them, and typing the closing bracket then steps over the one
+    already there. Backspace, C-d or Delete with point in the middle of an
+    empty pair, as in (|), deletes both halves; a pair with only spaces or
+    tabs inside counts as empty, and in one with anything else inside they
+    delete a character as ever. So they do next to a pair, as in Emacs:
+    Backspace after () takes only the ). With a count they delete
+    characters, never a pair. A double quote pairs the same way, and
+    typing the quote that ends a string steps over the one already there.
+
+    No partner is added in front of a word, since typing ( before foo is
+    about to wrap it; nor when the list is already closed further on; nor
+    inside a comment or a string. A closing bracket typed where the list
+    is closed further on goes to that bracket rather than adding one, and
+    the line it was typed on goes too when only spaces and tabs are left
+    on it. A } typed on the line opened under a block's body:
+
+        fn main() {
+            body
+            |
+        }
+
+    ends the block, with point after the } that was there:
+
+        fn main() {
+            body
+        }|
+
+    Pasted text is never paired.
+
+    The pairs are the mode's, the same ones C-M-f follows. Pairing is the
+    minor mode `electric-pair-mode', on in the buffers of fundamental-mode
+    and rust-mode; `electric-pair-enable' turns it on in the buffers of
+    another mode, those open and those to come. In rust-mode quotes are not
+    paired, since 'a is a lifetime there. M-x electric-pair-mode turns all
+    of it off in the buffer you are in, and on again, and setting
+    `electric-pair-skip-self' to nil stops only the stepping over. M-x
+    global-electric-pair-mode turns it on in every buffer, whatever its
+    mode, and off in all of them; the buffers of fundamental-mode and
+    rust-mode made after that still get it.
+
+    Return between the halves of an empty pair, as in {|}, opens a line
+    between them for point and puts the closer on the line after, as in
+    Emacs; with `electric-indent-mode' on, both lines are indented, so
+    typing a block's body starts where it belongs:
+
+        fn main() {
+            |
+        }
+
+    Setting `electric-pair-open-newline-between-pairs' to nil leaves
+    Return a plain newline there.
+
+SEEING WHICH BRACKETS PAIR
+    In the window you are in, the bracket next to the cursor is drawn with
+    the one that pairs with it: an opening bracket just after the cursor,
+    or else a closing one just before it, so that typing ) shows at once
+    which ( it closes. Both are drawn in the face show-paren-match. A pair
+    of two kinds, such as ( closed by ], and a bracket that nothing pairs
+    with, are drawn in show-paren-mismatch; the `themes' page says how to
+    change either face.
+
+    Brackets are read as C-M-f reads them: one in a string or a comment
+    is text, and is paired with nothing.
+
+    The drawing is the minor mode `show-paren-mode', on in every buffer
+    whose role admits it -- those you edit, and the prompts: M-x
+    show-paren-mode turns it off in the buffer you are in, and on again, and
+    M-x global-show-paren-mode off in every buffer, those open and those to
+    come, and on again. The `modes' page says how to keep a minor mode off in
+    the buffers of one major mode, or of every one.
+
+    The pair is looked for up to 100 kilobytes of text away from the
+    cursor; a bracket whose partner is further than that is not drawn at
+    all.
+
+    Where the cursor stands on a character, as in vim's Normal state, the
+    bracket under it is the one drawn, a closing one as well as an opening
+    one, and a closing bracket just before it is not: the cursor covers the
+    character after point. A buffer asks for that with its property
+    show-paren-under-cursor, which vim sets in Normal state and clears in
+    the others, as the `vim' page says; any buffer can ask the same:
+
+        (buffer-put 'show-paren-under-cursor t)
+
+EXAMPLES
+    What the keys do, with | where the cursor is:
+
+        (       typed at  print|         print(|)
+        )       typed at  print(x|)      print(x)|
+        <backspace>  at   print(|)       print|
+        "       typed at  print(|)       print("|")
+
+    Pair brackets in C++ as well, but not quotes:
+
+        (electric-pair-enable 'cpp-mode)
+        (put 'cpp-mode 'electric-pair-inhibit-quotes t)
+
+    Pair them in the languages you write in:
+
+        (dolist (mode '(python-mode c-mode cpp-mode bash-mode))
+          (electric-pair-enable mode))
+
+    Pair them in every buffer, whatever its mode:
+
+        (global-electric-pair-mode 1)
+
+    Keep every closing bracket you type, even next to one already there:
+
+        (setq electric-pair-skip-self nil)
+
+    Never pair anything, in any buffer: leave the module out, before the
+    line that loads the others in init.lisp:
+
+        (setq default-configuration-skip '(electric-pair))
+
+    Stop drawing the bracket paired with the one at the cursor, in every
+    buffer:
+
+        (global-show-paren-mode -1)
+
+    Draw the pairs in a colour of your own:
+
+        (set-face 'show-paren-match "black" "bright-yellow")
+
+KEYS
+    <backspace>             electric-pair-delete-backward
+    C-d                     electric-pair-delete-char
+    <delete>                electric-pair-delete-forward
+
+SEE ALSO
+    editing, moving, killing, indentation, themes, writing-modes

@@ -2,8 +2,8 @@
 ;;;
 ;;; Colours Rust, indents it, and tells the editor its brackets, strings,
 ;;; character literals and comments, in the files whose names end in .rs.
-;;; User manual: the `modes' page, and `indentation' for how it indents; how a
-;;; mode like this one is written, `writing-modes'.
+;;; User manual: the `languages' page, and `indentation' for how it indents;
+;;; how a mode like this one is written, `writing-modes'.
 ;;; Design: `doc/architettura-editor.typ, <mod-linguaggi>`.
 
 (require 'indent)

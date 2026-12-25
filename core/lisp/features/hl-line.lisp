@@ -1,5 +1,5 @@
 ;;; hl-line --- highlight point's logical line in the selected window.
-;;; User manual: the `editing' page.
+;;; User manual: the `visual-aids' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-hl-line>`.
 (require 'commands)
 

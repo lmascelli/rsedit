@@ -1,0 +1,91 @@
+NAME
+    code-inspection - find definitions and read documentation at point
+
+SYNOPSIS
+    (imenu)
+    (which-function)
+    (which-function-mode &optional ARG)
+    (eldoc-mode &optional ARG)
+    (eldoc-doc-buffer)
+    eldoc-idle-delay
+
+DESCRIPTION
+    M-g i lists definitions in this buffer. Type part of a name, press
+    Tab to see matches and Return to visit one. A nested symbol can be
+    called Type / method. Repeated names get a line and column to tell
+    them apart. If the text changes while you choose, run imenu again.
+
+    With a ready language server, the first lookup requests document
+    symbols. You can keep editing while it answers. The editor uses the
+    selection range to jump and the enclosing range for the status line.
+    A flat symbol may have a range covering only its name. Symbols from
+    other files are ignored.
+
+    Without a symbol provider, or on an empty or failed reply, the major
+    mode's regular expressions supply the index. They recognise common
+    declarations on one line. The buffer's syntax and blocks give them
+    their extent. The index is shared and renewed after edits, narrowing
+    or a change of mode or provider.
+
+CURRENT DEFINITION
+    M-x which-function-mode shows the innermost definition enclosing each
+    window's point. The default status line has a %C field for this.
+    Include %C in a custom mode-line-format to see it there too.
+    From Lisp, which-function returns the name or nil outside a definition
+    or while the server is still working.
+
+    The mode starts off, and the command toggles it in this buffer; from
+    Lisp, a positive argument turns it on, zero or a negative one off. The
+    same goes for eldoc-mode, below.
+
+DOCUMENTATION
+    M-x eldoc-mode shows one line in the echo area after a pause of
+    eldoc-idle-delay seconds (0.4 by default). A message already there
+    takes precedence. Inside a call the server can give the active
+    signature. On a symbol it can give hover text. Local declarations
+    and Lisp function help also work offline.
+
+    M-x eldoc-doc-buffer displays the full available text in *eldoc*.
+    Select that window and press q to close it.
+
+CONFIGURATION
+    A mode can supply imenu-generic-expression, a list of rules
+    (GROUP REGEXP CAPTURE). GROUP is an optional prefix for the displayed
+    name. CAPTURE is the number of the group matching the name. Anchor
+    each pattern to the start of a line. For indentation-based blocks:
+
+        (put 'my-mode 'imenu-generic-expression
+             '(("Procedures" "^[ \\t]*proc[ \\t]+(\\w+)" 1)))
+        (put 'my-mode 'fold-method 'indentation)
+
+    With the default bracket syntax, imenu-body-start can match an
+    opening delimiter on the next line. imenu-body-end can instead name
+    a regexp for a separate closing line.
+
+EXAMPLES
+    Go to a definition of this file by a part of its name; keep the place
+    you leave in a register first, to come back to it:
+
+        C-x r <space> h
+        M-g i parse <tab> <ret>
+        C-x r j h
+
+    See all there is in the file, in the order it is written:
+
+        M-g i <tab>
+
+    Say in which function the cursor is, and what the name under it is, in
+    every Python file:
+
+        (minor-mode-enable 'which-function-mode 'python-mode)
+        (minor-mode-enable 'eldoc-mode 'python-mode)
+
+    Wait longer before saying it:
+
+        (setq eldoc-idle-delay 1)
+
+KEYS
+    M-g i                   imenu
+
+SEE ALSO
+    lsp, completion, folding, regexps, configuration, writing-modes

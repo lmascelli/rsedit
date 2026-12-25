@@ -148,30 +148,87 @@ pub(crate) fn man_directory() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("man")
 }
 
-/// Returns every manual page as (name, text), sorted by name: the `.txt`
-/// files of `man/`, which are what the build installs, and the page of the
-/// modules written in C, which is Risp's own and the home of the functions the
-/// editor loads them with.
-pub(crate) fn man_pages() -> Vec<(String, String)> {
+/// A manual page, and its category: the directory of `man/` it is installed in.
+pub(crate) struct ManPage {
+    pub(crate) category: String,
+    pub(crate) name: String,
+    pub(crate) text: String,
+}
+
+/// Returns the names of the directories of `man/`, sorted: the categories the
+/// pages are kept in.
+pub(crate) fn man_categories() -> Vec<String> {
     let dir = man_directory();
-    let mut pages: Vec<(String, String)> = std::fs::read_dir(&dir)
+    let mut categories: Vec<String> = std::fs::read_dir(&dir)
         .unwrap_or_else(|why| panic!("{}: {why}", dir.display()))
         .map(|entry| entry.expect("a directory entry").path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "txt"))
+        .filter(|path| path.is_dir())
         .map(|path| {
-            let name = path
-                .file_stem()
-                .expect("a page has a name")
+            path.file_name()
+                .expect("a category has a name")
                 .to_string_lossy()
-                .into_owned();
-            let text = std::fs::read_to_string(&path)
-                .unwrap_or_else(|why| panic!("{}: {why}", path.display()));
-            (name, text)
+                .into_owned()
         })
         .collect();
-    pages.push(("risp-modules".into(), risp::module::MANUAL.into()));
-    pages.sort();
+    categories.sort();
+    categories
+}
+
+/// Returns every manual page with its category, sorted by name: the `.txt`
+/// files of the directories of `man/`, which are what the build installs, and
+/// the page of the modules written in C, which is Risp's own and the home of
+/// the functions the editor loads them with.
+pub(crate) fn categorized_man_pages() -> Vec<ManPage> {
+    let mut pages = vec![ManPage {
+        category: "lisp".into(),
+        name: "risp-modules".into(),
+        text: risp::module::MANUAL.into(),
+    }];
+    for category in man_categories() {
+        let dir = man_directory().join(&category);
+        for entry in
+            std::fs::read_dir(&dir).unwrap_or_else(|why| panic!("{}: {why}", dir.display()))
+        {
+            let path = entry.expect("a directory entry").path();
+            if path.extension().is_some_and(|extension| extension == "txt") {
+                let name = path.file_stem().expect("a page has a name");
+                pages.push(ManPage {
+                    category: category.clone(),
+                    name: name.to_string_lossy().into_owned(),
+                    text: std::fs::read_to_string(&path)
+                        .unwrap_or_else(|why| panic!("{}: {why}", path.display())),
+                });
+            }
+        }
+    }
+    pages.sort_by(|a, b| a.name.cmp(&b.name));
     pages
+}
+
+/// The page the build makes from the interpreter's own index of its
+/// functions, which is not in `man/`, and the category it is installed in.
+pub(crate) const BUILT_PAGE: &str = "risp-base-index";
+pub(crate) const BUILT_PAGE_CATEGORY: &str = "reference";
+
+/// Returns the text of the manual page NAME.
+///
+/// # Panics
+///
+/// When no directory of `man/` has a `NAME.txt`.
+pub(crate) fn man_page(name: &str) -> String {
+    categorized_man_pages()
+        .into_iter()
+        .find(|page| page.name == name)
+        .unwrap_or_else(|| panic!("{name}.txt is in no directory of man/"))
+        .text
+}
+
+/// Returns every manual page as (name, text), sorted by name.
+pub(crate) fn man_pages() -> Vec<(String, String)> {
+    categorized_man_pages()
+        .into_iter()
+        .map(|page| (page.name, page.text))
+        .collect()
 }
 
 /// Returns the functions and macros ENV has that the bare Lisp does not:
@@ -268,6 +325,7 @@ pub(crate) fn known_names(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> BTreeSet<String> {
         .chain(env.variable_names())
         .collect();
     known.extend(man_pages().into_iter().map(|(name, _)| name));
+    known.insert(BUILT_PAGE.to_string());
     known.extend(default_modules());
     let listed = |src: &str| -> Vec<String> {
         let ast = Parser::new(src).next().expect("the form must parse");

@@ -61,9 +61,10 @@ from another version; `rsedit --restore-data` writes them out again and exits.
 The `configuration` manual page has the details.
 
 On its first start the editor writes a commented `init.lisp` into its
-configuration directory. Inside the editor, `C-h m` followed by `guide` opens
-the manual at its first page; the `configuration` page says where that
-directory is and what to put in the file.
+configuration directory. Inside the editor, `C-h m` opens the manual: followed
+by `tutorial`, an introduction to try at the keyboard; followed by `index`, or
+by nothing, the list of its pages by subject. The `configuration` page says
+where the configuration directory is and what to put in the file.
 
 Lisp can load functions written in C, compiled into a shared library, while the
 editor runs: the `c-modules` manual page says where the library goes, and
@@ -97,7 +98,7 @@ for the agents outside itself: the `remote` manual page says where.
 
 | Document | For | Where |
 |---|---|---|
-| Manual pages | users: how to use the editor, with examples | `man/`, read in the editor with `C-h m` |
+| Manual pages | users: an introduction, how to use each feature, with examples, and how to write Lisp for the editor | `man/`, read in the editor with `C-h m` |
 | Built-in help | users and authors of Lisp: every function, variable and key, from the running editor | `C-h f`, `C-h v`, `C-h k`, `C-h b` |
 | Developer manual | Rust developers: architecture, threads, locks and design decisions | [`doc/architettura-editor.typ`](doc/architettura-editor.typ) |
 | Documentation rules | contributors: where each kind of information goes, how it is written and how it is checked | [`doc/documentazione.typ`](doc/documentazione.typ) |
@@ -120,7 +121,7 @@ core/          rsedit_core: the editor as a library, with no terminal code
 src/           the editor's two front ends: the terminal and a window
 agent/         rsedit-agent, which the editor runs on another machine
 scripts/       building the agents the executable carries
-man/           the manual pages
+man/           the manual pages, a directory for each category
 themes/        the colour themes
 doc/           the documents for developers
 ```

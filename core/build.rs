@@ -24,39 +24,31 @@ fn main() {
 
     // The modules, each kind in a directory of its own: `base`, `features`
     // and `languages`, as they are in `core/lisp`.
-    let lisp = crate_dir.join("lisp");
-    println!("cargo::rerun-if-changed={}", lisp.display());
-    let kinds =
-        fs::read_dir(&lisp).unwrap_or_else(|why| panic!("cannot read {}: {why}", lisp.display()));
-    for kind in kinds {
-        let kind = kind
-            .unwrap_or_else(|why| panic!("cannot read {}: {why}", lisp.display()))
-            .path();
-        if kind.is_dir() {
-            let name = kind
-                .file_name()
-                .expect("a directory has a name")
-                .to_str()
-                .expect("a kind of module is named in UTF-8");
-            collect_files(&kind, &format!("lisp/{name}"), "lisp", &mut files);
-        }
+    collect_directories(&crate_dir.join("lisp"), "lisp", "lisp", &mut files);
+
+    let themes = crate_dir.join("../themes");
+    if themes.is_dir() {
+        collect_files(&themes, "themes", "lisp", &mut files);
     }
 
-    for (relative_source, kind, extension) in
-        [("../themes", "themes", "lisp"), ("../man", "man", "txt")]
-    {
-        let source = crate_dir.join(relative_source);
-        if source.is_dir() {
-            collect_files(&source, kind, extension, &mut files);
-        }
+    // The manual pages, each category in a directory of its own, as they are
+    // in `man`.
+    let man = crate_dir.join("../man");
+    if man.is_dir() {
+        collect_directories(&man, "man", "txt", &mut files);
     }
 
     // What the interpreter says of itself, of the very version the editor is
     // built with: the index of its functions and how to write a module in C,
-    // pages like the others once they are files, and the header of a module.
+    // pages like the others once they are files, each in its category, and the
+    // header of a module.
     for (folder, name, text) in [
-        ("man", "risp-base-index.txt", risp::BASE_FUNCTION_INDEX),
-        ("man", "risp-modules.txt", risp::module::MANUAL),
+        (
+            "man/reference",
+            "risp-base-index.txt",
+            risp::BASE_FUNCTION_INDEX,
+        ),
+        ("man/lisp", "risp-modules.txt", risp::module::MANUAL),
         ("include", "risp_module.h", risp::module::HEADER),
     ] {
         let file = out_dir.join(name);
@@ -106,6 +98,37 @@ fn main() {
     let generated = out_dir.join("shipped_data.rs");
     fs::write(&generated, table)
         .unwrap_or_else(|why| panic!("cannot write {}: {why}", generated.display()));
+}
+
+/// Adds to FILES the files named `*.EXTENSION` of each directory of SOURCE,
+/// at DESTINATION followed by the directory's name and their own.
+fn collect_directories(
+    source: &Path,
+    destination: &str,
+    extension: &str,
+    files: &mut Vec<(String, PathBuf)>,
+) {
+    println!("cargo::rerun-if-changed={}", source.display());
+    let entries = fs::read_dir(source)
+        .unwrap_or_else(|why| panic!("cannot read {}: {why}", source.display()));
+    for entry in entries {
+        let directory = entry
+            .unwrap_or_else(|why| panic!("cannot read {}: {why}", source.display()))
+            .path();
+        if directory.is_dir() {
+            let name = directory
+                .file_name()
+                .expect("a directory has a name")
+                .to_str()
+                .unwrap_or_else(|| panic!("{} is not named in UTF-8", directory.display()));
+            collect_files(
+                &directory,
+                &format!("{destination}/{name}"),
+                extension,
+                files,
+            );
+        }
+    }
 }
 
 /// Adds to FILES the files of SOURCE named `*.EXTENSION`, each at DESTINATION

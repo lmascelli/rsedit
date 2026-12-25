@@ -1,0 +1,329 @@
+NAME
+    tutorial - learning the editor by using it
+
+DESCRIPTION
+    Half an hour at the keyboard, from an empty screen to a file written,
+    searched, changed and saved. Each section has something to try, and
+    ends with the page that says the rest. You need to know nothing
+    beforehand: neither this editor nor Emacs, whose keys it uses.
+
+    Do each thing two or three times rather than learning keys by heart:
+    the ones you need will stay with you, and KEYS, at the foot of this
+    page, has them all.
+
+HOW KEYS ARE WRITTEN
+        C-f             hold Control and press f
+        M-f             hold Alt and press f; or press Escape, let it go,
+                        and then press f
+        C-M-v           hold both and press v
+        C-x o           C-x, then o by itself: one key after the other
+        <ret>  <tab>    the key of that name, Return or Tab
+
+    M is for Meta, the name Alt had on older keyboards. What follows a key
+    here is typed a letter at a time: M-x sort-lines <ret> is M-x, then the
+    ten letters, then Return.
+
+    C-g is the way out of everything: a key half typed, a question you did
+    not mean to be asked, a search. When in doubt, press C-g and begin
+    again.
+
+A PLACE TO TRY THINGS
+    You are reading this page in a window. Make a second window below it,
+    and open there a file that does not exist yet:
+
+        C-x 2                           two windows, one above the other
+        C-x o                           go to the other one
+        C-x C-f ~/practice.txt <ret>    open a file in it
+
+    C-x o goes from one window to the other and back. In this one C-v shows
+    the next screenful and M-v the one before. From the one below, C-M-v
+    moves this page on without your leaving the place where you type.
+
+    The line under a window, its status line, says what is in it:
+
+        -- [File missing] practice.txt │ fundamental   utf-8 │ L1 C0   All
+
+    It reads: nothing to save, --; no such file on the disk yet; the name;
+    the mode, which is the kind of text the editor takes it for; how the
+    file is encoded; the line and the column of the cursor; and how much of
+    the text the window shows. The last line of the screen is where the
+    editor answers you.
+
+    What a window shows is a buffer: text the editor holds in memory, with
+    a file behind it or without. Whatever you do to a buffer, its file stays
+    as it is until you save.
+
+TYPING AND SAVING
+    In the window below, type these lines, with <ret> after each:
+
+        apples 3
+        pears 12
+        plums 7
+        cherries 40
+
+    <backspace> deletes the character before the cursor, and C-d the one
+    the cursor is on. On the status line -- has become **: there is
+    something to save. Save it:
+
+        C-x C-s         save this buffer in its file
+
+    The editor answers "Wrote ~/practice.txt", and the status line goes
+    back to --. Do it whenever you stop to think.
+
+MOVING
+    The arrows, Home, End, Page Up and Page Down do what you expect. The
+    keys below do the same without moving your hands, and go further:
+
+        C-f  C-b        a character forward, and back
+        M-f  M-b        a word forward, and back
+        C-n  C-p        a line down, and up: next and previous
+        C-a  C-e        the start of the line, and its end
+        M-<  M->        the start of the buffer, and its end
+        C-v  M-v        a screenful down, and up
+        M-g g           the line whose number you type
+        C-l             bring this line to the middle of the window
+
+    Try going to the 7 of plums: M-< for the first line, C-n C-n for the
+    third, C-e for its end and C-b for the last character of it.
+
+    A number before a key is how many times to do it: C-u 2 C-n goes two
+    lines down, and C-u 10 * types ten asterisks.
+
+    The `moving' page goes on from here: sentences of code, brackets,
+    paragraphs.
+
+TAKING THINGS BACK
+        C-z             undo
+        C-M-z           redo what you have undone
+
+    Type a few words and take them back, pressing C-z until they are gone;
+    C-M-z puts them there again. Undo goes back to the first change you
+    made, so there is nothing here you cannot try.
+
+    C-x u and C-x U do the same. After C-x u a plain u undoes again, so that
+    going back a long way is C-x u u u u, for as long as you like; any other
+    key ends that, and does what it always does.
+
+CUTTING AND PASTING
+    To cut is to kill, here, and to paste is to yank. What you kill is kept,
+    and so are the kills before it.
+
+        C-k             kill to the end of the line
+        M-d             kill to the end of the word
+        C-y             yank: put back what was killed last
+        M-y             right after C-y: the kill before that one instead
+
+    Move a line: with the cursor at the start of the buffer, M-<, C-k takes
+    the text of the first line, and C-k again its end, so that the next line
+    comes up. C-n goes down a line, and C-y puts the line back there. Kills
+    in a row are one, which is why both came back together.
+
+    To take any piece of text, mark it:
+
+        C-<space>       put the mark here, and then move
+        M-w             copy what is between the mark and the cursor
+        C-w             kill it
+        C-x h           mark the whole buffer
+
+    What is marked is the region, and it is drawn highlighted. Copy two
+    lines of this page into your file: come here with C-x o, go to a line
+    you like, and press C-<space> C-n C-n M-w; then C-x o, and C-y. Take
+    them out again with C-z.
+
+    What you kill or copy can be pasted into other programs too. How to go
+    back through old kills, and to paste from outside, is on the `killing'
+    page.
+
+FINDING AND REPLACING
+        C-s             search forward, as you type
+        C-r             search backward
+        M-%             replace a text with another, asking at each
+
+    Go to the top with M-<, press C-s and type pl. The cursor is on apples
+    already, and every match is lit. C-s again goes on to plums. <ret>
+    stops there; C-g would have taken you back where you began.
+
+    Go to the top again, for a replace works from the cursor on, and press
+
+        M-% apples <ret> oranges <ret>
+
+    The last line of the screen asks, and says what the keys are: y to
+    replace this one, n to leave it, ! to replace all the rest and q to
+    stop. Press y.
+
+    The `searching' page has also the list of every line with a text in it,
+    in this buffer or in all the files of a directory.
+
+DOING THINGS BY NAME
+    A key runs a command, and every command has a name. Most have no key at
+    all: M-x runs one by name. Put the lines of the buffer in order:
+
+        C-x h M-x sort-lines <ret>
+
+    You need not type a name in full. <tab> completes what you have typed,
+    and shows the names it could be, with a few letters from anywhere in
+    them: M-x capw <tab> finds capitalize-word. It does the same for the
+    name of a file at C-x C-f and for a buffer's at C-x b. The `completion'
+    page says how to choose from the list.
+
+FILES AND BUFFERS
+        C-x C-f         open a file, or begin a new one
+        C-x C-s         save this one
+        C-x b           show another buffer
+        C-x C-b         list the buffers there are
+        C-x k           close this buffer
+
+    Opening a file does not close the one before: each has its buffer, and
+    you go from one to the other. Save yours, close it with C-x k <ret>, and
+    open it again with C-x C-f ~/prac <tab> <ret>: the cursor is where you
+    left it. Now C-x b <ret> goes to the buffer you were in before, and
+    C-x b <ret> once more comes back.
+
+    See `files' and `buffers'. C-x C-f with the name of a directory lists
+    what is in it, for you to choose: see `dired'.
+
+WINDOWS
+        C-x 2           split this window, one part above the other
+        C-x 3           split it, side by side
+        C-x o           go to the next window
+        C-x 0           close this window
+        C-x 1           close every window but this one
+
+    A window only shows a buffer: closing it closes no file, and two
+    windows can show the beginning and the end of the same one. See
+    `windows', and `tabs' to keep several arrangements of them.
+
+ASKING THE EDITOR
+    The editor describes itself, as it is now and with the keys you have
+    changed:
+
+        C-h k           press a key, and be told what it does
+        C-h f           what a command or a function does, by its name
+        C-h v           what a setting is for, and what it is now
+        C-h a           every name with a word in it
+        C-h m           a page of this manual, by its name
+        C-h ?           what else C-h can do
+
+    Press C-h k C-t. You are told that C-t runs transpose-chars, and what
+    that does. The last line names the page about it, `editing': M-> goes
+    there, and <ret> opens the page. q closes the help.
+
+    When you have forgotten the second half of a key, stop after the first,
+    as after C-x: a moment later the last line lists what can follow. See
+    `getting-help'.
+
+MAKING IT YOURS
+    Settings are written in Lisp, the language most of the editor is
+    written in. M-: evaluates a line of it at once. Number the lines of
+    every buffer:
+
+        M-: (global-display-line-numbers-mode 1) <ret>
+
+    That lasts until you quit. To have it every time, write it in the file
+    the editor reads when it starts, C-x C-f ~/.config/rsedit/init.lisp
+    <ret>, below the line that is there:
+
+        (global-display-line-numbers-mode 1)
+        (select-theme 'nord)
+
+    C-c t lists the themes: n and p show each one as you go through them,
+    <ret> takes it, and <esc> leaves things as they were.
+
+    A command the editor does not have is a few lines of the same file.
+    This one writes today's date, on a key:
+
+        (defcommand insert-date () nil
+          "Insert today's date."
+          (insert (format-time-string "%Y-%m-%d")))
+        (define-key nil "C-c d" 'insert-date)
+
+    The `configuration' page has a first init.lisp to copy, and says where
+    the file is on your system. If the four lines above make you curious,
+    `lisp' starts from the beginning.
+
+WHEN SOMETHING GOES WRONG
+        C-g             stop, cancel, never mind
+        C-z             take it back
+        C-h e           read again what the editor said
+
+    A question at the foot of the screen closes with <esc> as well. When the
+    computer went off before you saved, M-x recover-file <ret> reads the
+    copy the editor keeps as you type: see `recovery'.
+
+LEAVING
+    C-x C-c quits. It asks about every file with changes you have not
+    saved, so nothing is lost by pressing it too soon. Click an answer, or
+    go to it with <tab> and press <ret>; <esc> stays in the editor.
+
+WHERE TO GO NEXT
+    Work on files of your own for a day or two, with C-h k at hand. Then
+    read a page when you need what it is about, in this order if you have no
+    better one:
+
+        moving          getting to a place in fewer keys
+        killing         the kills before the last one, and the clipboard
+        editing         words, blanks, comments and undo
+        searching       lists of matches, in one file or in many
+        completion      how names are matched, and the list they come from
+        configuration   an init.lisp to start from
+
+    C-h m <ret> opens the index of them all, by what you want to do and by
+    what they are about. <ret> on a line opens its page, and l comes back.
+
+KEYS
+    C-x 2                   split-window-below
+    C-x 3                   split-window-right
+    C-x o                   other-window
+    C-x 0                   delete-window
+    C-x 1                   delete-other-windows
+    C-M-v                   scroll-other-window
+    C-x C-f                 find-file
+    C-x C-s                 save-buffer
+    C-x b                   switch-to-buffer-prompt
+    C-x C-b                 buffer-list
+    C-x k                   kill-buffer
+    C-x C-c                 quit
+    C-f                     forward-char
+    C-b                     backward-char
+    M-f                     forward-word
+    M-b                     backward-word
+    C-n                     move-next-line
+    C-p                     move-previous-line
+    C-a                     move-beginning-of-line
+    C-e                     move-end-of-line
+    M-<                     beginning-of-buffer
+    M->                     end-of-buffer
+    C-v                     scroll-up-command
+    M-v                     scroll-down-command
+    M-g g                   goto-line
+    C-l                     recenter
+    C-d                     electric-pair-delete-char
+    C-z                     undo
+    C-M-z                   redo
+    C-x u                   undo
+    C-x U                   redo
+    C-k                     kill-line
+    M-d                     kill-word
+    C-y                     yank
+    M-y                     yank-pop
+    C-<space>               set-mark
+    C-w                     kill-region
+    M-w                     kill-ring-save
+    C-x h                   mark-whole-buffer
+    C-s                     isearch-forward
+    C-r                     isearch-backward
+    M-%                     query-replace
+    M-x                     command-execute-prompt
+    M-:                     eval-expression-prompt
+    C-h k                   describe-key
+    C-h f                   describe-function
+    C-h v                   describe-variable
+    C-h a                   apropos
+    C-h m                   manpage-prompt
+    C-h e                   switch-to-messages
+    C-h ?                   help-for-help
+    C-c t                   theme-list
+    C-g                     keyboard-quit
+
+SEE ALSO
+    index, rsedit, moving, editing, killing, searching, files, getting-help

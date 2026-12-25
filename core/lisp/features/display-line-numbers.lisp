@@ -3,7 +3,7 @@
 ;;; The minor mode `display-line-numbers-mode', off unless turned on: where it
 ;;; is on, the editor numbers the lines of the windows showing the buffer, as
 ;;; `display-line-numbers-type' says.
-;;; User manual: the `configuration' page.
+;;; User manual: the `visual-aids' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-display-line-numbers>`.
 
 (require 'commands)

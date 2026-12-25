@@ -1,0 +1,194 @@
+NAME
+    completion - Tab, M-x, and finishing what you started typing
+
+SYNOPSIS
+    (minibuffer-complete)
+    (command-execute-prompt)
+    (completion-at-point)
+
+    (completion-next)
+    (completion-previous)
+    (completion-next-page)
+    (completion-previous-page)
+    (completion-choose)
+    (completion-abandon)
+    completion-window-height
+    completion-columns
+    completion-min-column-width
+    completion-command-list
+
+    (capf-file-name)
+    (capf-mode-keywords)
+    (capf-symbols)
+    (capf-buffer-names)
+    (capf-buffer-words)
+    capf-symbols-modes
+    completion-at-point-wait
+
+DESCRIPTION
+    Tab at a prompt completes what you have typed: a file name over the
+    files of its directory, a buffer name over the buffers, a command's
+    name over the commands, a manual page over the pages. When more than
+    one candidate is left, a strip along the bottom of the frame shows them
+    all, and what you go on typing narrows it. C-M-i does the same in an
+    ordinary buffer, for the word the cursor is in.
+
+    M-x asks for the name of a command and runs it: every command can be
+    reached this way, the many with no key among them.
+
+    So the way to do something you have no key for is M-x, a few letters
+    of what it is called, and Tab; and the way to a long name you have
+    written before is its first letters and C-M-i.
+
+THE STRIP
+        <tab>           at a prompt, show the candidates
+        C-n  <down>     select the next one
+        C-p  <up>       select the one before
+        C-v  <next>     the page after
+        M-v  <prior>    the page before
+        <ret>  <tab>    take the one selected
+        <esc>  C-g      put the strip away
+
+    The strip opens with the first candidate selected, and moving past
+    either end goes round to the other. A single candidate is taken at once,
+    with no strip, and none at all says No completions. Taking one at a
+    prompt puts it in the prompt; Return then answers.
+
+    Every other key goes to the prompt or the buffer, and the strip follows
+    what you type: it narrows as you type, Backspace widens it again, and
+    with nothing left it says No matches until you do. In a buffer, the
+    cursor leaving the word, back past its start or on past its end, puts
+    it away, and so does the focus going to another window or buffer than
+    the strip's. At a prompt it stays up while the prompt does, its keys
+    taking effect only there and in the strip. M-p and M-n still
+    walk the prompt's history while the strip is up.
+
+    The echo area shows the selection and total, as [2/15], and a short
+    description when available. M-x shows the keys of a command, those a
+    menu shows, and the first line of its documentation. A buffer shows its
+    major mode and file, a path whether it names a file or a directory.
+
+    M-x shows one command per row, shortcuts on the right and the
+    selected command's documentation below. Taller frames also show
+    navigation keys and the page number for long lists. For the compact
+    grid, set (setq completion-command-list nil). Long file candidates
+    keep the end of the path. Return always inserts the original value.
+
+    The strip keeps the selection on resizing. It shows at most
+    `completion-window-height' rows (six by default), up to a third of
+    the frame, and at most `completion-columns' columns (three). It aims
+    for at least `completion-min-column-width' cells per column (20, or
+    at least 32 with contextual details), always showing one column.
+
+    Each page shows a candidate's description after its name where
+    there is one: the descriptions of a column line up, in the face
+    completion-annotation (see themes). A name or a description too long
+    for its column ends in an ellipsis. An ideogram takes two screen
+    columns and a combining accent takes none. Return takes the whole
+    name even when only part of it fits.
+
+WHAT MATCHES
+    At M-x, C-x b, C-h f, C-h v, C-h w and C-h m, and for C-M-i, what you
+    type matches anywhere in a name, and the candidates come best first:
+    the letters must appear in order, and count for more at the start of a
+    word and next to each other. M-x cap finds capitalize-word first, and
+    M-x rect the rectangle commands. Case is ignored. The matched letters
+    are drawn in the face completion-match.
+
+    A file name is completed from its start, one directory at a time, and
+    so is a buffer name a command asks for: Tab after src/ma offers the
+    files of src whose names begin with ma. A file whose name begins with a
+    dot is offered only once the dot is typed.
+
+RUNNING A COMMAND BY NAME
+    M-x, the name and Return run a command, asking for its arguments as its
+    key would. A name that is no command says No such command. A prefix
+    argument typed before M-x is the command's: C-u 3 M-x forward-char goes
+    three characters on. The strip shows the key beside each command that
+    has one, which is how to learn it.
+
+IN A BUFFER
+        C-M-i  M-<tab>  complete the word the cursor is in
+
+    C-M-i asks a list of sources what could go where the cursor is: the
+    buffer's major mode's own sources first, then these, in this order:
+
+        capf-file-name      a path, when the cursor is in one: /usr/sh
+        capf-mode-keywords  the keywords of the buffer's language
+        capf-symbols        the names of Lisp functions, macros and
+                            variables, where Lisp is written
+        capf-buffer-names   the names of the buffers
+        capf-buffer-words   the words, three letters or more, written in
+                            any of them
+
+    The first source with something to offer decides which text is being
+    completed, and the later ones that agree add their candidates: a path
+    and a word are different text, so inside a path only file names are
+    offered. One candidate is put in at once, and several open the strip.
+    Without the strip, as much as the candidates all begin with is put in,
+    and the echo area says how many there are.
+
+    The buffers are those C-x b offers, every one unless a function on
+    listed-buffers-functions answers, as the `buffers' page says. Their
+    words are offered in any buffer, the Lisp names only in the modes of
+    `capf-symbols-modes': risp-mode, which the REPL is in too, and
+    eshell's lines of Lisp. `set-completion-functions' takes a source out.
+
+    A slow source does not hold the keys: C-M-i asks its sources itself
+    for `completion-at-point-wait' milliseconds, 30 by default, and leaves
+    those still to be asked to the background, one between each command
+    and the next, while the candidates found so far are on show.
+
+    A mode can make its sources the only ones its buffers are completed
+    from, with :global nil: the five above are then never asked there, not
+    even when the mode's own have nothing to offer. The shell of the eshell
+    page is completed so, by one source that knows what a word of a command
+    line can be. :global t asks the five after the mode's again, and
+    `set-completion-functions' without :global leaves it as it was.
+
+EXAMPLES
+    Run a command whose name you half remember:
+
+        M-x sort <tab>
+
+    Finish a long name from its first letters, when it is already written
+    in some open file, or a path after its beginning:
+
+        conf C-M-i
+        /usr/sh C-M-i
+
+    A taller strip, with two columns:
+
+        (setq completion-window-height 10)
+        (setq completion-columns 2)
+
+    M-x in the same grid as the others, with no line for each command:
+
+        (setq completion-command-list nil)
+
+    Leave the Lisp names out of C-M-i, everywhere:
+
+        (set-completion-functions nil '(capf-file-name capf-mode-keywords
+                                        capf-buffer-names capf-buffer-words))
+
+    Ask the words of the buffers before the Lisp names:
+
+        (set-completion-priority 'capf-buffer-words -25)
+
+    Wait a tenth of a second for the sources before leaving the rest to
+    the background:
+
+        (setq completion-at-point-wait 100)
+
+    Match from the start of a name, as the editor does without the module:
+
+        (setq *completion-filter-function* nil)
+
+KEYS
+    M-x                     command-execute-prompt
+    C-M-i                   completion-at-point
+    M-<tab>                 completion-at-point
+
+SEE ALSO
+    minibuffer, keymaps, files, buffers, characters, lsp,
+    completion-from-lisp

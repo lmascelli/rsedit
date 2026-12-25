@@ -1,0 +1,87 @@
+NAME
+    multiple-cursors - edit several occurrences or lines together
+
+SYNOPSIS
+    (mc/mark-next-like-this)
+    (mc/mark-previous-like-this)
+    (mc/mark-all-like-this)
+    (mc/edit-lines)
+    (mc/clear)
+
+DESCRIPTION
+    A cursor at each of several places: what you type goes in at all of
+    them, and what you delete goes at all of them. It is for a name that
+    changes everywhere in a piece of text, and for lines that all want the
+    same change, seen as you make it.
+
+    M-% asks about each match instead, C-x r t types one text in front of
+    many lines, and a macro does what differs from line to line: see
+    `searching', `rectangles' and `macros'.
+
+SELECTING OCCURRENCES
+    Select some text or put point on a symbol. C-c m n adds the next
+    occurrence and C-c m p the previous one. Repeat to extend the set in
+    either direction. C-c m a selects all occurrences. The original
+    occurrence stays primary. Matching uses literal text and follows
+    case-fold-search. Matches do not wrap or overlap.
+
+EDITING LINES
+    Select a region and press C-c m l to place a cursor at point's character
+    column on every line it reaches. Short and empty lines get a cursor at
+    their end. A region ending at the start of a line excludes that line.
+
+EDITING TOGETHER
+    Typing, paste, C-y, Return, Backspace and Delete act at every cursor.
+    Typing and pasting replace the active selections. The arrow keys,
+    Home and End, and the usual character, word and line motions move the
+    whole set. Line motions use logical lines. Coincident cursors merge.
+    Each simultaneous edit takes one undo step. Return inserts literal
+    newlines, and typing has no automatic pairing, indentation or filling
+    while multiple cursors are active.
+
+    C-g or C-c m e ends the session. The cursor set belongs to its buffer.
+    A command outside the supported set runs as usual and ends the session
+    if it moves point, changes the primary selection or edits that buffer.
+    Undo and redo change the text and end the session. Each buffer can
+    have up to 256 cursors.
+
+EXAMPLES
+    Rename a variable. With the cursor on it, C-c m a puts a cursor at each
+    place it is at; type the new name over the old, and C-g:
+
+        count = 0                       total = 0
+        for x in list:                  for x in list:
+            count = count + x               total = total + x
+
+    Rename the first three only, adding them one at a time:
+
+        C-c m n  C-c m n
+
+    Put a dash before each line and a comma after it. Select the lines, and
+    then:
+
+        C-c m l
+        C-a - <space>  C-e ,
+        C-g
+
+        ann             - ann,
+        bob             - bob,
+        cyd             - cyd,
+
+    A colon after the first word of every line, with the lines selected:
+
+        C-c m l  C-a  M-f  :  C-g
+
+    From Lisp, select every copy of the symbol at point:
+
+        (mc/mark-all-like-this)
+
+KEYS
+    C-c m n                 mc/mark-next-like-this
+    C-c m p                 mc/mark-previous-like-this
+    C-c m a                 mc/mark-all-like-this
+    C-c m l                 mc/edit-lines
+    C-c m e                 mc/clear
+
+SEE ALSO
+    editing, killing, keymaps, rectangles

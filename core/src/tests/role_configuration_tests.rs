@@ -15,7 +15,7 @@ mod tests {
     use crate::editor::{EditorState, create_global_env};
     use crate::input::{KeyCode, KeyEvent, KeyModifiers};
     use crate::managers::{Admission, PolicyOrigin};
-    use crate::tests::shipped::man_directory;
+    use crate::tests::shipped::man_page;
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
 
@@ -557,10 +557,10 @@ mod tests {
         }
     }
 
-    /// The lines of the example in the `modes' page, from its `;; init.lisp'
-    /// to the blank line after the command.
+    /// The lines of the example in the `writing-minor-modes' page, from its
+    /// `;; init.lisp' to the blank line after the command.
     fn log_view_example() -> String {
-        let page = std::fs::read_to_string(man_directory().join("modes.txt")).expect("modes page");
+        let page = man_page("writing-minor-modes");
         let start = page.find("        ;; init.lisp\n").expect("the example");
         let body = &page[start..];
         let end = body.find("\n\n    (minor-mode-allowed-p").expect("its end");

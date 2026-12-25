@@ -1,0 +1,146 @@
+NAME
+    visual-aids - line numbers, the current line, and stray blanks
+
+SYNOPSIS
+    (display-line-numbers-mode &optional ARG)
+    (global-display-line-numbers-mode &optional ARG)
+    display-line-numbers-type
+    display-line-numbers-width
+
+    (hl-line-mode &optional ARG)
+    (global-hl-line-mode &optional ARG)
+
+    (whitespace-mode &optional ARG)
+    (global-whitespace-mode &optional ARG)
+    (delete-trailing-whitespace &optional START END)
+    delete-trailing-lines
+    (whitespace-cleanup-mode &optional ARG)
+
+DESCRIPTION
+    What the editor can draw beside a buffer's text, or over it, to help
+    you read it. None of it is in the file. Each is a minor mode: M-x and
+    its name turn it on in the buffer you are in, or off when it is on,
+    and M-x and the same name after global- do so in every buffer.
+
+        display-line-numbers-mode   the number of each line      off
+        hl-line-mode                the line the cursor is on    off
+        whitespace-mode             blanks at the ends of lines  on
+
+    The last column says how each starts. To have one on in every buffer
+    from the start, or in the buffers of one language, write it in
+    init.lisp as the EXAMPLES do; the `modes' page says how that works.
+
+    Others have pages of their own: the bracket that pairs with the one at
+    the cursor (see pairs), a line down the column text should stop at
+    (filling), long lines wrapped (wrapping), blocks folded out of sight
+    (folding), larger text (text-scale), what a compiler or a language
+    server found wrong (findings), and the colours (themes).
+
+LINE NUMBERS
+    M-x display-line-numbers-mode numbers the lines of the buffer you are
+    in, in every window showing it, and takes the numbers away again. It
+    is off until you turn it on, since the numbers cost columns; M-x
+    global-display-line-numbers-mode numbers every buffer, those open and
+    those to come.
+
+    `display-line-numbers-type' says which numbers: t, each line's own, or
+    'relative, how far each line is from the one point is on, which shows
+    its own. `display-line-numbers-width' is the fewest digits they take.
+    A window too narrow to spare the columns shows none. The numbers are
+    drawn in the faces `line-number' and `line-number-current'.
+
+THE CURRENT LINE
+    M-x hl-line-mode highlights the whole logical line containing point,
+    across the width of the text area, including padding after the text.
+    With visual-line-mode on, all its visible wrapped rows are highlighted.
+    Only the selected window draws it; the minibuffer, line-number gutter
+    and status line do not. The mode is off initially and per buffer; the
+    status line shows HL when it is on. M-x global-hl-line-mode turns it
+    on in every buffer, those open and those to come, and off again.
+
+    The face hl-line supplies a bright-black background by default, and
+    each theme that ships gives it a colour of its own, between the page's
+    and the region's; monochrome, which has no colours, draws the line in
+    bold. Syntax colours remain visible; the region, search matches and other
+    explicit backgrounds can cover it. The `themes' page explains faces.
+    For example, to choose a different background:
+
+        (require 'hl-line)
+        (set-face 'hl-line nil "#303030")
+        (hl-line-mode 1)
+
+SPACES AT THE ENDS OF LINES
+    Spaces and Tabs left at the end of a line are drawn in the face
+    trailing-whitespace, on a red background unless a theme says
+    otherwise, so that they can be seen and taken away; a line of nothing
+    but blanks is drawn whole. Only buffers visiting a file draw them:
+    listings, help and the output of commands do not. On the line you are
+    typing on, the blanks the cursor is among, or at the end of, are not
+    drawn: a space just typed before the next word is not a mistake. In
+    another window showing the same buffer they are.
+
+    The drawing is the minor mode `whitespace-mode', on in every buffer: M-x
+    whitespace-mode turns it off in the buffer you are in, and on again, and
+    M-x global-whitespace-mode off in every buffer, those open and those to
+    come, and on again. In a buffer visiting no file the mode can be on, and
+    draws nothing. The `modes' page says how to keep a minor mode off in the
+    buffers of one major mode, or of every one.
+
+    M-x delete-trailing-whitespace takes them away: on the lines of the
+    region when it is active, and otherwise in the whole buffer, where it
+    also takes away the blank lines at the end, all but the newline after
+    the last line of text, unless `delete-trailing-lines' is nil. The
+    cursor stays where it was, or goes to the end of its line when it was
+    among the blanks; the echo area says how many lines were cleaned, and
+    one undo puts them all back. From Lisp, START and END name the lines to
+    clean instead of the region.
+
+    In a buffer with the minor mode `whitespace-cleanup-mode' on, every
+    save cleans the whole buffer through its `before-save-hook', even
+    with an active region, just before the text to write is copied:
+    C-x C-s, C-x C-w, and the saves C-x C-c and save-some-buffers offer.
+    The mode is off until you turn it on: M-x whitespace-cleanup-mode
+    does, in the buffer you are in, and the status line then shows Clean;
+    `minor-mode-enable' does in the buffers of a major mode, or of every
+    one. Leave it off where the blanks mean something: Markdown ends a
+    line with two spaces to break it. The copies auto-save makes are
+    never cleaned.
+
+EXAMPLES
+    Number the lines of every buffer, each by its distance from the
+    cursor, which is the count that C-u and C-n want to go there:
+
+        (setq display-line-numbers-type 'relative)
+        (global-display-line-numbers-mode 1)
+
+    Number the lines of the Rust files only:
+
+        (minor-mode-enable 'display-line-numbers-mode 'rust-mode)
+
+    Highlight the line you are on, in every buffer:
+
+        (global-hl-line-mode 1)
+
+    Clean every file of its stray blanks as it is saved, but leave the
+    blank lines at the end alone:
+
+        (minor-mode-enable 'whitespace-cleanup-mode)
+        (setq delete-trailing-lines nil)
+
+    Clean only the Rust files:
+
+        (minor-mode-enable 'whitespace-cleanup-mode 'rust-mode)
+
+    Leave the spaces at the ends of lines undrawn in Markdown, where they
+    mean something:
+
+        (defun my-markdown-setup () (minor-mode-off 'whitespace-mode))
+        (add-hook 'markdown-mode "after-change-major-mode-hook"
+                  'my-markdown-setup)
+
+    Never draw them, in any buffer:
+
+        (global-whitespace-mode -1)
+
+SEE ALSO
+    modes, themes, pairs, filling, wrapping, text-scale, findings

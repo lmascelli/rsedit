@@ -1,0 +1,292 @@
+NAME
+    paths-from-lisp - names of files, directories, and where things are
+
+SYNOPSIS
+    (expand-file-name PATH &optional DIRECTORY)
+    (file-name-absolute-p PATH)
+    (file-name-directory PATH)
+    (file-name-nondirectory PATH)
+    (file-name-as-directory PATH)
+    (directory-file-name PATH)
+    (file-name-extension FILENAME &optional PERIOD)
+    (file-name-sans-extension FILENAME)
+    (file-name-base &optional FILENAME)
+    (file-relative-name FILENAME &optional DIRECTORY)
+    (abbreviate-file-name FILENAME)
+    (file-name-concat DIRECTORY &rest COMPONENTS)
+
+    (working-directory)
+    (buffer-directory &optional BUFFER)
+    (set-buffer-directory DIRECTORY)
+    (with-directory DIRECTORY FUNCTION)
+
+    (locate-dominating-file DIRECTORY NAMES &optional WHICH)
+    (locate-dominating-file-forget &optional DIRECTORY)
+    (locate-dominating-file-generation)
+    locate-dominating-file-timeout
+
+    (file-index DIRECTORY &optional EXCLUDE IGNORE-FILES LIMIT)
+    (file-index-forget &optional DIRECTORY)
+    file-index-max-age
+
+    (data-directory &optional KIND)
+    (getenv NAME)
+    (getenv-names)
+    (setenv NAME &optional VALUE)
+    (path-separator)
+
+DESCRIPTION
+    What code needs before it touches a file: its name, taken apart or
+    made whole; the directory a relative name is read in; the directory
+    that holds some file, such as the root of a repository; and the list
+    of every file under one. Reading and writing the files is on the
+    `files-from-lisp' page.
+
+    A path is a string. One on another machine, as /ssh:dev:/etc/hosts, is
+    a string too, and the functions on names take it as they take any
+    other: see the `remote' page.
+
+NAMES
+    `expand-file-name' makes a path absolute: ~ becomes the home
+    directory, a relative path is taken from DIRECTORY or from the
+    working directory, and . and .. are resolved by name, without looking
+    at the disk. `file-name-absolute-p' says whether a path is absolute
+    already, a remote name included, without connecting. Others take a
+    path apart or put it together:
+
+        (file-name-directory "/a/b/c")          "/a/b/"
+        (file-name-nondirectory "/a/b/c")       "c"
+        (file-name-as-directory "/a/b")         "/a/b/"
+        (directory-file-name "/a/b/")           "/a/b"
+
+    Emacs's names for the parts of a name are also here, read from the
+    name alone: the extension after the last period, not a leading one,
+    and a backup's ~ or .~1~ left out; the name without it; the base, the
+    last part without it; the name read from another directory, with ..
+    as far as the two share; the name with the home written ~; and names
+    joined with one separator between them:
+
+        (file-name-extension "src/main.rs")     "rs"
+        (file-name-sans-extension "a/b.tar.gz") "a/b.tar"
+        (file-name-base "/a/notes.txt")         "notes"
+        (file-relative-name "/a/b/c" "/a/x")    "../b/c"
+        (abbreviate-file-name "/home/me/x")     "~/x", when /home/me is home
+        (file-name-concat "src" "lib/" "x.rs")  "src/lib/x.rs"
+
+THE DIRECTORY OF A BUFFER
+    A relative path is read in the working directory: the directory of the
+    current buffer, which the `files' page describes under THE WORKING
+    DIRECTORY. `working-directory' returns it, and `buffer-directory'
+    returns any buffer's.
+
+    `set-buffer-directory' gives the current buffer one, as M-x cd does,
+    and nil takes it back to its file's folder. When either has changed
+    the buffer's own directory, after-set-buffer-directory-hook runs in
+    it, as `hooks' describes: a module that keeps something by directory,
+    as the projects do, follows it there.
+
+A DIRECTORY FOR ONE CALL
+    `with-directory' calls a function as if the working directory were
+    another one, for as long as the function runs: relative paths are read
+    there, and shell commands, builds and M-x grep start there, even if
+    the function switches buffer. Nothing else moves: the editor's working
+    directory and every buffer's are as they were, and when the function
+    returns, or fails, relative paths go back to where they were read
+    before. A relative DIRECTORY is read in the working directory, so
+    calls nest, and `cd' inside moves the call's directory, not the
+    editor's.
+
+    What the function starts keeps the directory: a command or a build
+    started inside runs there to the end, and its output buffer keeps it,
+    so g runs the build again there. A job started with `background-call'
+    or `define-worker' takes each of its steps there, and its ON-PROGRESS
+    and ON-DONE run there too; the `background' page has the jobs.
+
+    What runs after the function has returned, without being a job it
+    started, does not: the answer to a question in the minibuffer, a hook,
+    a thread started from Lisp. A command that asks for something, such as
+    M-x compile, asks when it is called, and the answer comes after the
+    function is done: ask first, and call the function with the answer.
+
+LOOKING UPWARDS FOR A FILE
+    `locate-dominating-file' answers where, above a directory, a file of
+    a given name is: it looks in DIRECTORY, then in its parent, and so on
+    up to the root, and returns the first directory that holds one of
+    NAMES, ending in a separator, or nil when none does. NAMES is one
+    name or a list of them, each a file or a directory, and a name may
+    have directories in it, as ".git/config". DIRECTORY may also be a
+    file, whose directory is then the first looked in, and nil is the
+    working directory.
+
+    With 'topmost as WHICH the answer is the highest directory that holds
+    one of the names rather than the nearest. To prefer one name over the
+    others, ask for it alone first, as the first example below does.
+
+    The climb is by name: a symbolic link in DIRECTORY is not resolved,
+    so the answer is always the beginning of the path that was given.
+
+    An answer is remembered, nil included, and the next call with the
+    same DIRECTORY, NAMES and WHICH does not look at the disk. Nothing
+    watches the disk for you: after creating or deleting one of the
+    names, call `locate-dominating-file-forget', with a directory to
+    forget only the searches that started in it or under it, or with
+    nothing to forget them all.
+
+    `locate-dominating-file-generation' returns a number that changes at
+    every call of locate-dominating-file-forget. Something you compute
+    from the answers and keep -- the root of each buffer, say -- is still
+    right while the number is the one you kept beside it; the project
+    module keeps the roots of the buffers so.
+
+    The disk is asked on a thread of its own, and the call waits for it
+    `locate-dominating-file-timeout' seconds, a quarter of a second
+    unless you set it. When the disk has not answered by then, as a
+    network mount that went away does not, the call returns the symbol
+    timeout, which is neither a directory nor nil: test the answer with
+    stringp. The search goes on, and its answer is remembered when it
+    comes; until then the same question returns timeout at once, without
+    waiting again. At most four searches are out at a time, and while
+    they are any other question returns timeout at once too.
+
+AN INDEX OF A TREE
+    `file-index' answers with the files under a directory, as paths
+    relative to it, without waiting for the disk: the first call starts a
+    walk in the background and returns at once with what it has found so
+    far, and each call after it returns more, until the walk ends.
+
+        (file-index "~/src/app" '(".git/" "*.o") '(".gitignore"))
+            => (walking ("README" "Makefile" "src/main.c" ...))
+        ... a moment later, the same call:
+            => (complete ("Makefile" "README" "doc/intro.txt" ...))
+
+    The answer is (STATE PATHS). STATE is walking while the walk is out,
+    and the paths come in the order it found them; complete once it has
+    ended, with the paths sorted; truncated when it stopped at LIMIT files,
+    100000 unless given.
+
+    What the walk leaves out is said in the syntax of a .gitignore file.
+    EXCLUDE is a list of such lines for the whole tree, and IGNORE-FILES
+    names the files, such as ".gitignore", whose lines count in their own
+    directory and under it. A line in a deeper file wins over one higher
+    up, and those over EXCLUDE, so a .gitignore can bring back with a !
+    line what EXCLUDE left out:
+
+        name        a file or a directory of that name, at any depth
+        name/       a directory only
+        /name       only in the directory of the line
+        a/b         a path from the directory of the line
+        *.log       * and ? within one part of a path, [a-z] a class
+        **/a  a/**  any number of directories, before or inside
+        !name       kept, though a line above left it out
+        # text      a comment; \# and \! begin a name with # or !
+
+    A directory left out is not entered, so a ! line cannot bring back a
+    file inside it. Symbolic links are listed, not followed, and a
+    directory that cannot be read is skipped; when DIRECTORY itself cannot
+    be read, the index is complete and empty, and the log says why.
+
+    The index is kept, one for each DIRECTORY and set of rules, at most
+    eight. Asked for again `file-index-max-age' seconds or more after its
+    walk began, 10 unless you set it, it is walked again in the
+    background, and until that walk ends the answer is the old list. nil
+    never walks again; `file-index-forget' drops the indexes of a
+    directory and of those under it, or all of them, so that the next
+    call walks from the start.
+
+THE ENVIRONMENT
+    `getenv' and `setenv' read and set the environment every program the
+    editor starts sees, and `getenv-names' lists the names in it; the
+    editor's own process keeps the one it started with, so a ~ in a path
+    is still the home it had. `path-separator' is what goes between the
+    paths of a variable such as PATH: ":" on Unix, ";" on Windows.
+    `data-directory' is the data directory, where the editor writes out
+    its own modules, pages and themes, and the header of the modules
+    written in C.
+
+    These answer for this machine. For the machine of the working
+    directory, another one when it is remote, `host-getenv',
+    `host-getenv-names', `host-executables' and `host-system-type' answer,
+    and `file-remote-p' and `file-local-name' take a remote name apart:
+    the `remote' page has them, under THE MACHINE OF A DIRECTORY.
+
+EXAMPLES
+    The parent of a directory:
+
+        (file-name-directory (directory-file-name "/a/b/"))
+
+    The header that goes with a C++ source file, and a command that opens
+    it:
+
+        (defcommand open-header () nil
+          "Open the .hpp file beside the current .cpp file."
+          (find-file (concat (file-name-sans-extension (buffer-file-name))
+                             ".hpp")))
+
+    Put a directory of your own before the others in PATH, for the
+    programs the editor starts:
+
+        (setenv "PATH" (concat (expand-file-name "~/bin") (path-separator)
+                               (getenv "PATH")))
+
+    The directory of the repository a file is in, or failing that the
+    nearest directory with a Makefile, and nil while the disk is slow:
+
+        (defun my-root (file)
+          (let ((root (or (locate-dominating-file file ".git")
+                          (locate-dominating-file file "Makefile"))))
+            (if (stringp root) root nil)))
+
+    The outermost Cargo workspace above the working directory:
+
+        (locate-dominating-file nil "Cargo.toml" 'topmost)
+
+    Look again after making a repository in a directory:
+
+        (locate-dominating-file-forget "~/src/app")
+
+    A root kept with the number it was found at, and found again only
+    after something was forgotten:
+
+        (setq my-root nil)
+        (defun my-kept-root ()
+          (let ((now (locate-dominating-file-generation)))
+            (unless (equal now (car my-root))
+              (setq my-root
+                    (cons now (locate-dominating-file nil ".git"))))
+            (cdr my-root)))
+
+    Wait up to a second for a slow disk:
+
+        (setq locate-dominating-file-timeout 1)
+
+    How many files there are under the working directory, leaving out
+    .git and what the .gitignore files say, and whether that is all:
+
+        (let ((index (file-index nil '(".git/") '(".gitignore"))))
+          (message "%s files, %s" (length (nth 1 index)) (car index)))
+
+    Keep an index for a minute before walking the tree again:
+
+        (setq file-index-max-age 60)
+
+    See the files made since the last walk under a directory:
+
+        (file-index-forget "~/src/app")
+
+    Build in another directory without moving the editor there, and keep
+    the output there, so that g builds there again:
+
+        (with-directory "~/src/app"
+                        (lambda () (compile "make -k")))
+
+    Search the tree of the repository the current file is in, for a
+    pattern asked for first:
+
+        (defun my-grep-repository (pattern)
+          (let ((root (locate-dominating-file (buffer-file-name) ".git")))
+            (if (stringp root)
+                (with-directory root (lambda () (grep pattern)))
+                (message "Not in a repository"))))
+
+SEE ALSO
+    files-from-lisp, files, remote, project, buffers-from-lisp, background

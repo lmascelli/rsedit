@@ -153,9 +153,9 @@ Example:
   (buffer-put 'vim-mode-override (if (minor-mode-p 'vim-mode) 'enabled 'disabled))
   ;; On already: the keymap back, if a mode replaced it.
   (when (minor-mode-p 'vim-mode) (vim--setup)))
-;; The rules of the roles: see the `modes' page, BUFFER ROLES. A view has
-;; Vim by hand, a text to read with it; a prompt and a list of candidates,
-;; whose keys answer a question, have no rule and so never.
+;; The rules of the roles: see the `writing-minor-modes' page, BUFFER ROLES.
+;; A view has Vim by hand, a text to read with it; a prompt and a list of
+;; candidates, whose keys answer a question, have no rule and so never.
 (minor-mode--distributed-policy 'vim-mode 'allow 'view)
 
 (defun vim--setup ()

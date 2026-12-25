@@ -10,7 +10,7 @@ use crate::editor::frame::HIGHLIGHT_ALL_MATCHES;
 use crate::editor::session::{SAVE_HISTORY, SAVE_RECENT, SESSION_SAVE_INTERVAL};
 use crate::editor::visits::{RECENT_FILES_LENGTH, SAVE_PLACE};
 use crate::feature::isearch::{CASE_FOLD, ISEARCH_LAZY_COUNT};
-use crate::feature::minibuffer::HISTORY_LENGTH;
+use crate::feature::minibuffer::{HISTORY_LENGTH, MINIBUFFER_COMPLETION_START};
 use crate::feature::password::{PASSWORD_CACHE, PASSWORD_CACHE_EXPIRY, READ_HIDE_CHAR};
 use crate::host::remote::bootstrap::{Remember, Settings};
 use crate::jobs::autosave::{AUTO_SAVE, AUTO_SAVE_DIRECTORY, AUTO_SAVE_INTERVAL};
@@ -404,7 +404,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         name: "startup-files",
-        doc: "The files named on the command line, available to the startup hooks.",
+        doc: "The files named on the command line, as absolute names, for the startup hooks to \
+              read; nil when none was.",
     },
     Setting {
         name: SESSION_SAVE_INTERVAL,
@@ -446,6 +447,12 @@ pub const SETTINGS: &[Setting] = &[
         doc: "The function that opens a prompt, called with the arguments of \
               `minibuffer-read'. Every prompt goes through it, so one of your own replaces \
               them all; `default-minibuffer-prompt' is the editor's.",
+    },
+    Setting {
+        name: MINIBUFFER_COMPLETION_START,
+        doc: "Where in the open prompt's text the candidates `minibuffer-candidates' gave last \
+              go, counted in characters from its start: 0, the whole text, unless ON-CHANGE \
+              answered (START CANDIDATES). The prompt sets it.",
     },
     Setting {
         name: COMPLETION_READ_FUNCTION,

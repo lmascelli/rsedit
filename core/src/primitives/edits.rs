@@ -101,7 +101,8 @@ pub(crate) fn delete_range<B: BufferTrait>(buf: &mut Buffer<B>, from: usize, to:
     } else {
         buf.text.slice(start, end)
     };
-    buf.undo.record_delete(start, removed, point);
+    let markers = buf.markers.within(start, end);
+    buf.undo.record_delete(start, removed, markers, point);
     buf.touched.note(&buf.text, start, end);
     buf.mark = deactivated(buf.mark);
     buf.overlays.adjust_for_delete(start, end);
@@ -198,7 +199,8 @@ pub(crate) enum Replayed {
 /// the history writes its own inverse. Refuses a read-only buffer, and a
 /// group that would change text outside the part the buffer is narrowed to,
 /// as Emacs does; moves the overlays, the virtual text, the folds and the
-/// markers with the text, tells what is watching the edits, ends a selection, and tells
+/// markers with the text, the markers of a text that comes back to where they
+/// were in it, tells what is watching the edits, ends a selection, and tells
 /// the buffer with [`changed`].
 pub(crate) fn replay<B: BufferTrait>(buf: &mut Buffer<B>, way: Replay) -> Replayed {
     if buf.read_only() {
@@ -244,7 +246,6 @@ pub(crate) fn replay<B: BufferTrait>(buf: &mut Buffer<B>, way: Replay) -> Replay
             overlays.adjust_for_insert(at, len);
             virtual_text.adjust_for_insert(at, len);
             folds.adjust_for_insert(at, len);
-            markers.adjust_for_insert(at, len);
             touched.note_unread(at, at, length);
             length += len;
         }
@@ -252,14 +253,13 @@ pub(crate) fn replay<B: BufferTrait>(buf: &mut Buffer<B>, way: Replay) -> Replay
             overlays.adjust_for_delete(from, to);
             virtual_text.adjust_for_delete(from, to);
             folds.adjust_for_delete(from, to);
-            markers.adjust_for_delete(from, to);
             touched.note_unread(from, to, length);
             length -= to.saturating_sub(from).min(length);
         }
     };
     let applied = match way {
-        Replay::Undo => undo.undo(text, &mut follow),
-        Replay::Redo => undo.redo(text, &mut follow),
+        Replay::Undo => undo.undo(text, markers, &mut follow),
+        Replay::Redo => undo.redo(text, markers, &mut follow),
     };
     let Some(applied) = applied else {
         return Replayed::Nothing;

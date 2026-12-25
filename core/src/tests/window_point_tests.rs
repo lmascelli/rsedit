@@ -4,7 +4,9 @@
 //! retain their own positions. Each window remembers where point was
 //! while its view followed it, in a marker that the edits move, and getting
 //! focus back puts point there.
-//! Composing a frame records it, and a frame is composed after every command.
+//! Composing a frame records it, and so does leaving the window: a frame is
+//! composed after every command typed, but not between the keys of a macro,
+//! nor between the forms of a function.
 //!
 //! Design: `doc/architettura-editor.typ, <composizione>`.
 #[cfg(test)]
@@ -339,6 +341,115 @@ mod tests {
         );
         compose(&ctx, &env);
         assert_eq!(markers(&ctx), 0, "the window shows another buffer");
+    }
+
+    // ----------------------------------------------------------------
+    // Between two frames
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn a_window_left_with_no_frame_since_point_moved_keeps_its_point() {
+        // What a macro does, and a function: move, go to the other window,
+        // move there, and come back.
+        let (ctx, env) = split_editor(400);
+        goto_line(&ctx, &env, 5);
+        run("(other-window)", &env, &ctx);
+        goto_line(&ctx, &env, 200);
+        run("(other-window)", &env, &ctx);
+        assert_eq!(point_line(&ctx), 5);
+        run("(other-window)", &env, &ctx);
+        assert_eq!(point_line(&ctx), 200);
+
+        // By name too, and to the window that has focus already, as a click
+        // in it does.
+        goto_line(&ctx, &env, 100);
+        run("(select-window (selected-window))", &env, &ctx);
+        assert_eq!(point_line(&ctx), 100);
+
+        // A window just split has a point of its own once it is left, and the
+        // one that closes gives focus to a window that is where it was.
+        run("(split-window-below) (other-window)", &env, &ctx);
+        assert_eq!(point_line(&ctx), 100, "the point it was split at");
+        goto_line(&ctx, &env, 300);
+        run("(other-window -1)", &env, &ctx);
+        assert_eq!(point_line(&ctx), 100);
+        run("(other-window)", &env, &ctx);
+        assert_eq!(point_line(&ctx), 300);
+        run("(delete-window)", &env, &ctx);
+        assert_eq!(point_line(&ctx), 5, "the first window's");
+    }
+
+    #[test]
+    fn what_closes_leaves_point_where_it_took_it() {
+        // A prompt, a popup, and a popup whose buffer is closed. Point moved
+        // before it opened, and while it was open, as a search moves it: no
+        // frame has seen it at either place.
+        for (open, close) in [
+            (
+                r#"(minibuffer-read "P:" nil nil nil)"#,
+                "(minibuffer-cancel)",
+            ),
+            (
+                r#"(make-floating-window "pop" 0 0 10 3)"#,
+                "(close-floating-window)",
+            ),
+            (
+                r#"(make-floating-window "pop" 0 0 10 3)"#,
+                r#"(close-buffer "pop")"#,
+            ),
+        ] {
+            let (ctx, env) = split_editor(400);
+            goto_line(&ctx, &env, 5);
+            run(open, &env, &ctx);
+            assert_eq!(point_line(&ctx), 5, "after {open}");
+            move_point_from_elsewhere(&ctx, 300);
+            run(close, &env, &ctx);
+            assert_eq!(point_line(&ctx), 300, "after {close}");
+            compose(&ctx, &env);
+            assert_eq!(point_line(&ctx), 300, "after {close}, and a frame");
+
+            run("(other-window)", &env, &ctx);
+            assert_eq!(point_line(&ctx), 0, "the other window has its own");
+            run("(other-window)", &env, &ctx);
+            assert_eq!(point_line(&ctx), 300);
+        }
+    }
+
+    #[test]
+    fn a_prompt_closing_leaves_the_view_alone() {
+        // The window behind it is not shown its buffer anew, which would put
+        // point's line in the middle of it.
+        let (ctx, env) = split_editor(400);
+        goto_line(&ctx, &env, 300);
+        run("(recenter 0)", &env, &ctx);
+        let top = top_line_of(&ctx, &env, 0);
+        assert!(top.contains("line 300"), "{top}");
+
+        run(r#"(minibuffer-read "P:" nil nil nil)"#, &env, &ctx);
+        assert_eq!(top_line_of(&ctx, &env, 0), top);
+        run("(minibuffer-cancel)", &env, &ctx);
+        assert_eq!(top_line_of(&ctx, &env, 0), top);
+    }
+
+    #[test]
+    fn a_prompt_focused_again_gives_point_back_to_the_window_behind_it() {
+        // From the prompt to the other window on the same buffer, and back:
+        // the view behind the prompt is the one that follows point, and point
+        // is where that view had it.
+        let (ctx, env) = split_editor(400);
+        goto_line(&ctx, &env, 5);
+        run(r#"(minibuffer-read "P:" nil nil nil)"#, &env, &ctx);
+        run("(other-window -1)", &env, &ctx);
+        goto_line(&ctx, &env, 200);
+        compose(&ctx, &env);
+
+        run("(other-window)", &env, &ctx);
+        assert!(ctx.with_current_buffer(|buf| buf.name.contains("Minibuffer")));
+        assert_eq!(point_line(&ctx), 5);
+        run("(minibuffer-cancel)", &env, &ctx);
+        assert_eq!(point_line(&ctx), 5);
+        run("(other-window)", &env, &ctx);
+        assert_eq!(point_line(&ctx), 200);
     }
 
     #[test]

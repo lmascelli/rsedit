@@ -199,7 +199,8 @@
     :autoload remote-hosts)
   (use-package manpage
     :commands (manpage manpage-rsedit manpage-system manpage-prompt
-               manpage-system-prompt manpage-at-point manpage-reindex)
+               manpage-system-prompt manpage-at-point manpage-back
+               manpage-reindex)
     :autoload (manpage-home manpage-candidates)
     :init (define-key nil (concat (if (boundp 'help-key) help-key "C-h") " m")
                       'manpage-prompt))

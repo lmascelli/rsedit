@@ -1,0 +1,319 @@
+NAME
+    configuration - init.lisp, and what goes in it
+
+SYNOPSIS
+    (require FEATURE &optional FILE)
+    (provide FEATURE)
+    (featurep FEATURE)
+    (features)
+    (feature-file FEATURE)
+    (feature-status FEATURE)
+    (eval-after-load FEATURE FUNCTION)
+    (with-eval-after-load FEATURE BODY...)
+    (eval-file FILE)
+    startup-files
+    default-configuration-modules
+    default-configuration-skip
+    lisp-path
+
+DESCRIPTION
+    The editor reads one file when it starts: init.lisp, in its
+    configuration directory. The first time there is none, and one is
+    written for you: one line, (require 'default-configuration), which
+    loads the editor as it comes, and room for your own. From then on the
+    file is yours, and the editor never writes it again.
+
+    To open it, C-x C-f and its path: ~/.config/rsedit/init.lisp, unless
+    you or your system say otherwise. What you change in it takes effect at
+    the next start, or at once with M-: and the line to try. It is written
+    in the editor's own Lisp, which the `lisp' page introduces.
+
+A FIRST CONFIGURATION
+    To copy, and to change: each line stands on its own, and the one that
+    loads the editor's own configuration comes first.
+
+        (require 'default-configuration)
+
+        ;; What it looks like. C-c t shows the themes.
+        (select-theme 'monochrome)
+        (global-display-line-numbers-mode 1)
+        (global-hl-line-mode 1)
+
+        ;; How it behaves.
+        (setq use-short-answers t)          ; y, and not yes, to a question
+        (setq tab-width 4)                  ; how wide a Tab is drawn
+        (setq fill-column 72)               ; where M-q breaks the lines
+        (minor-mode-enable 'whitespace-cleanup-mode 'rust-mode)
+        (minor-mode-enable 'visual-line-mode 'markdown-mode)
+
+        ;; A key for a command that has none, and one for your notes.
+        (define-key nil "C-c w" 'delete-trailing-whitespace)
+        (defcommand open-notes () nil
+          "Open the notes."
+          (find-file "~/notes.md"))
+        (define-key nil "C-c n" 'open-notes)
+
+    A mistake in it does no harm: the editor starts all the same, with what
+    came before the mistake, and C-h e says where it is.
+
+THE FOUR THINGS YOU WILL WRITE
+    A setting:
+
+        (setq case-fold-search nil)        ; searching minds capitals
+        (setq tab-width 8)                 ; what a Tab is worth
+
+    A key:
+
+        (define-key nil "C-c d" 'delete-blank-lines)
+        (define-key 'rust-mode "C-c C-c" 'comment-region)
+
+    A command of your own:
+
+        (defcommand insert-date () nil
+          "Insert today's date."
+          (insert (format-time-string "%Y-%m-%d")))
+
+    Something to happen at a moment:
+
+        (add-hook 'rust-mode "before-save-hook" 'my-function)
+
+    C-h v on a variable says what it is for and what it is set to now, and
+    C-h f does the same for a function. The `keymaps', `writing-commands'
+    and `hooks' pages are about the last three, and the `lisp' page about
+    the language they are written in.
+
+SETTINGS
+    A setting is a variable the editor reads: set it in init.lisp, or with
+    M-: to try it. Each is on the page of what it changes. Those most
+    people look for first:
+
+        setting                    what it says                   page
+
+        case-fold-search           whether a search ignores case  searching
+        tab-width                  how wide a Tab is drawn        indentation
+        fill-column                where M-q breaks the lines     filling
+        display-line-numbers-type  which line numbers are shown   visual-aids
+        mode-line-format           what is on the status line     status-line
+        use-short-answers          whether y is enough for yes    minibuffer
+        auto-save-interval         how often a copy is kept       recovery
+        save-place                 whether to go back to where    session
+                                   you were in a file
+        mouse-mode                 whether the mouse is read      mouse
+        menu-bar-mode              whether the menu bar is shown  menus
+        tab-bar-show               when the tab bar is shown      tabs
+        prefix-hint-delay          how soon the keys to press     which-key
+                                   next are shown
+
+    C-h m functions has them all, by page. Many habits are minor modes
+    rather than variables, such as line numbers or wrapping: `modes' has a
+    table of them, and says how to turn one on in every buffer, or in those
+    of one language.
+
+COLOURS
+    C-c t lists the themes, and Return on one applies it. To keep a choice,
+    after the line that loads the module, (require 'theme):
+
+        (select-theme 'monochrome)
+
+    Or set one face at a time, which is what a theme is made of:
+
+        (set-face 'keyword "bright-magenta")
+
+MODULES
+    Each feature above the mechanics is a module: a file, loaded with
+    `require'.
+
+        (require 'completion)      ; Tab shows every candidate at once
+        (require 'dired)           ; a directory in a buffer
+
+    The module default-configuration declares each shipped module with
+    `use-package' and loads them in the order of
+    `default-configuration-modules'. It sorts directories first in Dired
+    and enables the mouse and menu bar. The `rsedit' page lists the modules.
+    To leave some out, name them before loading default-configuration.
+
+        (setq default-configuration-skip '(vim cmake-mode))
+        (require 'default-configuration)
+
+    Your own settings go after that line, so that its own do not replace
+    them.
+
+    A module is loaded once, however many times it is asked for: `require'
+    loads the file only when the feature is not loaded yet. Each module
+    begins by requiring the modules it needs and ends with `provide', which
+    says it is loaded, so the order of the lines does not matter. A module
+    left out comes up missing that feature, unless a module still loaded
+    needs it and loads it anyway.
+
+    `featurep' says whether a module is loaded, `features' lists the ones
+    that are, the latest first, and `feature-file' says which file one came
+    from. A module whose file raised an error is not loaded, and nor are the
+    modules it loaded on its way; `feature-status' says failed, and the log
+    says why.
+
+    A module a later version adds is in `default-configuration-modules',
+    and reaches an init.lisp that requires default-configuration by itself.
+    One written before, which requires each module by name, has to add the
+    new line by hand, or be replaced by the one line.
+
+    The modules are written out into the data directory, in three folders
+    of lisp: base, what the others are written with; features, one for
+    each thing the editor does; and languages, one for each language it
+    colours. You can read all of them. The one to read first is
+    rust-mode.lisp: a whole mode in one short file.
+
+    An init.lisp written before modules were required loads them with
+    (eval-file "dired"), which still works: `eval-file' finds a bare name
+    in `lisp-path' as `require' does, but loads it again every time.
+
+SETTINGS FOR A MODULE
+    A setting the module defines with `defvar' can be set before the module
+    is loaded, and the module keeps it. To run something once a module is
+    loaded, wherever it is loaded from:
+
+        (with-eval-after-load 'dired
+          (setq dired-sort 'type))
+
+    It runs now if the module is loaded already. `eval-after-load' is the
+    same with a function, and is what `with-eval-after-load' is written
+    with; the macro needs `commands', and the function nothing.
+
+DECLARING A MODULE
+    `use-package' gathers a module's settings, dependencies and loading
+    conditions in one declaration. Read its manual page with C-h m for the
+    keywords and examples, including how to defer a module from the
+    standard configuration.
+
+FILES OF YOUR OWN
+    `require' looks for FEATURE.lisp in each directory of `lisp-path' in
+    turn, and loads the first it finds. The list starts with the folder lisp
+    of the configuration directory, then the folder of each plugin, then
+    the editor's own three. So a module of your own goes in
+    ~/.config/rsedit/lisp, ends with its `provide', and is loaded by name:
+
+        ;; ~/.config/rsedit/lisp/mine.lisp
+        (require 'commands)
+        (defcommand hello () nil "Say hello." (message "hello"))
+        (provide 'mine)
+
+        ;; init.lisp
+        (require 'mine)
+
+    A file of yours with the name of one the editor ships is loaded in its
+    place, and the log says which file shadows which. `eval-file' takes a
+    path, read from the working directory (in init.lisp, the one the editor
+    was started in), or a bare name, looked for in the same list; it loads
+    the file whether or not it has been loaded, which is what you want while
+    you are writing one.
+
+WHERE THE FILES ARE
+    The configuration directory is the first of these that applies:
+
+        $RSEDIT_CONFIG_DIR          as given, on any system
+        $XDG_CONFIG_HOME/rsedit     on Unix, when the variable is absolute
+        ~/.config/rsedit            on Unix, macOS included
+        %APPDATA%\rsedit            on Windows
+
+    What the editor can make again, such as its log, goes in the cache
+    directory, found the same way:
+
+        $RSEDIT_CACHE_DIR
+        $XDG_CACHE_HOME/rsedit
+        ~/.cache/rsedit
+        %LOCALAPPDATA%\rsedit\cache
+
+    What is installed for the editor rather than written for it, such as
+    its plugins, goes in the data directory:
+
+        $RSEDIT_DATA_DIR
+        $XDG_DATA_HOME/rsedit
+        ~/.local/share/rsedit
+        %LOCALAPPDATA%\rsedit\data
+
+    The editor's own modules, themes and pages are carried in the
+    executable, which is all there is to install. At its start the editor
+    writes them out into the lisp, themes and man folders of the data
+    directory when they are not there, or come from another version, with
+    risp_module.h in include for the modules written in C. Those four
+    folders are the editor's own and are replaced whole: a module or
+    a theme of yours goes in the lisp or themes folder of the configuration
+    directory, which is searched first. When they are damaged,
+
+        rsedit --restore-data
+
+    writes them out again, whatever is there, and exits.
+
+    What the editor remembers from one run to the next, such as the
+    answers given at its prompts, goes in the state directory:
+
+        $RSEDIT_STATE_DIR
+        $XDG_STATE_HOME/rsedit
+        ~/.local/state/rsedit
+        %LOCALAPPDATA%\rsedit\state
+
+    A variable that is set but empty counts as not set. The configuration,
+    the data directory with its plugins and modules folders, the cache and
+    the state are made when they are missing; deleting the cache loses
+    nothing that matters, and deleting the state loses only what the
+    `session' page says is kept there. The `plugins' and `c-modules' pages
+    say what goes in the data directory.
+
+WHEN IT IS READ
+    init.lisp is read first, before the session of the last run (see
+    session) and before the files named on the command line are opened.
+    For what must come after, two hooks run once, with no arguments,
+    for the functions added with nil in place of the mode (see hooks):
+    after-init-hook once the session is read, and then
+    editor-startup-hook once each file of the command line has been
+    opened, or has failed to, in the order given. Both hooks can read
+    startup-files, the list of those files as absolute names, nil if none.
+
+        (defun my-greeting () (message "Ready."))
+        (add-hook nil "editor-startup-hook" 'my-greeting)
+
+WHEN IT WILL NOT LOAD
+    A module that is not found says so in the log, and the editor comes up
+    without it, which is the point of them being separate. One that is
+    found and fails -- an error, a syntax error, no `provide' -- stops
+    init.lisp there, as an error in init.lisp itself does: what came
+    before it is in effect, what comes after it is not, and the editor
+    starts all the same. The echo area says that init.lisp stopped, and
+    the log says where and why. A syntax error names the file and the line
+    after which the form that does not read begins. C-h e shows everything
+    the editor has said, and the `diagnostics' page says where else to
+    look.
+
+EXAMPLES
+    Do without Vim and the CMake mode:
+
+        (setq default-configuration-skip '(vim cmake-mode))
+        (require 'default-configuration)
+
+    Set something for a language only when its module is loaded, which is
+    when the first file of it is opened:
+
+        (with-eval-after-load 'python-mode
+          (electric-pair-enable 'python-mode))
+
+    Keep the keys in a file of their own, my-keys.lisp in the lisp folder
+    beside init.lisp, which ends with (provide 'my-keys):
+
+        (require 'my-keys)
+
+    Something that only this machine has, and that is no error elsewhere:
+
+        (ignore-errors (require 'this-machine))
+
+    Other colours when the editor runs on a machine reached with ssh, so
+    as not to take one window for another:
+
+        (when (getenv "SSH_CONNECTION")
+          (select-theme 'solarized-dark))
+
+    Whether vim is loaded, and from where:
+
+        (list (featurep 'vim) (feature-file 'vim))
+
+SEE ALSO
+    lisp, modes, keymaps, themes, status-line, hooks, writing-commands,
+    use-package, plugins, session, diagnostics, rsedit

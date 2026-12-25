@@ -243,20 +243,9 @@ impl<B: BufferTrait> EditorState<B> {
                 });
                 let mut views = Vec::new();
                 let mut separator_rects = Vec::new();
-                // Trace nested popups back to the view that opened them. A
-                // prompt may itself be a split rather than a floating window.
-                let mut origin = focused_window_id;
-                for float in windows.floating().iter().rev() {
-                    if float.window.id == origin {
-                        origin = float.previous_focused_window_id;
-                    }
-                }
-                if let Some(prompt) = windows.root().window(origin).and_then(|w| w.prompt.as_ref()) {
-                    origin = prompt.return_to;
-                }
                 let focus = Focus {
                     id: focused_window_id,
-                    origin,
+                    origin: windows.edited(),
                 };
                 let spots = paren_spots(
                     parens.as_ref(),

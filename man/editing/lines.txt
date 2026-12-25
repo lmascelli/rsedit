@@ -1,0 +1,187 @@
+NAME
+    lines - opening, joining, moving, sorting and aligning them
+
+SYNOPSIS
+    (open-line &optional N)
+    (open-line-above COUNT)
+    (open-line-below COUNT)
+    (delete-blank-lines)
+    (join-line)
+    (duplicate-line)
+    (transpose-lines)
+    (move-line-up &optional N)
+    (move-line-down &optional N)
+    (sort-lines REVERSE START END)
+    sort-fold-case
+    (align-regexp START END REGEXP &optional GROUP SPACING REPEAT)
+
+DESCRIPTION
+    The commands that take a line, or several, as one thing: put a blank
+    one in, take blank ones away, join two, carry some up or down, put
+    them in order, line them up in columns. The commands that work on
+    several lines take the lines of the region, whole, wherever in them it
+    starts and ends.
+
+        C-o             split the line here, leaving point before the break
+        C-x C-o         delete the blank lines around here
+        M-^             join this line to the one above
+        C-x C-t         swap this line with the one above
+        M-<up>          move this line, or the region's lines, up a line
+        M-<down>        move them down a line
+
+    Killing and copying whole lines is on the `killing' page, indenting
+    them on the `indentation' page, and laying a paragraph out again on
+    the `filling' page.
+
+OPENING AND JOINING
+    C-o is Emacs' open-line: what follows point moves to a new line, and
+    point stays where it was, ready to type. M-x open-line-above and M-x
+    open-line-below open a blank line above or below this one instead,
+    and indent it as Tab would. C-x C-o leaves one blank line in a run of
+    them, deletes a blank line on its own, and on a line with text deletes
+    the blank lines after it. M-^ leaves one space at the join, or none
+    after an opening bracket or before a closing one. M-x duplicate-line
+    puts a copy of the line below it.
+
+MOVING LINES
+    M-<up> and M-<down> carry the line point is on past the line above or
+    below it, with point at the same column, and pressed again they carry
+    it on. With a count they go past that many lines, or as many as there
+    are, and a negative count goes the other way. With a region they move
+    every line it touches, whole, and the region stays on them, even one
+    begun with Shift, so the key can be pressed again. A region that ends
+    at the start of a line does not take that line.
+
+    The newlines stay where they are, so a last line with none still has
+    none, and the empty line after the last newline of a file is not a
+    line to move past: the file keeps ending in a newline. In a narrowed
+    buffer the lines stay in the part it is narrowed to. Each move is one
+    step of undo.
+
+    C-x C-t swaps this line with the one above, as in Emacs, and leaves
+    point at the start of the line after both, so pressing again carries
+    the line above one more line down.
+
+SORTING
+    M-x sort-lines puts the region's lines in order, and C-u M-x
+    sort-lines in the reverse order; with C-x h first, the whole buffer's.
+    It takes whole lines, from the one the region starts on to the one it
+    ends on, but not a line the region ends at the start of. From Lisp,
+    `sort-lines' takes REVERSE, START and END.
+
+    The order is that of the characters' codes, as in Emacs: digits before
+    capitals, capitals before small letters, so "B" comes before "a" and
+    "10" before "9". With `sort-fold-case' set to t, case does not count,
+    and "apple" and "Apple" come out together. Lines that compare equal
+    keep the order they had, in either direction.
+
+    A last line with no newline still has none after the sort. Only the
+    lines that change place are written again, so what is anchored to the
+    others, a marker or a fold, stays where it was; point stays at the
+    same place in the buffer. The sort is one step of undo.
+
+ALIGNING
+    M-x align-regexp lines the region's lines up on a regular expression.
+    It asks for one, finds its first match on each line, and changes the
+    blanks just before the match so that every match starts at the same
+    column, one past the furthest the text before a match reaches. On
+    these lines
+
+        x = 1
+        total = 22
+        y=3
+
+    M-x align-regexp and = make
+
+        x     = 1
+        total = 22
+        y     =3
+
+    Lines with no match stay as they are. The regexp is written as the
+    `regexps' page says. The columns are those of the screen: a Tab reaches
+    to the next stop of `tab-width', an ideogram takes two columns. What
+    is put in is spaces. Point stays on the text it was on, and the
+    alignment is one step of undo. A narrowed buffer refuses an alignment
+    that would change a line it cuts through.
+
+    From Lisp, `align-regexp' takes START, END and REGEXP, and three more
+    the command does not ask for. GROUP is a group of REGEXP, counted from
+    1, whose text is the one replaced by the spaces that bring what
+    follows it to the column; without it, the group is the run of blanks
+    before the match, as above. SPACING is how many columns go between the
+    furthest the group starts and the column, 1 unless given: with 0 the
+    column comes right after the longest text. With REPEAT non-nil, every
+    match of a line is aligned, not only the first: the first matches of
+    the lines with each other, then the second, and so on, which makes a
+    table of columns out of lines whose cells are separated by commas. A
+    line with fewer matches takes part in the columns it has.
+
+    In Emacs, C-u M-x align-regexp asks for GROUP, SPACING and REPEAT as
+    well. Here the command asks for the regexp only; the EXAMPLES show a
+    command of your own that aligns every match.
+
+EXAMPLES
+    Join a statement broken over two lines, from the second one:
+
+        let total =                  let total = a + b;
+            a + b;           M-^
+
+    Take three lines up past the one above them, from the start of the
+    first:
+
+        S-<down> S-<down> S-<down> M-<up>
+
+    Put the lines of a list in order: with the mark at its start and point
+    at its end,
+
+        M-x sort-lines <ret>
+
+    Sort the whole buffer and keep one of the lines that repeat, with the
+    program sort of Unix (the `shell' page has M-|):
+
+        C-x h C-u M-| sort -u <ret>
+
+    Keys for the commands that have none:
+
+        (define-key nil "C-c d" 'duplicate-line)
+        (define-key nil "C-c s" 'sort-lines)
+        (define-key nil "C-c a" 'align-regexp)
+
+    Sort lines without regard to case, from now on:
+
+        (setq sort-fold-case t)
+
+    Sort the whole buffer backwards, from Lisp:
+
+        (sort-lines t (point-min) (point-max))
+
+    Line up the values of the region's assignments, with two columns
+    before each sign:
+
+        (align-regexp (region-beginning) (region-end) "=" nil 2)
+
+    A command of your own that puts the cells of the region's lines in
+    columns, aligning every comma of a line, each right after the longest
+    cell before it:
+
+        (defcommand align-commas (from to) ("r")
+          "Align every comma of the region's lines into columns."
+          (align-regexp from to "," nil 0 t))
+
+    With the lines on the left selected, M-x align-commas makes them the
+    ones on the right:
+
+        id,name,city                 id,name,city
+        1,Ada,London                 1 ,Ada ,London
+        22,Alan,Manchester           22,Alan,Manchester
+
+KEYS
+    C-o                     open-line
+    C-x C-o                 delete-blank-lines
+    M-^                     join-line
+    C-x C-t                 transpose-lines
+    M-<up>                  move-line-up
+    M-<down>                move-line-down
+
+SEE ALSO
+    editing, killing, indentation, filling, tables, rectangles, regexps

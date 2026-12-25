@@ -1,0 +1,340 @@
+NAME
+    files-from-lisp - reading, writing and moving files in Lisp code
+
+SYNOPSIS
+    (find-file-async PATH &optional AFTER INITIAL)
+    (find-file-noselect-async PATH AFTER)
+    (save-buffer-async &optional AFTER)
+    (write-file-async PATH &optional AFTER)
+    (revert-buffer-async)
+    (save-some-buffers-async &optional AFTER)
+    (quit-async)
+    (get-file-buffer PATH)
+    *open-directory-callback*
+
+    (read-file-to-string PATH)
+    (insert-file-contents FILENAME &optional VISIT BEG END REPLACE)
+    (write-region START END FILENAME &optional APPEND VISIT LOCKNAME ...)
+
+    (file-exists-p PATH)
+    (file-directory-p PATH)
+    (file-readable-p FILENAME)
+    (file-attributes PATH)
+    (format-time-utc SECONDS)
+
+    (list-dir &optional DIRECTORY ORDER)
+    (directory-files DIRECTORY &optional FULL MATCH NOSORT COUNT)
+    (directory-files-and-attributes DIRECTORY)
+    (directory-files-recursive &optional DIRECTORY LIMIT PRUNE SUFFIXES)
+    (directory-entry-count PATH)
+    (file-name-completions PREFIX &optional DIRECTORY)
+    (match-list LIST PATTERN)
+
+    (delete-file PATH &optional RECURSIVE)
+    (rename-file FROM TO)
+    (rename-file-checked FROM TO VERSION)
+    (copy-file FROM TO &optional RECURSIVE)
+    (make-directory PATH &optional PARENTS)
+    (set-file-modes PATH MODE)
+    (make-symbolic-link TARGET NAME)
+    (add-name-to-file FILE NAME)
+
+DESCRIPTION
+    Two families of functions touch files. Those of a buffer open a file
+    into one, and save, write and revert it: they are the commands of the
+    `files' page, called from Lisp. The others work on the files
+    themselves, with no buffer: they read, list, copy, rename and delete.
+
+    Most of them answer at once, and so make the editor wait for the disk.
+    That is what a short script wants. A command that may meet a slow mount
+    or another machine uses the functions whose names end in async, which
+    return at once and call a function of yours when the work is done.
+
+    Taking a file's name apart, the working directory, finding a file in
+    the directories above another, and the list of every file under one
+    are on the `paths-from-lisp' page.
+
+A BUFFER AND ITS FILE
+    (find-file PATH) opens a file and returns once it is read, so the next
+    line of a script can work on the buffer at once; `save-buffer',
+    `write-file' and `revert-buffer' do their work before they return too.
+    Run as commands, with a key or M-x, they do not wait: a command's
+    interactive-function property names the function `call-interactively'
+    calls instead, and theirs are the async ones below.
+
+    `find-file-async' takes AFTER, called with the buffer's name once the
+    file is open, or with nil on failure or for a directory. In a new
+    buffer, (buffer-get 'find-file-tab) returns the number of the tab
+    where the request began. An optional INITIAL pair (KEY . VALUE) gives
+    the buffer a datum before the mode and file hooks run. Existing
+    buffers keep their data.
+
+    `find-file-noselect-async' visits an existing file without selecting
+    its buffer or changing the recent list. If the request is accepted,
+    AFTER receives the buffer name, or nil on failure. For an open file
+    AFTER can run before the call returns. A rejected request returns nil.
+
+    `save-buffer-async' and `write-file-async' call AFTER with t when the
+    text was written, and with nil when the disk refused it. A refused
+    request, a before-save hook that fails and a conflict that was
+    declined do not call AFTER. They return t for an accepted request, and
+    nil if refused.
+
+    `get-file-buffer' returns the name of the buffer visiting PATH or nil,
+    leaving selection alone; `buffer-file-name', on the
+    `buffers-from-lisp' page, goes the other way.
+
+    A directory given to `find-file' is handed to the function in
+    `*open-directory-callback*', which dired sets; without one, C-x C-f
+    says the path is a directory.
+
+BEFORE SAVING
+    Every manual save runs `before-save-hook' before copying the text to
+    write: C-x C-s, C-x C-w, the saves offered when leaving, and their
+    synchronous Lisp functions and asynchronous counterparts. Hooks run
+    on the command thread, with the target buffer current, and changes
+    they make are included in the save. Local auto-save copies do not run
+    this hook or clean the text.
+
+    Register named functions as for other hooks: a major mode's first,
+    then the active minor modes in activation order, then global hooks.
+    The `hooks' page describes add-hook and remove-hook, and the `files'
+    page has an example.
+
+    The first hook error stops the remaining hooks and aborts the save,
+    with an echo-area message and a log entry. Edits already made by the
+    hooks remain in the buffer and can be undone. Removing, renaming or
+    changing the visited file of the target buffer also aborts the save.
+    A recursive save of the same buffer is refused. Each callback starts
+    in the target buffer; afterwards the caller's current buffer is
+    restored if it still exists. User hooks that do slow work can delay
+    the command thread, including for an asynchronous save.
+
+    `whitespace-cleanup-mode' registers its cleanup on this hook, scoped
+    to the buffers where the minor mode is on.
+
+AFTER SAVING
+    Once a manual save has written the file -- the saves that run
+    `before-save-hook', C-x C-w included -- it runs `after-save-hook',
+    with the buffer current: the place to start something on the saved
+    file. Local auto-save copies do not run it, and neither does a save
+    that wrote nothing: one refused, aborted by before-save-hook or that
+    failed to write.
+
+    Functions are added as for any hook, on the `hooks' page. One that
+    fails is reported in the log, and the others still run: the file
+    stays written, and an asynchronous save calls its AFTER with t once
+    the hook is done. While the hook runs, a save of the same buffer is
+    refused as a recursive one; other buffers can be saved.
+
+AFTER READING AGAIN
+    Each time a buffer has taken its file's text again -- with M-x
+    revert-buffer, or on its own because the file changed -- it runs
+    `after-revert-hook', with the buffer current and the new text in it:
+    the place to put back what went with the old text, or to say that the
+    file moved under you. A revert that could not read the file, or that
+    was declined, runs nothing, and neither does recover-file, which reads
+    the auto-save copy and not the file. Functions are added as for any
+    hook, on the `hooks' page.
+
+READING AND WRITING
+    `read-file-to-string' reads a file without making a buffer for it.
+    `insert-file-contents' inserts a file's text after point, read as C-x
+    C-f reads it, and `write-region' writes a region, a string or the
+    whole buffer, in UTF-8, to a file, replacing it or adding to it:
+
+        (read-file-to-string "~/notes/todo.txt")
+        (insert-file-contents "/etc/hostname")
+        (write-region nil nil "/tmp/copy.txt")            ; the buffer
+        (write-region "done\n" nil "/tmp/log.txt" t)      ; a string, added
+
+    The last two are Emacs's, for a file on this machine. They signal the
+    errors Emacs signals, file-missing when nothing is there and
+    file-error otherwise, and do not visit a file: VISIT, which would make
+    the buffer the file's, is refused, since `find-file' and `write-file'
+    do that.
+
+LISTING A DIRECTORY
+    Several functions list a directory, each for a use of its own:
+
+        list-dir                    names, a / after each subdirectory,
+                                    by name or with directories first
+        directory-files             names as Emacs gives them, . and ..
+                                    included, those matching a pattern
+        directory-files-and-attributes
+                                    exact names, each with its attributes
+        directory-files-recursive   every file under a directory
+        file-name-completions       what a name being typed can become
+
+        (list-dir "~/src")
+        (directory-files "~/notes" nil "\\.txt$")
+
+    `directory-entry-count' says how many entries a directory holds, or nil
+    when it cannot be read, and `match-list' keeps the strings of a list
+    that contain a text:
+
+        (match-list (list-dir "~/src") ".rs")
+
+    `directory-files-recursive' skips the directory names and the file
+    endings it is given, and stops at a limit; its answer says whether it
+    stopped. For a list of a large tree that does not make the editor
+    wait, see `file-index' on the `paths-from-lisp' page.
+
+    `file-name-completions' is what a file name being typed can become, as
+    Tab offers it at C-x C-f: the entries of its directory that begin with
+    what is typed after it, each as a whole path, and those that begin
+    with a dot only once a dot is typed; after /ssh:, the hosts
+    `remote-hosts' names, as /ssh:HOST:. A prompt of your own completes
+    file names with it.
+
+    `directory-files-and-attributes' returns (ok ((NAME . ALIST) ...)) in
+    name order. Names are exact, without a trailing slash. An empty
+    directory gives (ok nil). A failed read or a name that cannot be
+    represented exactly gives (error KIND MESSAGE).
+
+ATTRIBUTES
+    `file-exists-p', `file-directory-p' and `file-readable-p' answer t or
+    nil. `file-attributes' says the rest: it returns (ok ALIST) or (error
+    KIND MESSAGE). Read a field with (cdr (assoc 'size ALIST)):
+
+        type            file, directory, link or other
+        size            in bytes
+        mode            permission bits, an approximation outside Unix
+        modified        whole seconds since 1970
+        modified-ns     the nanoseconds within that second
+        target          of a link, the text it holds
+        uid  gid        on Unix, the owner and the group
+        id              the device and inode, or the volume and file ID,
+                        as one string
+        version         an opaque token that changes when the file does
+        windows-read-only
+                        on Windows, t or nil
+
+    A field that cannot be known is absent. The final link is never
+    followed. Compare ids only on the same host. `format-time-utc' turns
+    the seconds into a UTC date and time.
+
+CHANGING FILES
+    `delete-file' refuses a directory that is not empty unless it is told
+    otherwise, and deletes a symbolic link rather than what it points to.
+    `rename-file' refuses to replace a file that is there already, and
+    does not cross from one filesystem to another. `copy-file' refuses to
+    replace one too, copies a directory, with everything under it, only
+    when told it may, never into itself, and copies a symbolic link inside
+    one as a link where the platform has them. `make-directory' makes a
+    directory and, when told to, the ones above it that are missing; a
+    directory already there is then no error.
+
+    `rename-file-checked' takes the version from `file-attributes', and
+    moves the entry only while it still has it. It returns (ok t) or
+    (error KIND MESSAGE): check the first element, since both replies are
+    non-nil. A changed source gives stale. An occupied destination gives
+    already-exists, even for a dangling link: the kernel rejects an
+    occupied name as part of the rename. Another process can still change
+    the source between the version check and the rename. Use it only on
+    local Linux, macOS or Windows filesystems with exclusive rename
+    support; others give unsupported. A failed exclusive rename never
+    retries with replacement.
+
+    Three further operations return (ok t) or (error KIND MESSAGE). On
+    Unix `set-file-modes' sets permission bits on a readable local file or
+    directory: 384 is octal 0600. On Windows it accepts only 292 (0444) to
+    set READONLY and 438 (0666) to clear it on a local regular file. It
+    rejects links on both systems. On local Unix paths
+    `make-symbolic-link' stores the target text as given, even a relative
+    or dangling path, and `add-name-to-file' makes a hard link to a
+    regular file. Both refuse existing names.
+
+    A leading ~ is the home directory to all of these; only
+    `directory-files-recursive' takes its directory as it is given.
+
+FILES ON ANOTHER MACHINE
+    A name such as /ssh:dev:/etc/hosts names a file on another machine, as
+    the `remote' page describes, and the functions above work on it over
+    there, at once, a ~ in it being the home over there. `copy-file'
+    copies a file from one machine to another too: it is read on one and
+    written on the other, never over a file that is there, and a directory
+    is not copied. `rename-file' does not move a file to another machine:
+    copy it and delete it. Remote directories take one fresh listing, and
+    the agent supplies type, size, mode and modification time; the
+    attributes of a single remote entry need its parent readable.
+
+    The functions that answer at once -- `find-file', `save-buffer',
+    `write-file', `revert-buffer', `read-file-to-string', `delete-file',
+    `rename-file', `copy-file', `make-directory', and the questions
+    `file-exists-p', `file-directory-p', `list-dir' and the completion of
+    a name -- do not wait for a machine that is connecting: they fail,
+    saying so, and the connection goes on opening. The async ones connect
+    first.
+
+    `directory-files', `insert-file-contents' and `write-region' refuse a
+    name on another machine, for they wait on the disk; the async
+    functions reach it.
+
+EXAMPLES
+    The lines of a file, without opening it in a buffer:
+
+        (string-lines (read-file-to-string "~/notes/todo.txt"))
+
+    A command that adds a line to a file you never open:
+
+        (defcommand note (text) ("sNote: ")
+          "Add TEXT to ~/notes.txt."
+          (write-region (concat text "\n") nil
+                        (expand-file-name "~/notes.txt") t)
+          (message "Noted"))
+
+    A copy of the current buffer's file beside it, with the ending .bak:
+
+        (defcommand backup-file () nil
+          "Copy the file of the current buffer to the same name and .bak."
+          (let ((copy (concat (buffer-file-name) ".bak")))
+            (when (file-exists-p copy) (delete-file copy))
+            (copy-file (buffer-file-name) copy)
+            (message "Copied to %s" copy)))
+
+    How many bytes a file is, or nil when there is none:
+
+        (defun my-file-size (path)
+          (let ((answer (file-attributes path)))
+            (if (eq (car answer) 'ok)
+                (cdr (assoc 'size (nth 1 answer))))))
+
+    Open a file in the home on the machine dev, connecting first, and say
+    when it is open:
+
+        (find-file-async "/ssh:dev:~/notes.txt"
+          (lambda (name) (if name (message "%s is open" name))))
+
+    Follow a log on the machine dev, its agent looking at it every second
+    and the buffer read again when it grows:
+
+        (setq watch-file-interval 1)
+        (find-file-async "/ssh:dev:/var/log/app.log"
+          (lambda (name) (if name (message "Following %s" name))))
+
+    Save the current buffer, on whichever machine its file is, and say
+    when it is written:
+
+        (save-buffer-async (lambda (done) (if done (message "Saved"))))
+
+    The names a typed host can become, and then those in its home:
+
+        (file-name-completions "/ssh:de")
+            => ("/ssh:dev:" "/ssh:devbox:")
+        (file-name-completions "/ssh:dev:no")
+            => ("/ssh:dev:notes.txt")
+
+    Bring a log from the machine dev into a new directory here:
+
+        (make-directory "~/logs/dev" t)
+        (copy-file "/ssh:dev:/var/log/app.log" "~/logs/dev/app.log")
+
+    Every file under the current directory but those in target and .git,
+    and the lock files:
+
+        (directory-files-recursive "." 1000 '("target" ".git") '(".lock"))
+
+SEE ALSO
+    files, recovery, paths-from-lisp, buffers-from-lisp, hooks, remote,
+    background, processes

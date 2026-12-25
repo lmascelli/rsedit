@@ -1,0 +1,177 @@
+NAME
+    windows-from-lisp - layouts, floating windows, and the frame
+
+SYNOPSIS
+    (selected-window)
+    (select-window ID)
+    (window-list)
+    (count-windows)
+    (window-buffer &optional WINDOW)
+    (window-history &optional WINDOW)
+
+    (current-window-configuration)
+    (set-window-configuration CONFIG)
+    (window-state-get)
+    (window-state-put STATE)
+    (window-configuration-ready-p)
+
+    (make-floating-window BUFFER-NAME X Y WIDTH HEIGHT ... &key :role ...)
+    (close-floating-window)
+    (display-buffer-at-bottom BUFFER HEIGHT)
+
+DESCRIPTION
+    A window is a number here, its id, and never names two windows: once a
+    window is closed its id is not used again. Those of another tab are
+    not there until the tab is selected again.
+
+    The commands of the `windows' page are functions too: `other-window',
+    `delete-window' with an id, and the splits with a size, which is what
+    the window being split *keeps*: (split-window-right 40) leaves this
+    window 40 columns wide, and the new one takes the rest, however the
+    terminal is resized.
+
+THE WINDOWS OF A TAB
+    `window-list' gives the ids of the tiled windows of the tab, in the
+    order C-x o goes through them, `window-buffer' what one of them shows,
+    and `window-history' the buffers it showed before, the most recent
+    first; with no WINDOW, both are about the focused one.
+    `selected-window' is the one with the focus, and `select-window' gives
+    it to another, or answers nil when that one has been closed.
+
+WINDOW CONFIGURATIONS
+    Each successful operation that changes the permanent layout calls
+    window-layout-change-functions with the previous configuration.
+    A command that splits twice can thus record two changes before
+    window-configuration-change-hook runs at the end of the command.
+
+    Save the selected tab's tiled windows in memory and restore them:
+
+        (setq saved (current-window-configuration))
+        (delete-other-windows)
+        (set-window-configuration saved)
+
+    C-x r w and a register name keep such a configuration too. A live
+    configuration identifies buffers even when renamed. For data that
+    can be written and read back, use (window-state-get). The result
+    identifies files by path and other buffers by name. Apply it with
+    (window-state-put state) once the buffers are open.
+
+    Both record the divisions, ratios or fixed sizes, selected window,
+    scroll and character offset of each view. A malformed tree or a
+    missing buffer returns nil without replacing any windows. Close
+    prompts, pop-ups and strips before applying a layout. The function
+    window-configuration-ready-p tests for that. See the session page
+    for desktop-read, which opens files for you.
+
+FLOATING WINDOWS
+    `make-floating-window' opens a buffer in a bordered window at a place
+    and size of your choosing, gives it the focus and returns its id.
+    `close-floating-window' closes the newest one and gives the focus back
+    to the window that had it. Its TITLE and MODE, optional, go in their
+    places or after :title and :mode, and :role says what the buffer is
+    for, editing unless it is given, as for `buffer-create'. :border nil
+    draws neither the border nor the title, for a module that draws a
+    frame of its own: the window is then exactly the cells it asked for.
+    Floating windows stack, and close in the reverse order they opened. C-x o
+    reaches them too, after the tiled ones; `count-windows' counts only
+    the tiled ones. In the GUI, a buffer's text scale (see text-scale)
+    draws its floating window larger or smaller about its middle.
+
+    `display-buffer-at-bottom' is the other kind of extra window: a strip
+    the width of the frame, of a fixed height, along the bottom, which
+    keeps that height when the terminal is resized. The focus stays where
+    it is, so typing goes on where it was. (delete-window ID) closes it.
+
+THE FRAME
+    The variables frame-width and frame-height hold the terminal's size,
+    and the editor keeps them up to date. They have no value yet while
+    init.lisp is read: what needs them at the start goes in a function that
+    a timer of 0 seconds calls, as `internals' shows.
+
+    When the terminal is resized, the hook window-size-change-functions
+    runs, each function called with the new width and height: added with nil
+    in place of the mode in `add-hook', as it is global, the way `hooks'
+    describes. A function that fails is reported in the log.
+
+    `window-separator' is the character drawn between windows side by side;
+    nil draws a space.
+
+    Three more hooks tell what changed in the windows, once a command has
+    ended and between commands, for what a timer or a callback changed:
+    window-buffer-change-functions runs for each window that shows
+    another buffer, or is new, with the window;
+    window-selection-change-functions when another window is selected,
+    with it and the one selected before, a prompt taking the focus
+    aside; and window-configuration-change-hook, with no arguments, when
+    windows have been made, closed or resized. They are global too. What
+    their functions change in the windows is told at the next look.
+
+    after-focus-change-functions runs when the terminal, the editor's own
+    window or a client attached to the session gains the focus, with t,
+    or loses it, with nil: the moment to save, or to look again at what
+    changed outside. A terminal that does not report the focus never
+    calls it.
+
+EXAMPLES
+    Split off a window of about 30 columns on the right, and go to it:
+
+        (progn (split-window-right (- frame-width 30)) (other-window 1))
+
+    Every buffer the windows of this tab show, or have shown:
+
+        (let ((names nil))
+          (dolist (window (window-list))
+            (dolist (name (cons (window-buffer window)
+                                (window-history window)))
+              (unless (member name names)
+                (setq names (cons name names)))))
+          (reverse names))
+
+    Remember a window and come back to it later; select-window answers nil
+    when it has been closed in the meantime:
+
+        (setq my-window (selected-window))
+        (select-window my-window)
+
+    A pop-up in the top-left corner, closed again by q:
+
+        (make-mode 'note-mode)
+        (define-key 'note-mode "q" 'close-floating-window)
+        (make-floating-window "*note*" 2 1 40 6 "Note" 'note-mode)
+
+    Show a text in a pop-up in the middle of the frame, read-only, from a
+    command of your own:
+
+        (defcommand show-note (text) ("sText: ")
+          "Show TEXT in a pop-up in the middle of the frame."
+          (let ((width (min 60 (- frame-width 8))))
+            (buffer-create "*note*" :mode 'note-mode :role 'view)
+            (with-current-buffer "*note*"
+              (lambda () (clear-buffer) (insert text)))
+            (make-floating-window "*note*"
+                                  (floor (/ (- frame-width width) 2))
+                                  4 width 6 "Note" 'note-mode)))
+
+    Do something in every window, and leave the focus where it was:
+
+        (let ((here (selected-window)))
+          (dolist (window (window-list))
+            (select-window window)
+            (goto-char (point-min)))
+          (select-window here))
+
+    Keep the name of the buffer each window shows in the log:
+
+        (defun my-window-shows (window)
+          (log (format "%s now shows %s" window (window-buffer window))))
+        (add-hook nil "window-buffer-change-functions" 'my-window-shows)
+
+    Say the new size whenever the terminal is resized:
+
+        (defun my-new-size (width height)
+          (message "%dx%d" width height))
+        (add-hook nil "window-size-change-functions" 'my-new-size)
+
+SEE ALSO
+    windows, tabs, buffers-from-lisp, hooks, internals, registers, session,
+    text-scale

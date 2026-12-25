@@ -289,6 +289,59 @@ mod tests {
         assert_eq!(text(&ctx), "xxxxe", "after another key, e is a letter");
     }
 
+    // ----------------------------------------------------------------
+    // Point, with no frame between two keys
+    // ----------------------------------------------------------------
+
+    /// Composes a frame, as there is one after each command typed, and none
+    /// between the keys of a replay.
+    fn frame(ctx: &Ctx, env: &Arc<Env<Ctx>>) {
+        let _ = ctx.snapshot(env, 80, 24);
+    }
+
+    #[test]
+    fn a_replay_goes_on_from_where_its_search_ended() {
+        let (ctx, env) = editor();
+        with_text("a = 1\nb = 2\nc = 3\nd = 4\n", &ctx);
+        frame(&ctx, &env);
+        press("C-x ( C-s = <ret> > C-n C-a C-x )", &env, &ctx);
+        assert_eq!(text(&ctx), "a => 1\nb = 2\nc = 3\nd = 4\n");
+        frame(&ctx, &env);
+        press("C-x e", &env, &ctx);
+        assert_eq!(text(&ctx), "a => 1\nb => 2\nc = 3\nd = 4\n");
+        frame(&ctx, &env);
+        press("C-u 2 C-x e", &env, &ctx);
+        assert_eq!(text(&ctx), "a => 1\nb => 2\nc => 3\nd => 4\n");
+    }
+
+    #[test]
+    fn a_replay_that_asks_goes_on_from_where_it_had_moved() {
+        // The prompt of M-x, which moves nothing itself.
+        let (ctx, env) = editor();
+        with_text("a\nb\nc\n", &ctx);
+        frame(&ctx, &env);
+        press("C-x ( C-n M-x C-g x C-x )", &env, &ctx);
+        assert_eq!(text(&ctx), "a\nxb\nc\n");
+        frame(&ctx, &env);
+        press("C-x e", &env, &ctx);
+        assert_eq!(text(&ctx), "a\nxb\ncx\n");
+    }
+
+    #[test]
+    fn a_replay_finds_each_window_where_it_left_it() {
+        // Down one line here and two there, each time.
+        let (ctx, env) = editor();
+        with_text("1\n2\n3\n4\n5\n", &ctx);
+        frame(&ctx, &env);
+        press("C-x 2", &env, &ctx);
+        frame(&ctx, &env);
+        press("C-x ( C-n C-a x C-x o C-n C-n C-a y C-x o C-x )", &env, &ctx);
+        assert_eq!(text(&ctx), "1\nx2\ny3\n4\n5\n");
+        frame(&ctx, &env);
+        press("C-x e", &env, &ctx);
+        assert_eq!(text(&ctx), "1\nx2\nxy3\n4\ny5\n");
+    }
+
     #[test]
     fn an_e_in_the_macro_is_a_letter() {
         // The repeat key is for the key after C-x e, not for the keys the

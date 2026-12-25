@@ -433,8 +433,9 @@ the one following an earlier build asked for the same output."
 (defcommand compile (command &optional buffer) ("sCompile command: ")
   "Run COMMAND, showing its output as it comes; `next-error' walks the places
 it names, and they replace the findings of `compile'. BUFFER names the
-output, *Shell Output* unless given; a build is shown again in the buffer of
-the same name, as `project-compile' shows each project's in *NAME-compile*.
+output, *Shell Output* unless given, as `project-compile' gives each project
+its *NAME-compile*; the outputs before it are kept, unless
+`results-reuse-buffer' is set.
 Without BUFFER, the functions on compile-run-functions are asked first.
 Return the name of the output, or nil when the command could not start.
 
@@ -474,7 +475,7 @@ Example:
           name))))
 
 (defcommand compilation-recompile () nil
-  "Run this output's command again, in this output."
+  "Run this output's command again, where it ran, in an output of the same name."
   (let ((command (compilation--command-here)))
     (if command
         (compile command (or (buffer-get 'compilation-buffer-name) (current-buffer)))

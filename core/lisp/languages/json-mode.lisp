@@ -1,6 +1,6 @@
 ;;; json-mode --- JSON strings, object keys and delimiter indentation.
 ;;;
-;;; User manual: `modes', `indentation' and `lsp'.
+;;; User manual: `languages', `indentation' and `lsp'.
 ;;; Design: `doc/architettura-editor.typ, <mod-linguaggi>`.
 
 (require 'indent)

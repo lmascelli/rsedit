@@ -57,7 +57,7 @@ with the error when it fails."
 ;; Keys typed alone
 ;; ---------------------------------------------------------------------------
 
-;; Moving: the `editing' manual page. The keys for lines run the `move-'
+;; Moving: the `moving' manual page. The keys for lines run the `move-'
 ;; commands, by visual rows where the buffer wraps (the `wrapping' page) and
 ;; by lines elsewhere; the Lisp commands `next-line', `beginning-of-line' and
 ;; the others always move by lines. The arrows, bound in the core, run the
@@ -80,7 +80,7 @@ with the error when it fails."
 (define-key nil "C-<home>" 'beginning-of-buffer)
 (define-key nil "C-<end>" 'end-of-buffer)
 
-;; Motion over balanced expressions: the `editing' manual page. `up-list' is
+;; Motion over balanced expressions: the `moving' manual page. `up-list' is
 ;; left unbound, as in Emacs.
 (define-key nil "C-M-f" 'forward-sexp)
 (define-key nil "C-M-b" 'backward-sexp)
@@ -89,13 +89,17 @@ with the error when it fails."
 (define-key nil "C-M-u" 'backward-up-list)
 (define-key nil "C-M-d" 'down-list)
 
-;; Scrolling, and C-l: the `windows' manual page.
+;; Scrolling, and C-l: the `windows' manual page. The other window on
+;; Meta and the page keys too, as in Emacs: a terminal sends C-M-S-v as
+;; C-M-v.
 (define-key nil "C-v" 'scroll-up-command)
 (define-key nil "M-v" 'scroll-down-command)
 (define-key nil "<next>" 'scroll-up-command)
 (define-key nil "<prior>" 'scroll-down-command)
 (define-key nil "C-M-v" 'scroll-other-window)
 (define-key nil "C-M-S-v" 'scroll-other-window-down)
+(define-key nil "M-<next>" 'scroll-other-window)
+(define-key nil "M-<prior>" 'scroll-other-window-down)
 (define-key nil "C-l" 'recenter)
 
 ;; Deleting and killing: the `editing' and `killing' manual pages.
@@ -108,13 +112,14 @@ with the error when it fails."
 (define-key nil "M-<backspace>" 'backward-kill-word)
 
 ;; As in Emacs: the line splits at point, and point stays. `open-line-above'
-;; and `open-line-below' are there by name.
+;; and `open-line-below' are there by name: the `lines' manual page.
 (define-key nil "C-o" 'open-line)
 
-;; Undo and redo: the `editing' manual page. Both C-/ and C-_, since most
-;; terminals report C-/ as C-_. Redo on `C-?', where Emacs 28 put
-;; `undo-redo'; some terminals cannot send it, and the page says what to do
-;; then.
+;; Undo and redo: the `editing' manual page. C-z and C-M-z arrive from a
+;; terminal as from the window; Emacs' own, C-/, C-_ and C-?, from the window
+;; alone.
+(define-key nil "C-z" 'undo)
+(define-key nil "C-M-z" 'redo)
 (define-key nil "C-/" 'undo)
 (define-key nil "C-_" 'undo)
 (define-key nil "C-?" 'redo)
@@ -142,8 +147,8 @@ with the error when it fails."
 (define-key nil "C-S-<up>" '(shift-select 'backward-paragraph))
 (define-key nil "C-S-<down>" '(shift-select 'forward-paragraph))
 
-;; The small verbs: the `editing' manual page. `duplicate-line' is left
-;; unbound, wanted too seldom to spend a key on.
+;; The small verbs: the `editing' and `lines' manual pages. `duplicate-line'
+;; is left unbound, wanted too seldom to spend a key on.
 (define-key nil "M-u" 'upcase-word)
 (define-key nil "M-l" 'downcase-word)
 (define-key nil "M-c" 'capitalize-word)
@@ -155,7 +160,7 @@ with the error when it fails."
 (define-key nil "M-t" 'transpose-words)
 (define-key nil "M-z" 'zap-to-char)
 
-;; Moving lines, or the region's, past the ones next to them: the `editing'
+;; Moving lines, or the region's, past the ones next to them: the `lines'
 ;; manual page. `sort-lines' and `align-regexp' are left unbound, as in
 ;; Emacs: they work on a region, and are asked for by name.
 (define-key nil "M-<up>" 'move-line-up)
@@ -225,12 +230,16 @@ with the error when it fails."
 ;; Undo, and repeating any command: the `editing' and `keymaps' manual
 ;; pages.
 (define-key nil "C-x u" 'undo)
+(define-key nil "C-x U" 'redo)
 (define-key nil "C-x z" 'repeat)
 
-;; The small verbs and comments on C-x: the `editing' manual page.
+;; The small verbs and comments on C-x: the `lines' and `editing' manual
+;; pages.
 (define-key nil "C-x C-o" 'delete-blank-lines)
 (define-key nil "C-x C-t" 'transpose-lines)
 (define-key nil "C-x C-;" 'comment-line)
+;; What a terminal sends for it.
+(define-key nil "C-x ;" 'comment-line)
 
 ;; Recording and playing a keyboard macro: the `macros' manual page.
 (define-key nil "C-x (" 'kmacro-start-macro)
@@ -277,13 +286,23 @@ with the error when it fails."
 
 ;; The macro's counter: the `macros' manual page.
 (define-key nil "C-x C-k C-i" 'kmacro-insert-counter)
+;; What a terminal sends for it.
+(define-key nil "C-x C-k <tab>" 'kmacro-insert-counter)
 (define-key nil "C-x C-k C-c" 'kmacro-set-counter)
+
+;; ---------------------------------------------------------------------------
+;; M-s: searching
+;; ---------------------------------------------------------------------------
+
+;; Replacing a regular expression: the `searching' manual page. A terminal
+;; sends C-M-% as M-%.
+(define-key nil "M-s %" 'query-replace-regexp)
 
 ;; ---------------------------------------------------------------------------
 ;; M-g: going to a place
 ;; ---------------------------------------------------------------------------
 
-;; Going to a line: the `editing' manual page. M-g is a prefix in Emacs, and
+;; Going to a line: the `moving' manual page. M-g is a prefix in Emacs, and
 ;; both of the keys after it reach the same command, so both are bound.
 (define-key nil "M-g g" 'goto-line)
 (define-key nil "M-g M-g" 'goto-line)
@@ -305,7 +324,7 @@ with the error when it fails."
 (define-repeat-key 'other-window "o")
 (define-repeat-key 'repeat "z")
 (define-repeat-key 'undo "u")
-(define-repeat-key 'redo "r")
+(define-repeat-key 'redo "U")
 (define-repeat-key 'kmacro-end-and-call-macro "e")
 (define-repeat-key 'forward-page "]")
 (define-repeat-key 'backward-page "[")
@@ -315,10 +334,10 @@ with the error when it fails."
 ;; ---------------------------------------------------------------------------
 
 ;; The mode line: `mode-line-format', documented where `C-h v' finds it, and
-;; the `configuration' manual page.
+;; the `status-line' manual page.
 
 ;; Auto-saving: `auto-save', documented where `C-h v' finds it, and the
-;; `files' manual page.
+;; `recovery' manual page.
 
 (log "End of the common-keymaps.lisp")
 (provide 'common-keymaps)

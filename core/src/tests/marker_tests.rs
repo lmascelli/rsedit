@@ -104,6 +104,76 @@ mod tests {
     }
 
     #[test]
+    fn markers_in_deleted_text_go_back_with_it() {
+        let (ctx, env) = editor();
+        run(
+            "(setq inside (make-marker 3)) (setq end (make-marker 5)) (undo-boundary)
+             (delete-region 0 5)",
+            &env,
+            &ctx,
+        );
+        let places = |ctx: &Ctx| {
+            ["inside", "end"].map(|m| run(&format!("(marker-position {m})"), &env, ctx))
+        };
+        assert_eq!(places(&ctx), [number(0.0), number(0.0)]);
+        run("(undo)", &env, &ctx);
+        assert_eq!(places(&ctx), [number(3.0), number(5.0)]);
+        run("(redo)", &env, &ctx);
+        assert_eq!(places(&ctx), [number(0.0), number(0.0)]);
+        run("(undo)", &env, &ctx);
+        assert_eq!(places(&ctx), [number(3.0), number(5.0)]);
+    }
+
+    #[test]
+    fn markers_at_the_ends_of_deleted_text_stay_on_their_side_of_it() {
+        // Each of the kind that text inserted at it leaves on the other side.
+        let (ctx, env) = editor();
+        run(
+            "(setq before (make-marker 5 t)) (setq after (make-marker 11)) (undo-boundary)
+             (delete-region 5 11) (undo)",
+            &env,
+            &ctx,
+        );
+        assert_eq!(run("(marker-position before)", &env, &ctx), number(5.0));
+        assert_eq!(run("(marker-position after)", &env, &ctx), number(11.0));
+    }
+
+    #[test]
+    fn a_marker_in_text_that_is_undone_and_redone_goes_back_too() {
+        let (ctx, env) = editor();
+        run(
+            "(undo-boundary) (goto-char 0) (insert \"abc\") (setq m (make-marker 2)) (undo)",
+            &env,
+            &ctx,
+        );
+        assert_eq!(run("(marker-position m)", &env, &ctx), number(0.0));
+        run("(redo)", &env, &ctx);
+        assert_eq!(run("(marker-position m)", &env, &ctx), number(2.0));
+    }
+
+    #[test]
+    fn a_marker_moved_since_the_deletion_is_not_taken_back() {
+        let (ctx, env) = editor();
+        run(
+            "(setq m (make-marker 3)) (undo-boundary) (delete-region 0 5)
+             (set-marker m 1) (undo)",
+            &env,
+            &ctx,
+        );
+        assert_eq!(run("(marker-position m)", &env, &ctx), number(6.0));
+    }
+
+    #[test]
+    fn undoing_a_text_read_again_puts_the_markers_back() {
+        let (ctx, env) = editor();
+        run("(setq m (make-marker 6))", &env, &ctx);
+        ctx.with_current_buffer_mut(|buf| buf.reread_text("hello, whole world"));
+        assert_eq!(run("(marker-position m)", &env, &ctx), number(6.0));
+        run("(undo)", &env, &ctx);
+        assert_eq!(run("(marker-position m)", &env, &ctx), number(6.0));
+    }
+
+    #[test]
     fn a_handle_that_is_not_a_number_is_refused() {
         let (ctx, env) = editor();
         assert!(eval_str("(marker-position \"m\")", &env, &ctx).is_err());

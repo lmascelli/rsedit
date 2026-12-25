@@ -218,7 +218,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             M-x: commands; C-x C-f: open; C-x C-s: save; C-x C-c: quit.\n\
             In the window, on Linux and Windows: Ctrl+Shift+V pastes; Ctrl+V keeps its binding.\n\
             On macOS: Cmd+O/S/Q, Cmd+C/X/V and Cmd+Z are native shortcuts.\n\
-            The manual, from inside the editor: C-h m guide."
+            The manual, from inside the editor: C-h m tutorial to learn it, C-h m index\n\
+            for the pages there are."
         );
         return Ok(());
     }

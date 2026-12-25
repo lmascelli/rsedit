@@ -146,9 +146,10 @@ gives but the prompt's, the current one marked."
 ;; At the end of the bar, after the menus of the modes, for it is in
 ;; `menu-bar-final-items'.
 
+(menu-bar-add '("Help" "Tutorial") '(manpage "tutorial"))
+(menu-bar-add '("Help" "Manual Index") '(manpage "index"))
 (menu-bar-add '("Help" "rsedit Manual...") 'manpage-prompt)
 (menu-bar-add '("Help" "System Manual...") 'manpage-system-prompt)
-(menu-bar-add '("Help" "Guide") '(manpage "guide"))
 (menu-bar-add '("Help" "Menus and the Mouse") '(manpage "menus"))
 (menu-bar-add '("Help" "--describe") nil)
 (menu-bar-add '("Help" "Describe" "Function...") 'describe-function)

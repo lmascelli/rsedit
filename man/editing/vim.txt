@@ -1,0 +1,504 @@
+NAME
+    vim - modal editing, as Vim does it
+
+SYNOPSIS
+    (vim-mode &optional ARG)
+    (vim-mode-enable)
+    (vim-mode-disable)
+    (vim-mode-auto)
+    (vim-mode-refresh)
+    (global-vim-mode &optional ENABLED)
+    (vim-normal-state)
+    (vim-default-buffer-p)
+    (vim-define-ex NAME SHORTEST RUN &optional ARGUMENT)
+    (vim-complete-file ARGUMENT &optional DIRECTORIES)
+    (vim-complete-directory ARGUMENT)
+    (vim-complete-buffer ARGUMENT)
+    (vim-complete-help ARGUMENT)
+    (vim-complete-find ARGUMENT)
+    (vim-complete-setting ARGUMENT)
+    vim-ex-commands
+    vim-ex-settings
+    vim-mode-modes
+    vim-mode-excluded-modes
+    vim-mode-predicate
+    vim-shift-width
+    vim-search-wrap
+    vim-registers
+    vim-search-pattern
+    vim-search-direction
+    vim-search-regexp
+    vim-last-find
+    vim-last-change
+    vim-recording-register
+    vim-last-macro-register
+
+DESCRIPTION
+    M-x vim-mode gives the buffer you are in the keys of Vim: they move and
+    act in Normal state, type in Insert state, overwrite in Replace state
+    and select in Visual state. The buffer keeps its major mode, and with it
+    its colouring, its indentation and its hooks; only what the keys do
+    changes. The status line says the state -- NORMAL, INSERT, REPLACE,
+    VISUAL, V-LINE or V-BLOCK -- where mode-line-format has %s, as it has
+    unless you change it.
+
+    vim-mode is a minor mode, as the `modes' page describes them: it is on
+    in one buffer at a time, C-h M lists it among the minor modes on, and
+    (minor-mode-p 'vim-mode) says whether it is on. It has no lighter: the
+    state on the status line says so already. `minor-mode-on' and
+    `minor-mode-off' turn it on and off from Lisp as its command does, and
+    its hooks are given as any minor mode's:
+
+        (add-hook 'vim-mode "minor-mode-hook" 'my-vim-changed)
+
+    calls my-vim-changed each time vim comes on or goes off in a buffer.
+
+    The default init.lisp loads the module, and leaves it off. M-x vim-mode
+    turns it on, and off again, and says which in the echo area;
+    vim-mode-enable turns it on and vim-mode-disable off, whatever it was,
+    and turning it off gives the buffer back the keymap it had. From Lisp,
+    (vim-mode t), or a positive number, turns it on, and 0 or a negative
+    number off. A prefix argument does the same, C-u - counting as -1,
+    given in a buffer vim is off in: in Normal, Visual and Insert state C-u
+    is one of vim's keys.
+
+    Each buffer has a state of its own, and a command half typed in one
+    stays there. What vim remembers between commands is shared by all: the
+    registers, the last search, the edit . repeats, the macros. Escape and
+    C-[, and C-g and C-c in Normal state, cancel a command half typed, or
+    go back to Normal state.
+
+TURNING IT ON BY ITSELF
+    (global-vim-mode t) turns vim on in every buffer it suits, those there
+    are and those still to come, and (global-vim-mode -1) turns that off,
+    leaving on what was turned on by hand. M-x global-vim-mode turns it on,
+    and off again, and reads a prefix argument as vim-mode does.
+    vim-mode-modes names major modes vim is on in, whatever global-vim-mode
+    says:
+
+        (setq vim-mode-modes '(rust-mode risp-mode))
+        (vim-mode-refresh)
+
+    (minor-mode-enable 'vim-mode 'rust-mode) asks for it too, as for any
+    minor mode, in the buffers that get rust-mode from then on, and so does
+    a hook of the major mode that turns it on: such a buffer keeps vim while
+    it keeps the mode, whatever the rules below say, where its role admits
+    vim-mode and unless it is turned off by hand.
+
+    A buffer suits when all of these hold:
+
+        global-vim-mode is on, or its major mode is in vim-mode-modes
+        its major mode is not in vim-mode-excluded-modes
+        vim-mode-predicate is nil, or answers non-nil in the buffer
+        its role is editing, or derives from it (see
+        `writing-minor-modes')
+        it is not named *Minibuffer*
+
+    vim-mode-excluded-modes starts with the editor's listings and buffers
+    of its own: dired, help, the manual, the lists of buffers and themes, a
+    backtrace, the output of a command or a build, a list of matches, a
+    prompt and the completion strip. vim-mode-predicate starts as
+    vim-default-buffer-p, which accepts a buffer visiting a file, *scratch*,
+    and any buffer whose name does not begin with a *.
+
+    The lists and the predicate narrow what the role allows, and never
+    widen it. By hand vim goes where the buffer's role admits vim-mode, as
+    any minor mode does: in what is edited, and, by a rule the module
+    ships, in a view, such as the help or a listing, and in a role derived
+    from view. A prompt and a list of candidates, and the roles derived
+    from them, have no rule for it, and so never have it: their keys answer
+    the question. There M-x vim-mode says why in the echo area and does
+    nothing. `set-minor-mode-policy' changes what a role admits, as for any
+    minor mode:
+
+        (set-minor-mode-policy 'vim-mode 'deny :role 'view)
+
+    keeps vim out of the views, and turns it off in those it is on in.
+
+    The rules are applied when a buffer gets a major mode, and when C-x C-w
+    gives it a file; vim-mode-refresh applies them again to every buffer,
+    after they have changed. A new major mode turns every minor mode off,
+    as the `modes' page says; vim comes back on with the rules, in the
+    state it was in. A buffer turned on or off by vim-mode,
+    vim-mode-enable or vim-mode-disable stays so whatever the rules say,
+    until vim-mode-auto gives it back to them. Applying the rules leaves an
+    Insert or Visual session, and a command half typed, as they were.
+
+MOVING IN NORMAL STATE
+    h j k l             Left, down, up, right; the arrow keys too.
+    <space> <backspace> Right and left, within the line.
+    w b e               Next word, previous word, end of word.
+    W B E               The same with WORDS, separated by white space.
+    ge                  End of the previous word.
+    0 ^ $               Beginning, first nonblank, last character of line;
+                        Home is 0 and End is $, and Delete is x, Page Up
+                        C-b and Page Down C-f.
+    _                   First nonblank on this line.
+    |                   Column COUNT, counting from one.
+    gg G                First line, last line, or line COUNT.
+    + - <ret>           First nonblank of the next or the previous line.
+    { }                 Paragraph backward and forward.
+    %                   The bracket matching the first one from point on
+                        the line: (, ), [, ], { or }.
+    f F t T CHARACTER   To the character on this line, or just before it.
+    ; ,                 That find again, the same way or the other.
+    C-d C-u             Down and up half a frame.
+    C-f C-b             Down and up a frame, nearly.
+    C-e C-y             Scroll a line at a time.
+
+    A count goes before a motion or an operator, or both: 3w, 2dd, d3w,
+    2d3w. Up and down keep the column through shorter lines; sideways stays
+    on the line. In Normal state point is on a character, the last one at
+    most, unless the line is empty.
+
+THE CURSOR AND THE BRACKETS
+    In Normal state the cursor is on a character, the one x deletes, and
+    show-paren-mode pairs the bracket under it: a closing one as well as an
+    opening one, and no other. On the last ) of (a (b)) the first ( lights
+    with it, not the ( of (b); on the character after a ), unless it is a
+    bracket itself, nothing does. In every other state brackets pair as they
+    do without vim: an opening bracket just after point, or else a closing
+    one just before it, so that typing ) in Insert state shows which ( it
+    closes. In Visual state that is so too, though the cursor is drawn on a
+    character as in Normal state.
+
+    vim says which with the buffer's property show-paren-under-cursor,
+    non-nil in Normal state and nil in the others, and gone with vim;
+    show-paren-mode reads it.
+
+EDITING
+    i a I A             Insert before or after point, at the first
+                        nonblank, at the end of the line.
+    o O                 Open a line below or above, indented as this one,
+                        and insert.
+    R                   Overwrite until Escape; <backspace> gives back what
+                        was overwritten.
+    d c y MOTION        Delete, change or yank what the motion covers.
+    dd cc yy            The same on whole lines, COUNT of them.
+    x X s               Delete forward, backward; substitute forward.
+    D C S Y             Delete or change to the end of the line; change or
+                        yank whole lines.
+    r CHARACTER         Replace COUNT characters, without inserting.
+    p P                 Put after or before point, in the register's shape.
+    J                   Join lines, dropping the indentation at the join.
+    > < = MOTION        Shift right, left, or reindent; >>, << and == act
+                        on lines.
+    gU gu g~ MOTION     Upper case, lower case, swap; gUU, guu and g~~ act
+                        on lines.
+    ~                   Swap the case of COUNT characters, or of the
+                        selection.
+    u C-r               Undo and redo, COUNT times.
+    .                   The last edit again, here; a COUNT replaces its own.
+
+    In Insert state keys type as they do without vim, so a mode's pairing
+    and indentation work, and so does any character. C-w deletes the word
+    before point, C-u the line before point, and C-h a character. A paste
+    is one edit, and nothing is paired in it. A whole Insert or Replace
+    session, with the c that began it, is undone at once, and . repeats it,
+    paste and pairing included. i, a, I or A with a COUNT types the text
+    COUNT times when you leave Insert state.
+
+TEXT OBJECTS
+    i/a w W             Inner/around word or WORD.
+    i/a ( ) b           Inner/around parentheses.
+    i/a [ ]             Inner/around brackets.
+    i/a { } B           Inner/around braces.
+    i/a < >             Inner/around angle brackets.
+    i/a " ' `           Inner/around a pair of quotes on this line.
+    i/a p               Inner/around paragraph.
+
+    An object follows an operator, or selects in Visual state: ciw, daW,
+    di(, yi", viw. A bracket object takes the innermost pair around point.
+    ap takes the blank lines after the paragraph as well, or those before
+    it when none follow; on blank lines, ip takes them, and ap them and the
+    paragraph after. A line of white space only is blank.
+
+VISUAL STATE
+    v V C-v             Select characters, lines, a block.
+    o                   Swap point and the other end.
+    gv                  Select again what was selected last.
+    <esc>               Back to Normal state.
+    d c y p P           Delete, change, yank, or put over the selection.
+    > < = gU gu g~ ~    Act on the selected characters or lines.
+    u U                 Lower or upper case.
+
+    Both ends are part of the selection, and a line selection is of whole
+    lines. A block can be deleted, yanked, put and changed: a change on one
+    line is made on every row of the block when you leave Insert state. A
+    block put pads short lines, and adds lines that are missing.
+
+REGISTERS AND MACROS
+    "a COMMAND          Use register a; the registers are shared by buffers.
+    "A COMMAND          Append to register a.
+    "_ COMMAND          Discard: no register changes, nor the kill ring.
+    "0p                 Put the last yank, which deletions leave alone.
+    "1p ... "9p         Put the deletions of lines, newest first.
+    "-p                 Put the last deletion within a line.
+    qa ... q            Record the keys pressed into register a.
+    qA ... q            Append them to register a.
+    @a @@               Play register a, or the macro played last.
+
+    The unnamed register is used unless another is named, and every
+    register remembers the shape of its text: characters, lines or a
+    block. What is deleted or yanked goes to the kill ring too, and so to
+    the system clipboard when the clipboard module sends it there. A macro
+    is the keys as pressed, Insert state, Escape and the answers to prompts
+    included, and a COUNT plays it COUNT times.
+
+SEARCHES AND MARKS
+    /PATTERN <ret>      Search forward.
+    ?PATTERN <ret>      Search backward.
+    n N                 Again, the same way or the other.
+    * #                 Search for the word at point, forward or backward.
+    m a                 Set mark a here.
+    ` a, ' a            Go to mark a, or to the first nonblank of its line.
+
+    A lowercase mark is this buffer's; an uppercase one remembers its
+    buffer, and going to it goes there. A search goes round the end of the
+    buffer unless vim-search-wrap is nil, and / or ? with nothing typed
+    searches for the last pattern again. A search and a mark can follow an
+    operator. A pattern is one of the editor's regular expressions, which
+    the `regexps' page describes, not one of Vim's.
+
+EX COMMANDS
+    :w, :write, :w!     Save.
+    :w PATH             Write to PATH, and visit it.
+    :q, :quit           Quit, asking about unsaved work.
+    :wq, :x, ZZ         Save, then quit if the save went through.
+    :q!, ZQ             Quit without saving.
+    :e, :e PATH         Open a file, asked for or given.
+    :find NAME          Open the file under the project's root, or the
+                        working directory, that NAME matches best by any
+                        part of its path.
+    :b, :b NAME         Switch to a buffer, asked for or given.
+    :bd, :bd NAME       Kill a buffer, asked for or given.
+    :split, :vsplit     Split the window, below or right; with a PATH,
+                        open it in the new window.
+    :only, :close       Keep only this window; close it.
+    :tabnew, :tabnew PATH
+                        A new tab, as C-x t 2; with PATH, open it there.
+    :tabclose           Close the tab.
+    :tabnext, :tabprevious
+                        The next tab, the one before, round the ends;
+                        :tabnext N goes to tab N, :tabprevious N goes N
+                        tabs back.
+    :cd, :cd DIR        Go to DIR, or home: the editor and this buffer.
+    :lcd DIR            The same for this buffer alone.
+    :pwd                Say the working directory.
+    :NUMBER             Go to that line.
+    :set number         Line numbers, in this buffer.
+    :set relativenumber The same, counted from point.
+    :set nonumber       No line numbers in this buffer.
+    :set norelativenumber
+                        Line numbers counted from the top again.
+    :set ignorecase     Searches ignore case.
+    :set noignorecase   Searches mind case.
+    :set wrapscan       Searches go round the end.
+    :set nowrapscan     Searches stop at the end.
+    :noh                Deactivate the mark.
+    :help, :h           This page.
+    :h PAGE             The manual page PAGE.
+
+    A name can be shortened, as in Vim, down to as many letters as tell it
+    from the others: :e for :edit, :vs for :vsplit, :clo for :close, :fin
+    for :find, :se for :set, :tabn, :tabp and :tabc for :tabnext,
+    :tabprevious and :tabclose. :set takes several settings at once, :set
+    number ignorecase. A command that takes no argument says so when it
+    is given one, and one that is none says Unsupported Ex command.
+
+    :s/PATTERN/REPLACEMENT/FLAGS
+        Replace the first match on this line, or with g every one; i and I
+        ignore or mind case for this replacement. In REPLACEMENT & is the
+        whole match, \1 to \9 its groups, \& an ampersand, \t a tab, and \n
+        and \r a newline. The delimiter can be any character, and one
+        escaped with \ is part of the text.
+
+    :%s/.../.../g       On every line.
+    :2,5s/.../.../g     On lines 2 to 5.
+    :'<,'>s/.../.../g   On the lines of the last Visual selection.
+
+    A substitution is undone at once. A pattern that is wrong, or a flag
+    that is not one of these, is reported. In Visual state : leaves the
+    selection, and '<,'> has to be typed.
+
+COMPLETING AN EX COMMAND
+        <tab>           complete the name or the argument at :
+
+    Tab at : completes the name of a command while it is being typed, and
+    after it what its argument can be: the files of the directory typed at
+    :e, :w, :split and :vsplit, as C-x C-f offers them, the directories at
+    :cd and :lcd, the buffers at :b and :bd, the manual pages at :h, the
+    settings at :set, and at :find every file under where it looks, by any
+    part of its path. Only the part being completed is replaced: the strip
+    shows main.rs, not :e src/main.rs, and what is before it stays as
+    typed. With the completion module the strip shows the candidates and
+    narrows as you type, and without it each Tab puts in the next one; the
+    `completion' page has the keys.
+
+    :find looks under the root of the buffer's project when the project
+    module finds one, and leaves out what C-x p f leaves out when dired is
+    loaded; :h completes when the manpage module is. Names are read in the
+    directory of the buffer : was typed in.
+
+EX COMMANDS OF YOUR OWN
+    `vim-ex-commands' is the table : reads, (NAME SHORTEST RUN ARGUMENT)
+    for each command, in the order a shortened name is looked up in.
+    `vim-define-ex' adds one, or replaces the one of that name. RUN is
+    called with the argument, "" when there is none, and t when a !
+    followed the name. ARGUMENT is nil for a command that takes none, t
+    for one that takes any, and otherwise the function that completes it:
+    called with the argument as it is typed, it returns the candidates, or
+    (START CANDIDATES) for candidates that go from character START of the
+    argument on, as a prompt's ON-CHANGE does. The vim-complete- functions
+    are the ones the commands above use, there to be used again.
+    `vim-ex-settings' are the settings :set knows, (NAME . FUNCTION) each.
+
+WINDOWS AND THE REST
+    C-w s, C-w v        Split below or right.
+    C-w w               The next window.
+    C-w o, C-w c        Keep only this window; close it.
+    gt, gT              The next tab, the one before, round the ends;
+                        COUNT gt goes to tab COUNT, COUNT gT goes COUNT
+                        tabs back. The `tabs' page has the tabs.
+    za, zc, zo          Toggle, close or open the fold of the line,
+                        as the `folding' page says.
+    zM, zR              Fold every block; open every fold.
+    z KEY               Recenter, for any other KEY.
+    K                   The manual page named by the word at point.
+
+SETTINGS
+        vim-shift-width          the columns > and < shift by: 4
+        vim-search-wrap          whether searches go round the end: t
+        vim-mode-modes           the major modes vim is on in by itself
+        vim-mode-excluded-modes  those it is never on in by itself
+        vim-mode-predicate       what says whether a buffer suits
+
+WHAT VIM REMEMBERS
+    Shared by every buffer, and there to read from Lisp:
+
+        vim-registers            the registers: ((NAME TEXT SHAPE) ...)
+        vim-search-pattern       the last pattern searched for
+        vim-search-direction     1 after /, -1 after ?
+        vim-search-regexp        t: a pattern is a regular expression
+        vim-last-find            the last f, F, t or T: (KEY CHARACTER)
+        vim-last-change          the edit . repeats, in a form of vim's own
+        vim-recording-register   the register keys are being recorded into
+        vim-last-macro-register  the register @@ plays
+
+KEYMAPS
+    Normal and Visual state use the keymap of vim-normal-map, Insert state
+    that of vim-insert-map and Replace state that of vim-replace-map, each
+    put on the buffer as its local keymap. A key bound there with
+    define-key replaces what vim does with it:
+
+        (define-key 'vim-normal-map "Q" 'vim-mode-disable)
+
+    In Normal state a printable key that does nothing is swallowed, not
+    typed. A key that no map of vim binds does what it does without vim, so
+    M-x works, and so does C-x C-s; and a question the editor asks takes
+    its keys before vim does.
+
+    vim-mode has a keymap of its own, as every minor mode, below the state's
+    and above the major mode's: a key bound there holds in every state where
+    the state's keymap does not bind it.
+
+        (define-key 'vim-mode "C-c v" 'vim-mode-disable)
+
+    Bind there keys that are not characters: a character bound in it would
+    no longer type in Insert state.
+
+LIMITS
+    This is much of Vim and not all of it. There is no Vimscript, no
+    :global and no Ex range but those above, no jump list, no
+    screen-relative motion, and nothing that reads the system clipboard:
+    paste with the terminal. C-o in Insert state does what it does without
+    vim, and opens a line.
+
+    A mark is a position: text inserted before it moves away from it.
+
+    In a block selection I and A insert on the line of point only, and a
+    block change is made on every row only when its text is on one line. A
+    count before R is ignored, and . does not repeat a substitution.
+
+    = reindents with the indent module, which the default init.lisp loads.
+    C-w h, j, k and l go to the next window, whichever way it lies, and z
+    followed by a key other than a, c, o, M and R recenters. The folds are
+    the folding module's, of whole lines: there is no zf, zj or zk, and
+    no count before z. The paging keys count by the frame's
+    height, not the window's.
+
+EXAMPLES
+    Try it in the buffer you are in: turn vim on, change the next word into
+    "text", save, and turn vim off again:
+
+        M-x vim-mode <ret>
+        w  cwtext <esc>
+        :w <ret>
+        M-x vim-mode <ret>
+
+    Vim in every buffer it suits, from init.lisp:
+
+        (global-vim-mode t)
+
+    Only in Rust and Lisp buffers:
+
+        (setq vim-mode-modes '(rust-mode risp-mode))
+        (vim-mode-refresh)
+
+    Only in buffers visiting files:
+
+        (setq vim-mode-predicate (lambda () (buffer-file-name)))
+        (vim-mode-refresh)
+
+    > and < by two columns:
+
+        (setq vim-shift-width 2)
+
+    Q, which vim leaves unused, to turn vim off in the buffer:
+
+        (define-key 'vim-normal-map "Q" 'vim-mode-disable)
+
+    Vim in every Rust buffer, as any minor mode:
+
+        (minor-mode-enable 'vim-mode 'rust-mode)
+
+    Never in a listing or the help:
+
+        (set-minor-mode-policy 'vim-mode 'deny :role 'view)
+
+    Whether vim is on in the buffer:
+
+        (minor-mode-p 'vim-mode)
+
+    What register a holds:
+
+        (assoc "a" vim-registers)
+
+    :Make COMMAND, or :Ma COMMAND, building with the compile module:
+
+        (vim-define-ex "Make" 2
+                       (lambda (command bang) (compile command))
+                       t)
+
+    :Open, completing over the files of the directory as :e does:
+
+        (vim-define-ex "Open" 1
+                       (lambda (path bang) (find-file-async path))
+                       'vim-complete-file)
+
+    :set list, a setting of your own:
+
+        (setq vim-ex-settings
+              (cons (cons "list" (lambda () (minor-mode-on 'whitespace-mode)))
+                    vim-ex-settings))
+
+KEYS IN VIM INSERT MAP
+    <esc>                   vim-normal-state
+    C-[                     vim-normal-state
+    C-c                     vim-normal-state
+    C-w                     backward-kill-word
+    C-h                     delete-backward-char
+
+SEE ALSO
+    editing, killing, searching, regexps, macros, rectangles, windows,
+    tabs, keymaps, modes

@@ -1,0 +1,110 @@
+NAME
+    characters - the ones no key types, by name or by code
+
+SYNOPSIS
+    (insert-char CODE &optional COUNT)
+    (what-cursor-position &optional FULL)
+    (describe-char)
+
+    (char-from-name &optional NAME IGNORE-CASE)
+    (char-to-name CHAR)
+    (read-char-by-name PROMPT CALLBACK)
+    (char-to-string CODE)
+    (string-to-char STRING)
+    (unicode-character-name CODE)
+    (unicode-character-code NAME &optional IGNORE-CASE)
+    (unicode-name-candidates PREFIX LIMIT)
+    (utf8-bytes STRING)
+    (utf8-decode BYTES)
+
+DESCRIPTION
+    The text is Unicode: any character can be in it, typed or pasted, and
+    each counts as one, whatever its size in the file. This page is about
+    putting in those your keyboard has no key for, and about finding out
+    what an odd one is.
+
+        C-x 8 <ret>     insert a character, by its name or its code
+        C-x =           say which character point is at
+        C-u C-x =       say all there is to say about it
+
+INSERTING ONE
+    C-x 8 RET (insert-char) asks for a Unicode name or a hexadecimal
+    code. Type snowm and Tab to see the matches. Press Return to select
+    SNOWMAN, then Return again to insert ☃. Enter 2603 or U+2603 for
+    the same character. A code has one to six hex digits. Surrogates and
+    values above U+10FFFF are invalid. C-g cancels the prompt once the
+    completion strip is closed.
+
+    The names are completed from their start, so the first word matters:
+    euro sign, rightwards arrow, greek small letter lambda, em dash,
+    latin small letter e with grave.
+
+    C-u 3 C-x 8 RET 03BB RET inserts λλλ in one undo step. The repeat
+    count may be zero through one million.
+
+WHAT A CHARACTER IS
+    C-x = (what-cursor-position) shows point and the character there.
+    C-u C-x = or M-x describe-char opens a Help page with the name,
+    decimal code, Unicode notation, UTF-8 bytes and buffer position.
+    Each character is one Unicode scalar, even in a combining sequence.
+
+FROM LISP
+    A character is its code, a number. (char-from-name "SNOWMAN") returns
+    9731, and both (char-to-name 9731) and (char-to-name "☃") return
+    "SNOWMAN". Unknown names return nil. BELL means the emoji; BELL (BEL)
+    means the control character U+0007. To insert a character, pass its
+    code to `insert-char' or convert the code to a string first: plain
+    `insert' prints numbers.
+
+        (insert-char (char-from-name "snowman" t))
+        (insert (char-to-string 955))
+        (read-char-by-name "Character:" (lambda (code) (message "%d" code)))
+
+    Names are case-sensitive unless the second argument is non-nil.
+    With no arguments, (char-from-name) returns a completion function for
+    `minibuffer-read'. It offers the first 256 prefix matches
+    alphabetically, ignoring case. Type more letters to narrow the list.
+
+    For a different limit use (unicode-name-candidates "SNOW" 10). The
+    prefix here is case-sensitive. The lookup primitives,
+    `unicode-character-name' and `unicode-character-code', work with
+    numbers. Use `string-to-char' to read the first character code of a
+    string. For the UTF-8 representation, (utf8-bytes "λ") gives (206
+    187). (utf8-decode '(206 187)) returns "λ", or nil for malformed
+    input.
+
+EXAMPLES
+    Insert a euro sign, by name and by code:
+
+        C-x 8 <ret> euro sign <ret>
+        C-x 8 <ret> 20ac <ret>
+
+    Find the next character that is not plain ASCII, such as a curly quote
+    pasted from a web page, and see what it is:
+
+        C-M-s [^\x00-\x7F] <ret>
+        C-b C-u C-x =
+
+    Find the non-breaking spaces, which look like the others:
+
+        C-M-s \x{A0} <ret>
+
+    Keys of your own for the characters you write often:
+
+        (define-key nil "C-c e" '(insert "€"))
+        (define-key nil "C-c -" '(insert "—"))
+        (define-key nil "C-c >" '(insert "→"))
+
+    How many characters of the buffer take more than one byte in the file:
+
+        (let ((found 0))
+          (dolist (char (string-to-list (buffer-string)))
+            (if (> char 127) (setq found (1+ found))))
+          found)
+
+KEYS
+    C-x 8 <ret>             insert-char
+    C-x =                   what-cursor-position
+
+SEE ALSO
+    editing, searching, files, completion, text-from-lisp

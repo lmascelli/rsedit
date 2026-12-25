@@ -1,0 +1,460 @@
+NAME
+    lsp - language servers, and what they say about the code
+
+SYNOPSIS
+    (lsp-mode &optional ARG)
+    (lsp-shutdown)
+    (lsp-restart)
+    (lsp-find-definition)
+    (lsp-find-declaration)
+    (lsp-find-type-definition)
+    (lsp-find-implementation)
+    (lsp-find-references)
+    (lsp-go-back)
+    (lsp-hover)
+    (lsp-signature-help)
+    (lsp-document-symbols)
+    (lsp-workspace-symbols QUERY)
+    (lsp-rename)
+    (lsp-highlight-symbol)
+    (lsp-inlay-hints)
+    (lsp-semantic-tokens)
+    (lsp-clear-decorations)
+    (lsp-incoming-calls)
+    (lsp-outgoing-calls)
+    (lsp-pull-diagnostics)
+    (lsp-code-action)
+    (lsp-complete)
+    (lsp-format-buffer)
+    (lsp-format-region)
+    (lsp-server-available-p &optional MODE)
+    lsp-servers
+    lsp-request-timeout
+    lsp-send-delay
+    lsp-restart-limit
+    lsp-log-limit
+
+DESCRIPTION
+    A language server is a program that stays running beside the editor,
+    reads the files of a project and tells what is wrong with them: the
+    errors and warnings a compiler would give, as you type rather than
+    when you build. rust-analyzer, clangd and pylsp are language servers.
+    They all speak one protocol, LSP, and this module speaks it for the
+    editor.
+
+    `lsp-mode' is a minor mode. On in a buffer that visits a file, it
+    starts the server `lsp-servers' gives for the buffer's major mode,
+    unless one is running for that project already, and keeps the server's
+    copy of the file in step with the buffer. What the server finds is
+    shown as the findings of any tool are: underlined in the text, counted
+    in the status line, listed by M-g f (see the findings page).
+
+    Nothing is on until you turn it on: a server is a program you must
+    have installed, and the module cannot know which ones you have.
+
+TURNING IT ON
+    M-x lsp-mode turns it on in the current buffer, or off, and in that
+    buffer only: the keys below do nothing in the file M-. takes you to
+    until it is on there too. To have it in every file of a language, ask
+    for it in that major mode, in init.lisp:
+
+        (minor-mode-enable 'lsp-mode 'rust-mode)
+
+    Or have it in every file of a project whose language has a server
+    installed, whatever the language, with M-x project-lsp-mode: the
+    `project' page. `lsp-server-available-p' says whether a major mode
+    has one: an entry in `lsp-servers' whose program `executable-find'
+    finds on the machine of the current buffer.
+
+    A buffer that visits no file, or whose major mode has no entry in
+    `lsp-servers', cannot be a server's document: lsp-mode turns itself
+    off there, and says why.
+
+    The first buffer of a project starts its server, and the others of the
+    same project and language share it. A project is what the project page
+    says: the directory `project-root' finds above the file, where a .git
+    wins over a nearer Cargo.toml, so every crate of a repository has one
+    server. A file in no project has a server for its own directory.
+    To find roots another way, add a function to the hook
+    lsp-root-functions: it is asked with the file until a function answers
+    a directory, or timeout to be asked again after the next command, and
+    `project-root' only when none does.
+
+    The findings come once the server is ready, and a server can take
+    long to read a big project the first time: what it is doing goes to
+    its log, and the end of each piece of work to the echo area.
+
+THE SERVERS
+    `lsp-servers' has an entry for each major mode:
+
+        (MODE NAME (PROGRAM ARGS...) . PROPERTIES)
+
+    PROGRAM is run with ARGS as they are, with no shell, in the project's
+    root. NAME names the server in messages, and one NAME in one root is
+    one server: c-mode and cpp-mode both name clangd, so a project's C and
+    C++ files share a clangd. The PROPERTIES, all optional:
+
+        :language                the language's name for the server; the
+                                 mode's name without -mode by default:
+                                 rust, c, cpp, python
+        :initialization-options  a map, sent as it is when the server
+                                 starts
+        :settings                a map from sections to settings, for the
+                                 server that asks for its settings
+        :root                    a function used in place of
+                                 lsp-root-functions for this entry
+
+    The entries that come with the module are rust-analyzer for rust-mode,
+    clangd for c-mode and cpp-mode, and pylsp for python-mode. Of two
+    entries for one mode the first wins, so an entry put in front replaces
+    the one that came. A mode has one server: a second one, a linter beside
+    the language's server, is not run.
+
+    These language modules supply a default when their mode has no entry
+    in `lsp-servers':
+
+        markdown-mode   marksman server
+        json-mode       vscode-json-language-server --stdio
+        yaml-mode       yaml-language-server --stdio
+        zig-mode        zls
+        matlab-mode     matlab-language-server --stdio
+
+    Install the server and put its command on the editor's PATH. The JSON
+    command comes from vscode-langservers-extracted. MATLAB's server is
+    from MathWorks and requires MATLAB R2021b or later. Each mode's menu
+    offers Start Language Server.
+
+    An entry of just (MODE) suppresses the default for that mode:
+
+        (setq lsp-servers (cons '(yaml-mode) lsp-servers))
+
+WHAT THE SERVER HEARS
+    When lsp-mode comes on the server is sent the whole text of the
+    buffer. Each time its changes are sent, a server that offers to take
+    changes as stretches is sent only the stretch that changed and the
+    text that took its place; any other server is sent the whole text
+    again. An undo that reaches past what was changed since the server
+    last heard, or the file read again, sends the whole text even so,
+    because the text it replaced is no longer known. Vim in the same
+    buffer is not disturbed: what . repeats stays its own. A save, C-x C-s
+    or C-x C-w, is told to the servers that ask for it, and closing the
+    buffer or turning lsp-mode off closes the file there.
+
+    When the changes are sent is up to `lsp-send-delay'. With 0, the
+    default, they go after every command that made them, and a change made
+    between two commands -- by a module's callback, the file read again, a
+    process's output -- goes as soon as it is made, told by the signal of
+    `track-changes-begin', without waiting for a key. With a number of
+    seconds, they go once the buffer has gone that long without changing:
+    while you type nothing is sent, and a pause sends it all as one
+    change. With nil they go only when you ask the server something, when
+    you save, and when the buffer leaves the server. Whatever it says, a
+    question, as M-. or C-M-i, sends the changes first, so that the answer
+    is about the text you see.
+
+    The findings come once the server has the changes: with a delay they
+    come later, with nil after a question or a save. Those a server sends
+    while changes of yours wait to be sent are about a text that is no
+    longer the buffer's, and are not shown; the findings already shown
+    stay, and keep to the text they were on.
+
+THE FINDINGS
+    Each server is a producer of findings, named "lsp NAME ROOT", and what
+    it says about a file replaces what it said before: when the file is
+    fixed, its findings go. The severity is the server's: error, warning,
+    info or hint, and error when it gives none.
+
+    A server that answers late, about a text you have changed since, is
+    not believed: its findings would be in the wrong places. It sends them
+    again for the text of now.
+
+    Columns are counted in characters when the server agrees to, which
+    the common servers do. With a server that counts in UTF-16, as the
+    protocol has it by default, its findings keep its columns and say so,
+    and are placed right in the text of a file open or opened later (see
+    findings).
+
+GOING TO A DEFINITION
+    M-. asks the server where what is at point is defined, and goes
+    there, opening the file if need be. M-, goes back to where you were;
+    after several M-. in a row, each M-, goes back one more.
+
+    When the server gives more than one place, they are listed instead,
+    in the buffer *lsp locations*, one line per place, and M-g n and M-g p
+    walk them as they walk the matches of a grep. Its files are named as
+    grep's are, from the working directory M-. was pressed in, or in full,
+    as `results-path-style' says (see searching). The list is in
+    occur-mode, as grep's is, with the same keys: <ret> on a line goes to
+    its place, <space> or o shows it and stays in the list, q puts the
+    list away.
+
+    M-? lists the places that use what is at point, its declaration
+    among them; a single one is gone to, as by M-.
+
+    A server that does not say it can answer is not asked, and the
+    message says so. An answer that comes after the buffer has changed is
+    not believed: ask again.
+
+OTHER LANGUAGE SERVER COMMANDS
+    The LSP menu and M-x offer more commands. Each checks what the
+    server of the current document advertised at initialization.
+
+    lsp-find-declaration, lsp-find-type-definition and
+    lsp-find-implementation navigate like M-. and share its history.
+    lsp-document-symbols lists the file's symbols. lsp-workspace-symbols
+    prompts for a query and lists the matches across the workspace.
+    lsp-incoming-calls and lsp-outgoing-calls list the callers or callees
+    of the symbol at point. Follow an entry, then run either command
+    again to explore that symbol's calls.
+
+    lsp-hover and lsp-signature-help show documentation or the active
+    signature in a read-only buffer below the document. In a signature,
+    the current parameter is shown when the server supplies it.
+
+    lsp-rename prompts for a new symbol name. When the server supports
+    prepareRename, it first asks whether and what it can rename. The
+    returned edits follow the same rules as code action edits below.
+    Review and save the changed buffers as usual.
+
+    lsp-highlight-symbol marks occurrences in this document.
+    lsp-inlay-hints adds virtual text for the active region or the whole
+    document. lsp-semantic-tokens colours the document, or the active
+    region when the server supports range tokens. These displays are
+    requested on demand and cleared after an edit, when LSP is detached,
+    or by lsp-clear-decorations.
+
+    The folding commands, C-c @ C-c and the others, fold the folding
+    ranges of a server that gives them, in place of the blocks the mode
+    finds: see folding.
+
+    lsp-pull-diagnostics asks for an updated diagnostic report for the
+    current document. It shares the findings shown for diagnostics the
+    server sends on its own. A report marked unchanged keeps the
+    findings already displayed.
+
+TAKING A CODE ACTION
+    C-c a asks the server what it can do at point, or on the region when
+    it is active: fix the error there, add a missing import, extract a
+    function. What the server found under point or in the region is sent
+    with the question, so that the fixes for it come back. The actions
+    are offered in a prompt, the server's preferred first; <tab> lists
+    them, and <ret> on an empty prompt takes the first. Those the server
+    says cannot be taken now are left out.
+
+    An action changes the files it names, open or not: one that is not
+    open is opened, behind the current buffer. Each buffer it changes
+    takes the whole change as one step of undo, and is left to be saved.
+    Point stays on the text it was on. An action may also run a command on
+    the server, which then sends its own changes, made in the same way.
+
+    A change is made whole or not at all. It is refused, with a message,
+    when it was worked out on a text you have changed since, when two of
+    its parts overlap, when a file it changes cannot be opened or is
+    read-only, and when it creates, renames or deletes files.
+
+COMPLETING
+    C-M-i, or M-tab, asks the server how the text at point goes on. Its
+    candidates take the place of the text the server says, or else of the
+    symbol at point, and are filtered by that text, as those of
+    `completion-at-point' are (see the completion page): one left is put
+    in place at once, more are offered to choose from. The candidate is
+    the text the server would put, which may be more than its name.
+
+    Some candidates bring changes elsewhere in the file, such as the
+    import of what they name: these are made when the candidate is put in
+    place. They are refused, with a message, when they overlap the
+    completed text.
+
+    The answer comes a moment later. It is not offered if by then point
+    has moved, or the buffer has changed; a new C-M-i takes the place of
+    the one waiting. With a server that does not complete, the message
+    says so.
+
+FORMATTING
+    C-c f asks the server to format the whole buffer, as the language's
+    formatter would: rustfmt for rust-analyzer, clang-format for clangd.
+    The server is told to indent with spaces, as the editor does, a Tab
+    as wide as the buffer's: the major mode's tab-width, or else the
+    variable's (see indentation). Its changes are made as one step of
+    undo, and point stays on the text it was on.
+
+    With the region active, C-c f formats only the region, in the same
+    way, as M-x lsp-format-region does, with a server that offers to.
+
+    The answer comes a moment later, and is not made if the buffer has
+    changed by then: format again. With a server that does not format,
+    or in a read-only buffer, the message says so.
+
+WHEN A SERVER STOPS
+    `lsp-shutdown' stops the server of the current buffer, asking it to
+    first; one that has not gone two seconds later is stopped outright.
+    Its findings go with it, and its buffers wait for `lsp-restart', which
+    starts it again, or stops and starts it when it is running.
+
+    A server that falls is started again by itself, and given its files
+    again, up to `lsp-restart-limit' times in three minutes. Past that it
+    stays down, with a message, until `lsp-restart'. Closing its last
+    buffer does not stop a server: the next file of the project would wait
+    for it to read the project again. Leaving the editor sends every
+    server that is ready shutdown and exit, and gives it a moment to end
+    by itself before stopping it; the others are stopped at once.
+
+    A question to a server that has no answer within `lsp-request-timeout'
+    seconds is dropped, with a message.
+
+THE LOG
+    Each server has a buffer, *lsp NAME ROOT*, with what it wrote to its
+    standard error, its messages, and when it started, fell and stopped.
+    It keeps the last `lsp-log-limit' characters. C-x b goes to it.
+
+REMOTE PROJECTS
+    A file of another machine, /ssh:dev:/home/leo/app/src/main.rs, has its
+    server over there: started in the project's root on that machine, it
+    reads the project at the speed of that disk, and only its messages
+    cross the network. Its program is looked for in the PATH of a login
+    there. Two projects at the same path on two machines have two servers.
+
+    The server knows the names of its own machine: the editor takes the
+    prefix off the names it sends, file:///home/leo/app/src/main.rs, and
+    puts it back on those that come, so the findings, the definitions and
+    the code actions are on the files over there.
+
+    A connection that drops is not a server that falls: the server is
+    down and its findings go, but it does not count against
+    `lsp-restart-limit'. Once the connection is back, the next file of the
+    project opened, or `lsp-restart', starts it again.
+
+LIMITS
+    Completion is only asked for: there is none as you type. The
+    candidates are offered by their text alone, without the server's
+    description, in the order it gives them, and a server that leaves out
+    the changes elsewhere until asked about the candidate chosen does not
+    make them.
+
+    Formatting is only asked for: there is none as you type, or on a
+    save.
+
+    A code action that creates, renames or deletes files is refused
+    whole, and so is one that changes something other than a file.
+
+    In the list of places, the column in a file that was not open when
+    the list was made is the server's: with a server that counts in
+    UTF-16, it is one too many for each character outside the basic plane
+    before it on its line.
+
+    A server that takes only the whole text costs the size of the file at
+    each command that writes; on a file of some megabytes that can be
+    felt. With any server, so do an undo that reaches past the last
+    change sent and the file read again.
+
+    The time a question waits, the wait of `lsp-send-delay' and the three
+    minutes of the restarts are counted by the editor's background work,
+    a quarter of a second at a time: they are at least what they say, and
+    may be a little more.
+
+EXAMPLES
+    From nothing to a server at work. Install the one of your language, in a
+    shell: for Rust and for Python,
+
+        rustup component add rust-analyzer
+        pip install python-lsp-server
+
+    then open a file of a project, and turn the servers on for all of its
+    files, as (project-lsp-mode 1) does from init.lisp:
+
+        M-x project-lsp-mode <ret>
+
+    After a moment the first errors are underlined. Go to the first from
+    their list, and ask what the server can do about it; Tab shows the
+    choices:
+
+        M-g f  n  <ret>
+        C-c a <tab>
+
+    Read a program: go to where a name is defined, and back; or see all the
+    places it is used, and put their list away:
+
+        M-.  M-,
+        M-?  q
+
+    Give a function another name wherever it is used, with the cursor on it,
+    then save all the files that changed, from the list of buffers:
+
+        M-x lsp-rename <ret> surface <ret>
+        C-x C-b  / i  * u  S
+
+    rust-analyzer in every Rust file:
+
+        (minor-mode-enable 'lsp-mode 'rust-mode)
+
+    A server in every file of a project, in each language whose server is
+    installed:
+
+        (project-lsp-mode 1)
+
+    Another server for Python, put before the one that comes, and turned
+    on there:
+
+        (setq lsp-servers
+              (cons '(python-mode "pyright" ("pyright-langserver" "--stdio"))
+                    lsp-servers))
+        (minor-mode-enable 'lsp-mode 'python-mode)
+
+    Settings that rust-analyzer asks for, here clippy for its checks:
+
+        (setq lsp-servers
+              (cons (list 'rust-mode "rust-analyzer" '("rust-analyzer")
+                          :settings
+                          (make-map "rust-analyzer"
+                                    (make-map "check"
+                                              (make-map "command" "clippy"))))
+                    lsp-servers))
+
+    Every server's root in the file's own directory, whatever the project:
+
+        (defun my-lsp-root (file) (file-name-directory file))
+        (add-hook nil "lsp-root-functions" 'my-lsp-root)
+
+    Changes sent once typing has stopped for half a second, rather than
+    after every key:
+
+        (setq lsp-send-delay 0.5)
+
+    Changes sent only on saving and when asking the server something:
+
+        (setq lsp-send-delay nil)
+
+    A Rust file on dev, whose server runs over there, with its log in
+    *lsp rust-analyzer /ssh:dev:/home/leo/app/*:
+
+        (minor-mode-enable 'lsp-mode 'rust-mode)
+        (find-file "/ssh:dev:/home/leo/app/src/main.rs")
+
+    Start the server of this buffer again after updating it:
+
+        (lsp-restart)
+
+    The references on C-c r, in every buffer where lsp-mode is on:
+
+        (define-key 'lsp-mode "C-c r" 'lsp-find-references)
+
+    The code actions on M-RET as well, where lsp-mode is on:
+
+        (define-key 'lsp-mode "M-<ret>" 'lsp-code-action)
+
+    Completion from the server on C-c c too, where lsp-mode is on:
+
+        (define-key 'lsp-mode "C-c c" 'lsp-complete)
+
+KEYS IN LSP MODE
+    M-.                     lsp-find-definition
+    M-,                     lsp-go-back
+    M-?                     lsp-find-references
+    C-c a                   lsp-code-action
+    C-M-i                   lsp-complete
+    M-tab                   lsp-complete
+    C-c f                   lsp-format-buffer
+
+SEE ALSO
+    searching, findings, completion, folding, project, processes, remote,
+    modes, configuration

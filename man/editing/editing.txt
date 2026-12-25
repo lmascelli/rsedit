@@ -1,0 +1,223 @@
+NAME
+    editing - typing, deleting, and the small verbs
+
+SYNOPSIS
+    (self-insert STRING)
+    (insert-newline)
+    (overwrite-mode &optional ARG)
+    (delete-char &optional N)
+    (delete-backward-char &optional N)
+    (upcase-word &optional N)
+    (downcase-word &optional N)
+    (capitalize-word &optional N)
+    (just-one-space)
+    (delete-horizontal-space)
+    (transpose-chars)
+    (transpose-words)
+    (zap-to-char)
+
+    (comment-dwim)
+    (comment-line)
+    (comment-indent)
+    (comment-region FROM TO)
+    (uncomment-region FROM TO)
+    (comment-syntax)
+
+    (undo)
+    (redo)
+    (set-undo-limit N)
+    (keyboard-quit)
+
+DESCRIPTION
+    What you do to the text where you are: type, delete a character, change
+    the case of a word, swap two, comment some lines out, and take any of
+    it back. Getting to the place first is on the `moving' page, with the
+    counts that do a command several times over.
+
+    A few subjects next to this one have pages of their own:
+
+        killing         cutting, copying, putting back, and the region
+        lines           opening, joining, moving, sorting and aligning them
+        pairs           the closing bracket that comes with the opening one
+        indentation     what Tab and Return do
+        filling         paragraphs and comments that fit a column
+        searching       finding text, and replacing it
+
+TYPING AND DELETING
+    A character you type inserts itself. A run of typing undoes a word or
+    two at a time, not a character at a time.
+
+    Backspace deletes the character behind point, and C-d and Delete the
+    one in front. While the region is active, Backspace and Delete delete
+    the region instead, as in Emacs: C-<space> M-f Backspace deletes the
+    word after point. C-d deletes a character whatever is selected, and
+    with a count each of them deletes that many characters. Deleting does
+    not save what it deletes; killing does.
+
+    Insert turns overwriting on, and off again. While it is on the status
+    line shows Ovwrt, and a character you type takes the place of the one
+    after point instead of pushing it along; at the end of a line it is
+    added, so that a line never eats the one below. Return, a paste and
+    what Lisp inserts go in as ever. Overwriting is the minor mode
+    `overwrite-mode', on in the one buffer where you turned it on.
+
+CASE AND SPACE
+        M-u  M-l        upcase, downcase the word in front
+        M-c             capitalise it
+        M-<space>       leave exactly one space here
+        M-\             delete the spaces and tabs around here
+
+    With a count they change that many words, and with a negative count
+    the words before point, leaving point where it is: M-- M-u upcases
+    the word just typed. With a region, M-u, M-l and M-c change the whole
+    region instead. Both space commands stay on one line, so they never
+    join two.
+
+TRANSPOSING
+        C-t             swap the characters either side of point
+        M-t             swap the words either side of point
+
+    C-t and M-t leave point after both, so pressing again carries the same
+    character or word on, one more step forward. At the end of a line C-t
+    swaps the two characters before point, which fixes a typo you have
+    just made. C-x C-t, on the `lines' page, does the same with lines, and
+    M-<up> and M-<down> carry them any number of lines up or down.
+
+ZAPPING
+    M-z and a character kills everything up to and including the next one
+    of that character: M-z ) kills to the end of a call. C-y puts it back.
+
+COMMENTS
+    M-; comments out the region, or the line when there is no region, and
+    takes the comments off again when every line with text on it already
+    has one. The comment opener goes at the indentation of the least
+    indented line, so the block keeps its shape. C-x ; does the line point
+    is on, whatever is selected; so does C-x C-;, which a terminal sends as
+    C-x ;.
+
+    How a comment is written comes from the mode, from
+    `set-comment-syntax'. In a language with only block comments, M-; and
+    C-x ; wrap the lines in one. A mode that has said nothing gets a
+    message rather than a guess.
+
+    M-x comment-indent starts a comment at the end of the line, beside the
+    code, or goes into the one already there. `comment-region' and
+    `uncomment-region' go one way only, without deciding: they and
+    comment-indent need a mode with line comments.
+
+UNDOING
+        C-z             undo, also C-x u
+        C-M-z           redo, also C-x U
+        C-g             give up what is half done
+
+    Undo takes back one command at a time, and moves point to where the
+    change was. After C-x u a plain u undoes again, and after C-x U a plain
+    U redoes again. A new edit after an undo forgets what could have been
+    redone. Like any edit, an undo ends the region, and what is drawn over
+    the text, highlights and virtual text, moves with it; a read-only buffer
+    refuses it.
+
+    The keys of Emacs, C-/ and C-_ to undo and C-? to redo, work in the
+    graphical window. Most terminals send others for them (see `keymaps'):
+    the first two begin a count, which C-g drops, and C-? deletes as
+    Backspace does.
+
+    The history keeps up to a mebibyte of deleted text in each buffer, and
+    lets the oldest changes go past that; M-x set-undo-limit changes it.
+    Code that makes several edits can split them into steps, or join them
+    into one: see `text-from-lisp'.
+
+    C-g abandons a key sequence typed halfway, a count, and the region.
+    Pressed while a command is running, in the terminal or in a client of
+    a session, it stops the command instead, at once, and the echo area
+    says "Quit"; the cleanups of an unwind-protect still run, and a
+    condition-case that catches the error cannot carry the command on.
+    In the graphical window the keys are read between commands, and C-g
+    waits for the command to end.
+
+    A command that runs on and on is stopped anyway, and the echo area says
+    "The command ran too long, and was stopped". The `internals' page says
+    after how long, and how to allow more.
+
+REPEATING
+    C-x z repeats the last command, and pressing z again repeats it again.
+    For anything longer, record what you did and play it back: see the
+    `macros' page.
+
+EXAMPLES
+    Put right two letters typed in the wrong order, as teh for the, with
+    the cursor between them, or after them at the end of the line:
+
+        C-t
+
+    Put the word just typed in capitals, without going back to it:
+
+        M-- M-u
+
+    Start each of the next three words with a capital:
+
+        M-3 M-c
+
+    Swap two words, with the cursor between them:
+
+        M-t
+
+    Kill to the end of a call, bracket included, and put it back if that
+    was too much:
+
+        M-z )
+        C-y
+
+    Comment out this line and the next, and take the comments off again:
+
+        C-<space> C-n C-n M-;
+        C-<space> C-p C-p M-;
+
+    Take back the last three changes, and put one of them back:
+
+        C-z C-z C-z
+        C-M-z
+
+    Draw a line of sixty dashes:
+
+        C-u 60 -
+
+    A key for starting a comment beside the code, which has none:
+
+        (define-key nil "C-c ;" 'comment-indent)
+
+    Comment out a whole buffer from Lisp:
+
+        (comment-region (point-min) (point-max))
+
+    Keep ten mebibytes of deleted text to undo with, in the buffer you
+    are in:
+
+        (set-undo-limit 10485760)
+
+KEYS
+    <insert>                overwrite-mode
+    M-u                     upcase-word
+    M-l                     downcase-word
+    M-c                     capitalize-word
+    M-<space>               just-one-space
+    M-\                     delete-horizontal-space
+    C-t                     transpose-chars
+    M-t                     transpose-words
+    M-z                     zap-to-char
+    M-;                     comment-dwim
+    C-x ;                   comment-line
+    C-x C-;                 comment-line
+    C-z                     undo
+    C-x u                   undo
+    C-/                     undo
+    C-_                     undo
+    C-M-z                   redo
+    C-x U                   redo
+    C-?                     redo
+    C-g                     keyboard-quit
+    C-x z                   repeat
+
+SEE ALSO
+    moving, killing, lines, pairs, indentation, filling, searching, macros,
+    text-from-lisp

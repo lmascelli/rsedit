@@ -554,6 +554,10 @@ impl Layout {
     ) -> Self {
         let tab_width = tab_width.clamp(1, MAX_TAB_WIDTH);
         let end_line = first_line + height;
+        // A row below the last line is empty. Asked where it starts, the text
+        // would answer its end, and the virtual text anchored there, which the
+        // last line draws, would be drawn again on every such row.
+        let line_count = text.line_count();
         // Only when a line is long is a line read on its own: otherwise the
         // lines are read in one pass, as they always were.
         if let Some(sideways) = sideways
@@ -561,6 +565,9 @@ impl Layout {
         {
             let rows = (first_line..end_line)
                 .map(|line| {
+                    if line >= line_count {
+                        return Row::plain(line, String::new());
+                    }
                     let start = text.cursor_2d_to_1d(line, 0);
                     let length = text.line_length(line);
                     if length > LONG_LINE {
@@ -587,6 +594,9 @@ impl Layout {
             .enumerate()
             .map(|(offset, line)| {
                 let line_number = first_line + offset;
+                if line_number >= line_count {
+                    return Row::plain(line_number, line);
+                }
                 // Asked for its offset only when there is virtual text to
                 // place: the ordinary case reads nothing more of the buffer.
                 let line_start = if virtual_text.is_empty() {

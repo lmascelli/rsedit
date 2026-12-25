@@ -2,7 +2,7 @@
 ;;;
 ;;; C-x b completes a name. C-x C-b and M-x ibuffer open the same listing.
 ;;; Filtering, grouping and marking leave the names offered by C-x b alone.
-;;; User manual: the `buffers' page.
+;;; User manual: the `buffer-list' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-buffer-list>`.
 
 (require 'commands)

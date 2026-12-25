@@ -186,9 +186,6 @@ impl<B: BufferTrait> EditorState<B> {
         if this_command.as_deref().map(String::as_str) != Some("repeat") {
             self.commands_mut(|commands| commands.set_last_form(Some(ast)));
         }
-        // After the hooks, so that the repeat key goes through every step the
-        // command went through.
-        self.install_repeat_keymap(this_command.as_deref().map(String::as_str));
         // For the next command: during this one, `last-command` names the one
         // before, which is what lets a command ask whether it repeats itself.
         self.set_last_command(this_command);

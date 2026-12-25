@@ -1,0 +1,390 @@
+NAME
+    lisp - the language of the editor, from the beginning
+
+SYNOPSIS
+    (push NEWELT PLACE)
+    (pop PLACE)
+    (incf PLACE &optional DELTA)
+    (decf PLACE &optional DELTA)
+    (mapconcat FUNCTION SEQUENCE &optional SEPARATOR)
+    (plist-get PLIST PROP &optional PREDICATE)
+    (plist-put PLIST PROP VAL &optional PREDICATE)
+    (alist-get KEY ALIST &optional DEFAULT REMOVE TESTFN)
+    (nreverse SEQUENCE)
+    (nconc &rest LISTS)
+    (delete ELT SEQUENCE)
+    (remove ELT SEQUENCE)
+    (delq ELT LIST)
+    (remq ELT LIST)
+    (number-sequence FROM &optional TO INC)
+    (string-search NEEDLE HAYSTACK &optional START-POS)
+    (string-replace FROM-STRING TO-STRING IN-STRING)
+    (string-prefix-p PREFIX S)
+    (string-suffix-p SUFFIX S)
+    (fboundp SYMBOL)
+
+DESCRIPTION
+    init.lisp, the commands you add and most of the editor's own are
+    written in one small language, a Lisp close to that of Emacs. This page
+    is the language alone, for whoever has never written any: enough to
+    read the examples of the other pages, change them, and write commands.
+    Whoever knows Emacs Lisp can go to the last section but one, which says
+    what is different.
+
+    Try each line as you read. M-: asks for an expression and says what it
+    is worth; M-x risp-repl opens a buffer where C-j after an expression
+    writes its value below it, as the `repl' page describes. In this page
+    what follows ; on a line is the value:
+
+        (+ 1 2 3)                         ; 6
+
+EXPRESSIONS
+    Everything is an expression, and has a value. A number, a string in
+    double quotes, t for true and nil for false are worth themselves. A
+    name is worth what the variable of that name holds. And a list in
+    parentheses is a call: a function first, then what it is given,
+    separated by spaces:
+
+        (upcase "hello")                  ; "HELLO"
+        (* 2 (+ 3 4))                     ; 14
+        (concat "file" "-" "name")        ; "file-name"
+
+    There are no operators and no order of precedence: + is a function like
+    any other, written first, and the parentheses say what goes with what.
+
+    A quote before a name or a list means the name or the list itself, not
+    its value. That is how a function is given to another, and how a list
+    of data is written:
+
+        (setq width 80)
+        width                             ; 80
+        'width                            ; width, the name
+        '(1 2 3)                          ; the list of 1, 2 and 3
+
+    From a ; to the end of the line is a comment. In a string \" is a
+    quote, \n a newline, \t a tab and \\ a backslash.
+
+VARIABLES
+    `setq' sets a variable, and that is what most of an init.lisp does. A
+    setting of the editor is a variable it reads:
+
+        (setq fill-column 72)
+
+    `let' makes variables that last as long as its parentheses, each with
+    its first value; with `let*' each can use the ones before it:
+
+        (let ((width 3) (height 4))
+          (* width height))               ; 12
+
+        (let* ((width 3) (area (* width width)))
+          area)                           ; 9
+
+    `defvar' makes a variable for good and says what it is for. It leaves
+    the value alone when there is one already, so a file can be loaded
+    again without losing it. Begin the names of your own with a word of
+    yours, as my-, so that they do not meet the editor's:
+
+        (defvar my-notes-file "~/notes.md"
+          "The file my-open-notes opens.")
+
+FUNCTIONS
+    `defun' names a function, says what it takes, describes it in a string,
+    which C-h f shows, and then does its work. Its value is that of the
+    last expression in it:
+
+        (defun my-area (width height)
+          "Return WIDTH times HEIGHT."
+          (* width height))
+        (my-area 3 4)                     ; 12
+
+    What comes after &optional may be left out, and is nil then; one name
+    after &rest gathers all the arguments left, in a list:
+
+        (defun my-greet (name &optional greeting)
+          "Greet NAME, with GREETING or with Hello."
+          (concat (or greeting "Hello") " " name))
+        (my-greet "Ada")                  ; "Hello Ada"
+        (my-greet "Ada" "Goodbye")        ; "Goodbye Ada"
+
+    `lambda' is a function with no name, for a place that wants one:
+
+        (mapcar (lambda (n) (* n n)) '(1 2 3))        ; (1 4 9)
+
+    `funcall' calls the function a variable holds, and `apply' calls one
+    with its arguments in a list:
+
+        (funcall 'my-area 2 3)            ; 6
+        (apply 'max '(3 9 4))             ; 9
+
+    A function you can run with M-x and put on a key is a command, defined
+    with `defcommand': that is the `writing-commands' page.
+
+    A definition belongs to the place it is made in. At the top of a file,
+    or in a `progn', an `if' or a `when' there, it is the whole editor's.
+    Inside a `let' or a function it is theirs, and gone when they end. This
+    goes for defun, defcommand, defmacro and defvar, and for the body of a
+    `with-eval-after-load', which is a function: write them outside.
+
+CHOOSING
+    `if' has a test, what to do when it is true, and what to do when it is
+    not. Everything but nil is true, 0 and "" included:
+
+        (if (> width 80) "wide" "narrow")
+
+    `when' and `unless' have one side only, and any number of expressions
+    in it; `cond' has as many cases as you want, and takes the first whose
+    test is true:
+
+        (cond ((< width 40) "narrow")
+              ((< width 100) "normal")
+              (t "wide"))
+
+    `and' stops at the first nil, `or' at the first value that is not nil,
+    and that value is theirs: (or name "nobody") is name, or "nobody" when
+    there is none. `not' turns one into the other. `progn' puts several
+    expressions where one is wanted, as in the sides of an `if'.
+
+    What to compare with:
+
+        (= a b)  (< a b)  (>= a b)        numbers
+        (string= a b)  (string< a b)      strings, equal or in order
+        (equal a b)                       anything: same contents
+        (eq a b)                          names and numbers: the same one
+
+REPEATING
+    `dolist' does something with each element of a list, `dotimes' does it a
+    number of times, counting from 0, and `while' as long as its test is
+    true:
+
+        (let ((total 0))
+          (dolist (n '(1 2 3))
+            (setq total (+ total n)))
+          total)                          ; 6
+
+        (dotimes (i 3)
+          (insert (format "%d. \n" (1+ i))))
+
+    Often there is no need for a loop: `mapcar' gives the list of what a
+    function answers for each element, `seq-filter' the elements it accepts,
+    `mapconcat' the strings it answers, joined by another.
+
+        (mapcar 'upcase '("a" "b"))                   ; ("A" "B")
+        (seq-filter 'stringp '(1 "a" 2 "b"))          ; ("a" "b")
+        (mapconcat 'identity '("a" "b" "c") ", ")     ; "a, b, c"
+
+LISTS
+    A list is what everything that comes in numbers is kept in. `list' makes
+    one, `cons' puts an element in front of one, `append' joins them:
+
+        (list 1 2 (+ 1 2))                ; (1 2 3)
+        (cons 'x '(a b))                  ; (x a b)
+        (append '(1 2) '(3))              ; (1 2 3)
+
+    `car' is its first element and `cdr' the list of the others; `nth'
+    counts from 0. nil is the empty list, as it is false:
+
+        (car '(a b c))                    ; a
+        (cdr '(a b c))                    ; (b c)
+        (nth 1 '(a b c))                  ; b
+        (length '(a b c))                 ; 3
+        (member "b" '("a" "b" "c"))       ; ("b" "c"), so it is in it
+
+    `push' puts an element in front of the list a variable holds, and `pop'
+    takes it off. A loop that builds a list pushes, and turns the list the
+    right way round at the end:
+
+        (let ((names nil))
+          (dolist (name (all-buffer-names))
+            (when (buffer-file-name name)
+              (push name names)))
+          (nreverse names))
+
+    Two shapes of list are used for tables. In an alist each element is a
+    pair, a key and its value, written with a dot between them. In a plist
+    keys and values take turns, and a key is a name after a colon:
+
+        (cdr (assoc "b" '(("a" . 1) ("b" . 2))))      ; 2
+        (alist-get 'b '((a . 1) (b . 2)))             ; 2
+        (plist-get '(:name "Ada" :age 36) :age)       ; 36
+
+    A list is never changed: `sort', `reverse', `delete' and the like
+    answer a new one, and leave the one they were given as it was. Keep
+    what they answer:
+
+        (setq items (delete "old" items))
+
+STRINGS
+        (length "hello")                              ; 5
+        (substring "hello" 1 3)                       ; "el"
+        (substring "hello" 0 -1)                      ; "hell"
+        (split-string "a,b,c" ",")                    ; ("a" "b" "c")
+        (string-join '("a" "b") "-")                  ; "a-b"
+        (string-trim "  a b ")                        ; "a b"
+        (string-prefix-p "* " "* item")               ; t
+        (string-suffix-p ".rs" "main.rs")             ; t
+        (string-search "lo" "hello")                  ; 3
+        (string-replace "l" "L" "hello")              ; "heLLo"
+        (string-to-number "42.5")                     ; 42.5
+        (number-to-string 42)                         ; "42"
+
+    `format' fills a string in: %s stands for anything, %d for a whole
+    number, %.2f for one with two decimals, %5d for one at least five
+    characters wide, %-10s for a text filled up to ten, %% for a percent
+    sign. `message' does the same and shows the result in the echo area:
+
+        (format "%s is %d lines, %.1f%%" "main.rs" 120 12.5)
+                                       ; "main.rs is 120 lines, 12.5%"
+        (message "%d words" 300)
+
+    Finding and taking apart text by a pattern is on the
+    `matching-from-lisp' page.
+
+ERRORS
+    A function that cannot do its work raises an error: what was running
+    stops there, and the echo area says why. `error' raises one, with the
+    text `format' makes of its arguments. `condition-case' runs an
+    expression and catches what goes wrong in it; `ignore-errors' gives nil
+    for it, and goes on:
+
+        (defun my-half (n)
+          "Return half of N, which must be even."
+          (if (= (mod n 2) 0) (/ n 2) (error "%d is odd" n)))
+        (condition-case why
+            (my-half 3)
+          (error (message "Refused: %s" (cadr why))))
+
+        (ignore-errors (require 'my-experiments))
+
+    Others raise nothing and answer nil instead, `delete-file' among them:
+    C-h f on a function says what it answers.
+
+    `unwind-protect' does its first expression, and then the others however
+    that one ended: it is for putting back what was changed for a while.
+
+        (let ((before case-fold-search))
+          (setq case-fold-search nil)
+          (unwind-protect
+              (occur "TODO")
+            (setq case-fold-search before)))
+
+    When something of yours fails, C-h e opens the log, which has the error;
+    with `debug-on-error' set to t a buffer opens with the calls that led to
+    it. The `diagnostics' page is about both.
+
+FINDING WHAT IS THERE
+    There are well over a thousand functions. These find the one you want:
+
+        C-h f                a function by name: what it takes and does
+        C-h a                every function with a word in its name
+        C-h v                a variable, its value and what it is for
+        C-h m functions      all of the editor's, grouped by what for
+        C-h m risp-base-index    those of the language itself
+        C-h m editing-index      by what they do to the text
+
+    A function you do not know is best met with M-: on a small case.
+
+MACROS
+    A macro is called like a function, and gives an expression to evaluate
+    in its place: it is how `push' can be given the name of a variable, and
+    `ignore-errors' some code not to run yet. You can write a great deal
+    without making one. A backquote is a quote in which what follows a
+    comma is evaluated, and what follows ,@ is put in as the elements of a
+    list:
+
+        (defmacro my-saying-how-long (&rest body)
+          "Do BODY and say how many seconds it took."
+          `(let ((my-start (float-time)))
+             (prog1 (progn ,@body)
+               (message "%.3f s" (- (float-time) my-start)))))
+        (my-saying-how-long (length (buffer-string)))
+
+COMING FROM EMACS LISP
+    Most of what you know holds, and much of the library is here under the
+    same names, without a `require': the seq- functions, `cl-remove-if' and
+    the other cl- ones with their keywords, `string-lines',
+    `string-version-lessp', `user-error'. C-h f says where one answers
+    otherwise than Emacs's. What differs:
+
+        Positions count from 0, not 1. Lines count from 1, columns from 0.
+
+        A buffer is its name, a string: (current-buffer) answers "main.rs".
+
+        Scope is lexical, for every variable. A function called inside a
+        `let' does not see it, defvar or not; the settings read by the
+        functions built into the editor are the exception, so that
+        (let ((case-fold-search nil)) (search-forward "TODO")) works.
+
+        A `defun' inside a `let' or a function defines a function for the
+        rest of that body, and not for the editor. So does a defvar.
+
+        Lists and strings are never changed in place, and there is no
+        `setf' or `setcar'. `push', `pop', `incf' and `decf' take the name
+        of a variable. `nreverse', `nconc', `delete', `delq' and
+        `plist-put' answer a new list. A hash table is changed in place.
+
+        Numbers are all floats: (/ 7 2) is 3.5, and (floor 7 2) is 3.
+
+        A character is a number, and there is no ?a: `string-to-list' and
+        `char-to-string' go between the two.
+
+        `split-string' takes the separator as it is, and not a pattern.
+        Patterns are written as Rust writes them: see `regexps'.
+
+        A hook is named by a string, and what is added to it is the name of
+        a function, not a lambda: (add-hook nil "after-save-hook" 'my-f).
+
+        A command is made by `defcommand', with its codes before the
+        docstring, and there is no `interactive'.
+
+        `with-current-buffer' takes a function and not a body.
+
+        A prompt does not stop the code that opens it: the answer goes to a
+        function. See `asking-from-lisp'.
+
+        There are no buffer-local variables: `buffer-put' and `buffer-get'
+        keep a value with a buffer.
+
+        `%S' in `format' writes as %s does; `prin1-to-string' writes a
+        string with its quotes.
+
+EXAMPLES
+    The names of the open buffers with changes not saved, in one line:
+
+        (message "%s"
+                 (mapconcat 'identity
+                            (seq-filter 'buffer-modified-p
+                                        (all-buffer-names))
+                            ", "))
+
+    A list sorted by the length of its strings, the shortest first:
+
+        (sort '("three" "a" "bcd")
+              (lambda (a b) (< (length a) (length b))))
+
+    A table of names and files, and a function that opens one by name:
+
+        (defvar my-places '(("notes" . "~/notes.md")
+                            ("todo" . "~/todo.txt"))
+          "The files my-open knows, by a short name.")
+        (defun my-open (name)
+          "Open the file NAME stands for in my-places."
+          (let ((place (assoc name my-places)))
+            (if place
+                (find-file (cdr place))
+              (error "No place called %s" name))))
+
+    Count how many times each word is used in the buffer, in a hash table,
+    and the word used most:
+
+        (let ((counts (make-hash-table :test 'equal)) (best nil))
+          (dolist (word (split-string (downcase (buffer-string))))
+            (puthash word (1+ (gethash word counts 0)) counts))
+          (maphash (lambda (word n)
+                     (when (or (null best) (> n (cdr best)))
+                       (setq best (cons word n))))
+                   counts)
+          best)
+
+SEE ALSO
+    repl, writing-commands, functions, risp-base-index, text-from-lisp,
+    matching-from-lisp, hooks, diagnostics, internals

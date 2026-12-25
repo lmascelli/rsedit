@@ -1,0 +1,263 @@
+NAME
+    getting-help - asking the editor about itself, and this manual
+
+SYNOPSIS
+    (describe-key)
+    (describe-function)
+    (describe-variable)
+    (describe-bindings)
+    (describe-mode)
+    (apropos)
+    (where-is-command)
+    (help-for-help)
+    (describe-prefix-keys PREFIX)
+    (help-function NAME)
+    (function-source NAME)
+    (help-display-lines LINES)
+    (help-variable NAME)
+    (help-apropos PATTERN)
+    (help-where-is NAME)
+    (help-follow)
+    (help-back)
+    (install-help-keys)
+    help-key
+    help-history-length
+    help-buffer-name
+    (manpage NAME)
+    (manpage-rsedit NAME)
+    (manpage-system NAME)
+    (manpage-prompt)
+    (manpage-system-prompt)
+    (manpage-at-point)
+    (manpage-back)
+    (manpage-reindex)
+    (manpage-home NAME)
+    (manpage-names)
+    (manpage-candidates INPUT)
+    (capf-manpage-names)
+    manpage-path
+    manpage-buffer-name
+    manpage-emphasis-priority
+    manpage-index-job
+
+DESCRIPTION
+    Every command, function and variable in this editor carries a
+    description of its own, and the help commands read those, and the
+    keymaps, rather than a list written down beside them. So the answers
+    are about the editor you are running: a key you rebound reports what
+    you bound it to, and a module you did not load is absent rather than
+    described.
+
+    Everything starts with C-h.
+
+        C-h k           press a key, and be told what it runs
+        C-h f           a function, command or macro, by name
+        C-h v           a variable, by name, and its value, or a hook
+        C-h b           every key in effect in this buffer, by keymap
+        C-h M           this buffer's mode, and the keys it binds
+        C-h a           every name that matches a pattern
+        C-h w           which keys run a command
+        C-h m           a page of this manual
+        C-h e           everything the editor has said
+        C-h ?           this list
+
+    C-h k is the one to reach for. It names the command, the keymap the
+    binding came from and what the command does, so a key that does
+    something surprising says which mode took it.
+
+ABOUT A NAME
+    C-h f and C-h v ask for a name, completing it, and start with the one
+    the cursor is on when it is a name they can describe. <ret> takes it;
+    C-a C-k clears it, to type another.
+
+    C-h f says how a function is called and what it does, with an example.
+    On a command it adds the keys that run it and the arguments it asks
+    for. C-h v says what a variable is for and what it holds now; on a hook,
+    such as after-save-hook, what it is for, the arguments its functions are
+    called with, and which functions are on it, as `hooks' describes. Both
+    end with the page of this manual that has the name.
+
+    A command whose module is not loaded yet says only that it loads it:
+    run it once, and ask again.
+
+    A function written in Lisp has a line "Defined in:", with the file, the
+    line and the column. <ret> there, or a double click, opens the file at
+    the definition, as it was when the file was loaded: load it again if it
+    has changed since.
+
+THE HELP BUFFER
+    Answers go in one buffer, *Help*, which remembers the pages you went
+    through.
+
+        <ret>  K        follow a link or describe the name under the cursor
+        l               back to the page before
+        n  p            down and up a line
+        q               close it
+
+    Return on a name describes it as a function if it is one, as a variable
+    or a hook if not; on the Manual: line it opens that page. l goes back
+    as many as `help-history-length' pages. So C-h f on a command, Return
+    on a function it mentions, l to come back.
+
+WHEN YOU DO NOT KNOW THE NAME
+    C-h a takes a regular expression and lists every function, variable
+    and hook whose name matches it, with the first line of what each says:
+    C-h a rectangle lists the rectangle commands, C-h a ^kill- the names
+    that begin with kill-. It searches the names, not what they say. The
+    prompts of C-h f, C-h v and C-h w complete over every name there is,
+    matching anywhere in it, and so does M-x.
+
+    When it is a task you have in mind and not a word, the `index' page of
+    this manual starts with a list of them, each with its key.
+
+PART WAY THROUGH A KEY
+    The help key after a prefix lists where the prefix goes: C-x C-h
+    everything under C-x, C-x r C-h the rectangle keys. It works after any
+    prefix the help key does not continue already. Stop after a prefix
+    instead, and the echo area lists the keys that can come next by
+    itself: the `which-key' page.
+
+READING THIS MANUAL
+    C-h m asks for a page of the editor's manual, or of a plugin's, and
+    completes its name; with nothing typed, <ret> opens `index', which has
+    them all by subject. In a page:
+
+        <ret>  K        open the page named under the cursor, or the one a
+                        line of the index is about
+        l               back to the page before, where you left it
+        n  p            down and up a line
+        C-s             search, as in any buffer
+        q               close the page
+
+    A double click on a name does what <ret> does, and the Manual menu has
+    the same commands. A second page takes the place of the first, in the
+    one buffer *Manual*.
+
+    A page begins with the names it is the home of, its SYNOPSIS, and tells
+    them one subject at a time. EXAMPLES, near the end, is there to be
+    copied, and KEYS says which keys run what. The `functions' page has
+    every name, with a line on what it is for.
+
+    The pages of the system, those man shows, can be read here as well.
+    M-x manpage-system-prompt, or Help > System Manual..., completes over
+    them; <ret> on a word opens the system's page of that name when this
+    manual has none. They are formatted by man, with bold and underlining
+    kept, and `manpage-path' has the directories they are looked for in.
+
+    M-x manpage takes any name, and looks in this manual before the
+    system's. After adding pages, M-x manpage-reindex looks again for this
+    manual's and the plugins', and for the system's in the background.
+
+FROM LISP
+    `help-function', `help-variable', `help-apropos' and `help-where-is'
+    show what C-h f, C-h v, C-h a and C-h w show, given the name, and
+    `help-display-lines' puts lines of your own in the help buffer.
+    `manpage' and `manpage-rsedit' open a page.
+
+    (function-source NAME) returns (FILE LINE COLUMN), counting lines and
+    characters from 1. It recognizes top-level defun, defmacro, defcommand,
+    define-minor-mode and define-globalized-minor-mode. A macro takes
+    precedence over a function of the same name. Built-ins, definitions
+    typed at M-: and unavailable files give nil. Asking never loads a module.
+
+    `manpage-home' names the page that has a name in its SYNOPSIS, nil when
+    none has. `manpage-names' lists the pages, the system's too, and
+    `manpage-candidates' those that match what is typed.
+    `capf-manpage-names' completes them at the cursor, in a mode given it
+    with `add-completion-function'.
+
+MOVING THE HELP KEY
+    Some terminals send C-h for Backspace, so that Backspace starts a help
+    key instead of deleting. Put this in your init.lisp, after the modules:
+
+        (setq help-key "C-c h")
+        (install-help-keys)
+        (define-key nil "C-h" 'delete-backward-char)
+
+    `install-help-keys' binds the help keys again under `help-key', C-h m
+    of the manual among them, and takes them away from C-h, leaving any you
+    bound to something else yourself; the help key after a prefix becomes
+    its last key, h. The last line gives C-h back to Backspace. Set at the
+    top of init.lisp, before the modules, `help-key' is where they bind
+    their keys in the first place.
+
+EXAMPLES
+    A key did something you did not want. Ask what it was, then take it
+    back:
+
+        C-h k  and the key
+        q
+        C-z
+
+    You remember that a command is about lines, and not its name:
+
+        C-h a lines <ret>
+
+    You know the command, and wonder whether it has a key:
+
+        C-h w sort-lines <ret>
+
+    See how a command of the editor is written, to write one like it:
+
+        C-h f open-line-below <ret>
+        n  and <ret> on "Defined in:"
+
+    Follow the manual from the index, and come back:
+
+        C-h m <ret>
+        C-s mouse <ret>
+        <ret>
+        l
+
+    Describe a function from Lisp, as C-h f does:
+
+        (help-function 'define-key)
+
+    List the names that contain region:
+
+        (help-apropos "region")
+
+    Put on a key a page you keep going back to:
+
+        (define-key nil "C-c n" '(manpage "regexps"))
+
+    Look for the system's pages in one more place:
+
+        (setq manpage-path (cons "/opt/homebrew/share/man" manpage-path))
+
+    Keep more pages of help to go back to:
+
+        (setq help-history-length 200)
+
+KEYS
+    C-h k                   describe-key
+    C-h f                   describe-function
+    C-h v                   describe-variable
+    C-h b                   describe-bindings
+    C-h M                   describe-mode
+    C-h a                   apropos
+    C-h w                   where-is-command
+    C-h m                   manpage-prompt
+    C-h e                   switch-to-messages
+    C-h ?                   help-for-help
+    C-h C-h                 help-for-help
+
+KEYS IN HELP MODE
+    <ret>                   help-follow
+    K                       help-follow
+    l                       help-back
+    n                       next-line
+    p                       previous-line
+    q                       close-buffer
+
+KEYS IN MANPAGE MODE
+    <ret>                   manpage-at-point
+    K                       manpage-at-point
+    l                       manpage-back
+    n                       next-line
+    p                       previous-line
+    q                       close-buffer
+
+SEE ALSO
+    index, tutorial, functions, rsedit, keymaps, which-key, completion,
+    diagnostics

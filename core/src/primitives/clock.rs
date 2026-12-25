@@ -6,7 +6,7 @@
 //! time zone is the system's, asked of the C library on the Unix systems
 //! whose `struct tm` carries the offset; elsewhere local time is UTC.
 //!
-//! User manual: the `writing-commands` page.
+//! User manual: the `dates` page.
 //! Design: `doc/architettura-editor.typ, <ora-del-giorno>`.
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -626,7 +626,7 @@ pub const FORMAT_TIME_STRING_DOC: &str = "(format-time-string FORMAT &optional T
          strftime write it: %Y the year, %m the month, %d the day, %H, %M and %S the hour, minute \
          and second, %a and %b the names of the day and the month, %F for %Y-%m-%d, %T for \
          %H:%M:%S, %z and %Z the zone, %s the seconds since the epoch, %N the nanoseconds and %% \
-         a percent sign; the `writing-commands' page has the rest. A flag after the % pads with spaces (_), \
+         a percent sign; the `dates' page has the rest. A flag after the % pads with spaces (_), \
          zeros (0) or not at all (-), or writes capitals (^), and a width may follow it. ZONE is \
          nil for local time, t for UTC, a number of seconds east of it, a list (OFFSET ABBR), or \
          a POSIX rule without summer time, as \"JST-9\". The names are English.\n\n\

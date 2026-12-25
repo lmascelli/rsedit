@@ -1,0 +1,201 @@
+NAME
+    writing-commands - when a setting is not enough
+
+SYNOPSIS
+    (defcommand NAME PARAMS SPECS &rest BODY)
+    this-command
+
+DESCRIPTION
+    A command is a function the editor knows how to ask the arguments of.
+    That is the whole of the difference: a function is called from Lisp,
+    and a command can be run with M-x and put on a key as well.
+
+        (defcommand insert-date () nil
+          "Insert today's date."
+          (insert (format-time-string "%Y-%m-%d")))
+
+    After that M-x insert-date inserts the date at point, C-h f
+    insert-date shows the string, and
+
+        (define-key nil "C-c d" 'insert-date)
+
+    puts it on a key. A definition like this goes in init.lisp, or in a
+    module of your own that init.lisp loads with `require': the
+    `configuration' page says where. If this is your first Lisp, read the
+    `lisp' page before this one: it is short.
+
+THE ARGUMENTS
+    SPECS has a code for each parameter, and the editor collects the
+    arguments before the command runs:
+
+        "sPROMPT"   a string, as typed
+        "nPROMPT"   a number
+        "bPROMPT"   the name of a buffer, completed from those there are
+        "fPROMPT"   the name of a file, completed from the disk
+        "p"         the prefix argument as a count: 1 without one, 4
+                    after C-u, 5 after C-u 5, -1 after C-u -
+        "P"         the prefix argument as typed: nil without one, (4)
+                    after C-u, 5 after C-u 5, the symbol - after C-u -
+        "r"         the region, as two arguments: where it begins, and
+                    where it ends
+
+    Those with a PROMPT ask for their arguments in turn, each in a prompt
+    that names the command; p, P and r ask nothing. An answer to "n" that
+    is not a number is refused, and the prompt asks again. nil for SPECS is
+    a command with no arguments.
+
+        (defcommand surround (before after) ("sBefore: " "sAfter: ")
+          "Put BEFORE and AFTER around the region."
+          (let ((start (region-beginning)) (end (region-end)))
+            (goto-char end) (insert after)
+            (goto-char start) (insert before)))
+
+    The codes are checked when the command is defined, not when it runs: a
+    code the editor does not know, a prompt after p, P or r, or codes that
+    give more or fewer values than there are parameters, r giving two, is
+    an error then. A command that takes the region does not run when the
+    mark is not set.
+
+    From Lisp a command is a function like any other, and asks for
+    nothing: (surround "<" ">") puts the two around the region. To ask, as
+    M-x does, call it with `call-interactively'; `register-command' makes a
+    command of a function defined with `defun'. The `keymaps' page has
+    both.
+
+WHAT A COMMAND WORKS WITH
+    C-h a finds a function by a part of its name, and C-h f says what it
+    does. The ones a command reaches for most, and the pages that have
+    them:
+
+        (point)  (goto-char POS)                         text-from-lisp
+        (insert TEXT)  (delete-region FROM TO)           text-from-lisp
+        (buffer-string)  (buffer-substring FROM TO)      text-from-lisp
+        (current-line)  (forward-line N)                 text-from-lisp
+        (re-search-forward RE)  (looking-at RE)          matching-from-lisp
+        (search-forward TEXT)  (match-string N)          matching-from-lisp
+        (region-beginning)  (region-end)  (mark)         killing
+        (current-buffer)  (buffer-file-name)             buffers-from-lisp
+        (find-file PATH)  (save-buffer)                  files
+        (file-exists-p PATH)  (read-file-to-string PATH)  files-from-lisp
+        (shell-command-to-string COMMAND)                shell
+        (message FORMAT ARG...)  (log TEXT)              diagnostics
+
+    Every command of the editor is a function too, and can be called from
+    yours by the name C-h k gives for its key: (save-buffer),
+    (forward-word 2), (occur "TODO"). A command that moves the cursor and
+    is meant to leave it where it was goes inside `save-excursion'.
+
+ASKING SOMETHING ELSE
+    A question that is not one of the arguments is asked with
+    `minibuffer-read', with `y-or-n' and `yes-or-no' for a yes or a no,
+    with `ask-confirm' for an OK, or with `ask-buttons' for one of a few
+    answers of your own: the `asking-from-lisp' page has them. They return
+    before the answer comes, and give it to a function of yours, because a
+    prompt does not stop the editor: it goes on drawing while you type.
+
+MARKING TEXT
+    A command that has found something shows where with an overlay, a
+    face on one span of text, and takes its marks away again by naming
+    their category:
+
+        (make-overlay START END 'error 10 'my-checker)
+        (remove-overlays 'my-checker)
+
+    Text shown and not in the buffer is virtual text. The `overlays' and
+    `virtual-text' pages have both.
+
+WORK THAT TAKES TIME
+    A command runs while the editor waits for it, so a command that may
+    take long hands its work to the background, with `background-call',
+    and shows the result from a function called when the work is done. A
+    program is run with `shell-command-start', which shows what it prints
+    as it comes. The `background' and `shell' pages have them.
+
+WHEN SOMETHING HAPPENS
+        (add-hook nil "post-command-hook" 'my-function)
+        (add-hook 'rust-mode "post-self-insert-hook" 'my-function)
+
+    The first calls my-function after every command, in any mode; the
+    second after every key that types itself, and after Return, in Rust
+    buffers. The `hooks' page lists the hooks. While a command runs, and
+    while the hooks after it do, `this-command' holds its name, as a
+    symbol: a hook on post-self-insert-hook tells Return from a typed
+    character with (eq this-command 'newline).
+
+TRYING IT OUT
+    M-: evaluates an expression and says what it returned, so a command
+    can be tried before it has a key, as (surround "<" ">") is. What it
+    defines is the editor's at once, as what init.lisp defines is, and a
+    command defined again runs the new way the next time its key is
+    pressed. So the way to work is: change the file of your own the
+    command is in, load it again with M-: (eval-file "mine"), press the
+    key. A defvar in the file leaves the value its variable has.
+
+    C-h e shows the log, where a command that failed says why; with
+    debug-on-error set, a failure opens its backtrace as well.
+
+EXAMPLES
+    Copy the line the cursor is on below itself, as many times as the
+    prefix argument says:
+
+        (defcommand duplicate-line (n) ("p")
+          "Copy the line point is on below itself, N times."
+          (let ((line (current-line)))
+            (save-excursion
+              (end-of-line)
+              (dotimes (i n) (insert "\n" line)))))
+        (define-key nil "C-c d" 'duplicate-line)
+
+    Open one file you always go back to, from anywhere:
+
+        (defcommand open-notes () nil
+          "Open the notes."
+          (find-file "~/notes.md"))
+        (define-key nil "C-c n" 'open-notes)
+
+    How many characters the region holds:
+
+        (defcommand count-region (start end) ("r")
+          "Say how many characters the region holds."
+          (message "%d characters" (- end start)))
+
+    A command that uses the prefix argument, so that C-u 3 C-c i inserts
+    three stars:
+
+        (defcommand insert-stars (n) ("p")
+          "Insert N stars."
+          (dotimes (i n) (insert "*")))
+        (define-key nil "C-c i" 'insert-stars)
+
+    Ask for a buffer and say what mode it is in:
+
+        (defcommand buffer-mode (name) ("bBuffer: ")
+          "Say what major mode the buffer NAME is in."
+          (message "%s is in %s" name (major-mode name)))
+
+    Put the text of the region in the buffer you name, at its end:
+
+        (defcommand send-region (start end name) ("r" "bTo buffer: ")
+          "Append the region to the buffer NAME."
+          (let ((text (buffer-substring start end)))
+            (with-current-buffer name
+              (lambda ()
+                (goto-char (point-max))
+                (insert text "\n")))
+            (message "Sent to %s" name)))
+
+    Do one thing in a Rust file and another elsewhere, on one key:
+
+        (defcommand check () nil
+          "Check a Rust file with cargo, and save any other."
+          (if (eq (major-mode) 'rust-mode)
+              (project-compile-command "cargo check")
+            (save-buffer)))
+
+KEYS
+    M-:                     eval-expression-prompt
+
+SEE ALSO
+    lisp, repl, keymaps, functions, text-from-lisp, matching-from-lisp,
+    asking-from-lisp, writing-modes, hooks, background, overlays,
+    virtual-text, configuration, diagnostics

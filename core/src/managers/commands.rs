@@ -278,6 +278,11 @@ impl<B: BufferTrait> Commands<B> {
         self.last_name.as_deref().map(String::as_str) == Some(name)
     }
 
+    /// Returns the name of the command that ran last, if it had one.
+    pub fn last_name(&self) -> Option<Arc<String>> {
+        self.last_name.clone()
+    }
+
     /// Records NAME as the command that just ran.
     pub fn set_last_name(&mut self, name: Option<Arc<String>>) {
         self.last_name = name;

@@ -138,7 +138,11 @@ pub(crate) fn reset_prompt_state<B: BufferTrait>(
     env: &Arc<Env<EditorState<B>>>,
     ctx: &EditorState<B>,
 ) {
-    if let Some(ELispExp::String(previous)) = env.get_variable(PREVIOUS_BUFFER) {
+    // The window with focus again shows it already, but for a prompt opened
+    // from a buffer in no window: shown anew, it would lose its view.
+    if let Some(ELispExp::String(previous)) = env.get_variable(PREVIOUS_BUFFER)
+        && ctx.focused_window_buffer().as_deref() != Some(&*previous)
+    {
         ctx.switch_to_buffer(&previous);
     }
     setq(env, "*minibuffer-on-confirm*", ELispExp::nil());
