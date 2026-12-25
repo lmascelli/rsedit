@@ -221,14 +221,16 @@ for deletion stay flagged."
 Each pair of ranges describes permissions (optional) and name, in characters."
   (let* ((detailed (not (eq dired-listing-style 'compact)))
          (header (concat (dired--one-line directory) ":\n  ..\n"))
-         (pos (length header)) (line 3) (found nil) (lines nil) (fields nil) (icons nil))
+         (pos (length header)) (line 3) (found nil) (lines nil) (fields nil) (icons nil)
+         (widths nil))
     (when detailed (require 'dired-details))
+    (when (eq dired-listing-style 'long) (setq widths (dired--owner-widths entries)))
     (when dired-show-icons (require 'dired-icons))
     (dolist (entry entries)
       (let* ((name (car entry)) (display (dired--one-line name))
              (path (concat directory (dired--entry-name entry)))
              (prefix (concat (or (dired--mark-of path) " ") " "
-                             (if detailed (dired--details entry) "")
+                             (if detailed (dired--details entry widths) "")
                              (if dired-show-icons " " "")))
              (start (+ pos (length prefix)))
              (mode (and detailed

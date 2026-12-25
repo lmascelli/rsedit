@@ -1629,9 +1629,9 @@ WORKSPACE
         dired-human-readable
             Show sizes in powers of 1024.
         dired-show-owner
-            Include numeric uid in long listings when available.
+            Show the user of each file in long listings when available.
         dired-show-group
-            Include numeric gid in long listings when available.
+            Show the group of each file in long listings when available.
         dired-show-link-target
             Show known link destinations in detailed listings.
         dired-show-icons

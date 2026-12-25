@@ -74,10 +74,14 @@ THE LISTING
 
 DETAILS AND ORDER
     Press ( to cycle dired-listing-style through long (the default),
-    compact and short. Short adds attributes and size. Long also
-    shows numeric uid and gid when available, and modification time in UTC.
+    compact and short. Short adds attributes and size. Long also shows the
+    user and the group when available, and modification time in UTC.
 
-        * -rwxr-xr-x  1000  1000     1.5K 2026-10-08 14:32Z ▶  build.sh
+        * -rwxr-xr-x me   staff     1.5K 2026-10-08 14:32Z ▶  build.sh
+          -rw-r--r-- root staff      312 2026-10-08 14:30Z 📄 notes.txt
+
+    A user or a group that this machine has no name for, such as one since
+    deleted, is shown by its number.
 
     On local Windows listings the type character is followed by R when
     the READONLY attribute is set and - when clear. For example, -R

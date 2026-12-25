@@ -63,9 +63,17 @@ fn attributes<B: BufferTrait>(a: Attributes) -> ELispExp<B> {
         put("modified", ELispExp::number(seconds as f64));
         put("modified-ns", ELispExp::number(nanos as f64));
     }
-    if let Some((uid, gid)) = a.owner {
-        put("uid", ELispExp::number(uid as f64));
-        put("gid", ELispExp::number(gid as f64));
+    #[cfg(unix)]
+    if let Some(owner) = a.owner {
+        for (number, id, field, name) in [
+            ("uid", owner.uid, "user", owner.user),
+            ("gid", owner.gid, "group", owner.group),
+        ] {
+            put(number, ELispExp::number(id as f64));
+            if let Some(name) = name {
+                put(field, ELispExp::string(name.to_string()));
+            }
+        }
     }
     for (field, value) in [("id", a.id), ("version", a.version), ("target", a.target)] {
         if let Some(value) = value {
@@ -78,8 +86,8 @@ fn attributes<B: BufferTrait>(a: Attributes) -> ELispExp<B> {
 const FILE_ATTRIBUTES_DOC: &str = "(file-attributes PATH): Return (ok ALIST) for the entry itself, \
     including a dangling symbolic link, or (error KIND MESSAGE). Fields are type (file, directory, \
     link or other), size in bytes, mode (permission bits), modified (whole Unix seconds), \
-    modified-ns (fractional nanoseconds), uid, gid, id (identity within one host), version \
-    (opaque change token), target (unexpanded link text) and windows-read-only (local Windows attribute). \
+    modified-ns (fractional nanoseconds), uid and gid (numbers), user and group (their names), \
+    id (identity within one host), version (opaque change token), target (unexpanded link text) and windows-read-only (local Windows attribute). \
     Unavailable fields are omitted.";
 
 primitive!(file_attributes, args, _env, ctx, {

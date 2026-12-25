@@ -203,7 +203,8 @@ ATTRIBUTES
         modified        whole seconds since 1970
         modified-ns     the nanoseconds within that second
         target          of a link, the text it holds
-        uid  gid        on Unix, the owner and the group
+        uid  gid        on Unix, the numbers of its user and its group
+        user  group     the names of the two, when this machine has them
         id              the device and inode, or the volume and file ID,
                         as one string
         version         an opaque token that changes when the file does

@@ -2168,6 +2168,82 @@ mod tests {
         assert!(eval_str("(file-attributes)", &env, &ctx).is_err());
     }
 
+    /// The listing showed both by number.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_has_the_names_of_its_user_and_its_group() {
+        use std::os::unix::fs::{MetadataExt, chown};
+        let (ctx, env) = setup();
+        let field = |path: &str, name: &str| {
+            let source = format!("(cdr (assoc '{name} (nth 1 (file-attributes {path:?}))))");
+            run(&source, &env, &ctx)
+        };
+        // Not root's inside some containers.
+        let root = std::fs::metadata("/").expect("stat");
+        if (root.uid(), root.gid()) == (0, 0) {
+            let macos = cfg!(target_os = "macos");
+            assert_eq!(string_of(&field("/", "user")), "root");
+            assert_eq!(
+                string_of(&field("/", "group")),
+                if macos { "wheel" } else { "root" }
+            );
+            assert_eq!(field("/", "uid"), LispExp::number(0.0));
+        }
+
+        // Only where the test may give a file away: a number nobody has.
+        let sandbox = Sandbox::new("nobody");
+        let file = sandbox.file("theirs", "");
+        if chown(&file, Some(54_321), Some(54_322)).is_err() {
+            return;
+        }
+        let path = sandbox.native("theirs");
+        assert!(field(&path, "user").is_nil() && field(&path, "group").is_nil());
+        assert_eq!(field(&path, "gid"), LispExp::number(54_322.0));
+        run("(setq dired-listing-style 'long)", &env, &ctx);
+        run(&format!(r#"(dired "{}")"#, sandbox.lisp()), &env, &ctx);
+        let text = listing(&env, &ctx);
+        assert!(text.contains("- 54321 54322 "), "{text}");
+    }
+
+    #[test]
+    fn the_columns_of_the_owners_are_as_wide_as_their_longest() {
+        let (ctx, env) = setup();
+        run(
+            r#"(require 'dired-details)
+               (setq dired-listing-style 'long)
+               (defun row (&rest owner)
+                 (cons "name" (append owner '((type . file) (mode . 420) (size . 7)
+                                              (modified . 0)))))
+               (setq rows (list (row '(uid . 0) '(gid . 0) '(user . "root") '(group . "root"))
+                                (row '(uid . 1) '(gid . 1) '(user . "日本") '(group . "domain users"))
+                                (row '(uid . 54321) '(gid . 5))))
+               (defun shown (rows)
+                 (string-join (mapcar (lambda (row) (dired--details row (dired--owner-widths rows)))
+                                      rows)
+                              "\n"))"#,
+            &env,
+            &ctx,
+        );
+        let shown = |rows: &str| string_of(&run(&format!("(shown {rows})"), &env, &ctx));
+        assert_eq!(
+            shown("rows"),
+            "-rw-r--r-- root  root                7 1970-01-01 00:00Z \n\
+             -rw-r--r-- 日本  domain users        7 1970-01-01 00:00Z \n\
+             -rw-r--r-- 54321            5        7 1970-01-01 00:00Z "
+        );
+        run("(setq dired-show-group nil)", &env, &ctx);
+        assert_eq!(
+            shown("(list (car rows))"),
+            "-rw-r--r-- root        7 1970-01-01 00:00Z "
+        );
+        // Another machine's agent does not say whose a file is.
+        run("(setq dired-show-group t)", &env, &ctx);
+        assert_eq!(
+            shown("(list (row))"),
+            "-rw-r--r--        7 1970-01-01 00:00Z "
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn attributes_preserve_link_identity_and_reject_lossy_names() {

@@ -3,8 +3,8 @@
 ;;; Design: `doc/architettura-editor.typ, <mod-dired>`.
 
 (defvar dired-human-readable t "Show sizes in powers of 1024.")
-(defvar dired-show-owner t "Include numeric uid in long listings when available.")
-(defvar dired-show-group t "Include numeric gid in long listings when available.")
+(defvar dired-show-owner t "Show the user of each file in long listings when available.")
+(defvar dired-show-group t "Show the group of each file in long listings when available.")
 (defvar dired-show-link-target t "Show known link destinations in detailed listings.")
 
 (defun dired--triplet (mode unit special letters)
@@ -61,15 +61,39 @@
   "Right-align TEXT in WIDTH display columns and leave a space."
   (concat (make-string (max 0 (- width (string-width text))) " ") text " "))
 
-(defun dired--details (entry)
-  "All columns between the mark and the optional icon, beginning with type."
-  (let* ((a (cdr entry)) (uid (cdr (assoc 'uid a))) (gid (cdr (assoc 'gid a)))
+(defun dired--owner (attrs name id)
+  "The field NAME of ATTRS, or the number in ID when it has no name, or nil."
+  (or (cdr (assoc name attrs))
+      (let ((number (cdr (assoc id attrs)))) (and number (format "%d" number)))))
+
+(defun dired--owner-widths (entries)
+  "The width of the longest user and of the longest group of ENTRIES, a pair."
+  (let ((users 0) (groups 0))
+    (dolist (entry entries)
+      (setq users (max users (string-width (or (dired--owner (cdr entry) 'user 'uid) "")))
+            groups (max groups (string-width (or (dired--owner (cdr entry) 'group 'gid) "")))))
+    (cons users groups)))
+
+(defun dired--owner-column (attrs name id width)
+  "The owner of ATTRS in WIDTH columns: as in ls, a name begins the column and
+a number ends it. Nothing without either."
+  (let ((shown (cdr (assoc name attrs))) (number nil))
+    (cond (shown (concat shown (make-string (- width (string-width shown)) " ") " "))
+          ((setq number (cdr (assoc id attrs))) (dired--column (format "%d" number) width))
+          (t ""))))
+
+(defun dired--details (entry widths)
+  "All columns between the mark and the optional icon, beginning with type.
+WIDTHS, for a long listing, is the answer of `dired--owner-widths'."
+  (let* ((a (cdr entry))
          (time (cdr (assoc 'modified a))) (long (eq dired-listing-style 'long)))
     (concat (let ((type (cdr (assoc 'type a))) (win (assoc 'windows-read-only a)))
               (if win (concat (dired--type-char type) (if (cdr win) "R" "-"))
                   (dired--format-permissions type (cdr (assoc 'mode a))))) " "
-            (if (and long dired-show-owner uid) (dired--column (format "%d" uid) 5) "")
-            (if (and long dired-show-group gid) (dired--column (format "%d" gid) 5) "")
+            (if (and long dired-show-owner)
+                (dired--owner-column a 'user 'uid (car widths)) "")
+            (if (and long dired-show-group)
+                (dired--owner-column a 'group 'gid (cdr widths)) "")
             (dired--column (dired--format-size (cdr (assoc 'size a))) 8)
             (if long (if time (concat (substring (format-time-utc time) 0 16) "Z ")
                          "                 - ") ""))))

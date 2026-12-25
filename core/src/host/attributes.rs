@@ -1,5 +1,7 @@
 //! Fresh entry metadata. Do not follow the final link or round-trip a
 //! lossy display name into an operation on a different file.
+#[cfg(unix)]
+use super::owners::{Names, Owner};
 use super::{Host, local, read_list, status};
 use crate::wire::{FileKind, Status};
 use std::io;
@@ -10,7 +12,8 @@ pub(crate) struct Attributes {
     pub target: Option<String>,
     #[cfg(windows)]
     pub windows_read_only: Option<bool>,
-    pub owner: Option<(u32, u32)>,
+    #[cfg(unix)]
+    pub owner: Option<Owner>,
     pub id: Option<String>,
     pub version: Option<String>,
 }
@@ -22,13 +25,16 @@ impl Attributes {
             target: None,
             #[cfg(windows)]
             windows_read_only: None,
+            #[cfg(unix)]
             owner: None,
             id: None,
             version: None,
         }
     }
 
-    fn local(path: &Path) -> io::Result<Self> {
+    /// Returns those of the entry PATH of this machine, whose owner is named
+    /// from NAMES.
+    fn local(path: &Path, #[cfg(unix)] names: &mut Names) -> io::Result<Self> {
         let meta = path.symlink_metadata()?;
         let mut attrs = Self::basic(local::status_of(&meta));
         if attrs.status.kind == FileKind::Link {
@@ -37,7 +43,7 @@ impl Attributes {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            attrs.owner = Some((meta.uid(), meta.gid()));
+            attrs.owner = Some(names.owner(&meta));
             // Device and inode can exceed Lisp's exact integer range.
             let id = format!("{}:{}", meta.dev(), meta.ino());
             attrs.version = Some(format!(
@@ -67,7 +73,11 @@ impl Attributes {
 impl Host {
     pub(crate) fn attributes(&self, path: &str) -> io::Result<Attributes> {
         match self {
-            Host::Local => Attributes::local(Path::new(path)),
+            Host::Local => Attributes::local(
+                Path::new(path),
+                #[cfg(unix)]
+                &mut Names::default(),
+            ),
             Host::Remote(connection) => {
                 // Stat follows links. For a named entry ask for its parent's
                 // list, which also includes dangling links. Roots have no parent.
@@ -100,6 +110,8 @@ impl Host {
                 .collect()),
             Host::Local => {
                 let mut entries = Vec::new();
+                #[cfg(unix)]
+                let mut names = Names::default();
                 for entry in std::fs::read_dir(directory)? {
                     let entry = entry?;
                     let name = entry.file_name().into_string().map_err(|_| {
@@ -108,7 +120,12 @@ impl Host {
                             "directory contains a non-UTF-8 name",
                         )
                     })?;
-                    entries.push((name, Attributes::local(&entry.path())?));
+                    let attributes = Attributes::local(
+                        &entry.path(),
+                        #[cfg(unix)]
+                        &mut names,
+                    )?;
+                    entries.push((name, attributes));
                 }
                 entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
                 Ok(entries)

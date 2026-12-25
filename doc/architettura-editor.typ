@@ -14512,6 +14512,16 @@ usa l'indice del nucleo (@indice-file).
   disegna come testo virtuale ancorato allo spazio protetto prima del nome.
   Così il movimento verticale conserva la colonna del nome anche fra
   simboli di larghezza diversa.
++ *Utente e gruppo per nome.* I nomi li dà l'host, con gli altri attributi del
+  file (`host/owners.rs`), e non una funzione che traduce un numero: lo stesso
+  numero è un altro utente su un'altra macchina. Vengono da `getpwuid_r` e
+  `getgrgid_r`, cioè da tutte le fonti del sistema, LDAP compreso, e non dal
+  solo `/etc/passwd`. Si chiede una volta per numero a ogni lettura della
+  directory e non si conservano: una rete può essere lenta, e un nome può
+  cambiare. Un numero senza nome resta un numero, a destra come in `ls`. Le due
+  colonne sono larghe quanto la voce più lunga dell'elenco. L'eseguibile musl
+  è statico e legge solo `/etc/passwd` e `/etc/group` (e `nscd`). L'agente non
+  manda il proprietario, quindi via SSH le due colonne non ci sono.
 + *Modifiche in più righe.* `wdired` protegge il testo fra i campi con
   `set-buffer-editable-ranges`. L'indice del campo resta stabile anche
   quando si cancella il nome. Prima di scrivere, il modulo convalida tutte
