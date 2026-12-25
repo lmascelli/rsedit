@@ -1669,7 +1669,7 @@ gives for its major mode, and show what the server says about it as findings."
         (t "")))
 
 (make-mode 'lsp-documentation-mode)
-(define-key 'lsp-documentation-mode "q" '(close-buffer (current-buffer)))
+(define-key 'lsp-documentation-mode "q" 'quit-window)
 
 (defun lsp--show-documentation (title body)
   "Show BODY in a read-only buffer below the document."
@@ -1685,7 +1685,7 @@ gives for its major mode, and show what the server says about it as findings."
                                (goto-char (point-min))
                                (set-buffer-modified-p nil)
                                (set-buffer-read-only t)))
-        (display-buffer-at-bottom buffer (min 12 (+ 1 (length (split-string body "\n")))))))
+        (display-buffer-in-strip buffer (min 12 (+ 1 (length (split-string body "\n")))))))
   nil)
 
 (defun lsp--at-index (items index)

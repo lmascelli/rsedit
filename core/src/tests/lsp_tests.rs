@@ -1288,6 +1288,28 @@ BEGIN {
     }
 
     #[test]
+    fn quitting_the_documentation_closes_its_strip() {
+        let sandbox = Sandbox::new("documentation-quit");
+        let file = sandbox.file("a.fake", "abc\nsecond\n");
+        let (ctx, env) = editor(&sandbox, "utf-32");
+        open(&file, &env, &ctx);
+        run("(split-window-right) (other-window)", &env, &ctx);
+        let from = run("(selected-window)", &env, &ctx);
+        let show = r#"(lsp--show-documentation "documentation" "one")"#;
+        run(show, &env, &ctx);
+        run(show, &env, &ctx);
+        assert_eq!(ctx.window_count(), 3, "the strip is used again");
+        run("(other-window) (quit-window)", &env, &ctx);
+        assert_eq!(ctx.window_count(), 2);
+        assert_eq!(run("(selected-window)", &env, &ctx), from);
+        // Alone in the frame, it gives way to the previous buffer instead.
+        run(show, &env, &ctx);
+        run("(other-window) (delete-other-windows) (quit-window)", &env, &ctx);
+        assert_eq!(ctx.window_count(), 1);
+        assert!(run(r#"(equal (current-buffer) "*lsp documentation*")"#, &env, &ctx).is_nil());
+    }
+
+    #[test]
     fn hover_signature_symbols_and_calls_are_presented() {
         let sandbox = Sandbox::new("extra-queries");
         let file = sandbox.file("a.fake", "abc\nsecond\n");

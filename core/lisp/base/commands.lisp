@@ -347,5 +347,30 @@ Example:
       (setq pairs (cons name (cons t pairs))))
     (apply 'make-map pairs)))
 
+(defun display-buffer-in-strip (buffer height)
+  "Show BUFFER in a strip HEIGHT rows high along the bottom, or in the strip
+that shows it already, and return the window's id. The focus does not move,
+and `quit-window' there closes the strip."
+  (let* ((from (selected-window))
+         (old (car (buffer-get 'strip buffer)))
+         (window (if (and old (equal (window-buffer old) buffer))
+                     old
+                     (display-buffer-at-bottom buffer height))))
+    (unless (equal window from)
+      (buffer-put 'strip (cons window from) buffer))
+    window))
+
+(defcommand quit-window () nil
+  "Close the window when it is a strip opened for its buffer, and go back to
+the window it was opened from; otherwise show the previous buffer in it. The
+buffer stays."
+  (let ((strip (buffer-get 'strip)))
+    (if (and strip (equal (car strip) (selected-window)) (> (count-windows) 1))
+        (progn (delete-window (car strip))
+               (when (window-buffer (cdr strip)) (select-window (cdr strip))))
+        (let ((other (other-buffer)))
+          (when other (switch-to-buffer other)))))
+  nil)
+
 (log "End of the commands.lisp")
 (provide 'commands)

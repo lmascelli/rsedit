@@ -6,6 +6,7 @@ SYNOPSIS
     (split-window-right &optional COLUMNS)
     (delete-window &optional ID)
     (delete-other-windows)
+    (quit-window)
     (other-window &optional N)
     (windmove-left)
     (windmove-right)

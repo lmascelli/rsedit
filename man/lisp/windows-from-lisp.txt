@@ -18,6 +18,7 @@ SYNOPSIS
     (make-floating-window BUFFER-NAME X Y WIDTH HEIGHT ... &key :role ...)
     (close-floating-window)
     (display-buffer-at-bottom BUFFER HEIGHT)
+    (display-buffer-in-strip BUFFER HEIGHT)
 
 DESCRIPTION
     A window is a number here, its id, and never names two windows: once a

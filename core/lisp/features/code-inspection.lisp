@@ -256,7 +256,7 @@ receives entries and a key, immediately or when the shared request finishes."
     doc))
 
 (make-mode 'eldoc-documentation-mode)
-(define-key 'eldoc-documentation-mode "q" '(close-buffer (current-buffer)))
+(define-key 'eldoc-documentation-mode "q" 'quit-window)
 
 (defun code-inspection--display (doc full)
   "Show DOC briefly in the echo area, or in a read-only buffer for FULL."
@@ -272,7 +272,7 @@ receives entries and a key, immediately or when the shared request finishes."
              (goto-char (point-min))
              (set-buffer-modified-p nil)
              (set-buffer-read-only t)))
-         (display-buffer-at-bottom "*eldoc*" (min 12 (+ 1 (length (split-string doc "\n"))))))
+         (display-buffer-in-strip "*eldoc*" (min 12 (+ 1 (length (split-string doc "\n"))))))
         ((not (current-message))
          (set-echo-message (car (split-string (string-trim doc) "\n"))))))
 

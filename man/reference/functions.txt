@@ -1357,6 +1357,9 @@ WORKSPACE
         (delete-other-windows)                                           C-x 1
             Close every window but the focused one, which then fills the
             frame.
+        (quit-window)                                                      M-x
+            Close the window when it is a strip opened for its buffer, and go
+            back to the window it was opened from.
         (other-window &optional N)                                       C-x o
             Give the focus to the window N on from this one, 1 by default, the
             tiled windows left to right and top to bottom, then the floating
@@ -3361,6 +3364,9 @@ LISP
         (display-buffer-at-bottom BUFFER HEIGHT)
             Show BUFFER in a window HEIGHT rows high across the bottom of the
             frame, and return its id.
+        (display-buffer-in-strip BUFFER HEIGHT)
+            Show BUFFER in a strip HEIGHT rows high along the bottom, or in
+            the strip that shows it already, and return the window's id.
 
     On the `files-from-lisp' page:
 
