@@ -42,9 +42,10 @@ in `doc/documentazione.typ`.
         files, buffers, (list-dir)
 
 Plain text rather than troff or Markdown, because `manpage-mode` gives a page
-its faces from its structure: a heading is a line at column 0 made of
-capitals, digits and spaces, and the body is indented four spaces. Lines are
-at most 78 columns, since a page may be read in a split window.
+its faces from its structure: a heading is a line at column 0 that begins with
+a capital and has no small letters or parentheses, and the body is indented
+four spaces. Lines are at most 78 columns, since a page may be read in a split
+window.
 
 ## The sections
 

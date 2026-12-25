@@ -6,6 +6,8 @@
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
+    use crate::modes::{SyntaxState, highlight_line};
+    use crate::tests::shipped::man_pages;
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
 
@@ -440,6 +442,52 @@ mod tests {
             !shown.contains('\u{8}'),
             "no backspace should survive into the buffer"
         );
+    }
+
+    // ----------------------------------------------------------------
+    // The headings
+    // ----------------------------------------------------------------
+
+    /// A comma or a hyphen made plain text of a heading, and so did a letter
+    /// with an accent, in the pages of the system.
+    #[test]
+    fn a_heading_is_coloured_whatever_is_between_its_words() {
+        let (ctx, _env) = editor();
+        let grammar = ctx.modes(|modes| modes.get("manpage-mode").expect("it").grammar.clone());
+        let heading = |line: &str| {
+            let (spans, _) = highlight_line(&grammar, line, &SyntaxState::default());
+            let whole = line.chars().count();
+            spans
+                .iter()
+                .any(|span| &*span.face.name() == "keyword" && (span.start, span.end) == (0, whole))
+        };
+        // Every page of the editor's manual, of Risp's too.
+        let mut pages = man_pages();
+        pages.push(("risp-base-index".into(), risp::BASE_FUNCTION_INDEX.into()));
+        for (page, text) in &pages {
+            for line in text.lines().filter(|line| !line.is_empty()) {
+                assert_eq!(heading(line), !line.starts_with(' '), "{page}: {line:?}");
+            }
+        }
+        for line in [
+            "SEE ALSO",
+            "EXIT-STATUS",
+            "COPYRIGHT & LICENSE",
+            "VARIABILI D'AMBIENTE",
+            "CONFORMITÀ",
+            "ÜBERSICHT",
+        ] {
+            assert!(heading(line), "{line:?}");
+        }
+        for line in [
+            "LVMSADC(8)                                        LVMSADC(8)",
+            "GNU coreutils 9.4          April 2024                  LS(1)",
+            "Prose at the left margin.",
+            "    AN INDENTED LINE",
+            "-V",
+        ] {
+            assert!(!heading(line), "{line:?}");
+        }
     }
 
     // ----------------------------------------------------------------

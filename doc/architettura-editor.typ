@@ -15474,6 +15474,11 @@ che non può uscire dalla directory delle pagine.
   codice d'uscita. `-P cat` evita un pager che aspetterebbe un tasto.
 + *L'enfasi diventa overlay.* Il grassetto e il sottolineato che `man` segna
   sovrascrivendo diventano overlay; le intestazioni si colorano dal layout.
+  Un'intestazione comincia al margine con una maiuscola e non ha minuscole né
+  parentesi: così valgono anche virgole, trattini, apostrofi e lettere
+  accentate, e resta fuori la prima riga di una pagina di sistema, `LS(1)`.
+  Quelle scritte in minuscolo, come alcune di `bash`, hanno il solo grassetto
+  di `man`.
 + *L'elenco dei nomi si tiene, e si costruisce in background.* Una fonte di
   completamento si chiede a ogni Tab, e spogliare migliaia di nomi costa
   secondi. Durante la costruzione, ciò che si è trovato è una risposta corta ma

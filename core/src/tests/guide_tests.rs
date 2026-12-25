@@ -217,8 +217,8 @@ mod tests {
 
     #[test]
     fn every_page_is_laid_out_the_way_the_mode_colours_one() {
-        // `manpage-mode` colours a heading because it is a word alone at the
-        // left margin in capitals, and nothing else. A page that put its
+        // `manpage-mode` colours a heading because it is alone at the left
+        // margin and in capitals, and nothing else. A page that put its
         // headings anywhere else would be read as unformatted text.
         for (page, body) in man_pages() {
             assert!(
@@ -236,11 +236,10 @@ mod tests {
                 if line.starts_with(' ') || line.trim().is_empty() {
                     continue;
                 }
-                // `manpage-mode`'s rule for a heading: a capital, then
-                // capitals, digits and spaces.
-                let mut characters = line.chars();
-                let heading = characters.next().is_some_and(|c| c.is_ascii_uppercase())
-                    && characters.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == ' ');
+                // `manpage-mode`'s rule for a heading: a capital, then no
+                // small letter and no parenthesis.
+                let heading = line.starts_with(char::is_uppercase)
+                    && !line.contains(|c: char| c.is_lowercase() || "()".contains(c));
                 assert!(
                     heading,
                     "{page}:{} is at the left margin and `manpage-mode' would \

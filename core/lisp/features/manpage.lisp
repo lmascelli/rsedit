@@ -415,8 +415,10 @@ string, or nil: the page C-h f and C-h v name."
 
 ;; The headings, recovered from the layout.
 
-;; A section heading is a word alone at the left margin, in capitals.
-(add-syntax-rule 'manpage-mode "^[A-Z][A-Z0-9 ]*$" 'keyword)
+;; A section heading is alone at the left margin, in the capitals of any
+;; language, with whatever is between its words. The first line of a system's
+;; page can be in capitals too, but has the section in parentheses.
+(add-syntax-rule 'manpage-mode "^\\p{Lu}[^\\p{Ll}()]*$" 'keyword)
 ;; An option, indented and starting with a dash.
 (add-syntax-rule 'manpage-mode "^[ \t]+(--?[a-zA-Z0-9][a-zA-Z0-9-]*)" 'function 1)
 ;; The name being documented, as `man' writes it in the header line.
