@@ -22,7 +22,7 @@ use std::io::{self, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::Duration;
@@ -38,6 +38,10 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The number of the `Install` the opening sends, before any request: the
 /// agent that reads it is gone once it has answered.
 const INSTALL: u32 = 1;
+
+/// Tells the files [`Opening::copy`] gives sftp apart within one process: two
+/// machines may be sent the same agent at the same time.
+static NEXT_COPY: AtomicUsize = AtomicUsize::new(0);
 
 /// The agents the editor's executable carries, `SYSTEM-MACHINE` and bytes:
 /// what [`embed_agents`] was given, once, at the start.
@@ -664,13 +668,13 @@ impl Opening {
 
     /// Copies AGENT to the Windows machine with the sftp of the settings'
     /// ssh, in a connection of its own, where the command for Windows finds
-    /// it: through a file of the temporary directory here, since sftp puts
-    /// files, removed after.
+    /// it: through a file of its own in the temporary directory here, since
+    /// sftp puts files, removed after.
     fn copy(&self, agent: &Agent) -> Result<(), String> {
         let local = std::env::temp_dir().join(format!(
             "rsedit-agent-{}-{}.exe",
             std::process::id(),
-            agent.hash
+            NEXT_COPY.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_file(&local);
         let written = std::fs::OpenOptions::new()

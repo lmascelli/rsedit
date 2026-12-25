@@ -12253,9 +12253,9 @@ login. Windows ha un avvio suo.
   `%LOCALAPPDATA%\rsedit\agent\VERSIONE\rsedit-agent.exe`, se c'è, con lo
   stdin e lo stdout del canale; se no scrive `RSEDIT-NEED windows ARCH`, con
   `%PROCESSOR_ARCHITECTURE%`, che `need` legge come `x86_64` o `aarch64`.
-  Allora l'apertura scrive l'agente in un file temporaneo, che ha lo stesso
-  nome per ogni macchina #rapporto("REM-4"), e lo copia con l'sftp accanto a
-  `remote-ssh-program` (`sftp_program`), in un processo a
+  Allora l'apertura scrive l'agente in un file temporaneo, uno per ogni copia,
+  perché due macchine possono riceverlo insieme, e lo copia con l'sftp accanto
+  a `remote-ssh-program` (`sftp_program`), in un processo a
   parte con le stesse domande di ssh, con i comandi di `sftp_commands`, e
   riavvia il comando. `Settings::windows`, la variabile
   `remote-host-systems` e poi il valore della sessione, fa partire da lì.

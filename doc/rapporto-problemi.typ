@@ -838,17 +838,9 @@
     id: "REM-4",
     gravita: "bassa",
     verificato: true,
-    stato: "aperto",
+    stato: "risolto",
+    commit: "COMMIT-REM-4",
     titolo: [Due macchine Windows a cui si manda l'agente insieme si tolgono a vicenda il file da copiare],
-    breve: [Aperte insieme, due macchine Windows che non hanno ancora l'agente usano lo stesso file temporaneo, e una delle due connessioni può fallire],
-    dove: [`host/remote/bootstrap.rs` (`copy`)],
-    verifica: [Riprodotto sulla revisione `69d21bd`, con i test: 7 volte su 15.],
-    cosa: [`copy` dà a `sftp` l'agente in un file della directory temporanea, `rsedit-agent-PID-HASH.exe`, che toglie prima di scriverlo e dopo averlo copiato. Il nome è lo stesso per ogni macchina che riceve lo stesso agente: di due connessioni aperte insieme, una toglie il file dell'altra prima che `sftp` lo legga.],
-    riproduzione: [
-      `cargo test -p rsedit_core --lib -- a_machine_whose`, più volte, con l'agente compilato accanto ai test. Quando fallisce, uno dei due test che copiano l'agente dice «sftp could not copy the agent to dev: cp: cannot stat '/tmp/rsedit-agent-PID-HASH.exe'».
-    ],
-    effetto: [La connessione fallisce con «could not copy the agent», e riesce riprovando; i test falliscono ogni tanto senza che nulla sia cambiato. Dal codice, `sftp` può anche leggere il file mentre l'altra connessione lo riscrive: la macchina terrebbe un agente troncato, che non parte finché non lo si toglie a mano.],
-    correzione: [Un nome diverso per ogni copia, con un contatore accanto al pid.],
   ),
   // ------------------------------------------------------------------ HOOK
   (
@@ -1077,7 +1069,7 @@ Delle 51 schede di rsedit, 11 sono risolte. Sette lo sono in parte e restano ape
 
 Le schede HOOK vengono da un'analisi degli hook sulla revisione `93b48f4`, confrontata con ciò che Emacs offre: tutte dalla lettura del codice. HOOK-1 è stata risolta nello stesso commit che le ha aperte, perché era la sola pagina della documentazione in contrasto con il codice; HOOK-2…HOOK-5 sono la prima fase del piano degli hook, HOOK-6…HOOK-10 la seconda, le schede di gravità media, HOOK-11…HOOK-16 la terza: tutte risolte.
 
-AVV-10, CMD-14, TUI-9 e TUI-10 sono state trovate provando nell'editor, in un terminale, gli esempi delle pagine del manuale e i passi di `tutorial`. Sono risolte, ciascuna con un test che la riproduce. BUF-6 è stata trovata allo stesso modo, annullando e rifacendo l'output di `eshell`, e risolta nello stesso commit che l'ha scritta. REM-4 viene da un test che a volte falliva.
+AVV-10, CMD-14, TUI-9 e TUI-10 sono state trovate provando nell'editor, in un terminale, gli esempi delle pagine del manuale e i passi di `tutorial`. Sono risolte, ciascuna con un test che la riproduce. BUF-6 è stata trovata allo stesso modo, annullando e rifacendo l'output di `eshell`, e risolta nello stesso commit che l'ha scritta. REM-4 viene da un test che a volte falliva, ed è risolta con uno che la riproduce sempre.
 
 == Riepilogo
 

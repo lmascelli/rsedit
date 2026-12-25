@@ -98,10 +98,11 @@ mod tests {
         /// POSIX script as cmd, and runs the agent where the command for
         /// Windows looks, else says what it needs; its false sftp, beside it,
         /// does what the editor asks in the home. Each writes its name in
-        /// [`Machine::calls`] when it runs: `sh`, `cmd` or `sftp`.
-        fn windows(shell: WindowsShell) -> Machine {
+        /// [`Machine::calls`] when it runs: `sh`, `cmd` or `sftp`; sftp also
+        /// writes the file it was given in [`Machine::given`].
+        fn windows(name: &str, shell: WindowsShell) -> Machine {
             let tag = shell.setting();
-            let machine = Machine::new(tag, "");
+            let machine = Machine::new(name, "");
             let home = machine.0.join("home");
             std::fs::create_dir_all(home.join("AppData/Local")).unwrap();
             let calls = machine.0.join("calls");
@@ -139,11 +140,12 @@ mod tests {
                  eval \"set -- $line\"\n\
                  case $1 in\n\
                  -mkdir) mkdir \"$2\" 2>/dev/null ;;\n\
-                 put) cp \"$2\" \"$3\" && chmod 755 \"$3\" || exit 1 ;;\n\
+                 put) echo \"$2\" >'{given}'; cp \"$2\" \"$3\" && chmod 755 \"$3\" || exit 1 ;;\n\
                  rename) mv \"$2\" \"$3\" || exit 1 ;;\n\
                  *) exit 1 ;;\n\
                  esac\n\
                  done\n",
+                given = machine.0.join("given").display(),
                 calls = calls.display(),
                 home = home.display(),
             );
@@ -166,6 +168,12 @@ mod tests {
                 .lines()
                 .map(str::to_string)
                 .collect()
+        }
+
+        /// The file of this machine that sftp copied last.
+        fn given(&self) -> PathBuf {
+            let path = std::fs::read_to_string(self.0.join("given")).unwrap();
+            PathBuf::from(path.trim_end())
         }
 
         /// Where the command for Windows finds the agent, over there:
@@ -412,12 +420,34 @@ mod tests {
         connects_to_windows(WindowsShell::PowerShell);
     }
 
+    #[test]
+    fn each_windows_machine_is_sent_the_agent_from_a_file_of_its_own() {
+        // Sharing one, of two connections opened together the first to finish
+        // would take it away from the other.
+        let given = ["windows-first", "windows-second"].map(|name| {
+            let machine = Machine::windows(name, WindowsShell::Cmd);
+            let dir = machine.agents().join("windows-x86_64");
+            std::fs::create_dir_all(&dir).unwrap();
+            // Not an agent, only kept over there: the connection ends.
+            let bytes = b"#!/bin/sh\nexit 1\n";
+            std::fs::write(dir.join(AGENT), bytes).unwrap();
+            let (connection, _) = machine.connect();
+            assert!(connection.ready(DEADLINE).is_err(), "{name}: no hello");
+            assert_eq!(std::fs::read(machine.windows_kept()).unwrap(), bytes);
+            machine.given()
+        });
+        assert_ne!(given[0], given[1]);
+        for file in &given {
+            assert!(!file.exists(), "{} is left behind", file.display());
+        }
+    }
+
     fn connects_to_windows(shell: WindowsShell) {
         let Some(agent) = built_agent() else {
             return;
         };
         let tag = shell.setting();
-        let machine = Machine::windows(shell);
+        let machine = Machine::windows(tag, shell);
         let bytes = machine.give(&agent, b"");
         // What the false cmd asks for: the agent built here, which runs here.
         let dir = machine.agents().join("windows-x86_64");
