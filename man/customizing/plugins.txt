@@ -26,7 +26,9 @@ WHERE THEY ARE
         ~/.local/share/rsedit/plugins/hello/themes/hello-dark.lisp
 
     A plugin with functions written in C has their libraries in a folder
-    modules of its own: see `c-modules'.
+    modules of its own: see `c-modules'. What only computes can be a kernel
+    instead, in a file of Lisp: the editor compiles it on the machine it
+    runs on, and the plugin has nothing to build. See `kernels'.
 
     $RSEDIT_DATA_DIR, $XDG_DATA_HOME and, on Windows, %LOCALAPPDATA% move
     the data directory: the `configuration' page says how. The editor
@@ -117,4 +119,4 @@ EXAMPLES
           (require 'hello))
 
 SEE ALSO
-    configuration, themes, writing-modes, c-modules
+    configuration, themes, writing-modes, kernels, c-modules

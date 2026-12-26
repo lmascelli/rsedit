@@ -144,9 +144,10 @@ HOW LONG LISP MAY RUN
     pre-command-hook and all it calls. What needs more is an error, "The
     command ran too long, and was stopped", and that is what ends a loop
     that would never end. It is a great deal: a million turns of a
-    `dotimes' with a sum in it fit, three million do not. The command that
-    plays a macro has the same for all it plays, and init.lisp for itself
-    and the modules it loads.
+    `dotimes' with a sum in it fit, three million do not, and in a compiled
+    kernel a hundred million do (see `kernels'). The command that plays a
+    macro has the same for all it plays, and init.lisp for itself and the
+    modules it loads.
 
     Each function of post-command-hook, or of any hook that runs apart from
     a command, and each function called back, has as much again of its own.

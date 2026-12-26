@@ -199,7 +199,7 @@ fn write_with_check(
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    let (temporary, file) = match create_beside(&directory, &target) {
+    let (temporary, file) = match create_beside(&directory, &target, false) {
         Ok(created) => created,
         Err(why) if why.kind() == ErrorKind::PermissionDenied => {
             check()?;
@@ -227,24 +227,55 @@ fn write_with_check(
     Ok(())
 }
 
+/// Writes CONTENTS to the file at PATH, which becomes this user's alone,
+/// `0600`, whatever was there: for what the editor can make again, such as the
+/// code of a kernel. Whoever opens it finds the old file or the new one, as
+/// with [`write_atomically`], but nothing waits for the disk: after a power cut
+/// the file may be cut short, and its reader must be able to tell.
+pub(crate) fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let directory = path.parent().unwrap_or(Path::new("."));
+    let (temporary, mut file) = create_beside(directory, path, true)?;
+    let written = file.write_all(contents);
+    // Closed first: a file still open cannot be renamed over another on
+    // Windows.
+    drop(file);
+    let written = written.and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
 /// Tells the files [`create_beside`] makes apart within one process.
 static NEXT_TEMPORARY: AtomicUsize = AtomicUsize::new(0);
 
 /// Makes a new, empty file in DIRECTORY for the next contents of TARGET, named
-/// after it, hidden, and never one that is there already.
-fn create_beside(directory: &Path, target: &Path) -> std::io::Result<(PathBuf, File)> {
+/// after it, hidden, and never one that is there already. PRIVATE, only this
+/// user can open it, from the moment it is there: one opened by somebody else
+/// before its permissions were taken away could still be written.
+fn create_beside(
+    directory: &Path,
+    target: &Path,
+    private: bool,
+) -> std::io::Result<(PathBuf, File)> {
     let name = target
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    // On Windows a file is as private as its directory.
+    #[cfg(not(unix))]
+    let _ = private;
     loop {
         let number = NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
         let temporary = directory.join(format!(".{name}.{}-{number}.tmp", std::process::id()));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-        {
+        match options.open(&temporary) {
             Ok(file) => return Ok((temporary, file)),
             Err(why) if why.kind() == ErrorKind::AlreadyExists => continue,
             Err(why) => return Err(why),

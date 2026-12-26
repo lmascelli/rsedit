@@ -192,6 +192,7 @@ LISP
         virtual-text          text drawn in a window and not in the buffer
         processes             programs that keep running, and talking to them
         background            long work done while you type
+        kernels               functions that only compute, as machine code
         c-modules             functions written in C, loaded into the editor
         risp-modules          how to write one, with examples to compile
         internals             what runs when: the start, keys, hooks; limits

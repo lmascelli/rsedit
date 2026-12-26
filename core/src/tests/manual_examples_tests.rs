@@ -130,9 +130,10 @@ mod tests {
                         self.all(elements(Some(handler), 1));
                     }
                 }
-                // After the name, the parameters and what a command asks for.
+                // After the name, the parameters and what a command asks for,
+                // or the type of what a kernel returns.
                 "defun" => self.all(from(3)),
-                "defcommand" => self.all(from(4)),
+                "defcommand" | "defkernel" => self.all(from(4)),
                 "define-key" | "add-hook" | "remove-hook" => {
                     self.all(from(1));
                     if let Some(LispExp::Symbol(name)) = elements(items.get(3), 1).first() {

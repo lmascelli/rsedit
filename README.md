@@ -94,6 +94,21 @@ linux-x86_64 linux-aarch64` builds only the Linux ones. With the feature and
 no agents, the build fails and says so. Without the feature the editor looks
 for the agents outside itself: the `remote` manual page says where.
 
+### With compiled kernels
+
+A Lisp function that only computes can be written with `defkernel`, and run
+hundreds of times faster as machine code. The compiler,
+[Cranelift](https://cranelift.dev), comes with the feature `native-kernels`,
+which adds about 5 MB to the executable:
+
+```sh
+cargo build --release --features native-kernels
+```
+
+Without it a kernel is interpreted, and returns the same. The `kernels` manual
+page says how to write one. The release archives have both features:
+`--features embedded-agents,native-kernels`.
+
 ## Documentation
 
 | Document | For | Where |

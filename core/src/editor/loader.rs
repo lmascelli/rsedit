@@ -38,7 +38,7 @@ impl<'a, B: BufferTrait> Declaration<'a, B> {
             return None;
         };
         match head.as_str() {
-            "defun" => Some(Self::Function(name)),
+            "defun" | "defkernel" => Some(Self::Function(name)),
             "defmacro" => Some(Self::Macro(name)),
             "defcommand" | "define-minor-mode" | "define-globalized-minor-mode" => {
                 Some(Self::Command(name, root.get_function(name)))

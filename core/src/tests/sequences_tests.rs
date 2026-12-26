@@ -378,6 +378,7 @@ mod tests {
             "and",
             "catch",
             "cond",
+            "defkernel",
             "defun",
             "defvar",
             "dolist",

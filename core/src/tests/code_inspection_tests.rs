@@ -82,6 +82,11 @@ fn language_rules_skip_comments_and_find_real_declarations() {
         ),
         ("python", "async def work(x):\n    return x\n", "work"),
         ("risp", "(defun my-work (x)\n  (+ x 1))\n", "my-work"),
+        (
+            "risp",
+            "(defkernel my-half ((x number)) number\n  (/ x 2))\n",
+            "my-half",
+        ),
         ("c", "int main(void)\n{\n  return 0;\n}\n", "main"),
         ("cpp", "void A::go() {\n  work();\n}\n", "A::go"),
         ("bash", "build() {\n  true\n}\n", "build"),

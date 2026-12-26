@@ -262,6 +262,29 @@ pub const SETTINGS: &[Setting] = &[
               \x20 (setq module-path (list (expand-file-name \"~/src/my-add\")))",
     },
     Setting {
+        name: KERNEL_COMPILATION,
+        doc: "What becomes of a kernel, a function made with `defkernel', when it is called: \
+              'aot, the default, compiles it into machine code the first time, and keeps the \
+              code in `kernel-cache-directory' for the next run of the editor; 'jit compiles it \
+              and keeps the code only while the editor runs; nil interprets it like any other \
+              function. What it answers is the same. A change counts from the next call; one \
+              from 'jit to 'aot, for the kernels not compiled yet. `kernel-status' says what \
+              became of one. See the `kernels' page.\n\n\
+              Example:\n\
+              \x20 (setq kernel-compilation nil)",
+    },
+    Setting {
+        name: KERNEL_CACHE_DIRECTORY,
+        doc: "The directory of the machine code that `kernel-compilation' keeps, made when the \
+              first is written. nil, the default, is the folder kernels of the cache directory. \
+              Deleting the files does no harm. They are run, so on Linux and macOS a directory \
+              or a file that belongs to another user, or that others can write, is refused: the \
+              log says why, and the kernels work all the same, compiled in every run. A leading \
+              ~ is the home directory. See the `kernels' page.\n\n\
+              Example:\n\
+              \x20 (setq kernel-cache-directory \"~/.local/share/kernels\")",
+    },
+    Setting {
         name: AUTO_SAVE,
         doc: "Whether the editor keeps a copy of each file buffer with unsaved changes, for \
               `recover-file' to bring back after a crash: nil turns it off. The copy is #name# \
@@ -769,6 +792,14 @@ pub const THEME_PATH: &str = "theme-path";
 /// The name of the Lisp variable listing where `module-load` looks for a
 /// module written in C before the folders it always looks in.
 pub const MODULE_PATH: &str = "module-path";
+
+/// The name of the Lisp variable that says whether the kernels are compiled,
+/// and whether their code is kept. Read by Risp, at each call.
+pub const KERNEL_COMPILATION: &str = "kernel-compilation";
+
+/// The name of the Lisp variable holding the directory the code of the
+/// kernels is kept in, or nil for the editor's own.
+pub const KERNEL_CACHE_DIRECTORY: &str = "kernel-cache-directory";
 
 /// The name of the Lisp variable that arms the echo area's timeout.
 pub const ECHO_MESSAGE_TIMEOUT: &str = "echo-message-timeout";

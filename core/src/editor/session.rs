@@ -478,7 +478,7 @@ impl<B: BufferTrait> EditorState<B> {
             .ok_or("No session directory")?;
         let path = state.join(group);
         #[cfg(unix)]
-        let result = crate::paths::ensure_private_dir(path, create);
+        let result = crate::paths::ensure_private_dir(path, create, crate::paths::TO_OPEN);
         #[cfg(not(unix))]
         let result = crate::paths::ensure_dir(path, create);
         match result {

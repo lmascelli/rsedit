@@ -117,8 +117,8 @@ pub enum DirError {
         path: PathBuf,
         source: std::io::Error,
     },
-    /// It is there, but not this user's alone, as the runtime directory must
-    /// be: why not.
+    /// It is there, but not this user's alone, as the runtime directory and
+    /// that of the compiled kernels must be: why not.
     NotPrivate { path: PathBuf, why: &'static str },
 }
 
@@ -177,7 +177,7 @@ pub fn app_dir(options: DirOptions) -> Result<PathBuf, DirError> {
     let path = app_dir_path(options.dir)?;
     #[cfg(unix)]
     if options.dir == AppDir::Runtime {
-        return ensure_private_dir(path, options.create);
+        return ensure_private_dir(path, options.create, TO_OPEN);
     }
     ensure_dir(path, options.create)
 }
@@ -320,14 +320,29 @@ pub(crate) fn ensure_dir(path: PathBuf, create: bool) -> Result<PathBuf, DirErro
     }
 }
 
-/// Returns PATH, the runtime directory, made `0700` first when it is missing
-/// and CREATE is set, if it is this user's alone: a directory and not a link
-/// to one, owned by the user, that the group and the others cannot open. A
-/// socket in it is then the user's alone too.
+/// The permissions that the group and the others may not have on what is this
+/// user's alone, for [`ensure_private_dir`] and [`why_not_private`]: any of
+/// them, so that they cannot open it.
 #[cfg(unix)]
-pub(crate) fn ensure_private_dir(path: PathBuf, create: bool) -> Result<PathBuf, DirError> {
+pub(crate) const TO_OPEN: u32 = 0o077;
+
+/// Those to write it, for what they may read.
+#[cfg(unix)]
+pub(crate) const TO_WRITE: u32 = 0o022;
+
+/// Returns PATH, made `0700` first when it is missing and CREATE is set, if it
+/// is this user's alone: a directory and not a link to one, owned by the user,
+/// on which the group and the others have none of the permissions REFUSED. With
+/// [`TO_OPEN`], as for the runtime directory, a socket in it is then the user's
+/// alone too.
+#[cfg(unix)]
+pub(crate) fn ensure_private_dir(
+    path: PathBuf,
+    create: bool,
+    refused: u32,
+) -> Result<PathBuf, DirError> {
     use std::io::ErrorKind;
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     let mut found = std::fs::symlink_metadata(&path);
     if create && matches!(&found, Err(e) if e.kind() == ErrorKind::NotFound) {
         // Fine if somebody else makes it meanwhile: it is checked below.
@@ -345,18 +360,32 @@ pub(crate) fn ensure_private_dir(path: PathBuf, create: bool) -> Result<PathBuf,
         Err(e) if e.kind() == ErrorKind::NotFound => return Err(DirError::NotFound(path)),
         Err(source) => return Err(DirError::CannotCreate { path, source }),
     };
-    let why = if metadata.file_type().is_symlink() {
-        "it is a symbolic link"
-    } else if !metadata.is_dir() {
+    if !metadata.is_dir() && !metadata.file_type().is_symlink() {
         return Err(DirError::NotADirectory(path));
+    }
+    match why_not_private(&metadata, refused) {
+        Some(why) => Err(DirError::NotPrivate { path, why }),
+        None => Ok(path),
+    }
+}
+
+/// Returns why the directory or the file METADATA describes is not this user's
+/// alone, or `None` when it is: not a link, owned by the user, and one on which
+/// the group and the others have none of the permissions REFUSED.
+#[cfg(unix)]
+pub(crate) fn why_not_private(metadata: &std::fs::Metadata, refused: u32) -> Option<&'static str> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if metadata.file_type().is_symlink() {
+        Some("it is a symbolic link")
     } else if metadata.uid() != user_id() {
-        "it belongs to another user"
-    } else if metadata.permissions().mode() & 0o077 != 0 {
-        "the group or the others can open it"
+        Some("it belongs to another user")
+    } else if metadata.permissions().mode() & refused == 0 {
+        None
+    } else if refused == TO_WRITE {
+        Some("the group or the others can write it")
     } else {
-        return Ok(path);
-    };
-    Err(DirError::NotPrivate { path, why })
+        Some("the group or the others can open it")
+    }
 }
 
 /// Returns PATH as an absolute, normalised path, read in the directory the

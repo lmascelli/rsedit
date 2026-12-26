@@ -4027,6 +4027,19 @@ LISP
             How much Lisp one step of background work may evaluate, apart from
             what commands are given.
 
+    On the `kernels' page:
+
+        (kernel-status SYMBOL)
+            Return how the kernel named SYMBOL runs, as a list that begins
+            with a symbol, or nil if SYMBOL does not name a function that
+            `defkernel' defined.
+        kernel-compilation
+            What becomes of a kernel, a function made with `defkernel', when
+            it is called.
+        kernel-cache-directory
+            The directory of the machine code that `kernel-compilation' keeps,
+            made when the first is written.
+
     On the `c-modules' page:
 
         (module-unload-all)

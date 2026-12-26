@@ -387,4 +387,4 @@ EXAMPLES
 
 SEE ALSO
     repl, writing-commands, functions, risp-base-index, text-from-lisp,
-    matching-from-lisp, hooks, diagnostics, internals
+    matching-from-lisp, hooks, kernels, diagnostics, internals

@@ -179,6 +179,7 @@ impl<B: BufferTrait> EditorState<B> {
                     .to_string_lossy()
                     .to_string(),
             )),
+            kernel_failures: Arc::default(),
         };
         // The executor's copy of the editor, which could not exist before the
         // editor did: a cycle, since the editor holds the WorkManager, which
@@ -635,6 +636,10 @@ pub fn create_global_env<B: BufferTrait>()
         COMPLETION_AT_POINT_WAIT.into(),
         ELispExp::number(DEFAULT_COMPLETION_AT_POINT_WAIT),
     );
+
+    // The kernels are compiled, and their code is kept in the cache directory.
+    env.set_variable(KERNEL_COMPILATION.into(), ELispExp::symbol("aot".into()));
+    env.set_variable(KERNEL_CACHE_DIRECTORY.into(), ELispExp::nil());
 
     // How much one command may evaluate.
     env.set_variable(COMMAND_FUEL.into(), ELispExp::number(DEFAULT_FUEL as f64));

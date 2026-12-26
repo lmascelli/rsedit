@@ -79,6 +79,7 @@ mod indent_tests;
 mod interrupt_tests;
 mod isearch_count_tests;
 mod isearch_tests;
+mod kernel_tests;
 mod keymap_tests;
 mod kill_ring_tests;
 mod language_mode_tests;

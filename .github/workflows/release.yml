@@ -143,21 +143,24 @@ jobs:
             pkg-config libxkbcommon-dev libwayland-dev libx11-dev \
             libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev
 
-      # Su Windows solo i test del pty, che la compilazione incrociata non
-      # prova: che un programma parta davvero su una ConPTY.
+      # Con il compilatore dei kernel, come l'eseguibile. Su Windows solo i
+      # suoi test e quelli del pty, che la compilazione incrociata non prova:
+      # che un programma parta davvero su una ConPTY.
       - name: Run workspace tests
         env:
           NO_COLOR: ""
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            cargo test --locked --workspace --target "$TARGET"
+            cargo test --locked --workspace --features native-kernels \
+              --target "$TARGET"
           elif [ "$RUNNER_OS" = Windows ]; then
-            cargo test --locked -p rsedit_core --target "$TARGET" -- \
-              pty_tests
+            cargo test --locked -p rsedit_core --features native-kernels \
+              --target "$TARGET" -- pty_tests kernel_tests
           else
-            cargo test --locked --workspace --target "$TARGET" -- \
+            cargo test --locked --workspace --features native-kernels \
+              --target "$TARGET" -- \
               ssh_tests remote_tests remote_file_tests \
-              server_tests client_tests attach_tests pty_tests
+              server_tests client_tests attach_tests pty_tests kernel_tests
           fi
 
       - name: Download agents
@@ -200,7 +203,8 @@ jobs:
       - name: Build executable
         run: |
           cargo build --locked --release \
-            --target "$TARGET" --bin rsedit --features embedded-agents
+            --target "$TARGET" --bin rsedit \
+            --features embedded-agents,native-kernels
 
       - name: Create and verify archive
         run: |

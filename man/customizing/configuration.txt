@@ -214,8 +214,8 @@ WHERE THE FILES ARE
         ~/.config/rsedit            on Unix, macOS included
         %APPDATA%\rsedit            on Windows
 
-    What the editor can make again, such as its log, goes in the cache
-    directory, found the same way:
+    What the editor can make again, such as its log and the machine code of
+    the `kernels', goes in the cache directory, found the same way:
 
         $RSEDIT_CACHE_DIR
         $XDG_CACHE_HOME/rsedit
@@ -316,4 +316,4 @@ EXAMPLES
 
 SEE ALSO
     lisp, modes, keymaps, themes, status-line, hooks, writing-commands,
-    use-package, plugins, session, diagnostics, rsedit
+    use-package, plugins, session, kernels, diagnostics, rsedit

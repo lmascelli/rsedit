@@ -3,6 +3,11 @@ name = "rsedit_core"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# Risp compiles the functions of defkernel into machine code, with Cranelift.
+# Without it they are interpreted.
+native-kernels = ["risp/native-kernels"]
+
 [dependencies]
 risp = { git = "https://github.com/lmascelli/risp.git", branch = "main" }
 regex = "*"

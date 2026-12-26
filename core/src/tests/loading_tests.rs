@@ -160,7 +160,8 @@ mod tests {
             "forms.lisp",
             "(defmacro probe () 1)\n(defun probe () 2)\n\
             (define-minor-mode probe-mode \" Probe\" \"Test.\")\n\
-            (define-globalized-minor-mode global-probe-mode probe-mode nil \"Global test.\")",
+            (define-globalized-minor-mode global-probe-mode probe-mode nil \"Global test.\")\n\
+            (defkernel probe-kernel ((n number)) number (+ n 1))",
         );
         set_path("lisp-path", &[&dir], &env);
         run(r#"(require 'commands) (eval-file "forms")"#, &env, &ctx);
@@ -168,6 +169,7 @@ mod tests {
             ("probe", 1.0),
             ("probe-mode", 3.0),
             ("global-probe-mode", 4.0),
+            ("probe-kernel", 5.0),
         ] {
             let at = run(&format!(r#"(function-source "{name}")"#), &env, &ctx);
             assert_eq!(at.iter().nth(1), Some(LispExp::number(line)), "{name}");

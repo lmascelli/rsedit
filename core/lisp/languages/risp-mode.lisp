@@ -11,16 +11,16 @@
 
 (make-mode 'risp-mode)
 (put 'risp-mode 'imenu-generic-expression
-     '((nil "^[ \\t]*\\((?:defun|defmacro|defcommand|defvar|defconst|define-minor-mode|define-globalized-minor-mode)[ \\t]+([^ \\t()]+)" 1)))
+     '((nil "^[ \\t]*\\((?:defun|defkernel|defmacro|defcommand|defvar|defconst|define-minor-mode|define-globalized-minor-mode)[ \\t]+([^ \\t()]+)" 1)))
 (put 'risp-mode 'eldoc-operator-regexp "^[ \\t]*([^() \\t\\n]+)")
 (put 'risp-mode 'eldoc-documentation-function 'function-doc)
 
 ;; Kept in step with the evaluator by hand: these have no binding to report.
 (defconst risp-special-forms
-  '("and" "backquote" "catch" "cond" "condition-case" "defconst" "defmacro" "defvar"
-    "defun" "dolist" "dotimes" "fiber" "function" "if" "lambda" "let" "let*" "or"
-    "prog1" "prog2" "progn" "quote" "setq" "spawn" "unless" "unwind-protect"
-    "when" "while" "yield")
+  '("and" "backquote" "catch" "cond" "condition-case" "defconst" "defkernel"
+    "defmacro" "defvar" "defun" "dolist" "dotimes" "fiber" "function" "if" "lambda"
+    "let" "let*" "or" "prog1" "prog2" "progn" "quote" "setq" "spawn" "unless"
+    "unwind-protect" "when" "while" "yield")
   "The forms the evaluator handles itself, which risp-mode colours as
 keywords.")
 
@@ -90,7 +90,7 @@ interpreter for them again."
 
 ;; A defun's name, as a definition: after the vocabulary, so that it wins.
 (add-syntax-rule 'risp-mode
-                 "\\((defun|defmacro|defcommand|defconst)[ \t]+([^ \t()]+)"
+                 "\\((defun|defkernel|defmacro|defcommand|defconst)[ \t]+([^ \t()]+)"
                  'type 2)
 
 ;; ---------------------------------------------------------------------------

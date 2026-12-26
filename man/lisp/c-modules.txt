@@ -9,7 +9,8 @@ DESCRIPTION
     A shared library written in C can add functions to the editor's Lisp:
     to use a library of the system, or to do what Lisp does too slowly.
     `module-load' loads one while the editor runs, and `module-unload'
-    takes it away again.
+    takes it away again. A function that only computes needs no C to be
+    fast: see `kernels'.
 
     How to write one is on the `risp-modules' page, with examples ready to
     compile: it is the page of Risp, the editor's Lisp interpreter. This one
@@ -138,5 +139,5 @@ EXAMPLES
           (error (log (format "Without my-add: %s" why))))
 
 SEE ALSO
-    risp-modules, plugins, configuration, hooks, (module-load),
+    risp-modules, kernels, plugins, configuration, hooks, (module-load),
     (module-unload), (module-list)

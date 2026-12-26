@@ -15,6 +15,9 @@ eframe = { version = "=0.33.3", default-features = false, features = ["default_f
 # The agents of the other systems inside the executable, from target/agents
 # or RSEDIT_AGENTS_DIR, which scripts/build-agents.sh fills: see build.rs.
 embedded-agents = []
+# Machine code for the Lisp functions made with defkernel: about five
+# megabytes more in the executable. The agents never have it.
+native-kernels = ["rsedit_core/native-kernels"]
 
 [profile.release]
 opt-level = 3

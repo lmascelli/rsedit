@@ -1,0 +1,172 @@
+NAME
+    kernels - functions that only compute, turned into machine code
+
+SYNOPSIS
+    (kernel-status SYMBOL)
+    kernel-compilation
+    kernel-cache-directory
+
+DESCRIPTION
+    A kernel is a function that says the types of what it takes and of what
+    it returns, and that only computes. The first time it is called the
+    editor makes machine code of it, and its loops then run hundreds of
+    times faster than those of any other function: what took a second takes
+    a few thousandths.
+
+    It is for the function where a command spends its time: how far a word
+    is from another, the mean of a long column, the points of a curve. What
+    works on buffers, windows or lists cannot be a kernel; when that is what
+    takes long, the page to read is `background'.
+
+    Nothing else sets a kernel apart. It is called as any function is, C-h f
+    describes it, and it returns the same, to the last digit, whether it has
+    been compiled or not.
+
+A FIRST KERNEL
+    `defkernel' is `defun' with types. Each parameter is written with its
+    own, and the type of the result comes after all of them:
+
+        (defkernel my-mean ((column vector)) number
+          "(my-mean COLUMN): Return the mean of the numbers in COLUMN."
+          (let ((sum 0))
+            (dotimes (i (length column))
+              (setq sum (+ sum (aref column i))))
+            (/ sum (length column))))
+
+    Then (my-mean [1 2 3 4]) returns 2.5. A type is number, boolean, string
+    or vector, which is a vector of numbers. A call with anything else is
+    not an error of its own: it is interpreted, and the body does with the
+    arguments what it can.
+
+WHAT A KERNEL CAN USE
+    Numbers, its own variables, the functions on numbers and on vectors of
+    them, `if', `cond', `let', `while', `dotimes' and the like, macros that
+    expand to all this, and other kernels: the `risp-base-index' page has
+    the whole list. With something else in its body, such as a list or a
+    function of the editor, a kernel is interpreted.
+
+    Of a string it can have the length, and the codes of the characters as
+    a vector, with `string-to-vector'. It cannot return one.
+
+    A vector is copied each time that a kernel is given it by a function
+    that is not one, so the loop over a vector belongs in the kernel, and
+    not around the call. There, (setq v (vector-set v i x)) writes in the
+    vector and copies nothing.
+
+WHAT BECAME OF A KERNEL
+    `kernel-status' takes the name of a kernel and says how it runs:
+
+        not called yet, or it uses what has changed     (pending)
+        as machine code, compiled in this run           (compiled)
+        as machine code, compiled in an earlier run     (loaded)
+        interpreted, for the reason the string gives    (refused STRING)
+        interpreted, with `kernel-compilation' nil      (interpreted)
+        interpreted, by an editor with no compiler      (unavailable)
+
+    So, when a kernel is not as fast as it should be, this says what in it
+    cannot be compiled:
+
+        (kernel-status 'my-mean)
+
+WHEN THEY ARE COMPILED
+    `kernel-compilation' says what to do with all of them. Its value is one
+    of these, the first unless you set it:
+
+        'aot    compile a kernel when it is first called, and keep the
+                machine code in a file for the next runs of the editor
+        'jit    compile it, and forget the machine code with the editor
+        nil     interpret it, as a function made with `defun'
+
+    A change counts from the next call; one from 'jit to 'aot, for the
+    kernels that are still to compile. Compiling one takes about a
+    millisecond, and reading its file a few hundredths of one.
+
+    With nil a backtrace shows every kernel that was running when an error
+    came. Of machine code it shows only the first, the one called by a
+    function that is not a kernel.
+
+WHERE THE MACHINE CODE IS KEPT
+    In the folder kernels of the cache directory, which the `configuration'
+    page says how to find, with a file for each kernel. One that changes, or
+    that uses another that changes, gets a new file, and all of them do when
+    the editor comes with a new compiler. With more than 512 files the
+    oldest are removed, until 256 are left. Deleting them loses nothing: a
+    file that is missing or damaged is made again.
+
+    To keep them in another place:
+
+        (setq kernel-cache-directory "~/.local/share/kernels")
+
+SAFETY
+    The editor runs what is in those files, so whoever can write them can do
+    whatever you can. On Linux and macOS the directory is made for you
+    alone. One that is a link, that belongs to another user or that others
+    can write is refused, and so is such a file: the log says why, once, and
+    the kernels are compiled in every run, as with 'jit. An editor run with
+    sudo refuses your directory in this way, and yours refuses one that such
+    an editor has made: delete it.
+
+    On Windows the permissions are not looked at. The cache directory is
+    yours alone there; give `kernel-cache-directory' no folder that others
+    can write.
+
+LIMITS
+    A kernel runs to its end before the screen is drawn again, as any
+    function does. C-g stops it, and so does the end of the fuel, of which
+    it takes much less: see `internals'. One that takes seconds is better
+    called from a job, as `background' says.
+
+    An editor can be built without the compiler, and a system can forbid a
+    program to run what it has written in memory. The kernels are then
+    interpreted, and return the same in more time.
+
+EXAMPLES
+    Which of some words is the nearest to one, by how many letters there are
+    to add, take away or change to make one from the other:
+
+        (defkernel my-distance ((a string) (b string)) number
+          "(my-distance A B): Return how many letters to change from A to B."
+          (let* ((x (string-to-vector a))
+                 (y (string-to-vector b))
+                 (n (length y))
+                 (above (make-vector (+ n 1) 0))
+                 (row (make-vector (+ n 1) 0)))
+            (dotimes (j (+ n 1))
+              (setq above (vector-set above j j)))
+            (dotimes (i (length x))
+              (setq row (vector-set row 0 (+ i 1)))
+              (dotimes (j n)
+                (let ((change (if (= (aref x i) (aref y j)) 0 1)))
+                  (setq row (vector-set row (+ j 1)
+                                        (min (+ (aref row j) 1)
+                                             (+ (aref above (+ j 1)) 1)
+                                             (+ (aref above j) change))))))
+              (setq above row))
+            (aref above n)))
+
+        (defun my-nearest (word words)
+          "Return which of WORDS is the nearest to WORD."
+          (let ((best nil) (least nil))
+            (dolist (other words best)
+              (let ((distance (my-distance word other)))
+                (when (or (null least) (< distance least))
+                  (setq best other least distance))))))
+
+        (my-nearest "recieve" '("receipt" "receive" "relative"))
+            => "receive"
+
+    Write in the log, which C-h e shows, the kernels that are not compiled
+    and the reason of each:
+
+        (dolist (name (all-functions))
+          (let ((status (kernel-status (intern name))))
+            (when (equal (car status) 'refused)
+              (log (format "%s: %s" name (nth 1 status))))))
+
+    Compile the kernels and write no files, in init.lisp:
+
+        (setq kernel-compilation 'jit)
+
+SEE ALSO
+    lisp, risp-base-index, background, internals, c-modules, configuration,
+    diagnostics

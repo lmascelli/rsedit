@@ -183,7 +183,7 @@ lì e nella mappa di `lib.rs`.
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
   [`commands.rs`], [`ArgSpec`, `PrefixArg`, `Invocation`, `PendingCommand`, `CommandRegistry`: il vocabolario dei comandi.],
   [`managers/`], [I compartimenti dello stato: `Buffers`, `Windows`, `Tabs`, `Modes`, `Commands`, `KillYank`, `Macros`, `History`, `Visits`, `KeptValues`, `Findings`, `Log`, `Runtime`, `Loader`.],
-  [`editor/`], [`EditorState` e le porte dei compartimenti (`mod.rs`); la metà della facciata di ogni compartimento, nel file con il suo nome (`buffers.rs`, `windows.rs`, `tabs.rs`, `modes.rs`, `commands.rs`, `kill_yank.rs`, `macros.rs`, `log.rs`, `runtime.rs`, `loader.rs`, `visits.rs`, `findings.rs`); ciò che coordina più cose, nei file che portano il nome di ciò che coordinano (`keys.rs`, `mouse.rs`, `frame.rs`, `boot.rs`, `settings.rs`, `replace.rs`, `results.rs`, `background.rs`, `session.rs`, `work.rs`, `c_modules.rs`). Vedi @coppie.],
+  [`editor/`], [`EditorState` e le porte dei compartimenti (`mod.rs`); la metà della facciata di ogni compartimento, nel file con il suo nome (`buffers.rs`, `windows.rs`, `tabs.rs`, `modes.rs`, `commands.rs`, `kill_yank.rs`, `macros.rs`, `log.rs`, `runtime.rs`, `loader.rs`, `visits.rs`, `findings.rs`); ciò che coordina più cose, nei file che portano il nome di ciò che coordinano (`keys.rs`, `mouse.rs`, `frame.rs`, `boot.rs`, `settings.rs`, `replace.rs`, `results.rs`, `background.rs`, `session.rs`, `work.rs`, `c_modules.rs`, `kernels.rs`). Vedi @coppie.],
   [`primitives/`], [Le primitive dell'editor, divise per argomento, e `install_primitives`.],
   [`modes/`], [`MajorMode` (`mod.rs`), la grammatica di colorazione (`grammar.rs`), la tabella sintattica (`syntax_table.rs`) e lo scanner delle espressioni, che la legge (`sexp.rs`) (@modi).],
   [`jobs/`], [I lavori di sfondo dell'editor: `Highlighter`, `Prescanner`, `FileWatcher` e `AutoSaver` (@lavori-editor).],
@@ -409,7 +409,8 @@ L'editor tiene cinque directory sue: quella della configurazione, con
 `init.lisp`; quella dei dati, con ciò che si installa per l'editor invece di
 scriverlo: i plugin, i moduli in C, e i moduli, i temi e le pagine che
 l'editor stesso vi scrive dall'eseguibile (@dati-distribuiti); quella della cache, con ciò che può rifare, come
-il file di log: cancellarla non perde nulla che conti; e quella dello stato,
+il file di log e il codice dei kernel (@kernel-compilati): cancellarla non
+perde nulla che conti; e quella dello stato,
 con ciò che ricorda da un avvio all'altro, oggi la sessione (@memoria):
 cancellarla perde quel ricordo e nient'altro; e, solo su Unix, quella di
 esecuzione, con i socket delle sessioni (@remoto-schermo) e quello delle
@@ -438,7 +439,9 @@ controlla invece `ensure_private_dir`: la crea `0700`, se manca e lo si
 chiede, e la accetta solo se è dell'utente soltanto --- una directory e non
 un collegamento simbolico a una (`symlink_metadata`), dell'utente che il
 processo è, che il gruppo e gli altri non possono aprire ---; altrimenti
-risponde `NotPrivate`, con il perché. La scelta tra le fonti,
+risponde `NotPrivate`, con il perché. Quali permessi rifiutare è un
+parametro: qui tutti (`TO_OPEN`), e per la directory dei kernel solo quelli
+di scrivere (`TO_WRITE`). La scelta tra le fonti,
 `choose_dir`, riceve i valori invece di leggerli dall'ambiente: così i test
 ne provano la precedenza senza scrivere nell'ambiente del processo, che tutti
 i test vedono. `isolate_config_for_tests` dà invece a ogni processo di test
@@ -1065,6 +1068,7 @@ che li condivide.
   [`running`], [`AtomicBool`], [Falso dopo `quit`.],
   [`shell_commands`], [`AtomicUsize`], [Quanti comandi di shell stanno girando.],
   [`command_errors`], [`AtomicUsize`], [Quanti comandi sono falliti: la riproduzione di una macro si ferma al primo.],
+  [`kernel_failures`], [`Mutex<BTreeSet<String>>`], [Perché il codice di un kernel non è stato letto o tenuto: i motivi già scritti nel log (@kernel-compilati).],
 )
 
 `EditorState` implementa `Debug` e `PartialEq` solo perché `LispContext` li
@@ -1260,6 +1264,7 @@ dalla tabella (@decisioni-stato).
   [`with_unwind(cleanup)`], [Esegue la pulizia di un `unwind-protect` con il carburante che resta e, finito quello, con una riserva di 100.000 passi, che non passa alla valutazione ordinaria e non si ricarica fino al prossimo scope esterno. `C-g` non la ferma.],
   [`begin_thread_evaluation()`], [`arm_thread()`: il nuovo thread riceve il budget configurato.],
   [`push_call_frame` / `pop_call_frame` / `call_frame_depth` / `truncate_call_frames`], [La pila delle chiamate del thread per questo editor (`editor/call_stack.rs`), senza lock, che `report_error` legge come backtrace.],
+  [`load_kernel` / `save_kernel`], [Il codice macchina di un kernel, da un file dell'utente e in uno (`editor/kernels.rs`, @kernel-compilati).],
 )
 
 Lo scope di carburante dell'editor è `begin_command()`: lo aprono
@@ -3297,8 +3302,12 @@ log.
 Ciò che chiede il disco è in `host/disk.rs`: `stat` (il timbro e se è una
 directory), `try_stamp`, `read`, `read_stable_bytes`, `write_atomically`,
 `write_checked` e i loro aiuti, e `remove`, per cui un file che non c'è più è
-già tolto. `buffer/disk.rs` tiene ciò che si confronta e si mostra:
-`FileStamp`, `OnDisk`, `compare` e i marcatori degli attachment.
+già tolto. `write_private` scrive un file che l'editor può rifare, oggi il
+codice di un kernel (@kernel-compilati): con un rename, come
+`write_atomically`, ma `0600` dalla creazione, qualunque permesso avesse
+quello di prima, e senza aspettare il disco. `buffer/disk.rs` tiene ciò che
+si confronta e si mostra: `FileStamp`, `OnDisk`, `compare` e i marcatori
+degli attachment.
 `find-file`, `revert-buffer`, i salvataggi, le varianti asincrone e il
 controllo del watcher chiedono prima `host_of`; le copie di recupero e la
 sessione, file dell'editor e sempre di questa macchina, chiamano `host::disk`
@@ -10787,7 +10796,8 @@ dell'elenco `ALLOWED`, ciascuno con il suo motivo: quelli che toccano solo i
 file dell'editor stesso --- configurazione, dati distribuiti, cache, copie di
 recupero, sessione, log --- cioè `paths.rs`, `shipped_data.rs`,
 `editor/boot.rs`, `editor/loader.rs`, `editor/session.rs`, `editor/log.rs`,
-`managers/log.rs`, `editor/file_io.rs`, `jobs/autosave.rs`, e
+`editor/kernels.rs`, `managers/log.rs`, `editor/file_io.rs`,
+`jobs/autosave.rs`, e
 `primitives/files.rs` e `primitives/file_io.rs` per la copia di recupero di un
 file, e `primitives/help.rs`, che per `function-source` chiede se c'è ancora il
 file da cui una definizione è stata letta: il caricatore legge i suoi file da
@@ -12171,7 +12181,8 @@ metterlo dentro un altro: prima gli agenti, poi l'editor.
 - *La CI.* In `release.yml` il job `agents`, su Ubuntu, installa i target e
   cargo-zigbuild, esegue lo script e carica `target/agents` come artefatto.
   Il job `build` lo aspetta (`needs: agents`), lo scarica in
-  `target/agents` e compila con `--features embedded-agents`. Sui runner
+  `target/agents` e compila con `--features embedded-agents,native-kernels`
+  (per la seconda, @kernel-compilati). Sui runner
   macOS e Windows esegue una volta con `--print-env` l'agente del proprio
   sistema, copiato con il bit di esecuzione e con `.exe`; nel passo
   dell'archivio controlla `SHA256SUMS` e confronta `rsedit --agents` con
@@ -13948,6 +13959,81 @@ La variante statica della release, quella con musl, non può caricare librerie:
 moduli veri con il compilatore del sistema e controlla l'ordine delle
 directory, l'uscita e ciò che resta quando un modulo fallisce; senza un
 compilatore quei test non provano nulla, e lo dicono.
+
+== I kernel compilati <kernel-compilati>
+
+Un kernel è una funzione di `defkernel`, che dice i tipi di ciò che riceve e
+di ciò che restituisce, e che sa solo calcolare. Con la feature
+`native-kernels` risp ne fa codice macchina alla prima chiamata, e i suoi
+cicli vanno centinaia di volte più veloci; senza, lo interpreta. Che cosa si
+compila, e come, è di risp e del suo manuale. L'editor decide dove il codice
+sta da un avvio all'altro, in `editor/kernels.rs`: glielo chiedono i due
+metodi di `LispContext`, `load_kernel` prima di compilare e `save_kernel`
+dopo.
+
+Ogni kernel ha un file, `CHIAVE.kernel`. La chiave, di 16 cifre esadecimali,
+la calcola risp da tutto ciò da cui il codice dipende: il corpo con le macro
+espanse, i kernel che chiama, la versione del compilatore, il processore. Un
+file non va quindi mai aggiornato: se qualcosa cambia, se ne cerca un altro.
+La directory è `kernel-cache-directory` o, se è `nil`, `kernels` nella cache,
+e nasce con il primo file. Quella variabile e `kernel-compilation`, che risp
+interroga a ogni chiamata, si leggono nell'ambiente radice: un `let` non si
+vede.
+
+Ciò che si legge da lì viene eseguito: chi può scriverlo può far fare
+all'editor ciò che vuole. Su Unix, perciò, tutto è dell'utente soltanto:
+
+- *la directory* la crea `0700` e la controlla ogni volta
+  `ensure_private_dir` (@directory), che rifiuta un collegamento, una
+  directory di un altro utente e una che il gruppo o gli altri possono
+  scrivere. Leggerla possono, perché il codice non è un segreto;
+- *un file* nasce `0600`, da `write_private` (@file-su-disco), e `read` lo
+  rifiuta per gli stessi motivi. Un collegamento, e ciò che non è un file, lo
+  rifiuta prima di aprirlo; l'utente e i permessi li guarda nel file aperto,
+  di cui non legge più di 16 MiB.
+
+Su Windows i permessi non si guardano: la cache sta in `%LOCALAPPDATA%`, dove
+gli altri utenti non scrivono.
+
+Nessun errore arriva al Lisp, e nessuno ferma un kernel: quello che non si può
+leggere si compila, e quello che non si può scrivere si compila a ogni avvio.
+`log_kernel_failure` dice nel log perché, una volta sola, dato che il motivo
+di solito vale per tutti i kernel: `kernel_failures` ricorda quelli già detti.
+Un file rovinato, o che è di un altro kernel, lo riconosce risp, che lo fa
+riscrivere.
+
+Dopo ogni scrittura `take_away_the_oldest` conta i file, e quando sono più di
+512 toglie quelli scritti prima degli altri, finché ne restano 256: un kernel
+che cambia e un editor aggiornato ne lasciano indietro che nessuno chiederà
+più, e dalla chiave non si sa quali sono. Tocca solo quelli con un nome che
+può aver dato risp: in `kernel-cache-directory` la persona può tenere altro.
+
+La feature è spenta per default, come in risp, e la accende il rilascio: porta
+con sé Cranelift, circa 5 MB di eseguibile e una prima compilazione più lunga.
+`rsedit-agent` non esegue Lisp e si compila da solo, senza.
+
++ *Compilati e tenuti, se non si chiede altro.* Chi scrive un kernel lo vuole
+  veloce, e la prima chiamata di ogni avvio costa così la lettura di un file,
+  qualche centesimo di millisecondo, invece di circa un millisecondo.
++ *Nella cache.* I file si rifanno da soli: chi pulisce la cache non perde
+  nulla. I moduli in C stanno invece con i dati, perché l'editor non saprebbe
+  rifarli.
++ *Il disco non si aspetta.* `write_atomically` aspetta che il file sia sul
+  disco: 0,4 ms in media e più di 4 nel caso peggiore, contro i 0,7 che ci
+  vogliono a compilare il kernel. Dopo un'interruzione della corrente un file
+  può essere troncato, ma risp se ne accorge dalla somma di controllo.
++ *`0600` dalla creazione, non dopo.* Prima che i permessi cambino un altro
+  utente potrebbe aprire il file, e scriverci in seguito. E con una `umask`
+  che lascia scrivere il gruppo l'editor rifiuterebbe i file che ha scritto.
++ *Una variabile per spegnerli.* Con `kernel-compilation` `nil` tutto è
+  interpretato, dalla chiamata seguente: si vede così se un risultato dipende
+  dal compilatore, e un backtrace ha di nuovo ogni kernel.
+
+`kernel_tests` prova due editor uno dopo l'altro, ogni rifiuto e la pulizia,
+con la feature e senza, e che i kernel della pagina `kernels` si compilino; in
+`release.yml` gira su ogni sistema, con la feature, come tutti gli altri test
+del passo «Run workspace tests». Che un kernel compilato risponda come uno
+interpretato lo prova risp.
 
 == Come è scritto un modulo <scrivere-moduli>
 
@@ -16727,6 +16813,8 @@ Le variabili che l'editor legge da Lisp:
   [`lisp-path`], [vedi @percorsi-moduli], [Dove `require` ed `eval-file` cercano i moduli.],
   [`theme-path`], [vedi @percorsi-moduli], [Dove si cercano i temi.],
   [`module-path`], [`nil`], [Dove `module-load` cerca un modulo in C prima che nelle cartelle fisse (@moduli-c).],
+  [`kernel-compilation`], [`aot`], [Se un kernel si compila, e se il suo codice resta per il prossimo avvio: `aot`, `jit` o `nil`. La legge risp, a ogni chiamata (@kernel-compilati).],
+  [`kernel-cache-directory`], [`nil`], [La directory del codice dei kernel; `nil` per `kernels` nella cache (@kernel-compilati).],
   [`help-key`], [`"C-h"`], [Il tasto che, dopo un prefisso, chiede che cosa lo segue.],
   [`prefix-hint-function`, `prefix-hint-delay`], [`nil` (`which-key-hint` in `init.lisp`), 1], [Chi dice che cosa mostrare di una sequenza a metà, e dopo quanti secondi (@suggerimento-prefisso).],
   [`worker-fuel`], [200.000], [Passi per turno di un worker.],

@@ -183,8 +183,8 @@ or nil when there is none on OPEN's line."
 
 ;; The forms whose bodies are indented by a fixed amount, on the symbols
 ;; themselves, as Emacs keeps `lisp-indent-function'.
-(dolist (name '("defun" "defmacro" "defcommand" "lambda" "let" "let*" "when"
-                "unless" "while" "dolist" "dotimes" "progn" "cond" "if"
+(dolist (name '("defun" "defkernel" "defmacro" "defcommand" "lambda" "let" "let*"
+                "when" "unless" "while" "dolist" "dotimes" "progn" "cond" "if"
                 "condition-case" "unwind-protect" "catch" "with-current-buffer"))
   (put name 'lisp-indent 2))
 

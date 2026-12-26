@@ -6,6 +6,7 @@
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
+    use crate::modes::{SyntaxState, highlight_line};
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
 
@@ -182,6 +183,21 @@ mod tests {
         assert!(compiled.is_match("(string< a b)"), "should match `string<`");
     }
 
+    #[test]
+    fn a_definition_begins_with_a_keyword() {
+        let (ctx, _) = editor();
+        let grammar = ctx
+            .modes(|modes| modes.get("risp-mode").map(|mode| mode.grammar.clone()))
+            .expect("risp-mode is defined");
+        for word in ["defun", "defkernel", "defmacro", "defcommand"] {
+            let line = format!("({word} f ())");
+            let (spans, _) = highlight_line(&grammar, &line, &SyntaxState::default());
+            let first = spans.first().map(|span| (span.start, span.end));
+            assert_eq!(first, Some((1, 1 + word.len())), "{line}");
+            assert_eq!(spans[0].face.name().as_ref(), "keyword", "{line}");
+        }
+    }
+
     // ----------------------------------------------------------------
     // Structure
     // ----------------------------------------------------------------
@@ -232,10 +248,12 @@ mod tests {
 
     #[test]
     fn a_body_form_indents_by_two() {
-        let (ctx, env) = editor();
-        risp_buffer("(defun f ()\nbody)", 12, &env, &ctx);
-        run("(indent-line)", &env, &ctx);
-        assert_eq!(contents(&ctx), "(defun f ()\n  body)");
+        for form in ["(defun f ()", "(defkernel f () number"] {
+            let (ctx, env) = editor();
+            risp_buffer(&format!("{form}\nbody)"), form.len() + 1, &env, &ctx);
+            run("(indent-line)", &env, &ctx);
+            assert_eq!(contents(&ctx), format!("{form}\n  body)"));
+        }
     }
 
     #[test]

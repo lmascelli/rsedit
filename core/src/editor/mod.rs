@@ -70,6 +70,7 @@ mod hooks;
 mod idle;
 mod timers;
 pub(crate) mod interrupt;
+pub(crate) mod kernels;
 mod keys;
 mod kill_yank;
 mod loader;
@@ -406,6 +407,10 @@ pub struct EditorState<B: BufferTrait> {
     /// The directory relative names are read in and commands start in, for
     /// a buffer with none of its own. See [`directory`].
     working_directory: Arc<RwLock<String>>,
+
+    /// Why the code of a kernel was not read or not kept, each reason once:
+    /// those that the log has. See [`kernels`].
+    kernel_failures: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 impl<B: BufferTrait> LispContext for EditorState<B> {
@@ -458,6 +463,15 @@ impl<B: BufferTrait> LispContext for EditorState<B> {
 
     fn truncate_call_frames(&self, depth: usize) {
         call_stack::truncate(self.id, depth);
+    }
+
+    // In files of the user's own: see [`kernels`].
+    fn load_kernel(&self, root: &Env<Self>, key: &str) -> Option<Vec<u8>> {
+        self.read_kernel(root, key)
+    }
+
+    fn save_kernel(&self, root: &Env<Self>, key: &str, bytes: &[u8]) {
+        self.keep_kernel(root, key, bytes);
     }
 }
 
