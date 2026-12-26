@@ -266,6 +266,22 @@
     :commands reset-theme
     :autoload (available-themes select-theme))
   (use-package menus)
+  ;; The pickers are commands from the start; their keys, C-c f and those of
+  ;; the commands they stand for, are `spyglass-mode''s, off until asked for.
+  (use-package spyglass-core :defer t)
+  (use-package spyglass-sources :defer t)
+  (use-package spyglass-search :defer t)
+  (use-package spyglass-dashboard :defer t)
+  (use-package spyglass
+    :commands (spyglass spyglass-mode spyglass-find-files spyglass-recent-files
+               spyglass-buffers spyglass-lines spyglass-grep spyglass-occur
+               spyglass-results spyglass-definitions spyglass-commands
+               spyglass-help spyglass-describe-function
+               spyglass-describe-variable spyglass-manuals spyglass-themes
+               spyglass-dashboard)
+    :autoload (spyglass-pick spyglass-define-source spyglass-source
+               spyglass-setup-keys spyglass-dashboard-at-startup
+               spyglass-adapt-faces))
   (use-package vim
     :commands (vim-mode global-vim-mode vim-mode-enable vim-mode-disable
                vim-mode-refresh vim-mode-auto vim-normal-state)

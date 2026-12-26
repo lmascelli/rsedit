@@ -122,6 +122,12 @@ MODULES
     lsp                  language servers, off until lsp-mode is on
     theme                C-c t, and how faces are drawn
     menus                F10, the menu bar, and a right click's menu
+    spyglass-core        the window of a picker, for the next four
+    spyglass-sources     what its pickers list
+    spyglass-search      its pickers over the matches of a search
+    spyglass-dashboard   its start page
+    spyglass             pickers with a preview, their keys off until
+                         M-x spyglass-mode
     vim                  modal editing, off until M-x vim-mode
     completion-at-point  where completions come from
     default-configuration  every module above, and the settings the editor

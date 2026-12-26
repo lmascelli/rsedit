@@ -190,5 +190,5 @@ KEYS
     M-<tab>                 completion-at-point
 
 SEE ALSO
-    minibuffer, keymaps, files, buffers, characters, lsp,
+    minibuffer, keymaps, files, buffers, spyglass, characters, lsp,
     completion-from-lisp

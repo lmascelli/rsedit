@@ -1787,6 +1787,201 @@ WORKSPACE
             How many rows tall the floating prompt is, its border included: 3
             is one line of text between two of border.
 
+    On the `spyglass' page:
+
+        (spyglass)                                                         M-x
+            Choose one of the pickers spyglass ships, in a picker.
+        (spyglass-mode &optional ARG)                                      M-x
+            Turn on, or off, the pickers' keys.
+        (spyglass-find-files)                                              M-x
+            Choose a file of the current project, or of this buffer's
+            directory when it is in none, by any part of its path, in a picker
+            with a preview.
+        (spyglass-recent-files)                                            M-x
+            Choose a file opened before, in a picker with a preview.
+        (spyglass-buffers)                                                 M-x
+            Choose a buffer in a picker, with its text in the preview.
+        (spyglass-lines)                                                   M-x
+            Go to a line of this buffer, chosen by any part of its text.
+        (spyglass-grep)                                                    M-x
+            Search the files of the project, or of this buffer's directory, as
+            you type, and go to the line chosen.
+        (spyglass-occur)                                                   M-x
+            List the lines of this buffer that contain what is typed, and go
+            to the one chosen: the lines found are the list M-g n walks.
+        (spyglass-results &optional PREFIX)                                M-x
+            Go to a place of the list M-g n walks -- a search's, a
+            compilation's -- chosen in a picker by any part of its text.
+        (spyglass-definitions)                                             M-x
+            Go to a definition of this buffer, with its text in the preview.
+        (spyglass-commands &optional PREFIX)                               M-x
+            Run a command chosen in a picker, its keys beside it and its
+            documentation in the preview.
+        (spyglass-help)                                                    M-x
+            Describe a function or a variable chosen in a picker, its page in
+            the preview.
+        (spyglass-describe-function)                                       M-x
+            Describe a function chosen in a picker, its page in the preview.
+        (spyglass-describe-variable)                                       M-x
+            Describe a variable chosen in a picker, its page in the preview.
+        (spyglass-manuals)                                                 M-x
+            Read a page of the editor's manual, chosen in a picker.
+        (spyglass-themes)                                                  M-x
+            Choose a theme in a picker, the editor drawn in each as it is
+            selected; Escape puts back the one there was.
+        (spyglass-next)                                                    M-x
+            Select the candidate below the selection.
+        (spyglass-previous)                                                M-x
+            Select the candidate above the selection.
+        (spyglass-page-down)                                               M-x
+            Select the candidate a page of the list further down.
+        (spyglass-page-up)                                                 M-x
+            Select the candidate a page of the list further up.
+        (spyglass-first)                                                   M-x
+            Select the best candidate.
+        (spyglass-last)                                                    M-x
+            Select the last candidate.
+        (spyglass-preview-down)                                            M-x
+            Scroll the preview half a pane down.
+        (spyglass-preview-up)                                              M-x
+            Scroll the preview half a pane up.
+        (spyglass-toggle-mark)                                             M-x
+            Mark the selection, or unmark it, and select the next candidate:
+            Return then acts on every candidate marked.
+        (spyglass-select)                                                  M-x
+            Do what the picker is for with the selection: open it, go to it,
+            run it.
+        (spyglass-select-below)                                            M-x
+            Open the selection in a new window below this one.
+        (spyglass-select-right)                                            M-x
+            Open the selection in a new window right of this one.
+        (spyglass-select-tab)                                              M-x
+            Open the selection in a new tab.
+        (spyglass-quit)                                                    M-x
+            Close the picker without choosing anything.
+        (spyglass-dashboard)                                               M-x
+            Show the start page: the menu of the pickers and the files opened
+            last.
+        (spyglass-dashboard-at-startup)
+            Show the start page whenever the editor starts with no file to
+            open.
+        (spyglass-dashboard-next)                                          M-x
+            Go to the next entry of the start page.
+        (spyglass-dashboard-previous)                                      M-x
+            Go to the entry of the start page before this one.
+        (spyglass-dashboard-choose)                                        M-x
+            Run what the line of the start page the cursor is on stands for.
+        (spyglass-dashboard-open-init)
+            Open init.lisp, the configuration.
+        (spyglass-pick SOURCE &optional INITIAL)
+            Open a picker on SOURCE, the name of a source
+            `spyglass-define-source' defined, or a property list of the same
+            options, with INITIAL typed at its prompt.
+        (spyglass-define-source NAME &rest OPTIONS)
+            Define the source NAME, a symbol, for `spyglass-pick'.
+        (spyglass-source NAME)
+            The options the source NAME was defined with, a property list, or
+            nil: what a source of your own can start from.
+        (spyglass-sources)
+            The names of the sources defined, oldest first.
+        (spyglass-origin)
+            The buffer the open picker, or the last one, was opened from.
+        (spyglass-selected)
+            The candidate selected in the open picker, or nil.
+        (spyglass-refresh)
+            Ask the open picker's source for its candidates again and match
+            them, for a source whose candidates come in the background.
+        (spyglass-open-file PATH &optional LINE HOW)
+            Open the file at PATH where HOW says, as `spyglass--place', and go
+            to its LINE when it is given.
+        (spyglass-open-buffer NAME &optional LINE HOW)
+            Show the buffer NAME where HOW says, and go to its LINE when it is
+            given.
+        (spyglass-icon UNICODE NERD &optional FACE)
+            An icon for a source to give its candidates: UNICODE or NERD, as
+            `spyglass-icons' says, in FACE or spyglass-icon.
+        (spyglass-file-icon PATH)
+            The icon of the file at PATH, as (GLYPH . FACE): a path that ends
+            in a separator is a directory.
+        (spyglass-mode-name MODE)
+            MODE, a major mode, as a list names it: rust-mode is rust.
+        (spyglass-setup-keys &optional PREFIX)
+            Put the pickers under PREFIX, `spyglass-prefix' by default.
+        (spyglass-adapt-faces &optional THEME)
+            Draw the spyglass faces in the colours of the theme in force.
+        spyglass-prefix
+            The key the pickers are under: C-c f f finds a file, C-c f b a
+            buffer, and so on; C-c f s offers them all.
+        spyglass-replace-commands
+            The editor's commands whose keys `spyglass-mode' gives to a
+            picker, as (COMMAND . PICKER).
+        spyglass-builtin-pickers
+            What `spyglass' offers, as (LABEL COMMAND DESCRIPTION).
+        spyglass-layout
+            How a picker lays its panes out.
+        spyglass-width
+            How much of the frame's width a picker takes: a fraction, or a
+            number of columns from 2 up.
+        spyglass-height
+            How much of the frame's height a picker takes: a fraction, or a
+            number of rows from 2 up.
+        spyglass-preview-width
+            The share of a horizontal picker's width its preview takes.
+        spyglass-prompt-position
+            Where the prompt goes in its column.
+        spyglass-border-style
+            The frame drawn around each pane: rounded, square, double, heavy
+            or none.
+        spyglass-prompt-prefix
+            What is drawn in front of the text typed at the prompt.
+        spyglass-selection-caret
+            What marks the selected candidate, at the left edge of its row.
+        spyglass-mark-sign
+            What marks a candidate marked with Tab, for Return to act on them
+            all.
+        spyglass-icons
+            The icons drawn before the candidates.
+        spyglass-file-icons
+            The icon of a file, as rows of (KEY UNICODE NERD FACE).
+        spyglass-show-hints
+            Whether the frame of the list shows the keys that open the
+            selection.
+        spyglass-preview-line-numbers
+            Whether the preview of a file numbers its lines.
+        spyglass-preview-max-size
+            The largest file, in bytes, the preview reads; a larger one says
+            its size instead.
+        spyglass-preview-delay
+            Seconds without a key after which the preview, the frames and the
+            source follow a selection moved.
+        spyglass-adapt-to-theme
+            Whether the spyglass faces take their colours from the theme in
+            force each time one is applied, unless the theme names them
+            itself.
+        spyglass-theme-sample
+            What the preview of a theme shows, in Rust.
+        spyglass-grep-delay
+            How long, in seconds, typing has to stop before `spyglass-grep'
+            starts a search for what is typed.
+        spyglass-grep-regexp
+            When t, what is typed in `spyglass-grep' and `spyglass-occur' is a
+            regular expression, and otherwise a plain string.
+        spyglass-results-limit
+            How many places of a list a picker lists, at most.
+        spyglass-dashboard-buffer
+            The buffer the start page is drawn in.
+        spyglass-dashboard-items
+            The menu of the start page, as rows of (KEY LABEL COMMAND UNICODE
+            NERD): KEY runs COMMAND there, and so does Return on its row.
+        spyglass-dashboard-logo
+            The lines of the name the start page draws large, each in the next
+            face of the gradient; nil for none.
+        spyglass-dashboard-tagline
+            The line under the name.
+        spyglass-dashboard-recent
+            How many recent files the start page lists, each opened by its
+            digit.
+
     On the `mouse' page:
 
         (mouse-mode-toggle)                                                M-x

@@ -43,8 +43,9 @@ DESCRIPTION
 
     The other themes are dracula, gruvbox-dark, gruvbox-light, monochrome,
     monokai, nord, soft-contrast-gray, solarized-dark, solarized-light,
-    tango-dark, tomorrow-night and zenburn. monochrome uses bold, italic,
-    underline and reverse video alone, leaving the colours to the terminal.
+    spyglass-dusk, tango-dark, tomorrow-night and zenburn. monochrome uses
+    bold, italic, underline and reverse video alone, leaving the colours to
+    the terminal.
 
 THE LIST OF THEMES
     C-c t shows the themes installed, one to a line, with a * beside the one

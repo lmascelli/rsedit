@@ -37,6 +37,8 @@ change.
 - Prompt history, recent files and the place in each file, kept from one run
   to the next.
 - Vim emulation, turned on with `M-x vim-mode`.
+- Fuzzy pickers with a preview, for files, buffers, commands, themes and a
+  search as you type, and a start page: `M-x spyglass`.
 - A core library, `rsedit_core`, that knows nothing of terminals: it describes
   the screen and a front end draws it. This repository has two: one for the
   terminal, built on crossterm, and one for a window, built on eframe

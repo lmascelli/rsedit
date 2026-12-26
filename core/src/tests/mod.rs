@@ -157,6 +157,7 @@ mod shell_tests;
 mod shipped;
 mod shipped_data_tests;
 mod shipped_lisp_tests;
+mod spyglass_tests;
 mod ssh_tests;
 mod syntax_tests;
 mod tab_bar_tests;

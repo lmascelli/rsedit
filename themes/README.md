@@ -15,6 +15,7 @@
 | `modus-operandi` | `#ffffff` | high contrast on white, inspired by Emacs Modus |
 | `modus-vivendi` | `#10131a` | high contrast on deep blue-black, inspired by Emacs Modus |
 | `soft-contrast-gray` | `#1e1e1e` | a dark page with restrained grey tones |
+| `spyglass-dusk` | `#191a2c` | deep indigo with six accents; it names the faces of the pickers of `spyglass` too |
 | `monochrome` | terminal | emphasis through attributes alone |
 
 The build includes every theme in the executable. Use `C-c t` to choose one.

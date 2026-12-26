@@ -13817,6 +13817,7 @@ e aggiunge il nome del modulo in fondo all'elenco.
   [`features`], [`compile`], [`C-c c` e `M-g n`.],
   [`features`], [`project`], [`C-x p`: file, ricerca, compilazione e comandi alla radice di un progetto.],
   [`features`], [`theme`], [`C-c t`: scelta del tema.],
+  [`features`], [`spyglass`, `spyglass-core`, `spyglass-sources`, `spyglass-search`, `spyglass-dashboard`], [Selettori con anteprima e la pagina di partenza (@mod-spyglass).],
   [`features`], [`vim`], [L'editing modale.],
   [`features`], [`completion-at-point`], [Le cinque fonti di `C-M-i`.],
 )
@@ -16376,6 +16377,59 @@ il modo acceso (@evidenziazioni).
   soltanto in quali buffer farlo.
 + *Senza etichetta.* Acceso ovunque, nella riga di stato sarebbe una parola
   in più in ogni finestra. `C-h M` lo elenca lo stesso.
+
+=== `spyglass` <mod-spyglass>
+
+Un selettore è tre riquadri sopra il frame: un prompt, i candidati che
+corrispondono a ciò che vi si scrive, il migliore per primo, e l'anteprima di
+quello scelto. Che cosa elenca, come mostra ogni voce e che cosa ne fa Return
+è una sorgente, una lista di proprietà data a `spyglass-define-source`:
+`spyglass-pick` ne apre una e del suo contenuto non sa nulla. Il modulo è
+tutto Lisp, sopra le finestre flottanti, gli overlay e il testo virtuale
+(@mark-overlay), `fuzzy-filter` (@completamento) e, per le ricerche, le liste
+di risultati (@risultati).
+
+#ref-table(
+  columns: (3.6cm, 1fr),
+  header: ([File], [Contenuto]),
+  [`spyglass-core`], [Le impostazioni, le facce, la disposizione, il disegno, il prompt e i suoi tasti.],
+  [`spyglass-sources`], [Le sorgenti distribuite, un comando per ciascuna, e la mappa dei loro tasti, `spyglass-map`.],
+  [`spyglass-search`], [Le sorgenti sopra una lista di posti: `spyglass-grep`, `spyglass-occur`, `spyglass-results`.],
+  [`spyglass-dashboard`], [La pagina di partenza, `*Start*`.],
+  [`spyglass`], [`spyglass-mode`; carica gli altri quattro.],
+)
+
++ *Dichiarato, non caricato, e senza tasti suoi.* `default-configuration` dà
+  un autoload a ogni comando e a ciò che si scrive in `init.lisp`: il modulo si
+  carica al primo uso. I tasti sono di `spyglass-mode`, spento in partenza come
+  `vim-mode`: prende `M-x` e `C-x b`, e chi non l'ha chiesto deve ritrovare
+  quelli dell'editor.
++ *Cinque file, cinque feature.* Una sorgente di un plugin chiede
+  `spyglass-core` senza portarsi dietro la pagina di partenza. Gli altri
+  quattro sono dichiarati con `:defer t`, così l'elenco dei moduli li nomina.
++ *Le cornici le disegna il modulo.* Le finestre sono senza bordo
+  (`:border nil`), sopra una che contiene le cornici di tutte: un titolo
+  colorato, il conto dei candidati e i tasti stanno nel bordo, dove quello
+  dell'editor ha solo un titolo.
++ *Il prompt è `*Minibuffer*`.* Lo stesso buffer dei prompt dell'editor, con
+  una keymap locale davanti: i tasti di scrittura, la cronologia e il divieto
+  di aprire un secondo prompt sono quelli.
++ *Ciò che è lento aspetta che i tasti si fermino.* Un movimento ridisegna due
+  righe; l'anteprima, le cornici e il tema provato seguono dopo
+  `spyglass-preview-delay`, con un contatore delle mosse che scarta le attese
+  superate. Un tasto tenuto premuto non paga un'anteprima a riga.
++ *Una ricerca lascia una lista dell'editor.* `spyglass-grep` chiama
+  `grep--scan` e legge il buffer dei risultati mentre si riempie: scelto un
+  posto, `M-g n` continua da lì. Chiuso il selettore senza scegliere, la lista
+  si chiude e torna quella di prima.
++ *I tasti si prendono a chi li ha.* `spyglass-mode` non ha un elenco di
+  tasti: chiede a `where-is` quali eseguono ogni comando di
+  `spyglass-replace-commands`, così prende anche quelli di `init.lisp`, e
+  spegnendosi li rende, tranne quelli legati ad altro nel frattempo.
++ *I colori dal tema in forza.* `spyglass-adapt-faces`, su
+  `enable-theme-functions`, ricava le facce dei selettori da quelle del tema,
+  che così non deve nominarle; un tema che nomina `spyglass-border`, come
+  `spyglass-dusk`, si lascia com'è.
 
 === `subword` <mod-subword>
 

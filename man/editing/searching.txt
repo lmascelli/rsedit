@@ -381,5 +381,5 @@ KEYS IN OCCUR MODE
     C-c C-k                 grep-kill
 
 SEE ALSO
-    regexps, compile, findings, project, narrowing, folding, macros,
-    matching-from-lisp, results-from-lisp
+    regexps, compile, findings, project, spyglass, narrowing, folding,
+    macros, matching-from-lisp, results-from-lisp

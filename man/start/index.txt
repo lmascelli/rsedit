@@ -58,6 +58,7 @@ WHAT DO YOU WANT TO DO
         select everything                 C-x h               killing
         find a word                       C-s                 searching
         find it in every file             M-s g               searching
+        see the places as you type it     M-x spyglass-grep   spyglass
         replace it                        M-%                 searching
         change it in many places at once  C-c m a             multiple-cursors
         repeat the same keys many times   C-x (               macros
@@ -130,6 +131,7 @@ WORKSPACE
         wdired                renaming files by editing their names in a list
         completion            Tab, M-x, and the list of what could follow
         minibuffer            questions, how to answer them, their history
+        spyglass              pickers with a preview, and a start page
         mouse                 clicking, dragging and the wheel
         menus                 the menu bar, the right button, items of yours
         text-scale            the text of a buffer drawn larger or smaller

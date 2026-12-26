@@ -515,4 +515,4 @@ KEYS
 
 SEE ALSO
     files, dired, searching, findings, compile, shell, eshell, session,
-    remote, tabs, lsp, hooks
+    remote, tabs, spyglass, lsp, hooks

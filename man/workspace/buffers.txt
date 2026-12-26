@@ -144,4 +144,4 @@ KEYS
     C-x C-q                 read-only-mode
 
 SEE ALSO
-    files, buffer-list, windows, tabs, modes, buffers-from-lisp
+    files, buffer-list, spyglass, windows, tabs, modes, buffers-from-lisp
