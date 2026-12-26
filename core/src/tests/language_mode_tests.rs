@@ -246,6 +246,7 @@ fn new_language_grammars_read_keys_literals_and_comments() {
         ("yaml-mode", "mapping: &base", "mapping", "variable"),
         ("yaml-mode", "mapping: &base", "&base", "attribute"),
         ("yaml-mode", "mapping: # note", "# note", "comment"),
+        ("yaml-mode", "--- # note", "# note", "comment"),
         (
             "yaml-mode",
             "path: x#part # comment",
@@ -263,6 +264,7 @@ fn new_language_grammars_read_keys_literals_and_comments() {
             "comment",
         ),
         ("matlab-mode", "value = 'a''b%';", "%", "string"),
+        ("matlab-mode", "fprintf('%d of %d', i, n);", "of", "string"),
         ("matlab-mode", "if ok, disp(x); end", "if", "keyword"),
     ] {
         let at = line.find(token).expect("token");
@@ -719,6 +721,7 @@ fn bash_grammar_distinguishes_hashes_in_words_parameters_and_comments() {
         ("echo ${#items[@]}", 7, Some("variable")),
         ("echo foo#bar", 8, None),
         ("echo hi # comment", 8, Some("comment")),
+        ("echo hi;# comment", 8, Some("comment")),
         ("echo '# not a comment'", 6, Some("string")),
     ] {
         assert_eq!(

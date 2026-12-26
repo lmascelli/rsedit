@@ -5004,6 +5004,21 @@ backreference: per questo una regola può colorare solo un gruppo
 il gruppo non prende parte alla corrispondenza non si colora nulla, e la
 scansione scavalca comunque la corrispondenza intera; un gruppo che la regex
 non ha è rifiutato da `add-syntax-rule`, come una regex sbagliata.
+
+Una corrispondenza comincia dove comincia ciò che colora, e il testo che le
+serve prima può essere già stato percorso. In `(defun f` la regola delle parole
+chiave colora `defun` e scavalca lo spazio; quella del nome, che chiede la
+parentesi e `defun`, resta buona perché il nome è ancora davanti
+(`Found::is_ahead`). Così il separatore che chiude una parola può aprire la
+seguente, come lo spazio in `nil t`: dopo una corrispondenza una regola si
+cerca da dove finisce l'ultimo testo colorato, e non dalla posizione corrente
+(`find_rule`). Cercando solo da lì in avanti una regola perderebbe il suo
+contesto: il nome dopo `defun` non si colorerebbe, e in MATLAB la stringa di
+`fprintf('%d', n)`, che viene dopo una parentesi già presa, lascerebbe il posto
+a un commento. Il testo di una regione invece non è contesto di nulla: quando
+si chiude, le corrispondenze cominciate prima si dimenticano
+(`Ahead::leave_region`).
+
 `highlight_line` colora una riga a partire dallo stato con cui vi si entra e
 restituisce quello con cui se ne esce; la applica l'evidenziatore
 (@lavori-editor).
@@ -5019,14 +5034,15 @@ chiude la regione alla fine della riga.
 
 `Ahead` ricorda, per ogni pattern della grammatica, la prossima corrispondenza
 trovata e la posizione da cui la si è cercata. La scansione va solo in avanti,
-quindi una corrispondenza che comincia dopo la posizione corrente è ancora la
+quindi una corrispondenza ancora davanti alla posizione corrente è ancora la
 prossima, e un pattern che non ha trovato nulla non troverà nulla più avanti:
 un pattern è interrogato di nuovo solo quando la scansione ha superato la sua
-corrispondenza. Allo stesso modo `Columns` converte i byte in colonne
-contando dall'ultima conversione, non dall'inizio della riga. Una riga costa
-così la sua lunghezza per il numero dei pattern, e non per il numero degli
-eventi: una riga di 260 KB, che prima chiedeva 85 secondi nella build di
-debug, ne chiede 0,13.
+corrispondenza, e una regola al massimo due volte, la seconda dalla posizione
+corrente se la prima ha trovato qualcosa di già passato. Allo stesso modo
+`Columns` converte i byte in colonne contando dall'ultima conversione, non
+dall'inizio della riga. Una riga costa così la sua lunghezza per il numero dei
+pattern, e non per il numero degli eventi: una riga di 260 KB, che prima
+chiedeva 85 secondi nella build di debug, ne chiede 0,13.
 
 === La tabella sintattica <tabella-sintattica>
 
@@ -16750,7 +16766,9 @@ l'indentazione e il movimento fra espressioni.
   `risp-refresh-vocabulary`, non a ogni visita, che compilerebbe un modello su
   ogni nome per ogni file aperto. Si scrivono solo le forme speciali, che non
   hanno un legame da riportare. I confini sono scritti, non `\b`, perché un
-  nome può finire con `+` o `<`.
+  nome può finire con `+` o `<`. La regola del nome che una definizione dà sta
+  prima di quelle dei numeri e del vocabolario: a parità di posizione vince la
+  prima, e il nome può essere una funzione che c'è già, o `1+`.
 + *cmake-mode colora un comando solo davanti alla sua parentesi.* CMake legge
   i nomi dei comandi senza badare alle maiuscole e gli argomenti come parole
   qualunque: la regola ha `(?i)` e chiede la `(`, così `IF(` è una parola

@@ -40,6 +40,13 @@ keywords.")
 ;; of its own.
 (add-syntax-rule 'risp-mode ";.*" 'comment)
 
+;; The name a definition gives. Before the numbers and the words, so that it
+;; wins for a name that begins as one of them does, like `1+'. The `,name' of
+;; a macro only stands for a name.
+(add-syntax-rule 'risp-mode
+                 "\\((defun|defkernel|defmacro|defcommand|defconst)[ \t]+([^ \t(),][^ \t()]*)"
+                 'type 2)
+
 ;; A character literal: `?a', `?\n'. Before the symbol rules, or the `a' would
 ;; be coloured as part of a name.
 (add-syntax-rule 'risp-mode "\\?\\\\?." 'builtin)
@@ -87,11 +94,6 @@ interpreter for them again."
            (length (all-functions)) (length (all-macros))))
 
 (risp--build-vocabulary)
-
-;; A defun's name, as a definition: after the vocabulary, so that it wins.
-(add-syntax-rule 'risp-mode
-                 "\\((defun|defkernel|defmacro|defcommand|defconst)[ \t]+([^ \t()]+)"
-                 'type 2)
 
 ;; ---------------------------------------------------------------------------
 ;; What the scanner needs

@@ -69,9 +69,12 @@ COLOURING
 
         GROUP       the capture group that takes the face, not the whole
                     match: "\\b([a-z_]+)\\s*\\(" with 1 colours a function's
-                    name where it is called, and not its parenthesis.
-                    Where the group takes no part in the match, nothing
-                    is coloured
+                    name where it is called, and not its parenthesis. The
+                    match begins where the group does, and another rule may
+                    colour what comes before: "\\(defun\\s+([^ ()]+)" with 1
+                    colours the name after a defun that is a keyword. Where
+                    the group takes no part in the match, nothing is
+                    coloured
         ESCAPE      in a region, text that looks like END and is not:
                     "\\\\." in a string, so that \" does not end it
         NESTABLE    BEGIN inside the region opens another, which END closes

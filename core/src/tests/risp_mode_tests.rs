@@ -183,19 +183,48 @@ mod tests {
         assert!(compiled.is_match("(string< a b)"), "should match `string<`");
     }
 
-    #[test]
-    fn a_definition_begins_with_a_keyword() {
-        let (ctx, _) = editor();
+    /// Returns what risp-mode colours in LINE, as `text:face`.
+    fn colours(line: &str, ctx: &Ctx) -> Vec<String> {
         let grammar = ctx
             .modes(|modes| modes.get("risp-mode").map(|mode| mode.grammar.clone()))
             .expect("risp-mode is defined");
-        for word in ["defun", "defkernel", "defmacro", "defcommand"] {
-            let line = format!("({word} f ())");
-            let (spans, _) = highlight_line(&grammar, &line, &SyntaxState::default());
-            let first = spans.first().map(|span| (span.start, span.end));
-            assert_eq!(first, Some((1, 1 + word.len())), "{line}");
-            assert_eq!(spans[0].face.name().as_ref(), "keyword", "{line}");
+        let (spans, _) = highlight_line(&grammar, line, &SyntaxState::default());
+        spans
+            .iter()
+            .map(|span| format!("{}:{}", &line[span.start..span.end], span.face.name()))
+            .collect()
+    }
+
+    #[test]
+    fn a_definition_colours_its_keyword_and_the_name_it_gives() {
+        let (ctx, _) = editor();
+        for word in ["defun", "defkernel", "defmacro", "defcommand", "defconst"] {
+            assert_eq!(
+                colours(&format!("({word} f ())"), &ctx),
+                [format!("{word}:keyword"), "f:type".to_string()]
+            );
         }
+        // Also a name that the other rules would colour, all or part of it.
+        assert_eq!(
+            colours("(defun forward-char (n))", &ctx),
+            ["defun:keyword", "forward-char:type"]
+        );
+        assert_eq!(
+            colours("(defun 1+ (n))", &ctx),
+            ["defun:keyword", "1+:type"]
+        );
+        // No name yet, in a macro that will make the definition.
+        assert_eq!(colours("`(defun ,name (n))", &ctx), ["defun:keyword"]);
+    }
+
+    /// One space is all there is between them, and each word needs it.
+    #[test]
+    fn words_with_one_space_between_them_are_all_coloured() {
+        let (ctx, _) = editor();
+        assert_eq!(
+            colours("(list nil t nil)", &ctx),
+            ["list:function", "nil:builtin", "t:builtin", "nil:builtin"]
+        );
     }
 
     // ----------------------------------------------------------------

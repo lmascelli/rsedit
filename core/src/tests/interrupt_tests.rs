@@ -217,10 +217,11 @@ mod tests {
     #[test]
     fn c_g_stops_a_keyboard_macro_and_says_so() {
         // The command the macro plays fails inside the macro's own, which the
-        // quit still holds: its report runs to its end all the same.
+        // quit still holds: its report runs to its end all the same. Before
+        // that command begins, C-g stops the macro's own, which says Quit.
         let (ctx, env) = editor_with_commands();
         eval_str(
-            r#"(define-key nil "C-c s" '(while t nil))
+            r#"(define-key nil "C-c s" '(progn (setq spinning t) (while t nil)))
                (define-kbd-macro 'spin-twice "C-c s C-c s")
                (define-key nil "C-c m" 'spin-twice)"#,
             &env,
@@ -228,8 +229,9 @@ mod tests {
         )
         .expect("setup");
         ctx.handle_key_event(key('c', true), &env);
-        let ((), after) =
-            while_pressing(&ctx, None, || ctx.handle_key_event(key('m', false), &env));
+        let ((), after) = while_pressing(&ctx, Some((&env, "spinning")), || {
+            ctx.handle_key_event(key('m', false), &env)
+        });
         assert!(after.is_some(), "a press must have found the macro running");
         assert_eq!(
             ctx.get_echo_message(),

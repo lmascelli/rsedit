@@ -29,6 +29,9 @@ pub struct SyntaxRule {
     /// How a rule says what it cannot look ahead for: `\b([a-z_]\w*)\s*\(`
     /// with group 1 colours the name of a call and not its parenthesis. The
     /// scan still steps over the whole match.
+    ///
+    /// Nor can it look behind: `\(def\s+(\w+)` with group 1 colours the name
+    /// a `def` gives, though another rule has coloured the `def` by then.
     pub group: usize,
     /// The name the rule was added under, if any. A rule added again under
     /// the same name takes this one's place, where it stands among the rest.
@@ -102,16 +105,32 @@ struct Found {
     faced: Option<(usize, usize)>,
 }
 
+impl Found {
+    /// Returns the part that takes the face or, when none does, the empty one
+    /// that the match begins with.
+    fn coloured(&self) -> (usize, usize) {
+        self.faced.unwrap_or((self.start, self.start))
+    }
+
+    /// Returns whether the match is still ahead of a scan at POS: all of it
+    /// or, if it colours some text, that text. What a rule needs before the
+    /// text may be behind the scan, coloured by another rule.
+    fn is_ahead(&self, pos: usize) -> bool {
+        let (start, end) = self.coloured();
+        self.start >= pos || (start >= pos && start < end)
+    }
+}
+
 /// What a search for one pattern found, and the position it searched from.
 type Slot = Option<(usize, Option<Found>)>;
 
 /// The next match of every pattern of a grammar on one line, as last found.
 ///
 /// The scan only moves forward, so a match found from an earlier position
-/// that begins at or after the current one is still the next, and a pattern
-/// that found nothing from there finds nothing from here. Each pattern is
-/// asked again only once the scan has passed its match: a line costs its
-/// length once per pattern, not once per pattern and event.
+/// that is ahead of the current one is still the next, and a pattern that
+/// found nothing from there finds nothing from here. Each pattern is asked
+/// again only once the scan has passed its match: a line costs its length
+/// once per pattern, not once per pattern and event.
 struct Ahead {
     begins: Vec<Slot>,
     ends: Vec<Slot>,
@@ -128,6 +147,15 @@ impl Ahead {
             rules: vec![None; grammar.rules.len()],
         }
     }
+
+    /// Forgets the matches of rules that begin before POS, where a region has
+    /// closed: what is inside a region is nothing else, not even what a rule
+    /// needs before the text it colours.
+    fn leave_region(&mut self, pos: usize) {
+        for slot in &mut self.rules {
+            slot.take_if(|(_, found)| found.is_some_and(|found| found.start < pos));
+        }
+    }
 }
 
 /// Returns the next match from POS that SLOT remembers, or what SEARCH finds
@@ -135,7 +163,7 @@ impl Ahead {
 fn ask(slot: &mut Slot, pos: usize, search: impl FnOnce(usize) -> Option<Found>) -> Option<Found> {
     if let Some((from, found)) = *slot
         && from <= pos
-        && found.is_none_or(|found| found.start >= pos)
+        && found.is_none_or(|found| found.is_ahead(pos))
     {
         return found;
     }
@@ -174,6 +202,32 @@ fn find_any(pattern: &Regex, line: &str, pos: usize) -> Option<Found> {
     })
 }
 
+/// Returns the next match of RULE in LINE for a scan at POS, which stepped
+/// over the text from TAIL on without colouring it.
+///
+/// The space that ended one word is the one the next begins with, so the
+/// search is from TAIL; and from POS if what that finds is behind the scan,
+/// so that a rule is never searched for more than twice at one position.
+fn find_rule(rule: &SyntaxRule, line: &str, tail: usize, pos: usize) -> Option<Found> {
+    let search = |from| {
+        let captures = rule.pattern.captures_at(line, from)?;
+        let whole = captures.get(0).expect("a capture set has a group zero");
+        Some(Found {
+            start: whole.start(),
+            end: whole.end(),
+            faced: captures
+                .get(rule.group)
+                .map(|faced| (faced.start(), faced.end())),
+        })
+    };
+    let found = search(tail)?;
+    if found.is_ahead(pos) {
+        Some(found)
+    } else {
+        search(pos)
+    }
+}
+
 /// Returns the spans GRAMMAR colours LINE with, entering it in the state
 /// ENTERING, and the state leaving it.
 ///
@@ -194,6 +248,9 @@ pub fn highlight_line(
     let mut ahead = Ahead::new(grammar);
     let mut columns = Columns::default();
     let mut pos = 0;
+    // Where the text begins that the scan stepped over last without colouring
+    // it: what the last match needed after what it coloured.
+    let mut tail = 0;
     // Where the current region-faced run began, once one is open. A region that
     // was already open on entry starts its run at the beginning of the line.
     let mut run_start = 0;
@@ -226,7 +283,9 @@ pub fn highlight_line(
                             region.face,
                         );
                         state.pop();
+                        ahead.leave_region(resume);
                         pos = resume;
+                        tail = resume;
                         run_start = resume;
                     }
                     _ => {
@@ -243,7 +302,7 @@ pub fn highlight_line(
                     }
                 }
             }
-            None => match top_level_event(grammar, line, pos, &mut ahead) {
+            None => match top_level_event(grammar, line, tail, pos, &mut ahead) {
                 Some(Event::Open(id, start, resume)) => {
                     state.push(id);
                     run_start = start;
@@ -251,6 +310,7 @@ pub fn highlight_line(
                 }
                 Some(Event::Rule(face, start, end, resume)) => {
                     push_span(&mut spans, &mut columns, line, (start, end), face);
+                    tail = end;
                     // Never stand still: a rule that can match the empty string
                     // would otherwise be found at the same position forever.
                     pos = resume.max(pos + 1);
@@ -349,8 +409,14 @@ fn inside_event(
 
 /// Returns the next thing that matters outside any region, from POS: the
 /// earliest region opening or rule match. Regions are offered first, so that
-/// a region wins a tie, the same way every time.
-fn top_level_event(grammar: &Grammar, line: &str, pos: usize, ahead: &mut Ahead) -> Option<Event> {
+/// a region wins a tie, the same way every time. TAIL is as in [`find_rule`].
+fn top_level_event(
+    grammar: &Grammar,
+    line: &str,
+    tail: usize,
+    pos: usize,
+    ahead: &mut Ahead,
+) -> Option<Event> {
     if pos > line.len() {
         return None;
     }
@@ -369,21 +435,13 @@ fn top_level_event(grammar: &Grammar, line: &str, pos: usize, ahead: &mut Ahead)
     }
     for (id, rule) in grammar.rules.iter().enumerate() {
         let Some(m) = ask(&mut ahead.rules[id], pos, |from| {
-            let captures = rule.pattern.captures_at(line, from)?;
-            let whole = captures.get(0).expect("a capture set has a group zero");
-            Some(Found {
-                start: whole.start(),
-                end: whole.end(),
-                faced: captures
-                    .get(rule.group)
-                    .map(|faced| (faced.start(), faced.end())),
-            })
+            find_rule(rule, line, tail, from)
         }) else {
             continue;
         };
         // A rule whose group took no part in the match colours nothing, and
         // the scan still steps over the whole match.
-        let (start, end) = m.faced.unwrap_or((m.start, m.start));
+        let (start, end) = m.coloured();
         offer(Event::Rule(rule.face, start, end, m.end));
     }
     best

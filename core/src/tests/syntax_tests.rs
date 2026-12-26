@@ -130,6 +130,85 @@ mod tests {
         );
     }
 
+    /// The other thing a group is for: the name after a `def` needs the `def`
+    /// before it, which a rule of its own has coloured by then.
+    #[test]
+    fn what_a_rule_needs_before_its_group_may_be_coloured_already() {
+        let grammar = Grammar {
+            rules: vec![
+                rule(r"\bdef\b", Face::KEYWORD),
+                group_rule(r"\(def\s+(\w+)", Face::TYPE, 1),
+            ],
+            regions: vec![],
+        };
+        assert_eq!(
+            faces(&grammar, "(def f 1) (def g 2)", &vec![]),
+            vec![
+                (1, 4, "keyword".to_string()),
+                (5, 6, "type".to_string()),
+                (11, 14, "keyword".to_string()),
+                (15, 16, "type".to_string()),
+            ]
+        );
+    }
+
+    /// A rule that spells its delimiters out steps over the one after the
+    /// word, which is the one before the next: for itself and for the others.
+    #[test]
+    fn a_delimiter_may_end_one_match_and_begin_the_next() {
+        let grammar = Grammar {
+            rules: vec![
+                group_rule(r"(^| )(let|in)( |$)", Face::KEYWORD, 2),
+                group_rule(r"(^| )(nil)( |$)", Face::BUILTIN, 2),
+            ],
+            regions: vec![],
+        };
+        assert_eq!(
+            faces(&grammar, "let nil nil in", &vec![]),
+            vec![
+                (0, 3, "keyword".to_string()),
+                (4, 7, "builtin".to_string()),
+                (8, 11, "builtin".to_string()),
+                (12, 14, "keyword".to_string()),
+            ]
+        );
+    }
+
+    /// The `=` is in the comment, so it is no assignment of what follows.
+    #[test]
+    fn what_is_inside_a_region_is_nothing_a_rule_can_need() {
+        let grammar = Grammar {
+            rules: vec![group_rule(r"=.*?(\w+)$", Face::STRING, 1)],
+            regions: vec![region("/\\*", "\\*/", Face::COMMENT)],
+        };
+        assert_eq!(
+            faces(&grammar, "a = b", &vec![]),
+            vec![(4, 5, "string".to_string())]
+        );
+        assert_eq!(
+            faces(&grammar, "/* a = b */ c", &vec![]),
+            vec![(0, 11, "comment".to_string())]
+        );
+    }
+
+    /// Behind the scan but for a group that is empty, a match has nothing to
+    /// colour: it must not take the place of one that has.
+    #[test]
+    fn a_match_behind_the_scan_counts_only_for_what_it_colours() {
+        let grammar = Grammar {
+            rules: vec![group_rule("a(b*)", Face::KEYWORD, 1), rule("a", Face::TYPE)],
+            regions: vec![],
+        };
+        assert_eq!(
+            faces(&grammar, "aab", &vec![]),
+            vec![
+                (0, 1, "type".to_string()),
+                (1, 2, "type".to_string()),
+                (2, 3, "keyword".to_string()),
+            ]
+        );
+    }
+
     #[test]
     fn earlier_rules_win_where_two_match_at_the_same_place() {
         let grammar = Grammar {
@@ -278,6 +357,28 @@ mod tests {
             "{} bytes took {took:?}",
             line.len()
         );
+    }
+
+    /// Nor does a rule look for a match it can use through all that another
+    /// has just stepped over: each `%` here matches to the end of the line.
+    #[test]
+    fn a_long_match_is_stepped_over_not_searched_through() {
+        let line = format!("'{}' %", "%".repeat(100_000));
+        for quoted in [r"'[^']*'", r"(')[^']*'"] {
+            let grammar = Grammar {
+                rules: vec![
+                    group_rule(quoted, Face::STRING, quoted.starts_with('(') as usize),
+                    group_rule("(%).*$", Face::COMMENT, 1),
+                ],
+                regions: vec![],
+            };
+            let started = std::time::Instant::now();
+            let (spans, _) = highlight_line(&grammar, &line, &vec![]);
+            let took = started.elapsed();
+            assert_eq!(spans.len(), 2, "{quoted}: the quoted text and one %");
+            assert_eq!(spans[1].start, 100_003, "{quoted}");
+            assert!(took < Duration::from_secs(5), "{quoted} took {took:?}");
+        }
     }
 
     // -----------------------------------------------------------------------
