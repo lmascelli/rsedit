@@ -5,7 +5,6 @@
 
 --------------------------------------------------
 * Fixes todo
-- [ ] spyglass search should let scroll result list with mouse wheel
 
 --------------------------------------------------
 * Macro todo

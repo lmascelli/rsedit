@@ -73,6 +73,7 @@ WHAT DO YOU WANT TO DO
         comment code out                  M-;                 editing
         put its indentation right         M-x indent-region   indentation
         type an accent or a symbol        C-x 8 <ret>         characters
+        type a tab, or a lone bracket     C-q                 editing
 
         build a project, see the errors   C-x p c             project
         run a linter on this file         C-c c               compile

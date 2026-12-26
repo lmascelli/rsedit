@@ -1695,6 +1695,8 @@ names."
   (define-key 'vim-normal-map key (list 'vim--key key)))
 (dolist (key '("<esc>" "C-[" "C-c" "<backspace>" "C-h" "<ret>" "<left>" "<right>" "<up>" "<down>"))
   (define-key 'vim-replace-map key (list 'vim--replace-key key)))
+;; Vim's other key for C-v; the global C-q would type text in Normal state.
+(define-key 'vim-normal-map "C-q" '(vim--key "C-v"))
 ;; The keys made for moving and deleting, as the Vim keys that do the same.
 (dolist (pair '(("<home>" "0") ("<end>" "$") ("<delete>" "x") ("<prior>" "C-b") ("<next>" "C-f")))
   (define-key 'vim-normal-map (car pair) (list 'vim--key (cadr pair))))

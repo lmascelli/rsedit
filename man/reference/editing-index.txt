@@ -171,6 +171,7 @@ TYPING AND INSERTING
     On the `editing' page:
 
         self-insert               one character, as a key types it
+        quoted-insert             the next key, as the character it is
         insert-newline            a newline, not indented
         overwrite-mode            type over the text, in this buffer
 

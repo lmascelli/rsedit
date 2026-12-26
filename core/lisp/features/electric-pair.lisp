@@ -1,8 +1,9 @@
 ;;; electric-pair --- closing delimiters that type themselves.
 ;;;
 ;;; Typing an opening delimiter inserts its partner, typing the closing one
-;;; steps over it, and deleting from the middle of an empty pair deletes both,
-;;; in the buffers where the minor mode `electric-pair-mode' is on.
+;;; steps over it, typing either with the region active puts the pair around
+;;; it, and deleting from the middle of an empty pair deletes both, in the
+;;; buffers where the minor mode `electric-pair-mode' is on.
 ;;; User manual: the `pairs' page.
 ;;; Design: `doc/architettura-editor.typ, <mod-electric-pair>`.
 
@@ -10,9 +11,9 @@
 
 (define-minor-mode electric-pair-mode nil
   "Pair delimiters in the current buffer: typing an opening one inserts its
-partner, typing the closing one steps over it, and deleting from the middle of
-an empty pair deletes both. On in the buffers of the modes
-`electric-pair-enable' names.")
+partner, typing the closing one steps over it, typing either with the region
+active puts the pair around it, and deleting from the middle of an empty pair
+deletes both. On in the buffers of the modes `electric-pair-enable' names.")
 
 (defun electric-pair--on-p ()
   "Whether `electric-pair-mode' is on in the current buffer."
@@ -61,17 +62,73 @@ rather than inserting a second.")
     (and next (eq (syntax-class next) 'symbol))))
 
 ;; ---------------------------------------------------------------------------
+;; Around the region
+;; ---------------------------------------------------------------------------
+
+(defvar electric-pair--region nil
+  "The region active as the character being typed came, as (POINT . MARK), or
+nil when there was none.")
+
+(defun electric-pair--note-region ()
+  "Keep the region a character about to be typed finds active."
+  ;; Before the command: the insertion, like any edit, ends the region. Not
+  ;; with overwriting on, where the character takes the place of another;
+  ;; asked of the list, since the module that makes that mode may be left out.
+  (setq electric-pair--region
+        (if (and (eq this-command 'self-insert)
+                 (use-region-p)
+                 (not (= (point) (mark)))
+                 (not (member 'overwrite-mode (minor-modes))))
+            (cons (point) (mark))
+            nil)))
+
+(defun electric-pair--wrap (region)
+  "Put the delimiter just typed at one end of REGION, a (POINT . MARK) pair,
+and its partner around the text REGION covered, and return t; nil, with nothing
+done, when what was typed is no delimiter."
+  (let* ((here (car region))
+         ;; More than one with a count, none with a count of 0.
+         (count (- (point) here))
+         (typed (electric-pair--char-before))
+         (class (and typed (> count 0) (syntax-class typed)))
+         (partner (cond ((eq class 'string) typed)
+                        ((member class '(open close)) (matching-delimiter typed))
+                        (t nil))))
+    (if partner
+        (let* ((start (min here (cdr region)))
+               (end (max here (cdr region)))
+               (closing (eq class 'close))
+               (after-opener (+ start count))
+               (after-closer (+ end count count)))
+          (delete-region here (point))
+          (goto-char end)
+          (insert (make-string count (if closing typed partner)))
+          (goto-char start)
+          (insert (make-string count (if closing partner typed)))
+          ;; Point after the half typed, as in Emacs; the two quotes are the
+          ;; same, and point stays at the end it was.
+          (goto-char (if (or closing (and (eq class 'string) (= here end)))
+                         after-closer
+                         after-opener))
+          t)
+        nil)))
+
+;; ---------------------------------------------------------------------------
 ;; The hook
 ;; ---------------------------------------------------------------------------
 
 (defun electric-pair-post-self-insert ()
-  "Pair, or step over, the delimiter just typed, which is before point.
+  "Pair, or step over, the delimiter just typed, which is before point, or put
+it and its partner around the region that was active.
 
 Run from `post-self-insert-hook' where `electric-pair-mode' is on."
   ;; Quotes before the in-string test, which would refuse every closing
   ;; quote: just before one, the state is inside its string.
   (cond
    ((not (electric-pair--on-p)) nil)
+   ;; The region first, in a string and a comment too, and quotes even where
+   ;; they are not paired: what to enclose has been said.
+   ((and electric-pair--region (electric-pair--wrap electric-pair--region)) nil)
    ;; Return, which may have run after electric-indent had its turn: the
    ;; pair is found by where point is, not by the character before it.
    ((eq this-command 'newline)
@@ -291,6 +348,7 @@ does in Emacs."
 ;; Turning it on
 ;; ---------------------------------------------------------------------------
 
+(add-hook 'electric-pair-mode "pre-command-hook" 'electric-pair--note-region)
 (add-hook 'electric-pair-mode "post-self-insert-hook" 'electric-pair-post-self-insert)
 
 (defun electric-pair-enable (mode)

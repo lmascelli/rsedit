@@ -3,6 +3,7 @@ NAME
 
 SYNOPSIS
     (self-insert STRING)
+    (quoted-insert &optional N)
     (insert-newline)
     (overwrite-mode &optional ARG)
     (delete-char &optional N)
@@ -60,6 +61,15 @@ TYPING AND DELETING
     added, so that a line never eats the one below. Return, a paste and
     what Lisp inserts go in as ever. Overwriting is the minor mode
     `overwrite-mode', on in the one buffer where you turned it on.
+
+    C-q inserts the next key as the character it is, whatever the key does
+    otherwise: C-q <tab> a tab where Tab would indent, C-q ( a bracket
+    without its partner, C-q C-l the control character ^L. Return after it
+    is a carriage return, ^M, and C-j a newline, as in Emacs; a digit is
+    that digit, not the start of a code: for a character by its code see
+    the `characters' page. With a count it inserts that many. A key that is
+    no character, as an arrow, is refused with a message. In a search C-q
+    puts the character in the pattern.
 
 CASE AND SPACE
         M-u  M-l        upcase, downcase the word in front
@@ -182,6 +192,10 @@ EXAMPLES
 
         C-u 60 -
 
+    Put a real tab in a buffer indented with spaces:
+
+        C-q <tab>
+
     A key for starting a comment beside the code, which has none:
 
         (define-key nil "C-c ;" 'comment-indent)
@@ -196,6 +210,7 @@ EXAMPLES
         (set-undo-limit 10485760)
 
 KEYS
+    C-q                     quoted-insert
     <insert>                overwrite-mode
     M-u                     upcase-word
     M-l                     downcase-word

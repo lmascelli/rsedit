@@ -53,6 +53,41 @@ with the error when it fails."
         (message "Workers: %s" names))))
 (register-command "list-workers" nil)
 
+;; C-q, the next key as the character it is: the `editing' manual page.
+(defconst quoted-insert--codes
+  '(("<space>" . 32) ("<tab>" . 9) ("<ret>" . 13) ("<esc>" . 27)
+    ("<backspace>" . 127) ("C-<space>" . 0) ("C-?" . 127))
+  "The code of the character that each key with a name of its own stands for.")
+
+(defun quoted-insert--character (key)
+  "The character KEY, written as a binding is, stands for, as a string: a
+letter with Control is its control character. nil when it stands for none."
+  (let ((code (cdr (assoc key quoted-insert--codes))))
+    (cond
+     (code (char-to-string code))
+     ((= (length key) 1) key)
+     ;; C-@ to C-_, the letters in either case.
+     ((string-match-p "^C-[@-_a-z]$" key)
+      (char-to-string (logand (string-to-char (substring key 2 3)) 31)))
+     (t nil))))
+
+(defun quoted-insert (&optional n)
+  "Read a key, and insert the character it stands for N times, 1 by default,
+whatever the key is bound to and without the hooks of a typed character: a tab
+for Tab, a bracket without its partner. Return is a carriage return, ^M, and
+C-j a newline, as in Emacs."
+  (let ((times (or n 1)))
+    ;; Under a keymap that refuses what it does not bind, no key begins a
+    ;; sequence: C-x comes alone.
+    (set-transient-keymap '(("C-g" . clear-transient-keymap)) "C-q-")
+    (read-key-sequence
+     (lambda (key target source)
+       (clear-transient-keymap)
+       (let ((character (quoted-insert--character key)))
+         (cond ((null character) (message "%s is not a character" key))
+               ((> times 0) (insert (make-string times character)))))))))
+(register-command "quoted-insert" '("p"))
+
 ;; ---------------------------------------------------------------------------
 ;; Keys typed alone
 ;; ---------------------------------------------------------------------------
@@ -110,6 +145,13 @@ with the error when it fails."
 (define-key nil "C-k" 'kill-line)
 (define-key nil "M-d" 'kill-word)
 (define-key nil "M-<backspace>" 'backward-kill-word)
+
+;; The next key as the character it is: the `editing' manual page. In a search
+;; too, where a key not bound would end it; at a password prompt every
+;; character goes in as it is already.
+(define-key nil "C-q" 'quoted-insert)
+(define-key 'isearch-mode "C-q" 'quoted-insert)
+(define-key 'read-passwd-mode "C-q" 'ignore)
 
 ;; As in Emacs: the line splits at point, and point stays. `open-line-above'
 ;; and `open-line-below' are there by name: the `lines' manual page.

@@ -54,7 +54,16 @@ TYPING A PAIR
             body
         }|
 
-    Pasted text is never paired.
+    Pasted text is never paired, nor is a bracket typed after C-q: see the
+    `editing' page.
+
+    With the region active, a bracket or a quote goes around it instead:
+    C-<space> M-f ( puts the next word in brackets. Either bracket of a pair
+    does it, and point ends after the one you typed: ( leaves it before the
+    text enclosed, ) after it. After a quote it stays at the end of the
+    region where it was. This is so in strings and comments too, and for
+    quotes in a mode that does not pair them. With a count, C-u 2 [ puts two
+    pairs. With `overwrite-mode' on, a bracket overwrites as any character.
 
     The pairs are the mode's, the same ones C-M-f follows. Pairing is the
     minor mode `electric-pair-mode', on in the buffers of fundamental-mode
@@ -118,6 +127,8 @@ EXAMPLES
         )       typed at  print(x|)      print(x)|
         <backspace>  at   print(|)       print|
         "       typed at  print(|)       print("|")
+        (       with x + y selected      (|x + y)
+        )       with x + y selected      (x + y)|
 
     Pair brackets in C++ as well, but not quotes:
 

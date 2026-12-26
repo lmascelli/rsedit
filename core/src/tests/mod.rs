@@ -129,6 +129,7 @@ mod prompt_layout_tests;
 mod provisional_colour_tests;
 mod pty_tests;
 mod quit_safety_tests;
+mod quoted_insert_tests;
 mod raw_string_tests;
 mod rectangle_tests;
 mod region_tests;

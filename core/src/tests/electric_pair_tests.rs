@@ -658,4 +658,124 @@ mod tests {
         press_return(&env, &ctx);
         assert_eq!(run("seen", &env, &ctx), LispExp::symbol("newline".into()));
     }
+
+    // ----------------------------------------------------------------
+    // Around the region
+    // ----------------------------------------------------------------
+
+    /// Fills the buffer with TEXT, makes the region from MARK to AT, and
+    /// presses KEY, a character.
+    fn press_over(text: &str, mark: usize, at: usize, key: char, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        ctx.with_current_buffer_mut(|b| b.text = GapBuffer::from(text));
+        run(
+            &format!("(goto-char {mark}) (set-mark) (goto-char {at})"),
+            env,
+            ctx,
+        );
+        ctx.handle_key_event(KeyEvent::new(KeyCode::Char(key)), env);
+    }
+
+    #[test]
+    fn a_delimiter_typed_over_the_region_encloses_it() {
+        // Point ends after the half typed, whichever end of the region it was
+        // at; after a quote, at the end it was.
+        for (mark, at, key, expected, after) in [
+            (2, 5, '(', "a (foo) b", 3),
+            (5, 2, '(', "a (foo) b", 3),
+            (2, 5, ')', "a (foo) b", 7),
+            (5, 2, ')', "a (foo) b", 7),
+            (2, 5, '{', "a {foo} b", 3),
+            (2, 5, '"', "a \"foo\" b", 7),
+            (5, 2, '"', "a \"foo\" b", 3),
+        ] {
+            let (ctx, env) = editor();
+            press_over("a foo b", mark, at, key, &env, &ctx);
+            assert_eq!(contents(&ctx), expected, "{key} from {mark} to {at}");
+            assert_eq!(point(&ctx), after, "{key} from {mark} to {at}");
+            assert!(run("(use-region-p)", &env, &ctx).is_nil());
+        }
+    }
+
+    #[test]
+    fn enclosing_the_region_is_one_undo_step() {
+        let (ctx, env) = editor();
+        press_over("a foo b", 2, 5, '(', &env, &ctx);
+        run("(undo)", &env, &ctx);
+        assert_eq!(contents(&ctx), "a foo b");
+    }
+
+    #[test]
+    fn a_count_encloses_the_region_that_many_times() {
+        for (count, expected) in [(2, "a ((foo)) b"), (0, "a foo b")] {
+            let (ctx, env) = editor();
+            ctx.with_current_buffer_mut(|b| b.text = GapBuffer::from("a foo b"));
+            run("(goto-char 2) (set-mark) (goto-char 5)", &env, &ctx);
+            ctx.handle_key_event(
+                KeyEvent {
+                    code: KeyCode::Char(char::from_digit(count, 10).unwrap()),
+                    modifiers: KeyModifiers {
+                        alt: true,
+                        ..Default::default()
+                    },
+                },
+                &env,
+            );
+            ctx.handle_key_event(KeyEvent::new(KeyCode::Char('(')), &env);
+            assert_eq!(contents(&ctx), expected, "M-{count}");
+        }
+    }
+
+    #[test]
+    fn the_region_is_enclosed_in_strings_and_where_quotes_are_not_paired() {
+        let (ctx, env) = editor();
+        press_over("\"a foo\"", 3, 6, '(', &env, &ctx);
+        assert_eq!(contents(&ctx), "\"a (foo)\"");
+
+        let (ctx, env) = editor();
+        run(
+            "(put 'fundamental-mode 'electric-pair-inhibit-quotes t)",
+            &env,
+            &ctx,
+        );
+        press_over("a foo b", 2, 5, '"', &env, &ctx);
+        assert_eq!(contents(&ctx), "a \"foo\" b");
+    }
+
+    #[test]
+    fn what_does_not_enclose_the_region_is_typed_as_ever() {
+        // A letter; an empty region, which is no region; the mode off; and
+        // overwriting on.
+        let (ctx, env) = editor();
+        press_over("a foo b", 2, 5, 'x', &env, &ctx);
+        assert_eq!(contents(&ctx), "a foox b");
+
+        let (ctx, env) = editor();
+        press_over("a ", 2, 2, '(', &env, &ctx);
+        assert_eq!(contents(&ctx), "a ()");
+
+        let (ctx, env) = editor();
+        run("(minor-mode-off 'electric-pair-mode)", &env, &ctx);
+        press_over("a foo b", 2, 5, '(', &env, &ctx);
+        assert_eq!(contents(&ctx), "a foo( b");
+
+        let (ctx, env) = editor();
+        run(
+            "(make-minor-mode 'overwrite-mode nil) (minor-mode-on 'overwrite-mode)",
+            &env,
+            &ctx,
+        );
+        press_over("a foo b", 2, 5, 'x', &env, &ctx);
+        assert_eq!(contents(&ctx), "a fooxb");
+        press_over("a foo b", 5, 2, '(', &env, &ctx);
+        assert_eq!(contents(&ctx), "a (oo b");
+    }
+
+    #[test]
+    fn a_region_ended_before_the_delimiter_is_not_enclosed() {
+        let (ctx, env) = editor();
+        press_over("a foo b", 2, 5, 'x', &env, &ctx);
+        run("(goto-char (point-max)) (insert \" \")", &env, &ctx);
+        ctx.handle_key_event(KeyEvent::new(KeyCode::Char('(')), &env);
+        assert_eq!(contents(&ctx), "a foox b ()");
+    }
 }

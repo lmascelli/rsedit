@@ -214,7 +214,7 @@ TEXT OBJECTS
     paragraph after. A line of white space only is blank.
 
 VISUAL STATE
-    v V C-v             Select characters, lines, a block.
+    v V C-v             Select characters, lines, a block; C-q as C-v.
     o                   Swap point and the other end.
     gv                  Select again what was selected last.
     <esc>               Back to Normal state.

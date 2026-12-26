@@ -14198,6 +14198,15 @@ accanto al comando che esegue.
   perché ciò che l'espressione definisce sopravviva al comando, e con l'errore
   catturato, perché un'espressione sbagliata si riferisca invece di chiudere
   il prompt.
++ *`C-q` legge un tasto e inserisce il suo carattere.* `quoted-insert` arma
+  `read-key-sequence` (@cattura) sotto una mappa transitoria che rifiuta, così
+  `C-x` e `C-u` arrivano da soli. Il comando che inserisce non è `self-insert`:
+  `post-self-insert-hook` non gira, e nessun modulo tocca il carattere. In una
+  ricerca il tasto è legato anche in `isearch-mode`, dove un tasto non legato
+  la chiuderebbe; al prompt di una password non fa nulla, perché il carattere
+  dopo di esso entri nella password e non nel buffer; nello stato normale di
+  vim è l'altro nome di `C-v`. Scartato: leggere le cifre come un codice
+  ottale, come Emacs; un carattere per codice lo mette `insert-char`.
 + *Una sezione per keymap, un gruppo per pagina.* Il file fa da indice dei
   tasti: chi cerca che cosa c'è dopo `C-x n` legge una sezione sola, chi cerca
   dove un tasto è spiegato trova la pagina in testa al gruppo, e `guide_tests`
@@ -14711,6 +14720,15 @@ nomina; la cancellazione è un comando sui tasti di `delete-backward-char` e
   carattere voluto. Tolta e rimessa nello stesso comando, è un passo di undo.
 + *Rust non accoppia le virgolette.* Le lifetime lo renderebbero sbagliato più
   spesso che giusto.
++ *Con la regione attiva la coppia la circonda.* Lo fa `electric-pair--wrap`,
+  prima di ogni altra regola: in una stringa, in un commento e dove le
+  virgolette non si accoppiano, perché che cosa racchiudere è già detto. Il
+  punto finisce dopo la metà scritta, come in Emacs.
++ *La regione si ricorda prima del comando.* Una modifica spegne la regione
+  (@mark-overlay), e quando `post-self-insert-hook` gira non si sa più se era
+  attiva: `electric-pair--note-region`, su `pre-command-hook`, tiene punto e
+  mark. Costo: una funzione a ogni comando, che si ferma a `this-command` se
+  non è `self-insert`.
 
 === `eshell` <mod-eshell>
 

@@ -1109,7 +1109,7 @@ mod tests {
             r#"
         (make-keymap 'tools-map)
 
-        (define-prefix nil "C-q" 'tools-map)
+        (define-prefix nil "C-]" 'tools-map)
 
         (define-map-key 'tools-map "a" 'forward-char)
         "#,
@@ -1117,15 +1117,15 @@ mod tests {
             &ctx,
         );
 
-        press('q', true, &ctx, &env);
+        press(']', true, &ctx, &env);
         press('h', true, &ctx, &env);
 
         let page = page(&ctx);
 
-        assert_says(&page, "C-q continues with:");
+        assert_says(&page, "C-] continues with:");
         assert_says(&page, "Named keymap: tools-map");
-        assert_says(&page, "Prefixes: C-q");
-        assert_says(&page, "C-q a");
+        assert_says(&page, "Prefixes: C-]");
+        assert_says(&page, "C-] a");
         assert_says(&page, "forward-char");
     }
 
@@ -1137,7 +1137,7 @@ mod tests {
             r#"
         (make-keymap 'tools-map)
 
-        (define-prefix nil "C-q" 'tools-map)
+        (define-prefix nil "C-]" 'tools-map)
         (define-prefix nil "<f8>" 'tools-map)
 
         (define-map-key 'tools-map "a" 'forward-char)
@@ -1146,13 +1146,13 @@ mod tests {
             &ctx,
         );
 
-        press('q', true, &ctx, &env);
+        press(']', true, &ctx, &env);
         press('h', true, &ctx, &env);
 
         let page = page(&ctx);
 
         assert_says(&page, "Named keymap: tools-map");
-        assert_says(&page, "Prefixes: <f8>, C-q");
+        assert_says(&page, "Prefixes: <f8>, C-]");
     }
 
     #[test]

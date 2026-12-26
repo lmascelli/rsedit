@@ -63,6 +63,8 @@ SEARCHING AS YOU TYPE
                         last search looked for
         C-y  M-y        put the last kill into the pattern, or the one
                         before it
+        C-q             put the next key into the pattern as the character
+                        it is: C-q <tab> a tab, C-q C-j a newline
         <ret>           stop, leaving the cursor at the match
         C-g  Escape     stop, and go back to where the search started
 
