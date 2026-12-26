@@ -40,11 +40,13 @@ keywords.")
 ;; of its own.
 (add-syntax-rule 'risp-mode ";.*" 'comment)
 
-;; The name a definition gives. Before the numbers and the words, so that it
-;; wins for a name that begins as one of them does, like `1+'. The `,name' of
-;; a macro only stands for a name.
+;; The name a definition gives, in the forms that imenu lists. Before the
+;; numbers and the words, so that it wins for a name that begins as one of
+;; them does, like `1+'. The `,name' of a macro only stands for a name.
 (add-syntax-rule 'risp-mode
-                 "\\((defun|defkernel|defmacro|defcommand|defconst)[ \t]+([^ \t(),][^ \t()]*)"
+                 (concat "\\((defun|defkernel|defmacro|defcommand|defvar|defconst"
+                         "|define-minor-mode|define-globalized-minor-mode)"
+                         "[ \t]+([^ \t(),][^ \t()]*)")
                  'type 2)
 
 ;; A character literal: `?a', `?\n'. Before the symbol rules, or the `a' would

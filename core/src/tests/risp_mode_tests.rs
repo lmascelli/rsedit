@@ -198,7 +198,16 @@ mod tests {
     #[test]
     fn a_definition_colours_its_keyword_and_the_name_it_gives() {
         let (ctx, _) = editor();
-        for word in ["defun", "defkernel", "defmacro", "defcommand", "defconst"] {
+        for word in [
+            "defun",
+            "defkernel",
+            "defmacro",
+            "defcommand",
+            "defvar",
+            "defconst",
+            "define-minor-mode",
+            "define-globalized-minor-mode",
+        ] {
             assert_eq!(
                 colours(&format!("({word} f ())"), &ctx),
                 [format!("{word}:keyword"), "f:type".to_string()]
