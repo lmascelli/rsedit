@@ -25,7 +25,8 @@ WHAT THE MOUSE DOES
                         the line, as Return does
         drag            select from where the button went down
         drag a border   move the border between two windows
-        wheel           scroll the window under the pointer
+        wheel           scroll the window under the pointer, or the list
+                        of a picker (see spyglass)
         Ctrl and wheel  make the text of the buffer under the pointer
                         larger or smaller (see text-scale)
         right click     open the context menu there
@@ -79,13 +80,23 @@ THE DOUBLE CLICK IN A LIST
     the example below does for a mode of your own. A minor mode on in the
     buffer is asked before its major mode, the last turned on first.
 
+THE WHEEL IN A MODE OF YOUR OWN
+    A buffer that shows a part of something longer, as the list of a
+    picker does, leaves the window nothing to scroll. Its mode names a
+    function for the wheel with the property `wheel-command', and the
+    wheel over its windows, floating ones too, calls it as it would
+    `mouse-scroll': with the window and the notches turned, 1 down or -1
+    up. Neither the focus nor the current buffer changes. The modes are
+    asked in the order they are for the double click.
+
 LIMITS
     A click in a floating window does nothing, but on a button of a
-    question; nor does the middle button off the tab bar, nor a click past
-    the tab bar's labels. What each of the above does cannot be changed
-    from Lisp, but for the double click in a list: the editor calls these
-    commands by name, and a definition of your own under the same name
-    does not replace them.
+    question, nor does the wheel over one whose mode has no
+    `wheel-command'; nor does the middle button off the tab bar, nor a
+    click past the tab bar's labels. What each of the above does cannot be
+    changed from Lisp, but for the double click and the wheel in a mode:
+    the editor calls these commands by name, and a definition of your own
+    under the same name does not replace them.
 
 EXAMPLES
     Leave the mouse to the terminal, from the start:
@@ -103,6 +114,11 @@ EXAMPLES
         (define-key 'my-list-mode "<ret>" 'my-list-open)
         (put 'my-list-mode 'double-click-command 'my-list-open)
 
+    The wheel over it says how far it was turned:
+
+        (put 'my-list-mode 'wheel-command
+             (lambda (window notches) (message "%d" notches)))
+
 SEE ALSO
-    menus, windows, tabs, files, killing, text-scale, tutorial,
+    menus, windows, tabs, files, killing, text-scale, spyglass, tutorial,
     configuration

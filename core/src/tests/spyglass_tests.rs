@@ -8,6 +8,7 @@ mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::boot::DEFAULT_INIT_LISP;
     use crate::editor::{EditorState, MODULE_KINDS, create_global_env};
+    use crate::input::{KeyModifiers, MouseEvent, MouseKind};
     use crate::ui::RenderableWindowView;
     use risp::{Env, LispExp, Parser, eval};
     use std::sync::Arc;
@@ -222,6 +223,132 @@ mod tests {
         run("(spyglass-last) (spyglass-toggle-mark)", &env, &ctx);
         let rows = &panes(&ctx, &env)[1].lines;
         assert!(rows[2].contains("●"), "the mark shows: {rows:?}");
+        run("(spyglass-quit)", &env, &ctx);
+    }
+
+    /// Opens a picker on a hundred candidates, the mouse on, and composes the
+    /// frame that says where its panes are.
+    fn a_long_list(env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        run(
+            r#"(setq mouse-mode t)
+               (spyglass-define-source 'numbers
+                 :title "Numbers"
+                 :items (lambda ()
+                          (let ((names nil))
+                            (dotimes (n 100) (setq names (cons (format "item-%d." n) names)))
+                            (reverse names)))
+                 :preview (lambda (name) (list 'text (concat "About " name))))
+               (spyglass-pick 'numbers)"#,
+            env,
+            ctx,
+        );
+        let _ = ctx.snapshot(env, W, H);
+    }
+
+    /// Turns the wheel a notch of KIND over the middle of the pane PANE of
+    /// the layout, and returns whether it did anything.
+    fn wheel_over(pane: &str, kind: MouseKind, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> bool {
+        let cell = |origin: usize, size: usize| {
+            let at = format!(
+                "(let ((rect (spyglass--geo '{pane})))
+                   (+ (nth {origin} rect) (floor (/ (nth {size} rect) 2))))"
+            );
+            match run(&at, env, ctx) {
+                LispExp::Number(at) => at as u16,
+                other => panic!("a cell: {other:?}"),
+            }
+        };
+        let event = MouseEvent {
+            kind,
+            column: cell(0, 2),
+            row: cell(1, 3),
+            modifiers: KeyModifiers::default(),
+        };
+        ctx.handle_mouse_event(event, env)
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_list_and_takes_the_selection_only_at_the_edge() {
+        let (ctx, env) = spyglass();
+        a_long_list(&env, &ctx);
+        run("(spyglass--move 5)", &env, &ctx);
+        let first = |ctx: &Ctx| panes(ctx, &env)[1].lines[0].clone();
+
+        assert!(wheel_over("results", MouseKind::ScrollDown, &env, &ctx));
+        assert!(first(&ctx).contains("item-3."), "three rows a notch");
+        assert_eq!(
+            run("spyglass--selected", &env, &ctx),
+            LispExp::number(5.0),
+            "a candidate in view stays selected"
+        );
+        assert_eq!(
+            run("(current-buffer)", &env, &ctx),
+            LispExp::string("*Minibuffer*".to_string()),
+            "typing still goes to the prompt"
+        );
+
+        assert!(wheel_over("results", MouseKind::ScrollDown, &env, &ctx));
+        assert!(first(&ctx).contains("item-6."));
+        assert!(first(&ctx).contains("▌"), "the selection is at the edge");
+        assert_eq!(run("spyglass--selected", &env, &ctx), LispExp::number(6.0));
+        run("(spyglass--settle-if spyglass--generation)", &env, &ctx);
+        assert!(
+            panes(&ctx, &env)[2]
+                .lines
+                .iter()
+                .any(|row| row.contains("About item-6.")),
+            "and the preview follows it"
+        );
+
+        run("(spyglass-refresh)", &env, &ctx);
+        assert!(
+            first(&ctx).contains("item-6."),
+            "candidates that come in the background leave the rows in view"
+        );
+
+        for _ in 0..50 {
+            wheel_over("results", MouseKind::ScrollDown, &env, &ctx);
+        }
+        let rows = &panes(&ctx, &env)[1].lines;
+        assert!(
+            rows.last().expect("a row").contains("item-99."),
+            "the last candidate on the last row, and no further: {rows:?}"
+        );
+        for _ in 0..50 {
+            wheel_over("results", MouseKind::ScrollUp, &env, &ctx);
+        }
+        assert!(first(&ctx).contains("item-0."));
+        run("(spyglass-quit)", &env, &ctx);
+    }
+
+    #[test]
+    fn the_wheel_goes_as_the_rows_do_in_a_list_upside_down() {
+        let (ctx, env) = spyglass();
+        run("(setq spyglass-prompt-position 'bottom)", &env, &ctx);
+        a_long_list(&env, &ctx);
+        let last = |ctx: &Ctx| panes(ctx, &env)[1].lines.last().expect("a row").clone();
+        assert!(last(&ctx).contains("item-0."));
+        wheel_over("results", MouseKind::ScrollDown, &env, &ctx);
+        assert!(last(&ctx).contains("item-0."), "the best is the last row");
+        wheel_over("results", MouseKind::ScrollUp, &env, &ctx);
+        assert!(last(&ctx).contains("item-3."));
+        run("(spyglass-quit)", &env, &ctx);
+    }
+
+    #[test]
+    fn the_wheel_leaves_alone_a_list_that_fits_and_the_other_panes() {
+        let (ctx, env) = spyglass();
+        a_long_list(&env, &ctx);
+        assert!(!wheel_over("preview", MouseKind::ScrollDown, &env, &ctx));
+        assert!(!wheel_over("prompt", MouseKind::ScrollDown, &env, &ctx));
+        assert_eq!(run("spyglass--offset", &env, &ctx), LispExp::number(0.0));
+        run("(spyglass-quit)", &env, &ctx);
+
+        run(COLOURS, &env, &ctx);
+        run("(spyglass-pick 'colours)", &env, &ctx);
+        let before = panes(&ctx, &env)[1].lines.clone();
+        wheel_over("results", MouseKind::ScrollDown, &env, &ctx);
+        assert_eq!(panes(&ctx, &env)[1].lines, before);
         run("(spyglass-quit)", &env, &ctx);
     }
 

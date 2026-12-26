@@ -413,6 +413,61 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_wheel_calls_what_the_mode_of_the_buffer_names() {
+        let (ctx, env) = editor(400);
+        run(
+            r#"(make-mode 'my-list-mode)
+               (setq turned nil)
+               (defun my-wheel (window notches) (setq turned (cons notches turned)))
+               (put 'my-list-mode 'wheel-command 'my-wheel)
+               (make-floating-window "*list*" 2 1 40 6 :mode "my-list-mode")
+               (other-window 1)"#,
+            &env,
+            &ctx,
+        );
+        compose(&ctx, &env);
+        let float = ctx.windows(|windows| windows.floating().first().expect("a float").rect);
+        let (x, y) = (float.x as u16 + 1, float.y as u16 + 1);
+        wheel(&ctx, &env, MouseKind::ScrollDown, x, y);
+        wheel(&ctx, &env, MouseKind::ScrollUp, x, y);
+        assert_eq!(
+            run("turned", &env, &ctx),
+            run("'(-1 1)", &env, &ctx),
+            "over a floating window"
+        );
+        assert_eq!(scroll_of(&ctx), 0, "the window under it stays");
+
+        run(
+            r#"(kill-buffer "*list*") (set-major-mode 'my-list-mode)
+               (put 'my-list-mode 'wheel-command
+                    (lambda (window notches) (setq turned (list notches 'lambda))))"#,
+            &env,
+            &ctx,
+        );
+        compose(&ctx, &env);
+        wheel(&ctx, &env, MouseKind::ScrollDown, 0, 2);
+        assert_eq!(
+            run("turned", &env, &ctx),
+            run("'(1 lambda)", &env, &ctx),
+            "a function as well as a name"
+        );
+        assert_eq!(scroll_of(&ctx), 0, "in place of scrolling the window");
+    }
+
+    #[test]
+    fn the_wheel_over_a_float_whose_mode_names_nothing_does_nothing() {
+        let (ctx, env) = editor(400);
+        run(
+            r#"(make-floating-window "*note*" 2 1 40 6 "Note") (other-window 1)"#,
+            &env,
+            &ctx,
+        );
+        compose(&ctx, &env);
+        wheel(&ctx, &env, MouseKind::ScrollDown, 4, 3);
+        assert_eq!(scroll_of(&ctx), 0);
+    }
+
     // ----------------------------------------------------------------
     // Dragging out a selection
     // ----------------------------------------------------------------

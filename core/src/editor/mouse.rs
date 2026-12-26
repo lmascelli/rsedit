@@ -104,13 +104,14 @@ impl<B: BufferTrait> EditorState<B> {
         })
     }
 
-    /// Returns the command a double click runs in WINDOW's buffer, from the
-    /// `double-click-command` property of its modes -- a minor mode's first,
-    /// the last turned on before the others, then the major mode's -- or
-    /// `None` when none has one.
-    fn double_click_command(
+    /// Returns the command the modes of WINDOW's buffer name with PROPERTY,
+    /// `double-click-command` or `wheel-command` -- a minor mode's first, the
+    /// last turned on before the others, then the major mode's -- or `None`
+    /// when none has one.
+    fn mode_command(
         &self,
         window: WindowId,
+        property: &str,
         env: &Arc<Env<EditorState<B>>>,
     ) -> Option<ELispExp<B>> {
         let name = self.windows(|windows| windows.buffer_of(window))?;
@@ -125,10 +126,28 @@ impl<B: BufferTrait> EditorState<B> {
                 .collect::<Vec<_>>()
         })?;
         modes.iter().find_map(|mode| {
-            env.get_property(mode, DOUBLE_CLICK_COMMAND)
+            env.get_property(mode, property)
                 .filter(|command| !command.is_nil())
                 .and_then(|command| menus::menu_command(&command))
         })
+    }
+
+    /// Returns the form that calls what the modes of WINDOW's buffer name for
+    /// the wheel with WINDOW and NOTCHES, as `mouse-scroll` is called; `None`
+    /// when none names anything.
+    fn wheel_form(
+        &self,
+        window: WindowId,
+        notches: f64,
+        env: &Arc<Env<EditorState<B>>>,
+    ) -> Option<ELispExp<B>> {
+        let mut items = match self.mode_command(window, WHEEL_COMMAND, env)? {
+            ELispExp::Form(items) => items.to_vec(),
+            name => vec![name],
+        };
+        items.push(ELispExp::number(window.0 as f64));
+        items.push(ELispExp::number(notches));
+        Some(ELispExp::form(items))
     }
 
     /// Scrolls a drag that has left its window by one line, and moves the
@@ -337,7 +356,8 @@ impl<B: BufferTrait> EditorState<B> {
                         // In a list, the entry the first click put point on is
                         // chosen, as Return chooses it; anywhere else, the
                         // word under the pointer is selected.
-                        if let Some(command) = self.double_click_command(window, env) {
+                        if let Some(command) = self.mode_command(window, DOUBLE_CLICK_COMMAND, env)
+                        {
                             self.run_command_form(command, env);
                             return true;
                         }
@@ -402,14 +422,27 @@ impl<B: BufferTrait> EditorState<B> {
                 }
                 None
             }
-            (MouseKind::ScrollUp, Hit::Text { window, .. }) => {
-                Some(mouse_form("mouse-scroll", &[window.0 as f64, -1.0]))
-            }
-            (MouseKind::ScrollDown, Hit::Text { window, .. }) => {
-                Some(mouse_form("mouse-scroll", &[window.0 as f64, 1.0]))
+            (
+                kind @ (MouseKind::ScrollUp | MouseKind::ScrollDown),
+                hit @ (Hit::Text { window, .. } | Hit::Floating { window }),
+            ) => {
+                let notches = if kind == MouseKind::ScrollUp {
+                    -1.0
+                } else {
+                    1.0
+                };
+                // A buffer that shows a part of a longer list, as a picker's
+                // does, has nothing for the window to scroll: its mode says
+                // what the wheel does. A float whose mode does not is left
+                // alone.
+                self.wheel_form(window, notches, env).or_else(|| {
+                    matches!(hit, Hit::Text { .. })
+                        .then(|| mouse_form("mouse-scroll", &[window.0 as f64, notches]))
+                })
             }
             // Everything else is swallowed on purpose: every click on a float,
-            // a right click off the text, and the middle button.
+            // the wheel on one whose mode has no use for it, a right click off
+            // the text, and the middle button.
             _ => None,
         };
         let Some(form) = form else {

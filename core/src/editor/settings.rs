@@ -935,6 +935,10 @@ pub const DEFAULT_MENU_BAR_FINAL_ITEMS: &[&str] = &["Help"];
 /// a line of its buffers runs.
 pub const DOUBLE_CLICK_COMMAND: &str = "double-click-command";
 
+/// The name of the property of a mode naming the function the wheel calls
+/// over a window of its buffers, in place of `mouse-scroll`.
+pub const WHEEL_COMMAND: &str = "wheel-command";
+
 /// The name of the Lisp variable holding the function `find-file` hands a
 /// directory to.
 pub const OPEN_DIRECTORY_CALLBACK: &str = "*open-directory-callback*";

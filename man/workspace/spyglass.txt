@@ -197,6 +197,7 @@ MOVING IN A PICKER
         <up>  C-p  C-k      select the one before
         <next>  <prior>     a page down, a page up
         M->  M-<            the last candidate, the first
+        wheel               scroll the list under the pointer
         C-d  C-u            scroll the preview down, up
         <tab>               mark the selection, or unmark it
         <ret>               open, run or choose the selection, or every
@@ -205,6 +206,10 @@ MOVING IN A PICKER
         C-s                 open it in a new window below
         C-t                 open it in a new tab
         <esc>  C-g          close the picker
+
+    The wheel moves the list three rows a notch, while `mouse-mode' is
+    on. The selection stays on its candidate while that is in view, and
+    goes along with the edge of the list otherwise.
 
     Every other key edits the prompt, as in any prompt, and the prefixes
     keep theirs. While a key is held down only the list follows it: the
@@ -409,5 +414,5 @@ KEYS IN SPYGLASS DASHBOARD MODE
     g                       spyglass-dashboard
 
 SEE ALSO
-    completion, minibuffer, windows, themes, project, session, searching,
-    lsp, configuration
+    completion, minibuffer, mouse, windows, themes, project, session,
+    searching, lsp, configuration

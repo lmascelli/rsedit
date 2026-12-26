@@ -8237,7 +8237,12 @@ Risponde `true` solo se ha cambiato qualcosa. Il secondo clic di un doppio
 clic chiede ai modi del buffer, i minori prima, la proprietà
 `double-click-command`: se uno la ha, esegue quel comando, come `<ret>` in un
 elenco, invece di `mouse-select-word`, che seleziona la parola sotto il
-puntatore. Le
+puntatore. Nello stesso modo la rotella chiede ai modi la proprietà
+`wheel-command` (`mode_command`), sul testo e su una flottante: la funzione
+trovata riceve la finestra e gli scatti, come `mouse-scroll`, al posto suo.
+Serve a un buffer che contiene solo le righe in vista di un elenco più lungo,
+dove la finestra non ha nulla da scorrere (@mod-spyglass); una flottante i cui
+modi non la hanno ignora la rotella. Le
 domande sulle finestre --- che cosa c'è sotto il puntatore, il trascinamento in
 corso, l'ultimo clic --- le fa a `windows.rs`; il punto di un clic diventa una
 colonna del buffer in `buffer_column`, che compone la sola riga cliccata,
@@ -16418,6 +16423,11 @@ di risultati (@risultati).
   righe; l'anteprima, le cornici e il tema provato seguono dopo
   `spyglass-preview-delay`, con un contatore delle mosse che scarta le attese
   superate. Un tasto tenuto premuto non paga un'anteprima a riga.
++ *La rotella scorre l'elenco, non la finestra.* Il buffer dei risultati
+  contiene solo le righe in vista: `spyglass-results-mode` dà alla rotella
+  `spyglass--wheel` con `wheel-command` (@mouse), che sposta la prima riga
+  mostrata. La scelta resta sul suo candidato finché è in vista, poi segue il
+  bordo, come il punto in una finestra.
 + *Una ricerca lascia una lista dell'editor.* `spyglass-grep` chiama
   `grep--scan` e legge il buffer dei risultati mentre si riempie: scelto un
   posto, `M-g n` continua da lì. Chiuso il selettore senza scegliere, la lista

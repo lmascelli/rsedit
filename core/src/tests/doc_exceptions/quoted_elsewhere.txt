@@ -60,6 +60,7 @@ shift
 symbol
 underline
 warning
+wheel-command
 
 # Emacs's names, where the text compares the two
 interactive

@@ -1040,10 +1040,14 @@ when it begins with none, and return what is left of INPUT to match."
   "Ask the open picker's source for its candidates again and match them, for
 a source whose candidates come in the background."
   (when spyglass--active
-    (let ((selected spyglass--selected))
+    (let ((selected spyglass--selected)
+          (offset spyglass--offset))
       (spyglass--load-items)
       (spyglass--match (spyglass--typed))
       (setq spyglass--selected selected)
+      ;; The rows the wheel brought into view stay there too.
+      (setq spyglass--offset
+            (max 0 (min offset (- spyglass--count (nth 3 (spyglass--geo 'results))))))
       (spyglass--redraw))))
 
 ;; ---------------------------------------------------------------------------
@@ -1051,12 +1055,14 @@ a source whose candidates come in the background."
 ;; ---------------------------------------------------------------------------
 
 (make-mode 'spyglass-prompt-mode)
+(make-mode 'spyglass-results-mode)
 
-(defun spyglass--open-window (name rect)
-  "Open the borderless floating window of NAME at RECT, (X Y W H)."
+(defun spyglass--open-window (name rect &optional mode)
+  "Open the borderless floating window of NAME at RECT, (X Y W H), in MODE,
+a string, or in fundamental-mode."
   (if (member name (all-buffer-names)) (kill-buffer name))
   (make-floating-window name (nth 0 rect) (nth 1 rect) (nth 2 rect) (nth 3 rect)
-                        :border nil :role 'view)
+                        :border nil :mode (or mode "fundamental-mode") :role 'view)
   (setq spyglass--opened (append spyglass--opened (list name))))
 
 (defun spyglass--open-prompt (rect initial)
@@ -1134,7 +1140,8 @@ Example:
            (setq spyglass--opened nil)
            (setq spyglass--active t)
            (spyglass--open-window spyglass--backdrop-buffer (spyglass--geo 'backdrop))
-           (spyglass--open-window spyglass--results-buffer (spyglass--geo 'results))
+           (spyglass--open-window spyglass--results-buffer (spyglass--geo 'results)
+                                  "spyglass-results-mode")
            (if (spyglass--geo 'preview)
                (spyglass--open-window spyglass--preview-buffer (spyglass--geo 'preview)))
            (spyglass--open-prompt (spyglass--geo 'prompt) initial)
@@ -1217,6 +1224,29 @@ typed."
 (defcommand spyglass-last () nil
   "Select the last candidate."
   (spyglass--move spyglass--count))
+
+(defconst spyglass--wheel-rows 3
+  "How many rows a notch of the wheel scrolls the list, as many as it scrolls
+a window.")
+
+(defun spyglass--wheel (window notches)
+  "Scroll the list by NOTCHES of the wheel, towards the end of what WINDOW
+shows when positive. The selection stays on its candidate while it is in
+view, and goes along at the edge otherwise, as point does in a window."
+  (when spyglass--active
+    (let* ((rows (nth 3 (spyglass--geo 'results)))
+           (last (max 0 (- spyglass--count rows)))
+           (delta (spyglass--visual (* notches spyglass--wheel-rows)))
+           (offset (max 0 (min last (+ spyglass--offset delta))))
+           (selected (max offset (min (+ offset rows -1) spyglass--selected))))
+      (unless (= offset spyglass--offset)
+        (let ((moved (not (= selected spyglass--selected))))
+          (setq spyglass--offset offset)
+          (setq spyglass--selected selected)
+          (spyglass--draw-results)
+          (if moved (spyglass--settle-later)))))))
+
+(put 'spyglass-results-mode 'wheel-command 'spyglass--wheel)
 
 (defun spyglass--scroll-preview (delta)
   "Scroll the preview DELTA lines."
