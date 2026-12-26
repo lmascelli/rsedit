@@ -14538,7 +14538,9 @@ usa l'indice del nucleo (@indice-file).
   destinazione. Per i file regolari Wdired espone il solo attributo
   `READONLY` con i caratteri `R` e `-`. Le ACL restano invariate.
 + *Dopo ogni modifica si rilegge il disco.* L'elenco si ricostruisce da ciò che
-  c'è, non si corregge per accordarsi a ciò che ci si aspettava.
+  c'è, non si corregge per accordarsi a ciò che ci si aspettava. Un file
+  cancellato durante la lettura si salta, come fa l'agente su un'altra
+  macchina: in una directory di file temporanei succede di continuo.
 + *Un buffer di elenco.* Una directory aperta in un'altra finestra sarebbe un
   secondo elenco nello stesso buffer: si apre qui. `o` riusa la finestra in cui
   ha aperto l'ultimo file.

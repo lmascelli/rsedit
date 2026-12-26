@@ -189,8 +189,9 @@ LISTING A DIRECTORY
 
     `directory-files-and-attributes' returns (ok ((NAME . ALIST) ...)) in
     name order. Names are exact, without a trailing slash. An empty
-    directory gives (ok nil). A failed read or a name that cannot be
-    represented exactly gives (error KIND MESSAGE).
+    directory gives (ok nil). A file deleted while the directory is read
+    is left out. A failed read or a name that cannot be represented
+    exactly gives (error KIND MESSAGE).
 
 ATTRIBUTES
     `file-exists-p', `file-directory-p' and `file-readable-p' answer t or

@@ -3,6 +3,7 @@
 #[cfg(unix)]
 use super::owners::{Names, Owner};
 use super::{Host, local, read_list, status};
+use crate::buffer::io_status::is_missing;
 use crate::wire::{FileKind, Status};
 use std::io;
 use std::path::Path;
@@ -99,6 +100,8 @@ impl Host {
         }
     }
 
+    /// Returns the entries of DIRECTORY, sorted by name. One gone before it
+    /// could be asked about is left out, as in `local::list`.
     pub(crate) fn entries_with_attributes(
         &self,
         directory: &str,
@@ -120,12 +123,15 @@ impl Host {
                             "directory contains a non-UTF-8 name",
                         )
                     })?;
-                    let attributes = Attributes::local(
+                    match Attributes::local(
                         &entry.path(),
                         #[cfg(unix)]
                         &mut names,
-                    )?;
-                    entries.push((name, attributes));
+                    ) {
+                        Ok(attributes) => entries.push((name, attributes)),
+                        Err(why) if is_missing(&why) => {}
+                        Err(why) => return Err(why),
+                    }
                 }
                 entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
                 Ok(entries)

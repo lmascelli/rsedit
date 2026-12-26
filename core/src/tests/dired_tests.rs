@@ -2168,6 +2168,31 @@ mod tests {
         assert!(eval_str("(file-attributes)", &env, &ctx).is_err());
     }
 
+    /// One made the whole listing fail, as in a directory of temporary files.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_deleted_while_the_directory_is_read_is_left_out() {
+        let sandbox = Sandbox::new("vanishing");
+        sandbox.file("stays", "");
+        let (ctx, env) = setup();
+        env.set_variable("root".into(), LispExp::string(sandbox.native("")));
+        let passing = |n: usize| sandbox.path().join(format!("passing-{n}"));
+        std::thread::scope(|scope| {
+            let other = scope.spawn(|| {
+                for _ in 0..200 {
+                    (0..50).for_each(|n| std::fs::write(passing(n), "").unwrap());
+                    (0..50).for_each(|n| std::fs::remove_file(passing(n)).unwrap());
+                }
+            });
+            while !other.is_finished() {
+                let answer = run("(directory-files-and-attributes root)", &env, &ctx);
+                env.set_variable("answer".into(), answer.clone());
+                let read = "(and (eq (car answer) 'ok) (assoc \"stays\" (nth 1 answer)))";
+                assert!(run(read, &env, &ctx).is_truthy(), "{answer:?}");
+            }
+        });
+    }
+
     /// The listing showed both by number.
     #[cfg(unix)]
     #[test]
