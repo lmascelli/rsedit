@@ -413,4 +413,17 @@ mod tests {
         );
         assert_eq!(text_of(&ctx), "text");
     }
+
+    #[test]
+    fn kill_new_can_take_the_place_of_the_latest_kill() {
+        let (ctx, env) = editor_with("");
+        eval_str(
+            "(kill-new \"first\" t) (kill-new \"second\" t) (kill-new \"\" t)",
+            &env,
+            &ctx,
+        )
+        .expect("three kills");
+        assert_eq!(ctx.current_kill().as_deref(), Some("second"));
+        assert_eq!(ctx.kill_ring_len(), 1, "and nothing in place of it is none");
+    }
 }

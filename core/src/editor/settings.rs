@@ -171,6 +171,15 @@ pub const SETTINGS: &[Setting] = &[
               \x20 (eq this-command 'newline)",
     },
     Setting {
+        name: THIS_ORIGINAL_COMMAND,
+        doc: "The command the key pressed is bound to, as a symbol: the same as `this-command', \
+              but where the buffer's property command-remapping put another in its place. One \
+              command can then stand for many and know which. Set by the editor: setting it \
+              changes nothing.\n\n\
+              Example:\n\
+              \x20 (message \"in place of %s\" this-original-command)",
+    },
+    Setting {
         name: CLOSED_BUFFER_NAME,
         doc: "The name of the buffer just closed, while `after-close-hook' runs; nil \
               otherwise. Set by the editor: setting it changes nothing.\n\n\
@@ -228,6 +237,35 @@ pub const SETTINGS: &[Setting] = &[
               terminal's size.\n\n\
               Example:\n\
               \x20 (setq text-scale-mode-step 1.1)",
+    },
+    Setting {
+        name: GUI_FONT_FAMILY,
+        doc: "The font the window draws its text with: the name of a family the system has, as \
+              `font-family-list' gives them, in any case, or the path of a font's file; or a \
+              list of either, the first there is being the one used. nil, the default, is the \
+              editor's own font. A change is seen at once. The window is a grid of cells, so \
+              take a monospaced family. The option --font of the command line comes before \
+              this; a terminal draws with its own font.\n\n\
+              Example:\n\
+              \x20 (setq gui-font-family '(\"JetBrains Mono\" \"DejaVu Sans Mono\"))",
+    },
+    Setting {
+        name: GUI_FONT_SIZE,
+        doc: "How large the window's text is, in points: from 8 to 40, a number past either \
+              counting as that one, and anything but a number as 16, the default. A change is \
+              seen at once. The - and + buttons of the menu bar change the size from here, until \
+              this changes again; `text-scale-increase' scales one buffer. A terminal keeps \
+              its size.\n\n\
+              Example:\n\
+              \x20 (setq gui-font-size 14)",
+    },
+    Setting {
+        name: GUI_LINE_SPACING,
+        doc: "How much room the window leaves between two rows of text, in points: from 0 to \
+              40, a number past either counting as that one, and anything but a number as 2, \
+              the default. A change is seen at once.\n\n\
+              Example:\n\
+              \x20 (setq gui-line-spacing 6)",
     },
     Setting {
         name: DISPLAY_LINE_NUMBERS_WIDTH,
@@ -970,6 +1008,10 @@ pub const DISPLAY_LINE_NUMBERS_TYPE: &str = "display-line-numbers-type";
 /// hooks after it read.
 pub const THIS_COMMAND: &str = "this-command";
 
+/// The name of the Lisp variable holding the command a key named, before
+/// `command-remapping` put another in its place.
+pub const THIS_ORIGINAL_COMMAND: &str = "this-original-command";
+
 /// The name of the Lisp variable holding the name of the buffer whose
 /// `after-close-hook` is running.
 pub const CLOSED_BUFFER_NAME: &str = "closed-buffer-name";
@@ -1028,6 +1070,53 @@ pub(crate) fn text_scale_step<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) ->
             n as f32
         }
         _ => crate::ui::DEFAULT_TEXT_SCALE_STEP,
+    }
+}
+
+/// The names of the Lisp variables holding the font a window draws in, its
+/// size, and the room between two rows.
+pub const GUI_FONT_FAMILY: &str = "gui-font-family";
+pub const GUI_FONT_SIZE: &str = "gui-font-size";
+pub const GUI_LINE_SPACING: &str = "gui-line-spacing";
+
+/// Returns the font a window draws in, as Lisp has it now: `gui-font-family`,
+/// a string or a list of them, whose other elements are passed over;
+/// `gui-font-size` and `gui-line-spacing`, kept within their limits, the
+/// default for what is no number. A window asks at every update.
+pub fn window_font<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> crate::ui::WindowFont {
+    let default = crate::ui::WindowFont::default();
+    let within = |name: &str, least: f32, most: f32, default: f32| match env.get_variable(name) {
+        Some(ELispExp::Number(n)) if n.is_finite() => (n as f32).clamp(least, most),
+        _ => default,
+    };
+    let families = match env.get_variable(GUI_FONT_FAMILY) {
+        Some(ELispExp::String(name)) => vec![name.to_string()],
+        Some(names) => names
+            .iter()
+            .filter_map(|name| match name {
+                ELispExp::String(name) => Some(name.to_string()),
+                _ => None,
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    crate::ui::WindowFont {
+        families: families
+            .into_iter()
+            .filter(|name| !name.trim().is_empty())
+            .collect(),
+        size: within(
+            GUI_FONT_SIZE,
+            crate::ui::MIN_FONT_SIZE,
+            crate::ui::MAX_FONT_SIZE,
+            default.size,
+        ),
+        line_spacing: within(
+            GUI_LINE_SPACING,
+            0.0,
+            crate::ui::MAX_LINE_SPACING,
+            default.line_spacing,
+        ),
     }
 }
 

@@ -226,15 +226,20 @@ primitive!(kill_ring_save, _args, env, ctx, {
     Ok(ELispExp::nil())
 });
 
-pub const KILL_NEW_DOC: &str = "(kill-new STRING): Put STRING on the kill ring as a kill does. An \
-         empty string is ignored.\n\n\
+pub const KILL_NEW_DOC: &str = "(kill-new STRING &optional REPLACE): Put STRING on the kill ring \
+         as a kill does, or, with REPLACE not nil, in the place of the latest kill. An empty string \
+         is ignored.\n\n\
          Example:\n\
          (kill-new (current-line))";
 
 primitive!(kill_new, args, env, ctx, {
     match args.first() {
         Some(ELispExp::String(text)) => {
-            ctx.kill(text.to_string(), Direction::Forward, &env);
+            if args.get(1).is_some_and(|replace| replace.is_truthy()) {
+                ctx.replace_kill(text.to_string(), &env);
+            } else {
+                ctx.kill(text.to_string(), Direction::Forward, &env);
+            }
             Ok(ELispExp::nil())
         }
         other => Err(EvalError::WrongArgumentType {

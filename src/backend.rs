@@ -5,7 +5,8 @@
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
 use rsedit_core::{
     BufferTrait, Capabilities, ELispExp, EditorState, Env, FrameSnapshot, KeyEvent, LispContext,
-    Menu, MenuItemId, MouseEvent, QuitHandle, TabBarAction, eval, menu_bar_mode, mouse_mode,
+    Menu, MenuItemId, MouseEvent, QuitHandle, TabBarAction, WindowFont, eval, menu_bar_mode,
+    mouse_mode, window_font,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -68,6 +69,8 @@ pub trait Backend {
     fn prompt_open(&self) -> bool;
     /// Returns the current buffer's Vim state, or empty when it has none.
     fn vim_state(&self) -> String;
+    /// Returns the font the settings ask a window to draw in.
+    fn window_font(&self) -> WindowFont;
     /// The window is being closed: returns whether it may close now.
     fn close(&self) -> bool;
     /// Returns what the front end's reader asks on C-g, from its own thread,
@@ -235,6 +238,10 @@ impl<B: BufferTrait> Backend for Local<'_, B> {
             Ok(ELispExp::Symbol(name)) if name.as_str() != "nil" => name.to_string(),
             _ => String::new(),
         }
+    }
+
+    fn window_font(&self) -> WindowFont {
+        window_font(&self.env)
     }
 
     /// Asks the editor to quit, as `C-x C-c` does: the window stays for the

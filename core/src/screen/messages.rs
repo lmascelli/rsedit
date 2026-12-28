@@ -6,7 +6,10 @@
 use super::events::Input;
 use super::snapshot::{read_menu, read_snapshot, write_menu, write_snapshot};
 use super::{Message, ScreenHello};
-use crate::ui::{Capabilities, FrameSnapshot, Menu, MenuItemId, TabBarAction, TabId};
+use crate::ui::{
+    Capabilities, FrameSnapshot, MAX_FONT_SIZE, MAX_LINE_SPACING, MIN_FONT_SIZE, Menu, MenuItemId,
+    TabBarAction, TabId, WindowFont,
+};
 use crate::wire::{Frame, Reader, WireError, Writer, read_frame, write_frame};
 use std::io::{Read, Write};
 
@@ -40,7 +43,7 @@ pub enum Request {
 /// the current buffer, which the server reads in Lisp and sends with the
 /// snapshot when it changes. The menu bar's row is the client's to give: the
 /// size it sends is the frame's.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FrontEndState {
     /// `menu-bar-mode`: a row for the bar above the frame.
     pub menu_bar_mode: bool,
@@ -54,6 +57,8 @@ pub struct FrontEndState {
     pub prompt_open: bool,
     /// The current buffer's Vim state, empty when it has none.
     pub vim_state: String,
+    /// The font the session's settings ask a window to draw in.
+    pub font: WindowFont,
 }
 
 /// How a session is: the clients attached to it, and its size.
@@ -287,6 +292,7 @@ fn write_front_end_state(w: &mut Writer, state: &FrontEndState) {
         .bool(state.mouse_mode)
         .bool(state.prompt_open)
         .text(&state.vim_state);
+    write_font(w, &state.font);
 }
 
 /// Writes CAPABILITIES as a count of entries, each the code of a capability
@@ -325,5 +331,44 @@ fn read_front_end_state(r: &mut Reader) -> Result<FrontEndState, WireError> {
         mouse_mode: r.bool()?,
         prompt_open: r.bool()?,
         vim_state: r.text()?,
+        font: read_font(r)?,
+    })
+}
+
+fn write_font(w: &mut Writer, font: &WindowFont) {
+    // Every field named, so that a field new in `WindowFont` does not compile
+    // here until it is written.
+    let WindowFont {
+        families,
+        size,
+        line_spacing,
+    } = font;
+    w.count(families.len());
+    for family in families {
+        w.text(family);
+    }
+    // Their bits, which give back the very numbers.
+    w.u32(size.to_bits()).u32(line_spacing.to_bits());
+}
+
+/// Reads what [`write_font`] wrote. A size or a spacing outside its limits,
+/// which the window would divide by or be lost under, is malformed.
+fn read_font(r: &mut Reader) -> Result<WindowFont, WireError> {
+    let count = r.count()?;
+    let mut families = Vec::with_capacity(count);
+    for _ in 0..count {
+        families.push(r.text()?);
+    }
+    let size = f32::from_bits(r.u32()?);
+    let line_spacing = f32::from_bits(r.u32()?);
+    if !(MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&size)
+        || !(0.0..=MAX_LINE_SPACING).contains(&line_spacing)
+    {
+        return Err(WireError::Invalid("a font of no usable size"));
+    }
+    Ok(WindowFont {
+        families,
+        size,
+        line_spacing,
     })
 }

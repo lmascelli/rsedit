@@ -6,114 +6,18 @@
 use super::Core;
 use crate::backend::Backend;
 use crate::front_end::FrontEnd;
+use super::fonts::{fallback_fonts, find, font_definitions};
 use super::keys::{character, character_shortcut, mods, special_key};
 use super::menus::{PopupMenu, beside_in_bar, entries};
 use super::paint::{Grid, colors, paint_view, row};
 use super::tabs::show_tab_bar;
-use eframe::egui::{self, FontId, Rect, Stroke, Vec2};
+use eframe::egui::{self, FontData, FontId, Rect, Stroke, Vec2};
 use rsedit_core::{
-    Capabilities, Face, FrameSnapshot, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest,
-    MouseButton, MouseKind, TabBar, Theme, is_menu_separator,
+    Capabilities, Face, FrameSnapshot, MAX_FONT_SIZE, MIN_FONT_SIZE, Menu, MenuItem, MenuItemId,
+    MenuKind, MenuRequest, MouseButton, MouseKind, TabBar, Theme, WindowFont, is_menu_separator,
 };
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-
-/// The fonts of the system known to have what a monospace font lacks, kind
-/// by kind -- CJK, then symbols -- each with the files it may be in, in
-/// order. Only fonts of monochrome glyphs, the only ones egui draws.
-#[cfg(all(unix, not(target_os = "macos")))]
-const SYSTEM_FONTS: &[&[&str]] = &[
-    &[
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
-    ],
-    &[
-        "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
-        "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
-        "/usr/share/fonts/google-noto/NotoSansSymbols2-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
-    ],
-];
-#[cfg(target_os = "macos")]
-const SYSTEM_FONTS: &[&[&str]] = &[
-    &[
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/STHeiti Medium.ttc",
-    ],
-    &["/System/Library/Fonts/AppleSDGothicNeo.ttc"],
-    &["/System/Library/Fonts/Apple Symbols.ttf"],
-];
-#[cfg(windows)]
-const SYSTEM_FONTS: &[&[&str]] = &[
-    &[
-        r"C:\Windows\Fonts\msyh.ttc",
-        r"C:\Windows\Fonts\msgothic.ttc",
-        r"C:\Windows\Fonts\simsun.ttc",
-    ],
-    &[r"C:\Windows\Fonts\malgun.ttf"],
-    &[r"C:\Windows\Fonts\seguisym.ttf"],
-];
-#[cfg(not(any(unix, windows)))]
-const SYSTEM_FONTS: &[&[&str]] = &[];
-
-/// Returns the fallback fonts, in their order: FILES, as `--fallback-font`
-/// gave them, then of each kind of SYSTEM the first file EXISTS finds.
-pub(super) fn fallback_paths(
-    files: &[PathBuf],
-    system: &[&[&str]],
-    exists: impl Fn(&Path) -> bool,
-) -> Vec<PathBuf> {
-    let found = system
-        .iter()
-        .filter_map(|kind| kind.iter().map(Path::new).find(|path| exists(path)));
-    files
-        .iter()
-        .cloned()
-        .chain(found.map(Path::to_path_buf))
-        .collect()
-}
-
-/// Returns egui's fonts with the font of MAIN first among the monospace
-/// ones, when there is one, and those of FALLBACKS after it, or after egui's
-/// first, in their order and before egui's others; FALLBACKS also last among
-/// the proportional ones, for the menus.
-pub(super) fn font_definitions(
-    main: Option<Vec<u8>>,
-    fallbacks: Vec<Vec<u8>>,
-) -> egui::FontDefinitions {
-    let mut fonts = egui::FontDefinitions::default();
-    let monospace = fonts
-        .families
-        .entry(egui::FontFamily::Monospace)
-        .or_default();
-    if let Some(bytes) = main {
-        fonts
-            .font_data
-            .insert("user-mono".into(), egui::FontData::from_owned(bytes).into());
-        monospace.insert(0, "user-mono".into());
-    }
-    let after = monospace.len().min(1);
-    let mut names = Vec::new();
-    for (index, bytes) in fallbacks.into_iter().enumerate() {
-        let name = format!("fallback-{index}");
-        fonts
-            .font_data
-            .insert(name.clone(), egui::FontData::from_owned(bytes).into());
-        monospace.insert(after + index, name.clone());
-        names.push(name);
-    }
-    fonts
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default()
-        .extend(names);
-    fonts
-}
 
 /// The frame's size before the window has measured its grid: what the editor
 /// composes for until the first update resizes it.
@@ -147,10 +51,17 @@ impl FrontEnd for WindowFront {
 /// The editor in a window: what the window remembers between two updates.
 pub(super) struct EditorApp<K: Backend> {
     pub(super) core: K,
-    /// The size of the monospace font, which the − and + buttons of the menu
-    /// bar change: the whole window's. Ctrl with the wheel scales the text of
-    /// one buffer, which is the editor's to do.
+    /// The size of the monospace font: `gui-font-size`, and from there what
+    /// the − and + buttons of the menu bar make of it: the whole window's.
+    /// Ctrl with the wheel scales the text of one buffer, which is the
+    /// editor's to do.
     pub(super) font_size: f32,
+    /// The font the settings asked for, as this window last followed them.
+    pub(super) font: WindowFont,
+    /// Whether `--font` gave the font, which `gui-font-family` then leaves.
+    pub(super) font_given: bool,
+    /// The fonts for what the window's own has no glyph for.
+    pub(super) fallbacks: Vec<Arc<FontData>>,
     /// The frame's size in cells, as the editor was last told.
     pub(super) size: (usize, usize),
     /// What an input method is composing, drawn at the cursor until it is
@@ -205,13 +116,14 @@ pub(super) fn set_up_context(ctx: &egui::Context) {
 
 impl<K: Backend> EditorApp<K> {
     /// Returns the application for CORE, its window dark and drawn with FONT
-    /// when one is given, then with FALLBACK_FONTS and the system's fonts for
-    /// CJK and symbols where it has no glyph.
+    /// when one is given, or with the font `gui-font-family` names, then with
+    /// FALLBACK_FONTS_GIVEN and the system's fonts for CJK and symbols where
+    /// it has no glyph.
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         core: K,
         font: Option<PathBuf>,
-        fallback_fonts: Vec<PathBuf>,
+        fallback_fonts_given: Vec<PathBuf>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         set_up_context(&cc.egui_ctx);
         WindowFront {
@@ -219,20 +131,16 @@ impl<K: Backend> EditorApp<K> {
         }
         .start(&core);
         let main = font.map(std::fs::read).transpose()?;
-        let mut fallbacks = Vec::new();
-        for path in fallback_paths(&fallback_fonts, SYSTEM_FONTS, Path::exists) {
-            // A file given that cannot be read is an error; one of the
-            // system's, one font less.
-            match std::fs::read(&path) {
-                Ok(bytes) => fallbacks.push(bytes),
-                Err(error) if fallback_fonts.contains(&path) => return Err(error.into()),
-                Err(_) => {}
-            }
-        }
-        cc.egui_ctx.set_fonts(font_definitions(main, fallbacks));
-        Ok(Self {
+        let font_given = main.is_some();
+        let fallbacks = fallback_fonts(&fallback_fonts_given)?;
+        cc.egui_ctx
+            .set_fonts(font_definitions(main.map(FontData::from_owned), &fallbacks));
+        let mut app = Self {
             core,
-            font_size: 16.,
+            font_size: WindowFont::default().size,
+            font: WindowFont::default(),
+            font_given,
+            fallbacks,
             size: (0, 0),
             preedit: String::new(),
             dragging: false,
@@ -248,7 +156,36 @@ impl<K: Backend> EditorApp<K> {
             right_press: None,
             tab_bar: None,
             tab_wheel: 0.,
-        })
+        };
+        // What init.lisp asked for, from the first frame.
+        app.follow_font(&cc.egui_ctx);
+        Ok(app)
+    }
+
+    /// Draws, from the next frame of CTX on, with the font the settings ask
+    /// for, when they have changed since this window followed them last. A
+    /// family there is none of leaves the font as it is, and says so.
+    pub(super) fn follow_font(&mut self, ctx: &egui::Context) {
+        let font = self.core.window_font();
+        if font == self.font {
+            return;
+        }
+        if font.size != self.font.size {
+            self.font_size = font.size;
+        }
+        if font.families != self.font.families && !self.font_given {
+            let main = find(&font.families);
+            if main.is_none() && !font.families.is_empty() {
+                self.core.set_echo_message(&format!(
+                    "No font to draw with is called {}: see font-family-list",
+                    font.families.join(", ")
+                ));
+            } else {
+                ctx.set_fonts(font_definitions(main, &self.fallbacks));
+            }
+        }
+        self.font = font;
+        ctx.request_repaint();
     }
 
     /// Opens the menu REQUEST asks for as a popup: a context menu at its
@@ -335,7 +272,7 @@ impl<K: Backend> EditorApp<K> {
     /// Makes the text STEPS sizes larger, or smaller for a negative STEPS,
     /// within what can be read.
     pub(super) fn zoom(&mut self, steps: f32) {
-        self.font_size = (self.font_size + steps).clamp(8., 40.);
+        self.font_size = (self.font_size + steps).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
     }
 
     /// Draws the menu bar in UI, its menus resolved when one opens and
@@ -701,6 +638,7 @@ impl<K: Backend> eframe::App for EditorApp<K> {
             }
             self.core.tick();
         }
+        self.follow_font(ctx);
         if !self.core.is_running() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
@@ -739,7 +677,7 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                 let cell = ctx.fonts_mut(|fonts| {
                     Vec2::new(
                         fonts.glyph_width(&font, 'M').ceil().max(1.),
-                        fonts.row_height(&font).ceil() + 2.,
+                        fonts.row_height(&font).ceil() + self.font.line_spacing.round(),
                     )
                 });
                 let grid = Grid::new(area, cell);

@@ -262,4 +262,4 @@ KEYS IN THEME LIST MODE
     p  C-p  <up>            the one before, previewed
 
 SEE ALSO
-    configuration, modes, writing-modes, overlays
+    configuration, gui, modes, writing-modes, overlays

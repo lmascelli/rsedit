@@ -17,8 +17,8 @@ DESCRIPTION
     modules that can be read, edited and reloaded.
 
     A feature that can be written as a module is one, which is why dired,
-    the completion strip, electric-pair and this manual reader are all
-    Lisp.
+    the completion strip, the pairing of brackets and this manual reader
+    are all Lisp.
 
     This page is about starting the editor, and what it is made of. To
     learn to use it, read `tutorial', C-h m tutorial <ret>; `index' has the
@@ -85,8 +85,7 @@ MODULES
     completion           the strip that narrows as you type
     preview              C-x r t shows its replacement before you commit
     clipboard            kills also reach the system clipboard
-    electric-pair        closing delimiters that type themselves
-    show-paren           the bracket next to the cursor, drawn with its pair
+    parens               brackets closed as you type, and shown in pairs
     hl-line              M-x hl-line-mode, the current line highlighted
     subword              word movement and killing by identifier parts
     whitespace           the blanks at the ends of lines, drawn and cleaned
@@ -145,6 +144,10 @@ IN A WINDOW
     emoji in colour:
 
         rsedit --gui --font Iosevka.ttf --fallback-font NotoSansCJK.ttc
+
+    In init.lisp, `gui-font-family' names a font of the system to draw with
+    when there is no --font, and `gui-font-size' its size: see the `gui'
+    page.
 
     The window is the same editor: keys go through the same keymaps. While
     `menu-bar-mode' is on, its menu bar holds the menus the `menus' page

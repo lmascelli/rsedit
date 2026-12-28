@@ -2,6 +2,10 @@ NAME
     pairs - brackets and quotes, closed as you type and shown together
 
 SYNOPSIS
+    (parens-mode &optional ARG)
+    (global-parens-mode &optional ARG)
+    (parens-enable MODE)
+
     (electric-pair-mode &optional ARG)
     (global-electric-pair-mode &optional ARG)
     (electric-pair-enable MODE)
@@ -11,7 +15,9 @@ SYNOPSIS
     (electric-pair-delete-char &optional N)
     electric-pair-skip-self
     electric-pair-open-newline-between-pairs
+    electric-pair-region-quotes
     electric-pair-blanks
+    (electric-pair-around TYPED)
 
     (show-paren-mode &optional ARG)
     (global-show-paren-mode &optional ARG)
@@ -21,6 +27,9 @@ DESCRIPTION
     puts in its partner as well, in the modes that ask for it; and the
     bracket next to the cursor is drawn with the one it pairs with, in
     every buffer you edit.
+
+    Each is a minor mode, `electric-pair-mode' and `show-paren-mode', and
+    M-x parens-mode turns the two on and off together: see BOTH TOGETHER.
 
     Moving over what a pair encloses, and killing it, is C-M-f, C-M-u and
     C-M-k: see the `moving' and `killing' pages.
@@ -64,8 +73,12 @@ TYPING A PAIR
     does it, and point ends after the one you typed: ( leaves it before the
     text enclosed, ) after it. After a quote it stays at the end of the
     region where it was. This is so in strings and comments too, and for
-    quotes in a mode that does not pair them. With a count, C-u 2 [ puts two
-    pairs. With `overwrite-mode' on, a bracket overwrites as any character.
+    quotes in a mode that does not pair them. The double quote goes around
+    the region even in a mode of prose, where it is a character like any
+    other, as in Markdown: `electric-pair-region-quotes' lists the quotes
+    that do, beside those of the mode's own strings. With a count, C-u 2 [
+    puts two pairs. With `overwrite-mode' on, a bracket overwrites as any
+    character.
 
     The pairs are the mode's, the same ones C-M-f follows. Pairing is the
     minor mode `electric-pair-mode', on in the buffers of fundamental-mode
@@ -122,6 +135,18 @@ SEEING WHICH BRACKETS PAIR
 
         (buffer-put 'show-paren-under-cursor t)
 
+BOTH TOGETHER
+    M-x parens-mode turns pairing and the drawing of pairs both off in the
+    buffer you are in when both are on, and both on otherwise. With an
+    argument it says which: C-u M-x parens-mode is on, C-u - 1 M-x
+    parens-mode off. At a prompt, where nothing is paired, it is about the
+    drawing alone. M-x global-parens-mode does the same in every buffer,
+    those open and those to come. Each half keeps its own command, for when
+    you want one without the other.
+
+    From Lisp, (parens-enable MODE) turns both on in the buffers of a major
+    mode, as `electric-pair-enable' does for pairing.
+
 EXAMPLES
     What the keys do, with | where the cursor is:
 
@@ -142,18 +167,24 @@ EXAMPLES
         (dolist (mode '(python-mode c-mode cpp-mode bash-mode))
           (electric-pair-enable mode))
 
-    Pair them in every buffer, whatever its mode:
+    Pair them, and draw the pairs, in every buffer, whatever its mode:
 
-        (global-electric-pair-mode 1)
+        (global-parens-mode 1)
+
+    In Markdown, put quotes and code marks around the region too: select a
+    word and type ` or ".
+
+        (electric-pair-enable 'markdown-mode)
+        (setq electric-pair-region-quotes '("\"" "'" "`"))
 
     Keep every closing bracket you type, even next to one already there:
 
         (setq electric-pair-skip-self nil)
 
-    Never pair anything, in any buffer: leave the module out, before the
-    line that loads the others in init.lisp:
+    Never pair anything, in any buffer, after the line that loads the
+    modules in init.lisp:
 
-        (setq default-configuration-skip '(electric-pair))
+        (set-minor-mode-policy 'electric-pair-mode 'deny :role 'editing)
 
     Stop drawing the bracket paired with the one at the cursor, in every
     buffer:

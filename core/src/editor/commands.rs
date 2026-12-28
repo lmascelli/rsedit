@@ -50,14 +50,30 @@ impl<B: BufferTrait> EditorState<B> {
             items.push(ELispExp::number(arg.count() as f64));
             ast = ELispExp::form(items);
         }
-        if let Some(name) = this_command
+        // An expression bound to a key, `'(shift-select 'forward-char)`, is a
+        // list, and names no command: its head is what can be remapped, and
+        // the command put in its place is named.
+        let original_command = this_command.clone().or_else(|| match &ast {
+            ELispExp::Cons(pair) => match &pair.car {
+                ELispExp::Symbol(name) => Some(name.clone()),
+                _ => None,
+            },
+            _ => None,
+        });
+        if let Some(name) = original_command
             .as_ref()
             .and_then(|name| self.remapped_command(name))
         {
-            if !collects_arguments && let ELispExp::Form(items) = &ast {
-                let mut items = items.to_vec();
-                items[0] = ELispExp::Symbol(name.clone());
-                ast = ELispExp::form(items);
+            match &ast {
+                ELispExp::Form(items) if !collects_arguments => {
+                    let mut items = items.to_vec();
+                    items[0] = ELispExp::Symbol(name.clone());
+                    ast = ELispExp::form(items);
+                }
+                ELispExp::Cons(pair) => {
+                    ast = ELispExp::cons(ELispExp::Symbol(name.clone()), pair.cdr.clone());
+                }
+                _ => {}
             }
             this_command = Some(name);
         }
@@ -78,14 +94,16 @@ impl<B: BufferTrait> EditorState<B> {
         // What `this-command` says while the command and the hooks after it
         // run, as in Emacs: a hook on `post-self-insert-hook` can then tell
         // Return's newline from a typed character.
-        crate::feature::minibuffer::setq(
-            env,
-            THIS_COMMAND,
-            match &this_command {
+        for (variable, command) in [
+            (THIS_COMMAND, &this_command),
+            (THIS_ORIGINAL_COMMAND, &original_command),
+        ] {
+            let value = match command {
                 Some(name) => ELispExp::Symbol(name.clone()),
                 None => ELispExp::nil(),
-            },
-        );
+            };
+            crate::feature::minibuffer::setq(env, variable, value);
+        }
 
         // Forgotten before the command, so that what a refusal before it left
         // is not said after it.

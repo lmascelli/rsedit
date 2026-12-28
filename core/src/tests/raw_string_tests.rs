@@ -36,7 +36,7 @@ mod tests {
             include_str!("../../lisp/base/debug.lisp"),
             include_str!("../../lisp/base/indent.lisp"),
             include_str!("../../lisp/languages/rust-mode.lisp"),
-            include_str!("../../lisp/features/electric-pair.lisp"),
+            include_str!("../../lisp/features/parens.lisp"),
         ] {
             eval_str(source, &env, &ctx).expect("loading the shipped lisp");
         }

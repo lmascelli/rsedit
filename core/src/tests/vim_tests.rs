@@ -1467,7 +1467,7 @@ mod tests {
     fn editor_with_parens(text: &str) -> (Ctx, Arc<Env<Ctx>>) {
         let (ctx, env) = editor(text);
         run(
-            include_str!("../../lisp/features/show-paren.lisp"),
+            include_str!("../../lisp/features/parens.lisp"),
             &env,
             &ctx,
         );

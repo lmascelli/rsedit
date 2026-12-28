@@ -49,6 +49,7 @@ mod file_attributes;
 pub(crate) mod filesystem;
 pub(crate) mod fill;
 mod folds;
+mod fonts;
 mod fuzzy;
 mod grammar;
 mod help;
@@ -221,6 +222,7 @@ pub fn install_primitives<B: BufferTrait>(
     tabs::install(&into);
     terminals::install(&into);
     text_scale::install(&into);
+    fonts::install(&into);
     theme::install(&into);
     undo::install(&into);
     verbs::install(&into);

@@ -315,11 +315,11 @@ mod tests {
     fn editor_with_pairs() -> (Ctx, Arc<Env<Ctx>>) {
         let (ctx, env) = editor();
         eval_str(
-            include_str!("../../lisp/features/electric-pair.lisp"),
+            include_str!("../../lisp/features/parens.lisp"),
             &env,
             &ctx,
         )
-        .expect("loading electric-pair.lisp");
+        .expect("loading parens.lisp");
         (ctx, env)
     }
 

@@ -1,7 +1,8 @@
-//! `electric-pair.lisp`, and the `post-self-insert-hook` it hangs off, which
-//! runs for a typed character and not for a paste.
+//! `parens.lisp`: pairing, `parens-mode` over the two modes, and the
+//! `post-self-insert-hook` pairing hangs off, which runs for a typed character
+//! and not for a paste.
 //!
-//! Design: `doc/architettura-editor.typ, <mod-electric-pair>`.
+//! Design: `doc/architettura-editor.typ, <mod-parens>`.
 #[cfg(test)]
 mod tests {
     use crate::buffer::{BufferTrait, gap_buffer::GapBuffer};
@@ -37,7 +38,7 @@ mod tests {
             include_str!("../../lisp/base/commands.lisp"),
             include_str!("../../lisp/base/debug.lisp"),
         ];
-        let module = include_str!("../../lisp/features/electric-pair.lisp");
+        let module = include_str!("../../lisp/features/parens.lisp");
         for source in base.iter().chain(sources).chain([&module]) {
             eval_str(source, &env, &ctx).expect("loading the shipped lisp");
         }
@@ -777,5 +778,117 @@ mod tests {
         run("(goto-char (point-max)) (insert \" \")", &env, &ctx);
         ctx.handle_key_event(KeyEvent::new(KeyCode::Char('(')), &env);
         assert_eq!(contents(&ctx), "a foox b ()");
+    }
+
+    /// A buffer in a mode of prose, where a quote is punctuation, with pairing
+    /// on.
+    fn prose(env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        run(
+            r#"(make-mode 'prose-mode)
+               (set-syntax-entry 'prose-mode "\"" 'punctuation)
+               (electric-pair-enable 'prose-mode)
+               (buffer-create "prose" 'prose-mode)
+               (switch-to-buffer "prose")"#,
+            env,
+            ctx,
+        );
+    }
+
+    #[test]
+    fn a_quote_encloses_the_region_where_it_delimits_no_string() {
+        for (mark, at, after) in [(2, 5, 7), (5, 2, 3)] {
+            let (ctx, env) = editor();
+            prose(&env, &ctx);
+            press_over("a foo b", mark, at, '"', &env, &ctx);
+            assert_eq!(contents(&ctx), "a \"foo\" b", "from {mark} to {at}");
+            assert_eq!(point(&ctx), after, "from {mark} to {at}");
+        }
+        // With no region it is typed as ever there.
+        let (ctx, env) = editor();
+        prose(&env, &ctx);
+        press_over("a ", 2, 2, '"', &env, &ctx);
+        assert_eq!(contents(&ctx), "a \"");
+    }
+
+    #[test]
+    fn electric_pair_region_quotes_says_which_quotes_enclose() {
+        let (ctx, env) = editor();
+        prose(&env, &ctx);
+        run(r#"(setq electric-pair-region-quotes '("`"))"#, &env, &ctx);
+        press_over("a foo b", 2, 5, '`', &env, &ctx);
+        assert_eq!(contents(&ctx), "a `foo` b");
+        press_over("a foo b", 2, 5, '"', &env, &ctx);
+        assert_eq!(contents(&ctx), "a foo\" b");
+    }
+
+    /// Whether pairing and the drawing of pairs are on in the current buffer.
+    fn both(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> (bool, bool) {
+        (
+            run("(minor-mode-p 'electric-pair-mode)", env, ctx).is_truthy(),
+            run("(minor-mode-p 'show-paren-mode)", env, ctx).is_truthy(),
+        )
+    }
+
+    #[test]
+    fn parens_mode_turns_the_two_modes_on_and_off_together() {
+        let (ctx, env) = editor();
+        assert_eq!(both(&env, &ctx), (true, true));
+        run("(parens-mode)", &env, &ctx);
+        assert_eq!(both(&env, &ctx), (false, false));
+        run("(parens-mode)", &env, &ctx);
+        assert_eq!(both(&env, &ctx), (true, true));
+        // One of the two on: both, not the other way round for each.
+        run("(show-paren-mode -1) (parens-mode)", &env, &ctx);
+        assert_eq!(both(&env, &ctx), (true, true));
+        run("(parens-mode 1)", &env, &ctx);
+        assert_eq!(both(&env, &ctx), (true, true));
+        run("(parens-mode -1)", &env, &ctx);
+        assert_eq!(both(&env, &ctx), (false, false));
+    }
+
+    #[test]
+    fn global_parens_mode_reaches_every_buffer_and_those_to_come() {
+        let (ctx, env) = editor();
+        run(
+            r#"(make-mode 'other-mode)
+               (buffer-create "open" 'other-mode)
+               (global-parens-mode 1)
+               (buffer-create "new" 'other-mode)"#,
+            &env,
+            &ctx,
+        );
+        for name in ["open", "new"] {
+            run(&format!("(switch-to-buffer {name:?})"), &env, &ctx);
+            assert_eq!(both(&env, &ctx), (true, true), "{name}");
+        }
+        run("(global-parens-mode)", &env, &ctx);
+        for name in ["open", "new"] {
+            run(&format!("(switch-to-buffer {name:?})"), &env, &ctx);
+            assert_eq!(both(&env, &ctx), (false, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn parens_enable_turns_both_on_in_the_buffers_of_a_mode() {
+        let (ctx, env) = editor();
+        run(
+            r#"(global-show-paren-mode -1)
+               (make-mode 'other-mode)
+               (buffer-create "open" 'other-mode)
+               (parens-enable 'other-mode)
+               (buffer-create "new" 'other-mode)"#,
+            &env,
+            &ctx,
+        );
+        for name in ["open", "new"] {
+            run(&format!("(switch-to-buffer {name:?})"), &env, &ctx);
+            assert_eq!(both(&env, &ctx), (true, true), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_two_modules_parens_was_made_of_can_still_be_required() {
+        let (ctx, env) = editor();
+        run("(require 'electric-pair) (require 'show-paren)", &env, &ctx);
     }
 }

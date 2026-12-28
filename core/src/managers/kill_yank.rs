@@ -45,6 +45,18 @@ impl KillYank {
         } else {
             self.ring.push(text);
         }
+        self.killed(to_clipboard);
+    }
+
+    /// Saves TEXT as killed text in the place of the newest entry; the rest as
+    /// [`Self::kill`].
+    pub fn replace_kill(&mut self, text: String, to_clipboard: bool) {
+        self.ring.replace(text);
+        self.killed(to_clipboard);
+    }
+
+    /// Notes that this command killed, and what the clipboard is owed.
+    fn killed(&mut self, to_clipboard: bool) {
         self.killed_this = true;
         if to_clipboard && let Some(current) = self.ring.current() {
             self.pending_clipboard = Some(current.to_string());

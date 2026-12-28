@@ -1,8 +1,8 @@
 //! What the screen shows, apart from any front end: the windows and how they
 //! share the frame, how one is composed into rows, highlights, a gutter and a
 //! status line, the findings drawn over a buffer, the faces and the theme, the menus, the rows of
-//! the echo area, the frame a front end draws, what a front end can draw, and
-//! how large a buffer's scaled text is drawn.
+//! the echo area, the frame a front end draws, what a front end can draw, how
+//! large a buffer's scaled text is drawn, and the font of a window.
 //!
 //! Design: `doc/architettura-editor.typ, <frame>`.
 mod compose;
@@ -23,6 +23,7 @@ mod text_scale;
 pub mod visibility;
 pub(crate) mod visual_lines;
 pub mod width;
+mod window_font;
 mod windows;
 
 #[cfg(test)]
@@ -60,6 +61,11 @@ pub use front_end::Capabilities;
 pub use gutter::{GutterCell, GutterSpec, LineNumbers};
 pub use menu::{
     MENU_SEPARATOR, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest, is_menu_separator,
+};
+pub(crate) use window_font::font_families;
+pub use window_font::{
+    DEFAULT_FONT_SIZE, DEFAULT_LINE_SPACING, FontFamily, MAX_FONT_SIZE, MAX_LINE_SPACING,
+    MIN_FONT_SIZE, WindowFont, provide_fonts,
 };
 pub(crate) use windows::split_rects;
 pub use windows::{

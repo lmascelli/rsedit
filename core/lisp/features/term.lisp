@@ -5,6 +5,7 @@
 ;;; here, C-x and M-x; C-q sends the next key whatever it is. The title the
 ;;; program sets names the buffer, the directory it says it is in becomes the
 ;;; buffer's, and a shell function may call the Lisp functions allowed it.
+;;; C-V, C-S-v, pastes the latest kill into the program.
 ;;; In the copy C-c C-p and C-c C-n go from prompt to prompt, and Return opens
 ;;; the link point is on.
 ;;; User manual: the `term' page.
@@ -266,6 +267,16 @@ term-mode."
        (clear-transient-keymap)
        (term-send-key keys name)))))
 
+(defcommand term-paste () nil
+  "(term-paste): Give the program of the current buffer's terminal the latest
+kill, as a paste: C-V, which is C-S-v, in term-mode. What another program put
+in the system clipboard comes with the paste of the window, or of the terminal
+the editor runs in, on the same key, and goes to the program too."
+  (let ((text (current-kill)))
+    (cond ((null text) (message "Kill ring is empty"))
+          ((not (term-send-string text (term--name)))
+           (message "No program is reading here")))))
+
 (defcommand term-enter-copy-mode () nil
   "(term-enter-copy-mode): Show the scrollback and the screen of the current
 buffer's terminal, as they are now, in its copy, to search, select and copy:
@@ -355,6 +366,8 @@ term-copy-mode."
 (define-key 'term-mode "C-c C-c" 'term-interrupt)
 (define-key 'term-mode "C-c C-t" 'term-enter-copy-mode)
 (define-key 'term-mode "C-q" 'term-send-next-key)
+;; C-S-v, as terminals have it: C-v is a key of the shell and of vim.
+(define-key 'term-mode "C-V" 'term-paste)
 (define-key 'term-copy-mode "q" 'term-copy-quit)
 (define-key 'term-copy-mode "C-c C-p" 'term-previous-prompt)
 (define-key 'term-copy-mode "C-c C-n" 'term-next-prompt)

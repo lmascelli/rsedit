@@ -80,6 +80,16 @@ impl KillRing {
         }
     }
 
+    /// Puts TEXT in the place of the most recent entry, or starts one if the
+    /// ring is empty.
+    pub fn replace(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        self.entries.pop_front();
+        self.push(text);
+    }
+
     /// Returns what `yank` would insert, or `None` when nothing has been
     /// killed.
     pub fn current(&self) -> Option<&str> {

@@ -1,13 +1,54 @@
-;;; electric-pair --- closing delimiters that type themselves.
+;;; parens --- brackets and quotes: closed as you type, and shown in pairs.
 ;;;
-;;; Typing an opening delimiter inserts its partner, typing the closing one
-;;; steps over it, typing either with the region active puts the pair around
-;;; it, and deleting from the middle of an empty pair deletes both, in the
-;;; buffers where the minor mode `electric-pair-mode' is on.
+;;; Two minor modes, and one command over both. `electric-pair-mode': typing
+;;; an opening delimiter inserts its partner, typing the closing one steps over
+;;; it, typing either with the region active puts the pair around it, and
+;;; deleting from the middle of an empty pair deletes both. `show-paren-mode':
+;;; the bracket next to point is drawn with the one it pairs with, by the
+;;; editor, in the window with the keyboard. `parens-mode' turns the two on and
+;;; off together.
 ;;; User manual: the `pairs' page.
-;;; Design: `doc/architettura-editor.typ, <mod-electric-pair>`.
+;;; Design: `doc/architettura-editor.typ, <mod-parens>`.
+;;;
+;;; Sections:
+;;;   Showing the pair
+;;;   Pairing as you type
+;;;   Looking around point
+;;;   Around the region
+;;;   The hook
+;;;   Return inside an empty pair
+;;;   Deleting
+;;;   Turning pairing on
+;;;   The two together
 
 (require 'commands)
+(require 'debug)
+
+;; ---------------------------------------------------------------------------
+;; Showing the pair
+;; ---------------------------------------------------------------------------
+
+(define-minor-mode show-paren-mode nil
+  "Draw the bracket next to point with the one it pairs with, in the current
+buffer: on, off, or the other way with no argument. On in every buffer unless
+turned off.
+
+Example:
+  (show-paren-mode -1)")
+
+;; The rules of the roles: see the `writing-minor-modes' page, BUFFER ROLES.
+;; A prompt shows the pairs of what is typed at it, an expression for M-:
+;; above all.
+(minor-mode--distributed-policy 'show-paren-mode 'allow 'prompt)
+
+(define-globalized-minor-mode global-show-paren-mode show-paren-mode nil
+  "Turn `show-paren-mode' on in every buffer, or off in all of them.
+The buffers to come follow; with no argument, the other way from how it is. On
+unless turned off." t)
+
+;; ---------------------------------------------------------------------------
+;; Pairing as you type
+;; ---------------------------------------------------------------------------
 
 (define-minor-mode electric-pair-mode nil
   "Pair delimiters in the current buffer: typing an opening one inserts its
@@ -65,6 +106,28 @@ rather than inserting a second.")
 ;; Around the region
 ;; ---------------------------------------------------------------------------
 
+(defvar electric-pair-region-quotes '("\"")
+  "The quotes that go around the region when typed with one active even where
+the major mode does not take them for the delimiters of a string, as in prose:
+a list of one-character strings. The mode's own do in any case.
+
+Example:
+  (setq electric-pair-region-quotes '(\"\\\"\" \"'\" \"`\"))")
+
+(defun electric-pair-around (typed)
+  "The pair the delimiter TYPED, a string, puts around a region, as (OPENER .
+CLOSER), or nil when it puts none."
+  (let ((class (syntax-class typed)))
+    (cond ((or (eq class 'string) (member typed electric-pair-region-quotes))
+           (cons typed typed))
+          ((eq class 'open)
+           (let ((closer (matching-delimiter typed)))
+             (and closer (cons typed closer))))
+          ((eq class 'close)
+           (let ((opener (matching-delimiter typed)))
+             (and opener (cons opener typed))))
+          (t nil))))
+
 (defvar electric-pair--region nil
   "The region active as the character being typed came, as (POINT . MARK), or
 nil when there was none.")
@@ -90,24 +153,22 @@ done, when what was typed is no delimiter."
          ;; More than one with a count, none with a count of 0.
          (count (- (point) here))
          (typed (electric-pair--char-before))
-         (class (and typed (> count 0) (syntax-class typed)))
-         (partner (cond ((eq class 'string) typed)
-                        ((member class '(open close)) (matching-delimiter typed))
-                        (t nil))))
-    (if partner
+         (pair (and typed (> count 0) (electric-pair-around typed))))
+    (if pair
         (let* ((start (min here (cdr region)))
                (end (max here (cdr region)))
-               (closing (eq class 'close))
+               (quote (string= (car pair) (cdr pair)))
+               (closing (and (not quote) (string= typed (cdr pair))))
                (after-opener (+ start count))
                (after-closer (+ end count count)))
           (delete-region here (point))
           (goto-char end)
-          (insert (make-string count (if closing typed partner)))
+          (insert (make-string count (cdr pair)))
           (goto-char start)
-          (insert (make-string count (if closing partner typed)))
+          (insert (make-string count (car pair)))
           ;; Point after the half typed, as in Emacs; the two quotes are the
           ;; same, and point stays at the end it was.
-          (goto-char (if (or closing (and (eq class 'string) (= here end)))
+          (goto-char (if (or closing (and quote (= here end)))
                          after-closer
                          after-opener))
           t)
@@ -345,7 +406,7 @@ does in Emacs."
   (electric-pair--delete (or n 1) nil 'delete-char))
 
 ;; ---------------------------------------------------------------------------
-;; Turning it on
+;; Turning pairing on
 ;; ---------------------------------------------------------------------------
 
 (add-hook 'electric-pair-mode "pre-command-hook" 'electric-pair--note-region)
@@ -381,6 +442,68 @@ Example:
   "Turn `electric-pair-mode' on in every buffer, or off in all of them.
 The buffers to come follow; with no argument, the other way from how it is.")
 
+;; ---------------------------------------------------------------------------
+;; The two together
+;; ---------------------------------------------------------------------------
+;;
+;; No third minor mode, which could be on with one of the two off: whether the
+;; two are on is asked of them.
 
-(log "electric-pair loaded")
+(defconst parens--modes '(electric-pair-mode show-paren-mode)
+  "The minor modes `parens-mode' turns on and off.")
+
+(defcommand parens-mode (&optional arg) ("P")
+  "Pair delimiters as you type, `electric-pair-mode', and draw the bracket next
+to point with its partner, `show-paren-mode', in the current buffer: both on,
+or both off. With no argument, off when both are on, and on otherwise; with a
+positive one on, with zero or a negative one off. One the buffer's role does
+not admit is left out, as pairing is at a prompt.
+
+Example:
+  (add-hook 'python-mode \"major-mode-hook\" (lambda () (parens-mode 1)))"
+  (let ((modes (seq-filter (lambda (mode) (null (minor-mode-refusal mode)))
+                           parens--modes)))
+    (if (null modes)
+        (message "%s" (minor-mode-refusal 'show-paren-mode))
+        (let ((wanted (if (null arg)
+                          (not (seq-every-p 'minor-mode-p modes))
+                          (minor-mode-wanted-p 'show-paren-mode arg))))
+          (dolist (mode modes)
+            (if wanted (minor-mode-on mode) (minor-mode-off mode)))
+          (message "parens-mode %s" (if wanted "on" "off"))))))
+
+(defcommand global-parens-mode (&optional arg) ("P")
+  "Turn `global-electric-pair-mode' and `global-show-paren-mode' both on, or
+both off: in every buffer, those open and those to come. With no argument, off
+when both are on, and on otherwise; with a positive one on, with zero or a
+negative one off.
+
+Example:
+  (global-parens-mode 1)"
+  (let* ((wanted (if (null arg)
+                     (not (and global-electric-pair-mode global-show-paren-mode))
+                     (minor-mode-wanted-p 'show-paren-mode arg)))
+         (each (if wanted 1 -1)))
+    (global-electric-pair-mode each)
+    (global-show-paren-mode each)
+    (message "global-parens-mode %s" (if wanted "on" "off"))))
+
+(defun parens-enable (mode)
+  "Turn both `electric-pair-mode' and `show-paren-mode' on in the buffers of
+MODE, those open and those to come, as `electric-pair-enable' does the first:
+for `show-paren-mode', which starts on everywhere, this counts where
+`global-show-paren-mode' is off.
+
+Example:
+  (parens-enable 'python-mode)"
+  (electric-pair-enable mode)
+  (minor-mode-enable 'show-paren-mode mode)
+  (dolist (name (all-buffer-names))
+    (if (eq (major-mode name) mode)
+        (minor-mode-on 'show-paren-mode name))))
+
+(log "parens loaded")
+;; The two modules this one was made of, for the configurations that name them.
 (provide 'electric-pair)
+(provide 'show-paren)
+(provide 'parens)

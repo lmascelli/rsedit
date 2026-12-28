@@ -5,8 +5,17 @@ SYNOPSIS
     (mc/mark-next-like-this)
     (mc/mark-previous-like-this)
     (mc/mark-all-like-this)
+    (mc/skip-to-next-like-this)
+    (mc/skip-to-previous-like-this)
+    (mc/unmark-next-like-this)
+    (mc/unmark-previous-like-this)
+    (mc/mark-all-in-region TEXT)
     (mc/edit-lines)
+    (mc/edit-beginnings-of-lines)
+    (mc/edit-ends-of-lines)
+    (mc/insert-numbers &optional N)
     (mc/clear)
+    mc/cmds-to-run-for-all
 
 DESCRIPTION
     A cursor at each of several places: what you type goes in at all of
@@ -25,20 +34,54 @@ SELECTING OCCURRENCES
     occurrence stays primary. Matching uses literal text and follows
     case-fold-search. Matches do not wrap or overlap.
 
+    An occurrence to leave as it is: C-c m N goes on to the next and takes
+    the cursor from the one it was on, and C-c m P does so backwards. C-c m
+    u takes away the last cursor, when C-c m n went one too far, and C-c m U
+    the first.
+
+    C-c m r asks for a text and selects each place it is at in the region.
+
 EDITING LINES
     Select a region and press C-c m l to place a cursor at point's character
     column on every line it reaches. Short and empty lines get a cursor at
     their end. A region ending at the start of a line excludes that line.
+    C-c m C-a puts the cursors at the start of the lines instead, and C-c m
+    C-e at their ends.
 
 EDITING TOGETHER
     Typing, paste, C-y, Return, Backspace and Delete act at every cursor.
-    Typing and pasting replace the active selections. The arrow keys,
-    Home and End, and the usual character, word and line motions move the
-    whole set. Line motions use logical lines. Coincident cursors merge.
-    Each simultaneous edit takes one undo step. Return inserts literal
-    newlines, and typing has no automatic pairing, indentation or filling
-    while multiple cursors are active.
+    Typing and pasting replace the active selections; with
+    `electric-pair-mode' on, a bracket or a quote goes around each instead,
+    as the `pairs' page says of one. Each simultaneous edit takes one undo
+    step. Return inserts literal newlines, and typing where nothing is
+    selected has no automatic pairing, indentation or filling while multiple
+    cursors are active.
 
+    The arrow keys, Home and End, and the character, word, line, paragraph
+    and expression motions move the whole set. Line motions use logical
+    lines, and each cursor keeps its column over a line too short for it.
+    Coincident cursors merge.
+
+    With Shift held, the motion keys select at every cursor. C-<space>
+    starts a selection at each, which the motions then extend, and C-x C-x
+    goes to its other end.
+
+    M-u, M-l and M-c, C-t and M-t, M-<space> and M-\, C-o, M-^, <tab> and
+    M-; run once at each cursor: they are the commands of
+    `mc/cmds-to-run-for-all', where you can add your own. A command that
+    fails at one cursor leaves that one where it is.
+
+    C-c m i inserts a number at each cursor, 0 at the first and one more at
+    each after it; C-u 1 C-c m i starts from 1.
+
+KILLING AND YANKING
+    C-k, M-d, M-<backspace>, C-M-k and the other kills take from every
+    cursor what they take from one, C-w and M-w every selection. C-y then
+    gives each cursor back what it killed, as long as there are as many
+    cursors as there were. Elsewhere, and after C-g, the same kill is one
+    text, with a line for each cursor.
+
+ENDING
     C-g or C-c m e ends the session. The cursor set belongs to its buffer.
     A command outside the supported set runs as usual and ends the session
     if it moves point, changes the primary selection or edits that buffer.
@@ -72,6 +115,23 @@ EXAMPLES
 
         C-c m l  C-a  M-f  :  C-g
 
+    Swap the two halves of each line, with the lines selected: kill the
+    first word at each cursor, and yank it at the end.
+
+        C-c m C-a  M-d  C-d  C-e  <space>  C-y  C-g
+
+        ann smith       smith ann
+        bob jones       jones bob
+
+    Number a list, with its lines selected:
+
+        C-c m C-a  C-u 1 C-c m i  .  <space>  C-g
+
+    Run a command of your own at every cursor, in init.lisp:
+
+        (with-eval-after-load 'multiple-cursors
+          (push 'surround-word mc/cmds-to-run-for-all))
+
     From Lisp, select every copy of the symbol at point:
 
         (mc/mark-all-like-this)
@@ -80,8 +140,16 @@ KEYS
     C-c m n                 mc/mark-next-like-this
     C-c m p                 mc/mark-previous-like-this
     C-c m a                 mc/mark-all-like-this
+    C-c m N                 mc/skip-to-next-like-this
+    C-c m P                 mc/skip-to-previous-like-this
+    C-c m u                 mc/unmark-next-like-this
+    C-c m U                 mc/unmark-previous-like-this
+    C-c m r                 mc/mark-all-in-region
     C-c m l                 mc/edit-lines
+    C-c m C-a               mc/edit-beginnings-of-lines
+    C-c m C-e               mc/edit-ends-of-lines
+    C-c m i                 mc/insert-numbers
     C-c m e                 mc/clear
 
 SEE ALSO
-    editing, killing, keymaps, rectangles
+    editing, killing, pairs, keymaps, rectangles, macros

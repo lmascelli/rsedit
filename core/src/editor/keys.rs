@@ -741,8 +741,9 @@ impl<B: BufferTrait> EditorState<B> {
     /// The terminal says a paste is a paste, and typed key by key it would be
     /// undone a character at a time, and paired bracket by bracket. At a
     /// password prompt TEXT goes into the password instead, without its line
-    /// breaks; while a question has its buttons up it goes nowhere, as a key
-    /// that is no answer does not.
+    /// breaks; in a terminal's buffer, whose text is never shown, to the
+    /// program, as its keys do; while a question has its buttons up it goes
+    /// nowhere, as a key that is no answer does not.
     pub fn handle_paste(&self, text: String, env: &Arc<Env<EditorState<B>>>) {
         if text.is_empty() {
             return;
@@ -763,9 +764,13 @@ impl<B: BufferTrait> EditorState<B> {
             std::borrow::Cow::Owned(normalized) => normalized,
             std::borrow::Cow::Borrowed(_) => text,
         };
+        let command = match self.current_terminal() {
+            Some(_) => "term-send-string",
+            None => "insert-pasted-text",
+        };
         self.run_command_form(
             ELispExp::form(vec![
-                ELispExp::symbol("insert-pasted-text".into()),
+                ELispExp::symbol(command.into()),
                 ELispExp::string(text),
             ]),
             env,

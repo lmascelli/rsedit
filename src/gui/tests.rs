@@ -7,7 +7,8 @@
 use super::Core;
 use crate::backend::{Backend, Local};
 use crate::front_end::FrontEnd;
-use super::app::{EditorApp, WindowFront, fallback_paths, font_definitions, set_up_context};
+use super::app::{EditorApp, WindowFront, set_up_context};
+use super::fonts::{fallback_paths, font_definitions};
 use super::keys::{character_shortcut, special_key};
 use super::menus::beside_in_bar;
 use super::paint::{Grid, colors, paint_view, text_format, underline};
@@ -15,7 +16,7 @@ use super::tabs::{CLOSE, PADDING, show_tab_bar};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use rsedit_core::{
     Color, ELispExp, FrameSnapshot, GapBuffer, KeyCode, KeyModifiers, Parser, Style, TabBar,
-    TabBarAction, TabId, Theme, UnderlineStyle, create_global_env, eval,
+    TabBarAction, TabId, Theme, UnderlineStyle, WindowFont, create_global_env, eval,
 };
 use std::path::PathBuf;
 
@@ -354,6 +355,9 @@ fn app() -> EditorApp<Local<'static, GapBuffer>> {
     EditorApp {
         core: editor(),
         font_size: 16.,
+        font: WindowFont::default(),
+        font_given: false,
+        fallbacks: Vec::new(),
         size: (100, 32),
         preedit: String::new(),
         dragging: false,
@@ -1139,6 +1143,37 @@ fn ctrl_and_the_wheel_scale_the_text_of_the_buffer_under_the_pointer() {
 }
 
 #[test]
+fn the_window_follows_the_font_the_settings_ask_for() {
+    let mut app = app();
+    let ctx = egui::Context::default();
+    expression(&app.core, "(setq gui-font-size 20)");
+    expression(&app.core, "(setq gui-line-spacing 7)");
+    app.follow_font(&ctx);
+    assert_eq!((app.font_size, app.font.line_spacing), (20., 7.));
+
+    // The buttons change the size from there, and it stays changed until the
+    // setting changes again.
+    app.zoom(1.);
+    let zoomed = app.font_size;
+    assert!(zoomed > 20.);
+    expression(&app.core, "(setq gui-line-spacing 3)");
+    app.follow_font(&ctx);
+    assert_eq!(app.font_size, zoomed);
+
+    // A family there is not is said, once, and the font stays.
+    expression(&app.core, "(setq gui-font-family \"No Such Font\")");
+    app.follow_font(&ctx);
+    assert!(
+        frame(&app.core).echo_area.join("").contains("No Such Font"),
+        "{:?}",
+        frame(&app.core).echo_area
+    );
+    expression(&app.core, "(message \"\")");
+    app.follow_font(&ctx);
+    assert!(!frame(&app.core).echo_area.join("").contains("No Such Font"));
+}
+
+#[test]
 fn ctrl_and_plus_scale_the_buffer_and_do_not_zoom_the_window() {
     let mut app = app();
     app.core
@@ -1481,7 +1516,8 @@ fn gui_fallback_fonts_follow_the_main_one_in_their_order_then_the_systems() {
     );
 
     let egui_own = egui::FontDefinitions::default().families[&egui::FontFamily::Monospace].clone();
-    let fonts = font_definitions(Some(vec![0]), vec![vec![1], vec![2]]);
+    let font = |byte: u8| egui::FontData::from_owned(vec![byte]);
+    let fonts = font_definitions(Some(font(0)), &[font(1).into(), font(2).into()]);
     let mut wanted = vec![
         "user-mono".to_string(),
         "fallback-0".into(),
@@ -1494,7 +1530,7 @@ fn gui_fallback_fonts_follow_the_main_one_in_their_order_then_the_systems() {
             .ends_with(&["fallback-0".to_string(), "fallback-1".to_string()])
     );
 
-    let fonts = font_definitions(None, vec![vec![1]]);
+    let fonts = font_definitions(None, &[font(1).into()]);
     let mut wanted = vec![egui_own[0].clone(), "fallback-0".into()];
     wanted.extend(egui_own[1..].iter().cloned());
     assert_eq!(fonts.families[&egui::FontFamily::Monospace], wanted);

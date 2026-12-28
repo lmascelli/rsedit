@@ -12,7 +12,7 @@ SYNOPSIS
     (backward-kill-paragraph)
     (kill-region)
     (kill-ring-save)
-    (kill-new STRING)
+    (kill-new STRING &optional REPLACE)
     (yank)
     (yank-pop)
     (current-kill &optional N)

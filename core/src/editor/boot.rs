@@ -667,6 +667,7 @@ pub fn create_global_env<B: BufferTrait>()
 
     // No command has run yet.
     env.set_variable(THIS_COMMAND.into(), ELispExp::nil());
+    env.set_variable(THIS_ORIGINAL_COMMAND.into(), ELispExp::nil());
 
     // No buffer has been closed yet.
     env.set_variable(CLOSED_BUFFER_NAME.into(), ELispExp::nil());
@@ -687,6 +688,17 @@ pub fn create_global_env<B: BufferTrait>()
     env.set_variable(
         TEXT_SCALE_MODE_STEP.into(),
         ELispExp::number(f64::from(crate::ui::DEFAULT_TEXT_SCALE_STEP)),
+    );
+
+    // The font of the window, for a front end that opens one.
+    env.set_variable(GUI_FONT_FAMILY.into(), ELispExp::nil());
+    env.set_variable(
+        GUI_FONT_SIZE.into(),
+        ELispExp::number(f64::from(crate::ui::DEFAULT_FONT_SIZE)),
+    );
+    env.set_variable(
+        GUI_LINE_SPACING.into(),
+        ELispExp::number(f64::from(crate::ui::DEFAULT_LINE_SPACING)),
     );
 
     // The line numbers, each line's own, at the width they have when nothing

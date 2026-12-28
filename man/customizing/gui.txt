@@ -1,0 +1,71 @@
+NAME
+    gui - the font of the window, its size and the room between lines
+
+SYNOPSIS
+    gui-font-family
+    gui-font-size
+    gui-line-spacing
+    (font-family-list &optional MONOSPACED)
+
+DESCRIPTION
+    Started with --gui, the editor draws in a window of its own, and three
+    settings say how its text looks there. They go in init.lisp:
+
+        (setq gui-font-family "JetBrains Mono")
+        (setq gui-font-size 14)
+        (setq gui-line-spacing 4)
+
+    Each is seen at once, so M-: is the way to try one. In a terminal they
+    change nothing: the terminal has a font and a size of its own.
+
+THE FONT
+    `gui-font-family' is the name of a family of fonts installed on the
+    system, in capitals or not, or the path of a font's file. With a list
+    the first that is there is used, so that one init.lisp does for several
+    machines. nil, as it is from the start, is the font the editor brings
+    with it. When there is none of those you named, the font stays as it
+    was, and the echo area says so.
+
+    (font-family-list) returns the names of the families there are, and
+    (font-family-list t) those of the monospaced ones, whose characters are
+    all as wide. Take one of these: the window is a grid of cells, and a
+    font of another kind leaves gaps between its letters. Fonts of glyphs in
+    colour are not drawn. In a terminal, and in a session, it returns nil:
+    the editor has no window there, or the window is of another program.
+
+    The option --font of the command line, the file of a font, comes before
+    `gui-font-family'. A character the font has no glyph for is looked for
+    in the fallback fonts, as the `rsedit' page says.
+
+THE SIZE
+    `gui-font-size' is in points, 16 from the start, and between 8 and 40.
+    The - and + buttons at the right of the menu bar make the text smaller
+    and larger from there, until the setting changes again. C-x C-+ and Ctrl
+    with the wheel scale the text of one buffer: see `text-scale'.
+
+    `gui-line-spacing' is the room between two lines, in points too: 2 from
+    the start, from 0 to 40.
+
+IN A SESSION
+    A window on a session, opened with --attach, follows the settings of the
+    session's editor, and looks for the font on its own machine: name in a
+    list one that each machine has. See the `server' page.
+
+EXAMPLES
+    The first there is of three fonts, one for each system:
+
+        (setq gui-font-family '("Menlo" "Cascadia Mono" "DejaVu Sans Mono"))
+
+    The monospaced fonts there are, one on each line of a buffer:
+
+        (switch-to-buffer "*Fonts*")
+        (insert (string-join (font-family-list t) "\n"))
+
+    Larger text only where a font is installed:
+
+        (when (member "Iosevka" (font-family-list))
+          (setq gui-font-family "Iosevka")
+          (setq gui-font-size 18))
+
+SEE ALSO
+    rsedit, configuration, themes, text-scale, menus, server

@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn rust_mode_asks_for_its_quotes_to_be_left_alone() {
-        // Set in electric-pair.lisp, read through the symbol property table.
+        // Set in parens.lisp, read through the symbol property table.
         // Rust's lifetimes -- `'a` -- are why: pairing that quote turns every
         // generic parameter into `''a`.
         let (ctx, env) = loaded();

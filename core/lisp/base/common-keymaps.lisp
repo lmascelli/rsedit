@@ -138,7 +138,7 @@ C-j a newline, as in Emacs."
 (define-key nil "C-l" 'recenter)
 
 ;; Deleting and killing: the `editing' and `killing' manual pages.
-;; electric-pair.lisp takes Backspace, C-d and Delete over when it is loaded.
+;; parens.lisp takes Backspace, C-d and Delete over when it is loaded.
 (define-key nil "<backspace>" 'delete-backward-char)
 (define-key nil "C-d" 'delete-char)
 (define-key nil "<delete>" 'delete-char)

@@ -281,9 +281,12 @@ COMMAND REMAPPING
     A buffer can remap an interactive command by putting an association
     list of (ORIGINAL . REPLACEMENT) symbol pairs in the buffer property
     command-remapping. Bindings and pasted text keep their explicit
-    arguments. For a binding with no arguments, the replacement command
-    supplies the interactive argument specification. Commands called
-    directly from Lisp or with M-x use their own names.
+    arguments: with (shift-select . my-select), S-<left> runs
+    (my-select 'backward-char). For a binding with no arguments, the
+    replacement command supplies the interactive argument specification.
+    One command can replace many: `this-original-command' says which it
+    stands for. Commands called directly from Lisp or with M-x use their
+    own names.
 
 EXAMPLES
     See whether a key is free before you take it: the help says that it is

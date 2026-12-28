@@ -4,6 +4,7 @@ NAME
 SYNOPSIS
     (defcommand NAME PARAMS SPECS &rest BODY)
     this-command
+    this-original-command
 
 DESCRIPTION
     A command is a function the editor knows how to ask the arguments of.
@@ -120,7 +121,9 @@ WHEN SOMETHING HAPPENS
     buffers. The `hooks' page lists the hooks. While a command runs, and
     while the hooks after it do, `this-command' holds its name, as a
     symbol: a hook on post-self-insert-hook tells Return from a typed
-    character with (eq this-command 'newline).
+    character with (eq this-command 'newline). `this-original-command' is
+    the command the key is bound to, where the buffer remaps it to another:
+    see COMMAND REMAPPING on the `keymaps' page.
 
 TRYING IT OUT
     M-: evaluates an expression and says what it returned, so a command

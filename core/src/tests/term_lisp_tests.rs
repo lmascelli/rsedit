@@ -351,4 +351,51 @@ mod tests {
         shows(&ctx, &name, "^[]52;c;aGk=^[\\");
         stop(&name, &env, &ctx);
     }
+
+    /// A program that prints what it reads, with the control characters
+    /// spelt; returns its name.
+    fn reading(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> String {
+        let name = open(
+            "sh",
+            &["-c", "stty -icanon -echo; echo ready; cat -v"],
+            env,
+            ctx,
+        );
+        shows(ctx, &name, "ready");
+        name
+    }
+
+    #[test]
+    fn c_v_shifted_gives_the_program_the_latest_kill() {
+        let (ctx, env) = editor();
+        run(r#"(kill-new "older") (kill-new "hi there")"#, &env, &ctx);
+        let name = reading(&env, &ctx);
+        // Unshifted it is the program's.
+        ctx.handle_key_event(ctrl('v'), &env);
+        ctx.handle_key_event(ctrl('V'), &env);
+        shows(&ctx, &name, "^Vhi there");
+        stop(&name, &env, &ctx);
+    }
+
+    #[test]
+    fn term_paste_with_nothing_killed_says_so() {
+        let (ctx, env) = editor();
+        let name = reading(&env, &ctx);
+        run("(term-paste)", &env, &ctx);
+        assert_eq!(ctx.get_echo_message(), "Kill ring is empty");
+        stop(&name, &env, &ctx);
+    }
+
+    #[test]
+    fn a_paste_of_the_window_goes_to_the_program_and_not_to_the_buffer() {
+        let (ctx, env) = editor();
+        let name = reading(&env, &ctx);
+        ctx.handle_paste("pasted".to_string(), &env);
+        shows(&ctx, &name, "pasted");
+        assert_eq!(
+            run("(buffer-string)", &env, &ctx),
+            LispExp::string(String::new())
+        );
+        stop(&name, &env, &ctx);
+    }
 }

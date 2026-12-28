@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::{ffi::OsString, path::PathBuf};
 
-use gui::gui_main;
+use gui::{gui_main, system_families};
 use tui::tui_main;
 
 #[cfg(test)]
@@ -275,6 +275,12 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(unix)]
     let session = options.server.as_deref().map(server::listen).transpose()?;
 
+    // Before the editor too: init.lisp may ask which fonts there are.
+    let is_gui = options.server.is_none() && (!io::stdin().is_terminal() || options.gui);
+    if is_gui {
+        rsedit_core::provide_fonts(system_families);
+    }
+
     // An error in init.lisp lets the editor start, and says so in it: what
     // fails here leaves no editor, and the exit status says that it failed.
     let (state, env) = match create_global_env::<BufferType>() {
@@ -322,7 +328,6 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(session) = session {
         return session.run(&state, env.clone());
     }
-    let is_gui = !io::stdin().is_terminal() || options.gui;
 
     if !is_gui {
         tui_main(&Local::new(&state, env.clone()))

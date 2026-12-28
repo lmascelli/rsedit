@@ -316,4 +316,4 @@ EXAMPLES
 
 SEE ALSO
     lisp, modes, keymaps, themes, status-line, hooks, writing-commands,
-    use-package, plugins, session, kernels, diagnostics, rsedit
+    use-package, plugins, session, kernels, diagnostics, gui, rsedit

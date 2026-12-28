@@ -349,6 +349,10 @@ FILLING
 PAIRS
     On the `pairs' page:
 
+        parens-mode               pair delimiters and draw the pairs, in this
+                                  buffer
+        global-parens-mode        the same, in every buffer
+        parens-enable             the same, in the buffers of MODE
         electric-pair-mode        pair delimiters, in this buffer
         global-electric-pair-mode pair delimiters, in every buffer
         electric-pair-enable      pair delimiters in the buffers of MODE
@@ -359,6 +363,7 @@ PAIRS
                                   delete forward, or the region or the whole
                                   empty pair
         electric-pair-delete-char delete forward, or the whole empty pair
+        electric-pair-around      the pair a delimiter puts around the region
         electric-pair-post-self-insert
                                   the hook that types the partner
         show-paren-mode           draw the bracket next to point with its
@@ -389,7 +394,19 @@ SEVERAL CURSORS
         mc/mark-previous-like-this
                                   a cursor at the one before too
         mc/mark-all-like-this     a cursor at every occurrence
+        mc/skip-to-next-like-this
+                                  the next occurrence in place of the last
+        mc/skip-to-previous-like-this
+                                  the previous one in place of the first
+        mc/unmark-next-like-this  take away the last cursor
+        mc/unmark-previous-like-this
+                                  take away the first cursor
+        mc/mark-all-in-region     a cursor at each TEXT in the region
         mc/edit-lines             a cursor on each line of the region
+        mc/edit-beginnings-of-lines
+                                  a cursor at the start of each of them
+        mc/edit-ends-of-lines     a cursor at the end of each of them
+        mc/insert-numbers         a number at each cursor, counting up
         mc/clear                  go back to one cursor
 
 REGISTERS AND BOOKMARKS

@@ -10,7 +10,7 @@ use rsedit_core::{
     AppDir, BufferTrait, Capabilities, DirError, DirOptions, ELispExp, EditorState, Env,
     FrameSnapshot, FromClient, FromServer, FrontEndState, Input, LispContext, MenuRequest,
     QuitHandle, Request, SCREEN_PROTOCOL, ScreenHello, SessionStatus, WireError, app_dir, eval,
-    menu_bar_mode, mouse_mode, write_snapshot_to,
+    menu_bar_mode, mouse_mode, window_font, write_snapshot_to,
 };
 use std::collections::HashMap;
 use std::io::{ErrorKind, Write};
@@ -440,7 +440,7 @@ fn count_attached(clients: &HashMap<usize, Client>, shared: &Shared) {
 
 /// Returns what a front end reads besides the snapshot, as the window reads
 /// it: two settings, whether the tab bar is shown, whether a prompt is open,
-/// and an answer of Lisp.
+/// an answer of Lisp, and the font of a window.
 fn front_end_state<B: BufferTrait>(
     state: &EditorState<B>,
     env: &Arc<Env<EditorState<B>>>,
@@ -467,6 +467,7 @@ fn front_end_state<B: BufferTrait>(
         mouse_mode: mouse_mode(env),
         prompt_open: state.prompt_open(),
         vim_state,
+        font: window_font(env),
     }
 }
 

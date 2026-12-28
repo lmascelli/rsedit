@@ -13,7 +13,8 @@ use rsedit_core::{AppDir, DirError, DirOptions, app_dir};
 use rsedit_core::{
     Capabilities, FrameSnapshot, FromClient, FromServer, FrontEndState, Greeting, Input, KeyEvent,
     MAX_PREAMBLE, Menu, MenuItemId, MouseEvent, Request, SCREEN_PROTOCOL, ScreenHello, SshHost,
-    TabBarAction, Unheard, attach_script, read_greeting, send_program, sh_c, ssh_arguments,
+    TabBarAction, Unheard, WindowFont, attach_script, read_greeting, send_program, sh_c,
+    ssh_arguments,
 };
 use std::cell::{Cell, RefCell};
 #[cfg(unix)]
@@ -649,6 +650,10 @@ impl Backend for Remote {
 
     fn vim_state(&self) -> String {
         self.link.seen().front.vim_state.clone()
+    }
+
+    fn window_font(&self) -> WindowFont {
+        self.link.seen().front.font.clone()
     }
 
     /// Leaves the session, which goes on: the window closes now.

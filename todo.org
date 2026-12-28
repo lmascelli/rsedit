@@ -5,11 +5,6 @@
 
 --------------------------------------------------
 * Fixes todo
-- [ ] Check and expand funcitonalities of multiple-cursors
-- [ ] merge show-paren and electric-pair in a parens-mode or a suggested name
-- [ ] add "" for surrounding region to electric-pair
-- [ ] add some variable to configure the GUI interface like the font family and size, also the
-      GUI should inject a primitive to find the system available fonts if egui is capable of.
-- [ ] add a command to past into term mode a bind it to C-V in term-mode
+
 --------------------------------------------------
 * Macro todo

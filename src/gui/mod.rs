@@ -1,9 +1,11 @@
 //! The window front end, on egui: the editor reached through [`Core`], the
 //! keys translated in `keys`, the events and the frame loop in `app`, the
-//! drawing in `paint`, the menus in `menus` and the tab bar in `tabs`.
+//! drawing in `paint`, the menus in `menus`, the tab bar in `tabs` and the
+//! fonts in `fonts`.
 //!
 //! Design: `doc/architettura-editor.typ, <gui>`.
 mod app;
+mod fonts;
 mod keys;
 mod menus;
 mod paint;
@@ -12,6 +14,7 @@ mod tabs;
 mod tests;
 
 use crate::backend::Backend;
+pub use fonts::system_families;
 use keys::character_shortcut;
 use rsedit_core::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::PathBuf;

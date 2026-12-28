@@ -296,6 +296,7 @@ mod tests {
         ("ui/tab_bar.rs", include_str!("../ui/tab_bar.rs")),
         ("ui/terminal.rs", include_str!("../ui/terminal.rs")),
         ("ui/text_scale.rs", include_str!("../ui/text_scale.rs")),
+        ("ui/window_font.rs", include_str!("../ui/window_font.rs")),
         ("ui/visibility.rs", include_str!("../ui/visibility.rs")),
         ("ui/width.rs", include_str!("../ui/width.rs")),
         ("ui/windows.rs", include_str!("../ui/windows.rs")),

@@ -11,6 +11,21 @@ impl<B: BufferTrait> EditorState<B> {
     /// DIRECTION says, when the command before this one killed too, so that a
     /// run of `C-k` yanks back as one passage.
     pub(crate) fn kill(&self, text: String, direction: Direction, env: &Arc<Env<Self>>) {
+        self.save_kill(env, |kills, to_clipboard| {
+            kills.kill(text, direction, to_clipboard)
+        });
+    }
+
+    /// Saves TEXT as killed text in the place of the newest entry of the ring.
+    pub(crate) fn replace_kill(&self, text: String, env: &Arc<Env<Self>>) {
+        self.save_kill(env, |kills, to_clipboard| {
+            kills.replace_kill(text, to_clipboard)
+        });
+    }
+
+    /// Runs SAVE on the ring, with whether the system clipboard gets the kill
+    /// too, except at a password prompt.
+    fn save_kill(&self, env: &Arc<Env<Self>>, save: impl FnOnce(&mut KillYank, bool)) {
         // What a password prompt shows is the password, or stands for it:
         // neither goes on the ring, nor to the system clipboard with it.
         if crate::feature::password::is_password_prompt(self) {
@@ -20,7 +35,7 @@ impl<B: BufferTrait> EditorState<B> {
         // Read before the lock is taken: no lock of the editor is held while
         // the interpreter is touched.
         let to_clipboard = Self::clipboard_sync_enabled(env);
-        self.kill_yank_mut(|kills| kills.kill(text, direction, to_clipboard));
+        self.kill_yank_mut(|kills| save(kills, to_clipboard));
     }
 
     /// Returns whether killed text goes to the system clipboard too:

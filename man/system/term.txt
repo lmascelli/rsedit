@@ -5,6 +5,7 @@ SYNOPSIS
     (term &optional ARG)
     (term-interrupt)
     (term-send-next-key)
+    (term-paste)
     (term-enter-copy-mode)
     (term-copy-quit)
     (term-previous-prompt)
@@ -81,7 +82,15 @@ THE KEYS
 
         C-c C-c      send C-c, which stops what the shell is running
         C-c C-t      copy the text of the terminal, as COPY MODE says
+        C-V          paste: send the latest kill, all of it at once
         C-q          send the next key as it is
+
+    C-V is Ctrl, Shift and V, as in most terminals: C-v alone is a key of
+    the program, which bash and vim have a use for. A program that asked for
+    pastes marked, as shells do, takes the text as one, and does not run its
+    lines. What was copied in another program comes from the window: the same
+    key with --gui, or whatever pastes in the terminal the editor runs in,
+    gives the program the system clipboard.
 
     C-q sends the next key even when it is one of the exceptions: C-q
     C-x sends C-x. A key a minor mode binds stays with it. A change of
@@ -313,6 +322,7 @@ EXAMPLES
 KEYS IN TERM MODE
     C-c C-c                 term-interrupt
     C-c C-t                 term-enter-copy-mode
+    C-V                     term-paste
     C-q                     term-send-next-key
 
 KEYS IN TERM COPY MODE

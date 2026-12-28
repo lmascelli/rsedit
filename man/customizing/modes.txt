@@ -95,6 +95,8 @@ ON FROM THE START
         (global-show-paren-mode -1)
 
     in init.lisp, after the modules, turns show-paren-mode off everywhere.
+    M-x parens-mode is a command over two of them, electric-pair-mode and
+    show-paren-mode: see the `pairs' page.
     While a global mode is on, a buffer can still turn the mode off for
     itself, and has it back with its next major mode, or the next time the
     global mode is turned on.

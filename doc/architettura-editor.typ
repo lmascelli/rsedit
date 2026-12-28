@@ -4955,7 +4955,7 @@ ognuna `Permit` o `Revoke`.
   [Le richieste automatiche], [`apply_minor_rules` passa oltre un rifiuto senza messaggi, in `initialize_buffer` e in `change_major_mode`. `define-globalized-minor-mode` chiede `minor-mode-refusal` prima di TURN-ON, nei buffer aperti (`NOME--apply`) e in quelli nuovi (`NOME--enter-buffer`); lo spegnimento globale resta in tutti i buffer.],
   [I comandi], [Il comando di `define-minor-mode`, se il ruolo rifiuta, scrive il motivo nell'area dell'eco e salta il corpo; spegnere non è mai rifiutato.],
   [Permessi e revoche], [`EditorState::set_minor_policy` cambia il registro e poi, senza lock, spegne con `minor_mode_off`, e quindi con il suo hook, il modo dove è acceso e non è più ammesso. Un permesso non accende nulla: vale dalla richiesta successiva.],
-  [Le regole distribuite], [`minor-mode--distributed-policy MODE POLICY ROLE` (`allow`, `deny`, `inherit`) scrive l'origine `Distributed`; i moduli la chiamano accanto al modo, prima della macro globale. Oggi sono tre permessi: `show-paren-mode` in `prompt` (`show-paren.lisp`), `visual-line-mode` in `document-view` (`visual-line.lisp`) e `vim-mode` in `view` (`vim.lisp`). Gli altri modi distribuiti non hanno regole e valgono quindi solo dove vale `editing`; `lsp-mode` tiene in più i suoi controlli sul file e sul server.],
+  [Le regole distribuite], [`minor-mode--distributed-policy MODE POLICY ROLE` (`allow`, `deny`, `inherit`) scrive l'origine `Distributed`; i moduli la chiamano accanto al modo, prima della macro globale. Oggi sono tre permessi: `show-paren-mode` in `prompt` (`parens.lisp`), `visual-line-mode` in `document-view` (`visual-line.lisp`) e `vim-mode` in `view` (`vim.lisp`). Gli altri modi distribuiti non hanno regole e valgono quindi solo dove vale `editing`; `lsp-mode` tiene in più i suoi controlli sul file e sul server.],
 )
 
 Le decisioni:
@@ -7586,8 +7586,8 @@ Le decisioni:
   successiva è uno spazio a fine riga per un istante: colorarlo farebbe
   lampeggiare il rosso a ogni parola, come Emacs evita allo stesso modo. Lo
   si salta solo nella finestra con il focus, la sola che disegna il cursore.
-+ *Nulla senza i moduli.* `show-paren` e `whitespace`
-  (@mod-show-paren, @mod-whitespace) accendono i loro modi in ogni buffer;
++ *Nulla senza i moduli.* `parens` e `whitespace`
+  (@mod-parens, @mod-whitespace) accendono i loro modi in ogni buffer;
   `hl-line` (@mod-hl-line) lo lascia spento finché non è scelto: un editor senza moduli resta neutro, e quello che arriva con
   `default-configuration` mostra le coppie e ciò che un file non dovrebbe
   avere.
@@ -8015,7 +8015,7 @@ l'incolla «bracketed», che diventa `insert-pasted-text`.
 `gui_main` (`src/gui/mod.rs`) apre una finestra con eframe, la libreria di
 applicazioni di egui, quando lo standard input non è un terminale o quando la
 riga di comando chiede `--gui`; `--font` le dà un file di caratteri a larghezza
-fissa, e `--fallback-font`, che si può ripetere, i font di riserva. Come `tui_main`, disegna un `Backend` (@remoto-schermo): `Local`,
+fissa, `gui-font-family` un font del sistema (@gui-font), e `--fallback-font`, che si può ripetere, i font di riserva. Come `tui_main`, disegna un `Backend` (@remoto-schermo): `Local`,
 l'editor del processo, o `Remote`, una sessione. Ciò che la finestra vi
 aggiunge è `Core`, un trait realizzato per ogni `Backend`: i tasti, il testo
 scritto e i comandi delle scorciatoie della piattaforma, che passano da dove
@@ -8091,12 +8091,43 @@ nel colore dello sfondo, il barrato con la riga di egui, le sottolineature
 come forme sotto il testo (`underline`): una o due righe, un'onda, punti o
 trattini. Il lampeggio si disegna fermo (@term-schermo). Un glifo che il font
 non ha si cerca nei font di riserva, in quest'ordine (`fallback_paths`,
-`font_definitions`): i file di `--fallback-font`, nell'ordine dato; per ogni
+`font_definitions`, in `src/gui/fonts.rs`): i file di `--fallback-font`, nell'ordine dato; per ogni
 genere di `SYSTEM_FONTS` --- CJK, poi simboli --- il primo dei file noti su
 Linux, macOS e Windows che c'è; poi gli altri font di egui. Solo font di
 glifi monocromatici: egui non disegna quelli a colori, come le emoji. Un file
 di `--fallback-font` che non si legge è un errore, come quello di `--font`;
 uno del sistema è un font in meno.
+
+=== Il font della finestra <gui-font>
+
+Tre impostazioni dicono come la finestra scrive: `gui-font-family`, un nome o
+una lista, `gui-font-size` e `gui-line-spacing`. `window_font`
+(`editor/settings.rs`) le legge dal Lisp in un `WindowFont`
+(`ui/window_font.rs`), entro i limiti, e `EditorApp::follow_font` lo chiede
+al `Backend` a ogni aggiornamento: se è cambiato, la finestra cambia con lui.
+Con una sessione il `WindowFont` viaggia nello stato del front-end
+(`FrontEndState`, dalla versione 9 di `SCREEN_PROTOCOL`), e il font si cerca
+sulla macchina della finestra.
+
+`(font-family-list)` (`primitives/fonts.rs`) dà i nomi delle famiglie
+installate. egui disegna i font di cui gli si danno i byte e non sa quali ci
+siano: li elenca `fontdb`, in `src/gui/fonts.rs`, che cerca anche il file di
+una famiglia.
+
++ *Il nucleo chiede a una funzione ricevuta.* `core` non dipende da egui né
+  da `fontdb`: `main` gli consegna con `provide_fonts` la funzione che elenca,
+  prima di fare l'editor, così anche `init.lisp` può chiedere. Senza --- in un
+  terminale, in un server --- la lista è vuota. I font si cercano una volta,
+  alla prima domanda, e non a ogni avvio.
++ *Un font si legge prima di darlo a egui.* egui va in panico su un file che
+  non è un font, e con lui l'editor: `readable` lo prova con `ttf-parser`, e
+  ciò che non si legge è come se non ci fosse.
++ *Una famiglia che non c'è lascia il font com'è.* Lo dice l'area dell'eco,
+  una volta. Una lista prende la prima che c'è, per una configurazione sola su
+  più macchine.
++ *`--font` vince.* Chi lo scrive sulla riga di comando lo vuole adesso. I
+  pulsanti − e + partono da `gui-font-size`, e ciò che hanno cambiato resta
+  finché l'impostazione non cambia di nuovo.
 
 == Il front-end e le sue capacità <front-end>
 
@@ -9108,6 +9139,32 @@ che non ha detto nulla riceve un messaggio, e un linguaggio con soli commenti
 a blocco riceve le righe avvolte in uno. Decommentare toglie l'apertura e lo
 spazio che il comando aveva messo, non di più: `//   x` tiene l'indentazione
 che era dentro il commento.
+
+*I cursori multipli.* Il modulo `multiple-cursors` tiene nel buffer una lista
+ordinata di intervalli, uno per cursore, ognuno con il lato su cui sta il
+cursore; quello primario è anche il punto e la regione veri. Finché ce n'è più
+d'uno, la proprietà `command-remapping` del buffer manda i comandi dei tasti a
+quelli del modulo.
+
++ *Scrivere, cancellare e uccidere sono un `replace-regions`.* Che cosa
+  toglie ogni cursore si calcola prima, con il movimento che il comando
+  attraversa (`mc--kill-reach`), e il testo cambia una volta. Due intervalli
+  che si toccano diventano uno.
++ *Gli altri comandi girano un cursore alla volta.* `mc--run` esegue quelli di
+  `mc/cmds-to-run-for-all` dall'ultimo cursore al primo, con il punto e la
+  regione messi lì ogni volta e i posti tenuti da marcatori (@mark-overlay).
+  Un solo comando sta per tutti: `this-original-command` dice quale tasto è
+  stato premuto. Se il testo non è cambiato, dove il punto è arrivato
+  allunga la selezione, con Shift o dopo `C-<space>`. Costo: una
+  `call-interactively` per cursore, al più 256.
++ *Ogni cursore riprende ciò che ha ucciso.* Nel kill ring va un testo solo,
+  una riga per cursore, così che si possa incollare anche altrove; il modulo
+  ricorda i pezzi, e li rende se l'ultima uccisione è quella e i cursori sono
+  altrettanti. Le uccisioni di seguito si uniscono pezzo per pezzo, e la voce
+  del ring si riscrive con `(kill-new TESTO t)`.
++ *La colonna è di ogni cursore.* Un movimento verticale ricorda la sua oltre
+  una riga corta; la colonna dell'editor è una sola, e servirebbe a un cursore
+  solo.
 
 I rettangoli calcolano gli span una volta (`spans`, @rettangoli) e
 `each_line` li percorre dal basso. Inserire allunga prima una riga corta fino
@@ -10129,6 +10186,7 @@ rimanda; le sezioni che seguono dicono ciò che non è scritto altrove.
   [`grammar.rs`], [Le regole e le regioni della grammatica (@lessici).],
   [`syntax_table.rs`], [La tabella sintattica e le domande allo scanner: `syntax-ppss`, `balance-point`, `bounds-of-enclosing-list` (@lessici).],
   [`theme.rs`], [Le facce e i loro stili (@facce).],
+  [`fonts.rs`], [`font-family-list`, i font con cui una finestra può scrivere (@gui-font).],
   [`overlays.rs`, `virtual_text.rs`, `markers.rs`], [Overlay, testo virtuale e marcatori (@mark-overlay).],
   [`folds.rs`], [I fold e i blocchi da piegare (@fold).],
   [`evaluation.rs`, `diagnostics.rs`], [Valutare un file o un testo, e riferire: il log, il backtrace, l'area dei messaggi (@valutazione).],
@@ -11018,7 +11076,9 @@ i bit dell'`f32`, che danno lo stesso numero, e chi legge rifiuta una scala
 che non sia un numero positivo (@zoom). Dalla versione 8, subito dopo il testo
 della riga di stato, la testata porta il numero di intervalli seguiti da inizio,
 fine esclusa e faccia di ciascuno, anche negli aggiornamenti parziali.
-Il lettore verifica ordine e limiti. Un client di una versione prima è
+Il lettore verifica ordine e limiti. Dalla versione 9 lo stato del front-end
+finisce con il font della finestra (@gui-font): le famiglie, e i bit di due
+`f32`, la dimensione e lo spazio tra le righe. Un client di una versione prima è
 rifiutato al saluto. Il
 saluto dello schermo, `ScreenHello`, dice `SCREEN_PROTOCOL` e la versione di
 rsedit. Le richieste del client, i menu, lo stato del front-end e quello della
@@ -13892,7 +13952,8 @@ e aggiunge il nome del modulo in fondo all'elenco.
   [`features`], [`completion`], [La striscia dei completamenti (`*completion-read-function*`).],
   [`features`], [`preview`], [Anteprima di `string-rectangle`.],
   [`features`], [`clipboard`], [Copia le uccisioni negli appunti di sistema.],
-  [`features`], [`electric-pair`], [Chiusura automatica di parentesi e virgolette.],
+  [`features`], [`parens`], [Parentesi e virgolette: chiuse mentre si scrive, e la coppia accanto al cursore disegnata (@mod-parens).],
+  [`features`], [`multiple-cursors`], [Più cursori in un buffer (@modifiche-multiple).],
   [`features`], [`buffer-list`], [`C-x b` e `C-x C-b`.],
   [`features`], [`winner`], [Cronologia delle finestre per scheda (@primitive-finestre).],
   [`features`], [`desktop`], [Desktop con nome e ripristino differito (@mod-desktop).],
@@ -14177,7 +14238,7 @@ non prende il focus.
   header: ([Forma], [Moduli]),
   [buffer come stato], [`dired`, `buffer-list`, `theme`, `compile` (la prima riga è il comando)],
   [striscia in fondo], [`shell`, `compile`, `occur`, `completion`],
-  [solo un hook], [`preview`, `electric-pair`, `completion` (il restringimento)],
+  [solo un hook], [`preview`, `parens`, `completion` (il restringimento)],
   [Rust risponde, il modulo mostra], [`help`, `occur`, `completion-at-point`, `minibuffer`, `shell`],
 )
 
@@ -14380,7 +14441,7 @@ risponde che non c'è nulla da fare.
   variabile che lo fermasse sarebbe un secondo modo di dire la stessa cosa:
   per non guardare nessun file si toglie la regola con `minor-mode-disable`.
 + *Senza etichetta.* Acceso ovunque, come `show-paren-mode`
-  (@mod-show-paren).
+  (@mod-parens).
 
 === `buffer-list` <mod-buffer-list>
 
@@ -14772,49 +14833,6 @@ affiancata che mostra un buffer con il modo acceso (@margine).
   di chi legge, la stessa in ogni buffer; il modo dice solo dove.
 + *Senza etichetta.* Il margine si vede.
 
-=== `electric-pair` <mod-electric-pair>
-
-Scrivere un delimitatore di apertura inserisce il suo compagno, scrivere quello
-di chiusura lo scavalca, cancellare metà di una coppia vuota cancella
-entrambi. Sta su `post-self-insert-hook`, nei modi che `electric-pair-enable`
-nomina; la cancellazione è un comando sui tasti di `delete-backward-char` e
-`delete-char`.
-
-+ *Le coppie vengono dalla tabella sintattica.* La stessa di `forward-sexp` e
-  dell'indentazione: nessuna seconda lista da tenere allineata.
-+ *Un incolla non accoppia.* `post-self-insert-hook` non gira per un incolla,
-  e il codice incollato ha già le sue parentesi.
-+ *Lo stato prima del carattere scritto.* Al punto, descriverebbe la stringa o
-  il commento che quel carattere ha appena aperto. In un commento nulla si
-  accoppia.
-+ *Lo stato solo per ciò che può accoppiarsi.* È una scansione dall'ultimo
-  checkpoint, che in un buffer grande appena aperto è l'inizio del file:
-  la pagano soltanto le virgolette, le aperture con un compagno e le
-  chiusure quando `electric-pair-skip-self` è vero. Una lettera non la
-  chiede: su 10 MB a freddo passa da circa 280 ms a 0,05 ms.
-+ *Le virgolette prima della regola delle stringhe.* Davanti a una virgoletta
-  di chiusura si è dentro la stringa che chiude: la regola le rifiuterebbe
-  tutte. Una virgoletta apre o chiude secondo ciò che le sta accanto.
-+ *Prima di una parola non si accoppia.* Una `(` davanti a `foo` sta per
-  avvolgerlo. Emacs lo rende configurabile; qui è la regola.
-+ *Una lista già chiusa non si accoppia.* Una `{` cancellata e riscritta ha
-  ancora la sua `}` più sotto: un'altra la raddoppierebbe. `balance-point`
-  dice se la profondità torna a zero più avanti (@scanner).
-+ *Una chiusura in più va alla fine del blocco.* Se il buffer è bilanciato
-  senza di essa e c'è una lista da cui uscire; al livello più alto è un
-  carattere voluto. Tolta e rimessa nello stesso comando, è un passo di undo.
-+ *Rust non accoppia le virgolette.* Le lifetime lo renderebbero sbagliato più
-  spesso che giusto.
-+ *Con la regione attiva la coppia la circonda.* Lo fa `electric-pair--wrap`,
-  prima di ogni altra regola: in una stringa, in un commento e dove le
-  virgolette non si accoppiano, perché che cosa racchiudere è già detto. Il
-  punto finisce dopo la metà scritta, come in Emacs.
-+ *La regione si ricorda prima del comando.* Una modifica spegne la regione
-  (@mark-overlay), e quando `post-self-insert-hook` gira non si sa più se era
-  attiva: `electric-pair--note-region`, su `pre-command-hook`, tiene punto e
-  mark. Costo: una funzione a ogni comando, che si ferma a `this-command` se
-  non è `self-insert`.
-
 === `eshell` <mod-eshell>
 
 `M-x eshell` fa girare una shell vera in un buffer, come lo `shell-mode` di
@@ -15189,7 +15207,7 @@ modo maggiore.
 === `findings` <mod-findings>
 
 `findings-mode`, senza etichetta e acceso in ogni buffer con
-`global-findings-mode` come `show-paren-mode` (@mod-show-paren), fa disegnare
+`global-findings-mode` come `show-paren-mode` (@mod-parens), fa disegnare
 le segnalazioni del deposito (@segnalazioni-schermo); `M-g f` le elenca in
 `*Findings*`, in `findings-list-mode`, e `M-x findings-list-under` elenca
 quelle sotto una directory.
@@ -15279,6 +15297,88 @@ legami per la keymap da cui vengono, i modi minori compresi, e quella del modo
   dice è ciò che sarebbe successo.
 + *Documentata e non legata è uno stato.* Una variabile documentata prima che
   qualcosa la imposti non vale nil, e la pagina lo dice.
+
+=== `parens` <mod-parens>
+
+Due modi minori sulle parentesi e un comando sopra: `electric-pair-mode` le
+accoppia mentre si scrive, `show-paren-mode` disegna la coppia accanto al
+cursore, `parens-mode` li accende e li spegne insieme. Erano due moduli,
+`electric-pair` e `show-paren`; il modulo ne fornisce ancora i nomi, per chi
+li chiede con `require`.
+
++ *`parens-mode` è un comando, non un terzo modo.* Un modo suo potrebbe dirsi
+  acceso con una delle due metà spenta: se le due sono accese si chiede a
+  loro. Senza argomento le spegne solo se lo sono entrambe; una metà che il
+  ruolo del buffer non ammette, come l'accoppiamento in un prompt, non conta.
+  `global-parens-mode` fa lo stesso con i due modi globali, e
+  `parens-enable` con i buffer di un modo.
++ *Le due metà restano separate.* Partono da condizioni diverse --- disegnare
+  la coppia non cambia il testo, ed è acceso ovunque; accoppiare lo cambia, ed
+  è acceso dove lo si chiede --- e chi ne vuole una sola non deve spegnere
+  l'altra. Scartato: un solo `parens-mode` al posto dei due, che romperebbe
+  anche le configurazioni che li nominano.
+
+*Accoppiare.*
+
+Scrivere un delimitatore di apertura inserisce il suo compagno, scrivere quello
+di chiusura lo scavalca, cancellare metà di una coppia vuota cancella
+entrambi. Sta su `post-self-insert-hook`, nei modi che `electric-pair-enable`
+nomina; la cancellazione è un comando sui tasti di `delete-backward-char` e
+`delete-char`.
+
++ *Le coppie vengono dalla tabella sintattica.* La stessa di `forward-sexp` e
+  dell'indentazione: nessuna seconda lista da tenere allineata.
++ *Un incolla non accoppia.* `post-self-insert-hook` non gira per un incolla,
+  e il codice incollato ha già le sue parentesi.
++ *Lo stato prima del carattere scritto.* Al punto, descriverebbe la stringa o
+  il commento che quel carattere ha appena aperto. In un commento nulla si
+  accoppia.
++ *Lo stato solo per ciò che può accoppiarsi.* È una scansione dall'ultimo
+  checkpoint, che in un buffer grande appena aperto è l'inizio del file:
+  la pagano soltanto le virgolette, le aperture con un compagno e le
+  chiusure quando `electric-pair-skip-self` è vero. Una lettera non la
+  chiede: su 10 MB a freddo passa da circa 280 ms a 0,05 ms.
++ *Le virgolette prima della regola delle stringhe.* Davanti a una virgoletta
+  di chiusura si è dentro la stringa che chiude: la regola le rifiuterebbe
+  tutte. Una virgoletta apre o chiude secondo ciò che le sta accanto.
++ *Prima di una parola non si accoppia.* Una `(` davanti a `foo` sta per
+  avvolgerlo. Emacs lo rende configurabile; qui è la regola.
++ *Una lista già chiusa non si accoppia.* Una `{` cancellata e riscritta ha
+  ancora la sua `}` più sotto: un'altra la raddoppierebbe. `balance-point`
+  dice se la profondità torna a zero più avanti (@scanner).
++ *Una chiusura in più va alla fine del blocco.* Se il buffer è bilanciato
+  senza di essa e c'è una lista da cui uscire; al livello più alto è un
+  carattere voluto. Tolta e rimessa nello stesso comando, è un passo di undo.
++ *Rust non accoppia le virgolette.* Le lifetime lo renderebbero sbagliato più
+  spesso che giusto.
++ *Con la regione attiva la coppia la circonda.* Lo fa `electric-pair--wrap`,
+  prima di ogni altra regola: in una stringa, in un commento e dove le
+  virgolette non si accoppiano, perché che cosa racchiudere è già detto. Il
+  punto finisce dopo la metà scritta, come in Emacs.
++ *Le virgolette circondano anche nella prosa.* In un modo di testo `"` è
+  punteggiatura, perché un apice spaiato non apra una stringa fino alla fine
+  del buffer, e la tabella sintattica non la dà come delimitatore.
+  `electric-pair-region-quotes` elenca i caratteri che circondano comunque la
+  regione: `"` all'inizio. `electric-pair-around` risponde con la coppia che
+  un carattere mette attorno a una selezione, e la usano anche i cursori
+  multipli (@modifiche-multiple).
++ *La regione si ricorda prima del comando.* Una modifica spegne la regione
+  (@mark-overlay), e quando `post-self-insert-hook` gira non si sa più se era
+  attiva: `electric-pair--note-region`, su `pre-command-hook`, tiene punto e
+  mark. Costo: una funzione a ogni comando, che si ferma a `this-command` se
+  non è `self-insert`.
+
+*Mostrare la coppia.* `show-paren-mode` è un modo minore (@modi-minori) senza
+etichetta, senza tasti e senza hook, che `define-minor-mode` fa e
+`global-show-paren-mode`, un modo globale acceso alla definizione, accende in
+ogni buffer. La coppia la cerca e la disegna `snapshot`, nella finestra con il
+focus, se il buffer ha il modo acceso (@evidenziazioni).
+
++ *Del disegno il modulo è solo l'interruttore.* La coppia si calcola nella
+  fotografia, sotto i suoi lock, dove Lisp non si può chiamare: il modo minore
+  dice soltanto in quali buffer farlo.
++ *Senza etichetta.* Acceso ovunque, nella riga di stato sarebbe una parola
+  in più in ogni finestra. `C-h M` lo elenca lo stesso.
 
 === `which-key` <mod-which-key>
 
@@ -16471,21 +16571,6 @@ modulo è il modo del buffer d'uscita, i suoi tasti e colori, e i comandi.
 + *La riga d'uscita ha una forma fissa.* Così si colora secondo il numero, e un
   fallimento si vede senza leggere.
 
-=== `show-paren` <mod-show-paren>
-
-`show-paren-mode`: un modo minore (@modi-minori) senza etichetta, senza tasti
-e senza hook. Il modulo lo fa con `define-minor-mode` e lo accende in ogni
-buffer con `global-show-paren-mode`, un modo globale acceso alla definizione
-(@modi-minori). La coppia
-la cerca e la disegna `snapshot`, nella finestra con il focus, se il buffer ha
-il modo acceso (@evidenziazioni).
-
-+ *Il modulo è solo l'interruttore.* La coppia si calcola nella fotografia,
-  sotto i suoi lock, dove Lisp non si può chiamare: il modo minore dice
-  soltanto in quali buffer farlo.
-+ *Senza etichetta.* Acceso ovunque, nella riga di stato sarebbe una parola
-  in più in ogni finestra. `C-h M` lo elenca lo stesso.
-
 === `spyglass` <mod-spyglass>
 
 Un selettore è tre riquadri sopra il frame: un prompt, i candidati che
@@ -16714,6 +16799,14 @@ compresi, andrebbe al programma. Che cosa vede chi lo usa lo dice la pagina
   che rifiuta ciò che non lega, nessun tasto comincia una sequenza: `C-x`
   arriva da solo, e va al programma. Costo: `C-q-` nell'area dell'eco mentre
   si aspetta.
++ *Un incolla va al programma.* Il testo del buffer di un terminale non si
+  vede mai: `handle_paste` manda ciò che la finestra o il terminale incollano
+  con `term-send-string`, quando il buffer corrente è di un terminale, e non
+  con `insert-pasted-text`. `C-V` esegue `term-paste`, che fa lo stesso con
+  l'ultima uccisione, perché `C-v` da solo è un tasto della shell e di vim.
+  Costo: nella finestra Ctrl+Shift+V è già l'incolla del sistema, e
+  `term-paste` vi serve solo a chi lo lega altrove; in un terminale che passa
+  il tasto all'editor è l'unico modo.
 + *Il buffer si ritrova dal terminale.* Il titolo rinomina il buffer, ma la
   funzione degli eventi riceve il nome del terminale: il buffer lo porta tra
   i suoi dati Lisp, sotto `term--name`, e si cerca tra i buffer. Costo: una
@@ -16884,7 +16977,7 @@ cursore a blocco.
 === `whitespace` <mod-whitespace>
 
 Due modi minori (@modi-minori) per gli spazi a fine riga. `whitespace-mode`, senza etichetta e acceso in ogni buffer come
-`show-paren-mode` (@mod-show-paren), con `global-whitespace-mode`, li fa disegnare a `trailing_highlights`
+`show-paren-mode` (@mod-parens), con `global-whitespace-mode`, li fa disegnare a `trailing_highlights`
 (@evidenziazioni). `whitespace-cleanup-mode`, con l'etichetta `Clean` e
 spento finché qualcuno non lo accende, registra `whitespace--cleanup` nel
 suo `before-save-hook`. Quel callback chiama `delete-trailing-whitespace`

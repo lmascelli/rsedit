@@ -37,7 +37,7 @@ mod tests {
             include_str!("../../lisp/base/commands.lisp"),
             include_str!("../../lisp/base/debug.lisp"),
             include_str!("../../lisp/base/common-keymaps.lisp"),
-            include_str!("../../lisp/features/electric-pair.lisp"),
+            include_str!("../../lisp/features/parens.lisp"),
         ] {
             eval_str(source, &env, &ctx).expect("loading the shipped lisp");
         }

@@ -39,7 +39,7 @@ mod tests {
         for source in [
             include_str!("../../lisp/base/commands.lisp"),
             include_str!("../../lisp/base/debug.lisp"),
-            include_str!("../../lisp/features/show-paren.lisp"),
+            include_str!("../../lisp/features/parens.lisp"),
         ] {
             eval_str(source, &env, &ctx).expect("loading the shipped lisp");
         }

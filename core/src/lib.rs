@@ -177,7 +177,7 @@ pub use crate::{
     buffer::{BufferTrait, gap_buffer::GapBuffer, utf8_gap_buffer::Utf8GapBuffer},
     editor::{
         EditorState, MENU_BAR_MODE, MOUSE_MODE, QuitHandle, create_global_env,
-        isolate_config_for_tests, menu_bar_mode, mouse_mode,
+        isolate_config_for_tests, menu_bar_mode, mouse_mode, window_font,
     },
     host::process::in_own_session,
     host::remote::askpass::{ASKPASS, askpass_helper},
@@ -194,11 +194,11 @@ pub use crate::{
     },
     shipped_data::restore_data,
     ui::{
-        Capabilities, Color, CursorShape, Face, FrameSnapshot, GutterCell, Highlight,
-        MENU_SEPARATOR, Menu, MenuItem, MenuItemId, MenuKind, MenuRequest, ModeLineSpan,
-        NAMED_COLORS, Rect, RenderableWindowView, Separator, Style, TabBar, TabBarAction,
-        TabBarFaces, TabId, TabLabel, Theme, UnderlineStyle, XTERM_COLORS, is_menu_separator,
-        width,
+        Capabilities, Color, CursorShape, Face, FontFamily, FrameSnapshot, GutterCell, Highlight,
+        MAX_FONT_SIZE, MENU_SEPARATOR, MIN_FONT_SIZE, Menu, MenuItem, MenuItemId, MenuKind,
+        MenuRequest, ModeLineSpan, NAMED_COLORS, Rect, RenderableWindowView, Separator, Style,
+        TabBar, TabBarAction, TabBarFaces, TabId, TabLabel, Theme, UnderlineStyle, WindowFont,
+        XTERM_COLORS, is_menu_separator, provide_fonts, width,
     },
     wire::{
         Greeting, MAX_PREAMBLE, SshHost, Unheard, WireError, attach_script, read_greeting,

@@ -323,8 +323,9 @@ EDITING
         (kill-ring-save)                                                   M-w
             Put the text between the mark and point on the kill ring without
             deleting it, and end the region.
-        (kill-new STRING)
-            Put STRING on the kill ring as a kill does.
+        (kill-new STRING &optional REPLACE)
+            Put STRING on the kill ring as a kill does, or, with REPLACE not
+            nil, in the place of the latest kill.
         (yank)                                                             C-y
             Insert the latest kill at point and return it, or return nil when
             the kill ring is empty.
@@ -624,6 +625,17 @@ EDITING
 
     On the `pairs' page:
 
+        (parens-mode &optional ARG)                                        M-x
+            Pair delimiters as you type, `electric-pair-mode', and draw the
+            bracket next to point with its partner, `show-paren-mode', in the
+            current buffer.
+        (global-parens-mode &optional ARG)                                 M-x
+            Turn `global-electric-pair-mode' and `global-show-paren-mode' both
+            on, or both off: in every buffer, those open and those to come.
+        (parens-enable MODE)
+            Turn both `electric-pair-mode' and `show-paren-mode' on in the
+            buffers of MODE, those open and those to come, as
+            `electric-pair-enable' does the first.
         (electric-pair-mode &optional ARG)                                 M-x
             Pair delimiters in the current buffer.
         (global-electric-pair-mode &optional ARG)                          M-x
@@ -652,9 +664,16 @@ EDITING
             Whether Return between the halves of an empty pair, as in {|},
             opens a line between them for point, with the closer on the line
             after, as in Emacs.
+        electric-pair-region-quotes
+            The quotes that go around the region when typed with one active
+            even where the major mode does not take them for the delimiters of
+            a string, as in prose.
         electric-pair-blanks
             What may sit between two delimiters that still count as an empty
             pair: spaces and tabs, never a newline.
+        (electric-pair-around TYPED)
+            The pair the delimiter TYPED, a string, puts around a region, as
+            (OPENER . CLOSER), or nil when it puts none.
         (show-paren-mode &optional ARG)                                    M-x
             Draw the bracket next to point with the one it pairs with, in the
             current buffer: on, off, or the other way with no argument.
@@ -908,11 +927,36 @@ EDITING
         (mc/mark-all-like-this)                                        C-c m a
             Add cursors at all non-overlapping occurrences of the region or
             symbol.
+        (mc/skip-to-next-like-this)                                    C-c m N
+            Add a cursor at the next occurrence, as `mc/mark-next-like-this'
+            does, and take away the last one there.
+        (mc/skip-to-previous-like-this)                                C-c m P
+            Add a cursor at the previous occurrence, as
+            `mc/mark-previous-like-this' does, and take away the first one
+            there.
+        (mc/unmark-next-like-this)                                     C-c m u
+            Take away the last cursor of the buffer, as when
+            `mc/mark-next-like-this' went one too far.
+        (mc/unmark-previous-like-this)                                 C-c m U
+            Take away the first cursor of the buffer, as when
+            `mc/mark-previous-like-this' went one too far.
+        (mc/mark-all-in-region TEXT)                                   C-c m r
+            Put a cursor at each occurrence of TEXT in the region, selecting
+            it.
         (mc/edit-lines)                                                C-c m l
             Put a cursor on each line reached by the region, at point's
             column.
+        (mc/edit-beginnings-of-lines)                                C-c m C-a
+            Put a cursor at the start of each line reached by the region.
+        (mc/edit-ends-of-lines)                                      C-c m C-e
+            Put a cursor at the end of each line reached by the region.
+        (mc/insert-numbers &optional N)                                C-c m i
+            Insert a number at each cursor, or in place of its selection.
         (mc/clear)                                                     C-c m e
             End multiple-cursor editing in the current buffer.
+        mc/cmds-to-run-for-all
+            The commands run once at each cursor while there are several,
+            beside those that type, delete, kill and yank.
 
     On the `registers' page:
 
@@ -2656,6 +2700,9 @@ SYSTEM
         (term-send-next-key)                                               M-x
             Send the next key to the program of the current buffer's terminal
             as it is, even one of `term-keymap-exceptions': C-q in term-mode.
+        (term-paste)                                                       M-x
+            Give the program of the current buffer's terminal the latest kill,
+            as a paste: C-V, which is C-S-v, in term-mode.
         (term-enter-copy-mode)                                             M-x
             Show the scrollback and the screen of the current buffer's
             terminal, as they are now, in its copy, to search, select and
@@ -3066,6 +3113,19 @@ CUSTOMIZING
             What follows a theme's name in the symbol its file puts the faces
             on: monochrome.lisp puts them on monochrome-theme.
 
+    On the `gui' page:
+
+        gui-font-family
+            The font the window draws its text with.
+        gui-font-size
+            How large the window's text is, in points.
+        gui-line-spacing
+            How much room the window leaves between two rows of text, in
+            points.
+        (font-family-list &optional MONOSPACED)
+            Return the names of the font families the system has, as strings,
+            sorted: the names `gui-font-family' takes.
+
     On the `status-line' page:
 
         mode-line-format
@@ -3211,6 +3271,8 @@ LISP
             The command being run, as a symbol, while it runs and while the
             hooks after it do, `post-self-insert-hook' and `post-command-hook'
             among them.
+        this-original-command
+            The command the key pressed is bound to, as a symbol.
 
     On the `text-from-lisp' page:
 
