@@ -1,17 +1,21 @@
 //! The scan checkpoints: that a scan resuming from one reaches the answer a
 //! scan from the top reaches, checked over a whole file at many positions;
-//! that an edit drops the checkpoints below it and keeps the ones above; and
-//! that a turn computed against text, a mode or a table that has since moved
-//! on is refused.
+//! that after an edit only the checkpoints above it are offered, until a scan
+//! comes to those below; and that a turn computed against text, a mode or a
+//! table that has since moved on is refused.
 //!
 //! Design: `doc/architettura-editor.typ, <cache-testo>`.
 #[cfg(test)]
 mod tests {
     use crate::buffer::BufferTrait;
     use crate::buffer::gap_buffer::GapBuffer;
-    use crate::buffer::scan::{LINES_PER_CHECKPOINT, ScanCache, checkpoint_line};
+    use crate::buffer::scan::{LINES_PER_CHECKPOINT, ScanCache};
+    use crate::buffer::splice::{Edit, Splice};
     use crate::editor::{EditorState, create_global_env};
-    use crate::modes::{SyntaxTable, sexp};
+    use crate::modes::{
+        SyntaxTable,
+        sexp::{self, Resume},
+    };
     use crate::work::Place;
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
@@ -221,7 +225,7 @@ mod tests {
     // ----------------------------------------------------------------
 
     #[test]
-    fn an_edit_keeps_the_checkpoints_above_it_and_drops_the_rest() {
+    fn an_edit_keeps_the_checkpoints_above_it_and_the_rest_wait_for_a_scan() {
         let (ctx, env) = editor();
         rust_buffer("edited", &source(), &env, &ctx);
         warm(&ctx, "edited");
@@ -237,19 +241,22 @@ mod tests {
         // An edit three checkpoints down.
         let at = ctx
             .with_buffer("edited", |buf| {
-                buf.text.cursor_2d_to_1d(checkpoint_line(2) + 1, 0)
+                buf.text.cursor_2d_to_1d(3 * LINES_PER_CHECKPOINT + 1, 0)
             })
             .expect("the buffer is there");
         run(&format!("(goto-char {at}) (self-insert \"x\")"), &env, &ctx);
 
-        let after = ctx
-            .with_buffer("edited", |buf| buf.scan.lock().checkpoints())
-            .expect("the buffer is there");
+        let checkpoints = || {
+            ctx.with_buffer("edited", |buf| buf.scan.lock().checkpoints())
+                .expect("the buffer is there")
+        };
         assert_eq!(
-            after, 3,
+            checkpoints(),
+            3,
             "the three checkpoints at or above the edited line survive it"
         );
-        assert!(after < before, "and the ones below it did not");
+        ctx.prescan_one_turn().expect("a turn to do");
+        assert_eq!(checkpoints(), before, "and one turn finds the rest hold");
     }
 
     #[test]
@@ -301,7 +308,8 @@ mod tests {
     }
 
     /// Undo is an edit too, though it reaches the text below the doors every
-    /// other edit goes through: the checkpoints below what it changed go.
+    /// other edit goes through: the checkpoints below what it changed are not
+    /// offered.
     #[test]
     fn an_undo_does_not_leave_a_stale_answer_behind() {
         let (ctx, env) = editor();
@@ -345,7 +353,7 @@ mod tests {
         let turn = ctx
             .prescan_turn_for("moved-on")
             .expect("a cold buffer has work");
-        let scanned = ctx.run_prescan(&turn).expect("the turn runs");
+        let scanned = turn.run();
         assert!(
             !scanned.is_empty(),
             "the fixture is long enough to checkpoint"
@@ -381,7 +389,7 @@ mod tests {
         let turn = ctx
             .prescan_turn_for("remoded")
             .expect("a cold buffer has work");
-        let scanned = ctx.run_prescan(&turn).expect("the turn runs");
+        let scanned = turn.run();
         assert!(
             !scanned.is_empty(),
             "the fixture is long enough to checkpoint"
@@ -552,7 +560,7 @@ mod tests {
         let at = ctx
             .with_buffer("exact", |buf| {
                 assert!(buf.scan.lock().checkpoints() >= 2);
-                buf.text.cursor_2d_to_1d(checkpoint_line(1), 0)
+                buf.text.cursor_2d_to_1d(2 * LINES_PER_CHECKPOINT, 0)
             })
             .expect("the buffer is there");
         run(&format!("(goto-char {at}) (self-insert \"x\")"), &env, &ctx);
@@ -564,20 +572,50 @@ mod tests {
     }
 
     #[test]
-    fn a_checkpoint_is_refused_out_of_order() {
-        // Each carries on from the one before it, so one written out of order
-        // would be a state reached from somewhere nobody can name.
+    fn a_checkpoint_above_the_last_is_refused() {
+        // Each carries on from the one before it, and what is above the last
+        // was scanned already.
         let table = SyntaxTable::default();
         let mut cache = ScanCache::default();
         cache.reset(1, "rust-mode", table.edition());
         let text = GapBuffer::from("(a (b c))");
         let scan = sexp::Scan::<GapBuffer>::begin(&text, &table, 0, None, 1);
-        assert!(
-            cache.record(1, scan.snapshot()).is_err(),
-            "index 1 before 0"
-        );
-        assert!(cache.record(0, scan.snapshot()).is_ok());
+        assert!(cache.record(0, scan.snapshot()).is_err(), "the top");
+        assert!(cache.record(64, scan.snapshot()).is_ok());
+        assert!(cache.record(64, scan.snapshot()).is_err(), "there already");
+        assert!(cache.record(10, scan.snapshot()).is_err(), "above it");
+        assert!(cache.record(128, scan.snapshot()).is_ok());
+        assert_eq!(cache.checkpoints(), 2);
+    }
+
+    #[test]
+    fn a_checkpoint_from_before_an_edit_goes_once_the_scan_is_past_it() {
+        let table = SyntaxTable::default();
+        let edition = table.edition();
+        let mut cache = ScanCache::default();
+        cache.reset(1, "rust-mode", edition);
+        let text = GapBuffer::from("(a (b c))");
+        let scan = sexp::Scan::<GapBuffer>::begin(&text, &table, 0, None, 1);
+        for line in [64, 128, 192] {
+            assert!(cache.record(line, scan.snapshot()).is_ok());
+        }
+        // A letter typed on the first of 200 lines.
+        let splice = |head, tail, added| Splice {
+            head,
+            tail,
+            before: head + tail + 1 - added,
+            after: head + tail + 1,
+        };
+        let edit = Edit {
+            chars: splice(3, 1000, 1),
+            lines: splice(0, 199, 0),
+        };
+        cache.edited(2, &edit);
+        assert_eq!(cache.checkpoints(), 0);
+        assert!(cache.record(150, scan.snapshot()).is_ok());
         assert_eq!(cache.checkpoints(), 1);
+        let frontier = cache.frontier_for("rust-mode", 2, edition);
+        assert_eq!(frontier.lines(1000), [192]);
     }
 
     #[test]
@@ -588,7 +626,7 @@ mod tests {
         let text = GapBuffer::from("(a (b c))");
         let scan = sexp::Scan::<GapBuffer>::begin(&text, &table, 0, None, 1);
         cache
-            .record(0, scan.snapshot())
+            .record(64, scan.snapshot())
             .expect("the first checkpoint");
         let edition = table.edition();
         assert!(cache.resume_for("rust-mode", 1, edition, 1000).is_some());
@@ -633,20 +671,17 @@ mod tests {
     // The queries keep the checkpoints they pass
     // ----------------------------------------------------------------
 
-    /// The checkpoints NAME's cache holds, as text: a `Resume` has no `==`.
-    fn kept(ctx: &Ctx, name: &str) -> Vec<String> {
+    /// The checkpoints NAME's cache holds, of a text not edited since.
+    fn kept(ctx: &Ctx, name: &str) -> Vec<Resume> {
         let table = ctx.syntax_table("rust-mode");
         ctx.with_buffer(name, |buf| {
             let cache = buf.scan.lock();
-            (0..cache.checkpoints())
-                .map(|index| {
-                    let at = cache.resume_for(
-                        &buf.current_mode,
-                        buf.version,
-                        table.edition(),
-                        checkpoint_line(index),
-                    );
-                    format!("{at:?}")
+            (1..=cache.checkpoints())
+                .map(|n| {
+                    let line = n * LINES_PER_CHECKPOINT;
+                    cache
+                        .resume_for(&buf.current_mode, buf.version, table.edition(), line)
+                        .expect("a checkpoint")
                 })
                 .collect()
         })
@@ -691,8 +726,8 @@ mod tests {
         run("(syntax-ppss 10)", &env, &ctx);
         assert_eq!(kept(&ctx, "half").len(), 3);
         let turn = ctx.prescan_turn_for("half").expect("more to scan");
-        assert_eq!(turn.first_index, 3);
-        assert_eq!(turn.first_line, checkpoint_line(2));
+        assert_eq!(turn.first_line, 3 * LINES_PER_CHECKPOINT);
+        assert_eq!(turn.lines[0], 4 * LINES_PER_CHECKPOINT);
     }
 
     #[test]
@@ -727,6 +762,55 @@ mod tests {
             }
             assert!(buf.scan.lock().checkpoints() > 0);
         });
+    }
+
+    #[test]
+    fn a_turn_scans_the_text_as_it_was_when_it_was_planned() {
+        // With no lock held: the buffer can change, or go, meanwhile.
+        let (ctx, env) = editor();
+        rust_buffer("copied", &source(), &env, &ctx);
+        let turn = ctx
+            .prescan_turn_for("copied")
+            .expect("a cold buffer has work");
+        let before = turn.run();
+        run("(erase-buffer)", &env, &ctx);
+        assert_eq!(turn.run(), before);
+    }
+
+    #[test]
+    fn a_turn_copies_as_far_as_the_scan_looks_ahead() {
+        // Delimiters that span two lines, and a symbol that spans them all:
+        // what a line is entered in depends on the text after its start.
+        let lines = |odd: &str| {
+            let mut text = String::new();
+            for n in 0..1200 {
+                // The last checkpoint of the first turn enters line 448.
+                text.push_str(if n == 448 || n == 960 { odd } else { "(f x)" });
+                text.push('\n');
+            }
+            text
+        };
+        for (table, text) in [
+            (
+                r#"(set-comment-syntax 'rust-mode '(("\n=begin" "\n=end")))"#,
+                lines("=begin ("),
+            ),
+            (r#"(set-char-quote 'rust-mode "'")"#, lines("' (")),
+            (
+                r#"(set-syntax-entry 'rust-mode "\n" 'symbol)"#,
+                lines("word").replace(['(', ')', ' '], ""),
+            ),
+        ] {
+            let (ctx, env) = editor();
+            run(table, &env, &ctx);
+            rust_buffer("turns", &text, &env, &ctx);
+            warm(&ctx, "turns");
+            rust_buffer("whole", &text, &env, &ctx);
+            run("(syntax-ppss (point-max))", &env, &ctx);
+            let whole = kept(&ctx, "whole");
+            assert_eq!(whole.len(), 1200 / LINES_PER_CHECKPOINT);
+            assert_eq!(kept(&ctx, "turns"), whole, "{table}");
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <due-porte>`.
 use super::*;
+use crate::buffer::splice::{Edit, Splice};
 use crate::buffer::{Buffer, Mark, undo};
 use crate::primitives::args::movement_count;
 use std::cell::Cell;
@@ -101,6 +102,7 @@ pub(crate) fn delete_range<B: BufferTrait>(buf: &mut Buffer<B>, from: usize, to:
     } else {
         buf.text.slice(start, end)
     };
+    let before = size(&buf.text);
     let markers = buf.markers.within(start, end);
     buf.undo.record_delete(start, removed, markers, point);
     buf.touched.note(&buf.text, start, end);
@@ -118,7 +120,7 @@ pub(crate) fn delete_range<B: BufferTrait>(buf: &mut Buffer<B>, from: usize, to:
         undo::apply_delete(&mut buf.text, start, end);
     }
     buf.is_modified = true;
-    changed(buf, start);
+    changed(buf, before, start, before.0 - end);
     true
 }
 
@@ -145,6 +147,7 @@ pub(crate) fn insert_text<B: BufferTrait>(buf: &mut Buffer<B>, at: usize, conten
     if !buf.editable.apply(undo::Step::Insert { at, len: inserted }) {
         return refuse(Refusal::Protected);
     }
+    let before = size(&buf.text);
     buf.undo.record_insert(at, inserted, point);
     buf.touched.note(&buf.text, at, at);
     buf.mark = deactivated(buf.mark);
@@ -156,23 +159,48 @@ pub(crate) fn insert_text<B: BufferTrait>(buf: &mut Buffer<B>, at: usize, conten
     buf.markers.adjust_for_insert(at, inserted);
     undo::apply_insert(&mut buf.text, at, content);
     buf.is_modified = true;
-    changed(buf, at);
+    changed(buf, before, at, before.0 - at);
     true
 }
 
-/// Tells BUF that its text changed from offset AT: bumps the version,
-/// invalidates the colouring and the scan checkpoints from AT's line down,
-/// and emits the buffer's `buffer-changed`.
+/// Returns how many characters TEXT has, and how many lines: what a door asks
+/// before it changes the text, for [`changed`].
+fn size<B: BufferTrait>(text: &B) -> (usize, usize) {
+    (text.len(), text.line_count())
+}
+
+/// Tells BUF that its text, which had the [`size`] BEFORE, has changed, but for
+/// its first HEAD characters and its last TAIL: bumps the version, has the
+/// colouring and the scan checkpoints follow the edit, and emits the buffer's
+/// `buffer-changed`.
 ///
 /// The three doors call it.
-pub(crate) fn changed<B: BufferTrait>(buf: &mut Buffer<B>, at: usize) {
+pub(crate) fn changed<B: BufferTrait>(
+    buf: &mut Buffer<B>,
+    before: (usize, usize),
+    head: usize,
+    tail: usize,
+) {
     buf.version = buf.version.wrapping_add(1);
-    let line = buf.text.cursor_1d_to_2d(at.min(buf.text.len())).0;
-    buf.syntax.invalidate_from(buf.version, line);
-    buf.syntax.truncate(buf.text.line_count());
-    // The other lexer's cache, from the same line: two caches that disagreed
-    // about where the edit was would each describe a different text.
-    buf.scan.get_mut().invalidate_from(buf.version, line);
+    let after = size(&buf.text);
+    let edit = Edit {
+        chars: Splice {
+            head,
+            tail,
+            before: before.0,
+            after: after.0,
+        },
+        lines: Splice {
+            head: buf.text.cursor_1d_to_2d(head).0,
+            tail: after.1 - 1 - buf.text.cursor_1d_to_2d(after.0 - tail).0,
+            before: before.1,
+            after: after.1,
+        },
+    };
+    // The one edit for both: two caches that disagreed about where it was
+    // would each describe a different text.
+    buf.syntax.edited(buf.version, &edit.lines);
+    buf.scan.get_mut().edited(buf.version, &edit);
     buf.changed.emit();
 }
 
@@ -238,15 +266,19 @@ pub(crate) fn replay<B: BufferTrait>(buf: &mut Buffer<B>, way: Replay) -> Replay
         touched,
         ..
     } = buf;
+    let before = size(text);
     // The length of the text as each step finds it, which the history does
     // not say: what is watching the edits measures from the end too.
-    let mut length = text.len();
+    let mut length = before.0;
+    // How much of the text no step has touched, at either end.
+    let (mut head, mut tail) = (length, length);
     let mut follow = |step: undo::Step| match step {
         undo::Step::Insert { at, len } => {
             overlays.adjust_for_insert(at, len);
             virtual_text.adjust_for_insert(at, len);
             folds.adjust_for_insert(at, len);
             touched.note_unread(at, at, length);
+            (head, tail) = (head.min(at), tail.min(length.saturating_sub(at)));
             length += len;
         }
         undo::Step::Delete { from, to } => {
@@ -254,6 +286,7 @@ pub(crate) fn replay<B: BufferTrait>(buf: &mut Buffer<B>, way: Replay) -> Replay
             virtual_text.adjust_for_delete(from, to);
             folds.adjust_for_delete(from, to);
             touched.note_unread(from, to, length);
+            (head, tail) = (head.min(from), tail.min(length.saturating_sub(to)));
             length -= to.saturating_sub(from).min(length);
         }
     };
@@ -267,7 +300,7 @@ pub(crate) fn replay<B: BufferTrait>(buf: &mut Buffer<B>, way: Replay) -> Replay
     buf.mark = deactivated(buf.mark);
     // Back at the text last read or written, the buffer is the file's again.
     buf.is_modified = !buf.undo.at_saved();
-    changed(buf, applied.from);
+    changed(buf, before, head, tail);
     Replayed::Applied(applied)
 }
 

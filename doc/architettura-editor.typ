@@ -176,7 +176,7 @@ lì e nella mappa di `lib.rs`.
   [`lib.rs`], [Ordine dei moduli e superficie pubblica (`pub use`). Tutto il resto è `pub(crate)`.],
   [`paths.rs`], [Le directory dell'editor, configurazione, dati, cache e stato, secondo le convenzioni di ogni sistema: `app_dir` (@directory); quella in cui l'editor scrive i propri dati, `shipped_data_dir`; e i nomi dei file, resi assoluti e smontati senza chiedere al disco (@nomi-file).],
   [`shipped_data.rs`], [I moduli, i temi e le pagine che l'eseguibile porta con sé, e la loro scrittura nella directory dei dati: `ensure_in`, `restore_data` (@dati-distribuiti).],
-  [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, `Utf8GapBuffer`, undo, mark, overlay, fold, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
+  [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, `Utf8GapBuffer`, undo, mark, overlay, fold, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), le modifiche che le due seguono (`splice.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
   [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
   [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); un pty e il programma che vi gira (`pty.rs`, con `pty/unix.rs` e `pty/windows.rs`, @term-pty); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento); un'altra macchina attraverso il suo agente, in `remote/`: la connessione, i suoi thread e le richieste in volo (`connection.rs`), i canali dei processi (`channel.rs`) (@remoto-connessione), la memoria breve delle sue risposte (`cache.rs`, @remoto-file).],
   [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), i processi, i loro thread e le finestre dei loro canali (`processes.rs`), l'ambiente di login e `print_env` (`environment.rs`), la sorveglianza dei file (`watch.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
@@ -875,7 +875,7 @@ lettore fa lo stesso.
 #canvas(height: 9.6cm)[
   #node(4.2cm, 0.45cm, 7.6cm, 0.7cm, [cattura del mouse = `mouse_mode()`?])
   #carrow((4.2cm, 0.8cm), (4.2cm, 1.25cm))
-  #node(4.2cm, 1.65cm, 7.6cm, 0.8cm, [se `dirty`: `snapshot` (lock, niente I/O)\ poi `render_frame` se `forced` o diversa])
+  #node(4.2cm, 1.65cm, 7.6cm, 0.8cm, [se `dirty`: `snapshot` (lock, niente I/O)\ `render_frame`, se niente è già in coda])
   #carrow((4.2cm, 2.05cm), (4.2cm, 2.5cm))
   #node(4.2cm, 2.95cm, 7.6cm, 0.9cm, [attesa = min(`next_redraw_in`, `drag_scroll_in`)\ `None` → `recv()` senza limite])
   #carrow((4.2cm, 3.4cm), (4.2cm, 3.95cm))
@@ -913,14 +913,19 @@ while editor.is_running() {
             menus = Some(open_requested(request, &next, top, (cols as usize, rows as usize)));
             forced = true;
         }
-        if forced || next != frame || next.clipboard.is_some() {
-            render_frame(&next, depth, bars, menus.as_ref())?;         // I/O, niente lock
-        }
+        owed |= forced || next != frame || next.clipboard.is_some();
         frame = next; dirty = false; forced = false;
+    }
+    let waiting = if owed && frame.clipboard.is_none() {
+        already_waiting(&inbox, drawn.elapsed())      // un evento già arrivato
+    } else { None };
+    if owed && waiting.is_none() {
+        render_frame(&frame, depth, bars, menus.as_ref())?;            // I/O, niente lock
+        owed = false; drawn = Instant::now();
     }
     let wake = [editor.next_redraw_in(&frame), editor.drag_scroll_in()]
         .into_iter().flatten().min();
-    let wakeup = match wake {
+    let wakeup = match wake {        // o `waiting`, se c'è, senza aspettare
         Some(remaining) => match inbox.recv_timeout(remaining) {
             Ok(wakeup) => wakeup,
             Err(RecvTimeoutError::Timeout) => {
@@ -950,9 +955,7 @@ while editor.is_running() {
         Event::Resize(w, h) => {
             editor.resize(w as usize, h as usize); dirty = true; forced = true;
         }
-        Event::Paste(text) => {
-            editor.handle_paste(text); dirty = true; forced = true;
-        }
+        Event::Paste(text) => { editor.handle_paste(text); dirty = true; forced = true; }
         Event::Mouse(m) => { /* ai menu aperti, alla barra sulla riga 0,
                                 altrimenti translate_mouse con la riga meno top
                                 e handle_mouse_event, solo se agisce */ }
@@ -962,9 +965,13 @@ while editor.is_running() {
 ```
 ]
 
-Quattro dettagli contano. Il frame si compone solo se qualcosa è successo
-(`dirty`), e si disegna solo se è diverso da quello sullo schermo, o se
+Cinque dettagli contano. Il frame si compone solo se qualcosa è successo
+(`dirty`), e si disegna solo se è diverso da quello di prima, o se
 qualcosa è stato fatto dall'utente (`forced`), o se porta testo per gli appunti.
+Prima di disegnarlo si gestisce ciò che è già in coda (`already_waiting`), e
+del frame composto resta da disegnare (`owed`) l'ultimo, purché lo schermo non
+abbia più di `OLDEST_SCREEN` (33 ms): tasti arrivati insieme si disegnano una
+volta.
 L'attesa è guidata dall'editor: se nulla è in sospeso `next_redraw_in` risponde
 `None` e il ciclo si blocca sul canale senza consumare CPU. Un `Background` non
 sporca nulla: riporta il ciclo in cima, dove `next_redraw_in` vede il
@@ -1004,9 +1011,28 @@ o al primo evento dopo che il ciclo se n'è andato.
   thread: un lavoro di sfondo che cambia un buffer, un file ricaricato,
   resterebbero fuori dallo schermo fino al tasto dopo. Con il canale il ciclo
   aspetta una cosa sola, e sia il terminale sia l'editor possono svegliarlo.
++ *Su Unix crossterm aspetta il terminale con `poll`.* È la sua feature
+  `use-dev-tty`. Senza, lo aspetta con `mio`, che avvisa una volta per ogni
+  arrivo, e legge al più 1.024 byte: di 4.000 lettere arrivate insieme, il
+  resto rimaneva nel terminale fino al tasto dopo. `poll` risponde finché c'è
+  da leggere, e costa una dipendenza, `filedescriptor`. Di crossterm resta un
+  limite: una lettura più corta di 1.024 byte che finisce con il primo byte di
+  una sequenza la prende per un Esc, e il seguito per testo. Capita quando la
+  rete la spezza, e quando frecce o movimenti del mouse arrivano insieme per
+  più dei 4 KB che il terminale tiene in coda.
 + *Un evento che non cambia nulla non compone un frame.* Un terminale che
   riporta il mouse manda decine di movimenti al secondo: comporre e disegnare
   per ognuno costerebbe e farebbe sfarfallare lo schermo.
++ *I tasti arrivati insieme si disegnano una volta.* Disegnare costa più di
+  tutto il resto di un tasto: 2.000 lettere arrivate insieme, da una rete lenta
+  o da un incolla che il terminale non segna, tenevano occupato l'editor 680 ms
+  in un file Rust di 1.400 righe, e ora 220. Il frame si compone lo stesso dopo
+  ogni evento, perché è la composizione a portare la finestra dietro al punto,
+  a dire quante righe ha una finestra appena divisa e ad aprire un menu
+  (@decisioni-frame): senza, dieci `C-n` di fila oltre l'ultima riga
+  porterebbero il punto al centro, come un salto, invece di far scorrere dieci
+  righe. Il prezzo: ciò che un comando ha fatto si vede solo dopo i comandi che
+  erano già in coda, o dopo 33 ms.
 + *Dopo un'azione dell'utente si disegna anche un frame uguale.* Un altro
   programma può aver scritto sul terminale, e un tasto è il modo naturale di
   ripararlo. Un frame composto perché il tempo è passato si disegna solo se è
@@ -2758,6 +2784,19 @@ pochi caratteri costa pochi caratteri; `find_backward` e `find_forward`
 cercano i byte del carattere, che in UTF-8 non compaiono mai a metà di un
 altro.
 
+Una ricerca che parte dal cursore o che ci arriva, come tutte quelle del Lisp
+(@intorno-punto), non copia nulla: ciò che sta da un lato del buco è già una
+stringa sola. Al motore serve anche il carattere dall'altro lato, per `^`, `$`
+e `\b`, e il buco lo ripete a ciascuno dei suoi bordi, in quattro byte che il
+testo non riempie mai. `with_haystack` dà a chi cerca il lato con quel
+carattere (`Side`), e la copia solo per una ricerca a cavallo del cursore.
+Tenere i bordi costa mezzo nanosecondo a un carattere digitato, due se è di
+più byte, e da due a quattro a una cancellazione o a uno spostamento del
+cursore. Il lato si legge come `&str` con un `unsafe`, l'unico del file:
+ricontrollarne l'UTF-8 vorrebbe dire rileggerlo tutto a ogni ricerca. È valido
+per costruzione, come sopra, e lo ricontrollano le build di debug e
+`utf8_gap_buffer_tests` dopo ogni modifica.
+
 Misure in release su un file Rust di 55 MB, `GapBuffer` contro
 `Utf8GapBuffer`, mediane di più giri: costruire il testo da 350-410 a 62-69
 ms e da 279 a 69 MB; `find-file` da 555 a 184 ms e da 281 a 71 MB; dopo una
@@ -2803,7 +2842,7 @@ fatto di non poter evitare le porte.
   #carrow((3.3cm, 4.25cm), (3.3cm, 4.65cm))
   #node(3.3cm, 5.05cm, 6.2cm, 0.7cm, [modifica del testo; `is_modified = true`])
   #carrow((6.4cm, 5.05cm), (8.6cm, 5.05cm))
-  #node(12.3cm, 5.05cm, 7.2cm, 1.4cm, [`changed(buf, at)`:\ `version += 1`;\ `syntax.invalidate_from(riga)`, `truncate`;\ `scan.invalidate_from(riga)`; `changed.emit()`], fill: paper)
+  #node(12.3cm, 5.05cm, 7.2cm, 1.4cm, [`changed(buf, before, head, tail)`:\ `version += 1`;\ `syntax.edited(…)`; `scan.edited(…)`;\ `changed.emit()`], fill: paper)
   #note(8.6cm, 1.0cm)[Entrambe restituiscono `bool` con `#[must_use]`:\ chi chiama deve dire all'utente se il buffer ha rifiutato\ (`"Buffer is read-only"`).]
   #note(8.6cm, 2.6cm)[Il mark non viene spostato: una modifica lo disattiva,\ e un mark attivo non può quindi aver subito modifiche.\ La posizione resta per `exchange-point-and-mark`.]
 ]
@@ -2818,21 +2857,23 @@ pub(crate) fn insert_text<B: BufferTrait>(
     let at = at.min(buf.text.len());
     let point = buf.text.cursor_pos_1d();
     let inserted = content.chars().count();
+    let before = size(&buf.text);
     buf.undo.record_insert(at, inserted, point);          // 1. la storia
     buf.mark = deactivated(buf.mark);                     // 2. la regione
     buf.overlays.adjust_for_insert(at, inserted);         // 3. ciò che è ancorato al testo
     buf.virtual_text.adjust_for_insert(at, inserted);
     undo::apply_insert(&mut buf.text, at, content);       // 4. il testo
     buf.is_modified = true;
-    changed(buf, at);                                     // 5. versione e cache
+    changed(buf, before, at, before.0 - at);              // 5. versione e cache
     true
 }
-pub(crate) fn changed<B: BufferTrait>(buf: &mut Buffer<B>, at: usize) {
+pub(crate) fn changed<B: BufferTrait>(
+    buf: &mut Buffer<B>, before: (usize, usize), head: usize, tail: usize,
+) {
     buf.version = buf.version.wrapping_add(1);
-    let line = buf.text.cursor_1d_to_2d(at.min(buf.text.len())).0;
-    buf.syntax.invalidate_from(buf.version, line);
-    buf.syntax.truncate(buf.text.line_count());
-    buf.scan.invalidate_from(buf.version, line);
+    let edit = Edit { .. };       // che cosa è rimasto intatto, in caratteri e in righe
+    buf.syntax.edited(buf.version, &edit.lines);
+    buf.scan.get_mut().edited(buf.version, &edit);
     buf.changed.emit();                                   // sveglia chi aspetta
 }
 ```
@@ -2842,7 +2883,8 @@ pub(crate) fn changed<B: BufferTrait>(buf: &mut Buffer<B>, at: usize) {
 che sta per togliere (tutto il buffer con `to_string`, una porzione con
 `slice`), lo consegna a `record_delete` --- è l'unico modo in cui l'undo potrà
 rimetterlo --- e poi adatta overlay e testo virtuale, cancella e chiama
-`changed` dalla posizione di partenza. L'ordine conta: la storia registra lo
+`changed`, che riceve quanto era lungo il testo e quanti caratteri non sono
+stati toccati all'inizio e alla fine. L'ordine conta: la storia registra lo
 stato #emph[prima] della modifica, gli overlay vengono spostati con gli stessi
 numeri che descrivono la modifica, e la versione cambia per ultima, così
 nessun lettore può vedere la versione nuova insieme al testo vecchio (tutto
@@ -2856,7 +2898,8 @@ applicare a `UndoHistory` l'inverso del gruppo e, per ogni modifica che la
 storia sta per fare, sposta overlay e testo virtuale come le due porte, con gli
 stessi `adjust_for_insert` e `adjust_for_delete` (i marcatori li sposta la
 storia, che ricorda dove stavano nel testo che torna, @undo); poi disattiva il
-mark, segna il buffer modificato e chiama `changed` da `Applied::from`. Non
+mark, segna il buffer modificato e chiama `changed` una volta, per tutto il
+gruppo: le due estremità che nessuna delle modifiche ha toccato. Non
 registra nulla: l'inverso lo scrive la storia stessa (@undo). Ne passano `undo`,
 `redo` e il passo indietro di `query-replace` (`replace_back`).
 
@@ -3253,16 +3296,38 @@ riconosce all'inizio, la cui profondità è la lunghezza della corrispondenza.
   columns: (2.6cm, 1fr, 1fr),
   header: ([Cache], [Che cosa conserva], [Chi la riempie]),
   [`SyntaxCache`], [Gli intervalli colorati di ogni riga e lo stato del lessico (la pila delle regioni aperte) all'inizio di ogni riga, per versione, modo ed edizione delle grammatiche.], [L'evidenziatore, `LINES_PER_TURN` (500) righe per passo, svegliato da `buffer-changed` e `syntax-changed`.],
-  [`ScanCache`], [Un punto di ripresa ogni 64 righe per la scansione delle espressioni bilanciate, per versione, modo ed edizione della tabella sintattica.], [Lo scanner preventivo, 500 righe per passo, svegliato dagli stessi argomenti, e le query che scandiscono oltre la sua frontiera. `forward-sexp`, l'indentazione e `syntax-ppss` la leggono e partono dal punto di ripresa più vicino invece che dall'inizio.],
+  [`ScanCache`], [Un punto di ripresa ogni 64 righe circa per la scansione delle espressioni bilanciate, per versione, modo ed edizione della tabella sintattica.], [Lo scanner preventivo, 500 righe per passo, svegliato dagli stessi argomenti, e le query che scandiscono oltre la sua frontiera. `forward-sexp`, l'indentazione e `syntax-ppss` la leggono e partono dal punto di ripresa più vicino invece che dall'inizio.],
 )
 
-Entrambe sono invalidate dalla riga modificata in giù, dalla stessa chiamata
-(`changed`); la colorazione vecchia resta disegnata finché la nuova non la
-sostituisce. Oltre `valid_to` la `SyntaxCache` tiene anche una colorazione
+Una modifica arriva a entrambe dalla stessa chiamata (`changed`), come un
+`Edit` (`buffer/splice.rs`): quanti caratteri, e quante righe, ha lasciato
+intatti all'inizio e alla fine del testo, e quanti erano e sono in tutto.
+Ciò che una cache sa delle righe sopra la modifica vale ancora. Le righe sotto
+hanno lo stesso testo, spostato, e ciò che ne sapeva aspetta: quando il
+passaggio, ripartito dalla riga modificata, arriva a una di quelle nello stato
+in cui la cache ricorda di esservi entrata, tutto il resto torna a valere. Per
+una lettera è la riga dopo nella `SyntaxCache`, e il punto di ripresa dopo nella
+`ScanCache`; per una virgoletta è la riga in cui la stringa si chiude, o la fine
+del file.
+
+Nella `SyntaxCache` le righe che aspettano sono `old`: colori e stati si
+spostano di quante righe la modifica ha aggiunto, e il colore vecchio resta
+disegnato, sulla sua riga, finché il nuovo non lo sostituisce. Un punto di
+ripresa della `ScanCache` contiene invece delle posizioni, e spostarli tutti
+costerebbe a ogni tasto quanti sono: la cache ricorda le modifiche in `moves`,
+una sola per quelle che si toccano, come le lettere di una parola
+(`Edit::joined`), e un punto le applica quando lo si legge
+(`Checkpoint::catch_up`). Oltre `MAX_MOVES` (64) modifiche di fila senza un
+passaggio in mezzo, come in una sostituzione in tutto il file, ciò che aspetta
+si lascia andare: spostarlo ogni volta costerebbe più che ricalcolarlo.
+`edited_caches_tests` confronta le due cache, dopo modifiche a caso, con il
+calcolo dall'inizio.
+
+Oltre `valid_to` la `SyntaxCache` tiene anche una colorazione
 provvisoria della finestra con il focus, per una versione sola, che
-`drawn_spans` preferisce a quella vecchia (@colore-provvisorio). Una cache che non corrisponde a versione, modo ed edizione
-correnti non viene usata: il caso peggiore è una scansione dall'inizio, la
-stessa che si farebbe senza cache.
+`drawn_spans` preferisce a quella vecchia (@colore-provvisorio). Una cache che
+non corrisponde a versione, modo ed edizione correnti non viene usata: il caso
+peggiore è una scansione dall'inizio, la stessa che si farebbe senza cache.
 
 == File su disco <file-su-disco>
 
@@ -3599,7 +3664,8 @@ Decisioni:
   della scansione contiene invece le #emph[posizioni] delle liste aperte, così
   due righe alla stessa profondità hanno stati diversi e internarli non
   risparmia nulla. Un punto di ripresa ogni 64 righe costa un sessantaquattresimo
-  della memoria, e una risposta al più 64 righe di scansione.
+  della memoria, e una risposta al più 64 righe di scansione, o il doppio dove
+  tra due punti si sono aggiunte righe.
 + *Le cache stanno sul buffer.* Ciò che le invalida è una modifica, e le
   modifiche passano dalle porte; ciò che descrivono è un testo, a cui non
   devono sopravvivere. Una tabella a parte nell'editor andrebbe ripulita a
@@ -3613,10 +3679,9 @@ Decisioni:
   dall'inizio finché lo scanner preventivo non l'ha percorso.
 + *Una modifica tiene ciò che sta sopra.* Una modifica alla riga L non cambia
   il testo prima di L: i punti di ripresa e gli stati che entrano nelle righe
-  fino a L restano esatti, e si scarta solo da L in giù, senza dover contare
-  le righe aggiunte o tolte.
+  fino a L restano esatti.
 + *Il colore vecchio resta disegnato.* Dopo una modifica nulla di ciò che sta
-  sotto è più affidabile, ma gli intervalli restano e si disegnano finché
+  sotto è sicuro, ma gli intervalli restano e si disegnano finché
   l'evidenziatore non li sostituisce. Cancellarli farebbe passare il resto del
   file al testo semplice a ogni tasto, che è molto peggio di qualche
   millisecondo di colore un po' sbagliato.
@@ -3626,14 +3691,18 @@ Decisioni:
   state calcolate, e una cache che ne descrive un'altra ricomincia
   dall'inizio. Così resta fuori dal lessico anche lo stato di un'altra
   grammatica, che nomina le regioni con il loro posto in quella.
-+ *La colorazione non si risincronizza.* Dopo una modifica si ricalcola fino
-  alla fine del file, invece di fermarsi dove lo stato calcolato torna uguale
-  a quello di prima. Fermarsi lì costerebbe le righe fino alla convergenza
-  invece del resto del file, ma richiede di tenere gli stati della
-  generazione precedente e di contare di quante righe la modifica ha spostato
-  il resto: senza quel conto si confronterebbero le righe sbagliate. Il lavoro
-  a passi limitati tiene comunque l'editor reattivo, e la risincronizzazione
-  riguarda quanto lavoro c'è in tutto: si aggiunge se le misure la chiedono.
++ *Il ricalcolo si ferma dove ritrova lo stato di prima.* Ricalcolare fino alla
+  fine del file, a passi limitati, lascia l'editor reattivo, ma è lavoro a ogni
+  tasto, che cresce con il file: scrivendo a metà di un file Rust di 20.000
+  righe erano 26 ms di CPU a tasto, e sono 1,5. Fermarsi alla prima riga in cui
+  si entra nello stato di prima dà lo stesso risultato, perché da lì il testo è
+  lo stesso, e per una lettera è la riga dopo. Il prezzo è sapere di quanto la
+  modifica ha spostato il resto, o si confronterebbero le righe sbagliate: le
+  porte lo dicono contando ciò che non hanno toccato. Si tiene ciò che ha calcolato un solo
+  passaggio, il più vecchio: una modifica fatta mentre il passaggio della
+  precedente è a metà lascia righe di due, e lo stato in cui si entra in una
+  delle seconde non dice nulla di quelle più sotto. Scartato: confrontare già
+  mentre si calcola un turno, che risparmierebbe solo il resto del turno.
 + *Undo ha una porta sua.* Rifare la storia non deve registrarsi come storia
   nuova, quindi `undo` e `redo` non passano dalle due porte, che registrano:
   la storia applica le modifiche con `apply_insert` e `apply_delete`, sotto lo
@@ -3808,12 +3877,13 @@ della regione invece di quella del buffer.
 - #emph[Letterale]: prova ogni inizio da `from` a `limit - len` con
   `matches_at`, che legge i caratteri uno per uno con `BufferTrait::at`. Non
   alloca nulla: un passaggio, nessuna copia.
-- #emph[Espressione]: il motore vuole una `&str`, e la ricerca la prende da
-  `BufferTrait::utf8`, la copia UTF-8 del testo (`Utf8Text`), tagliata al
-  limite; converte `from` in byte e chiama `captures_at`. `GapBuffer` tiene la
-  copia finché il testo non cambia, quindi tutte le ricerche di uno stesso
-  testo --- ogni tasto di una ricerca incrementale, ogni `C-s` dopo --- ne
-  condividono una; `Utf8Text` segna il byte di ogni 256° carattere, e le
+- #emph[Espressione]: il motore vuole una `&str`, e la ricerca la chiede a
+  `BufferTrait::with_haystack`: un `Haystack` è il lato del cursore in cui la
+  ricerca sta, letto dov'è (@gap-buffer-utf8), o la copia UTF-8 del testo
+  (`BufferTrait::utf8`). Lo taglia al limite, converte `from` in byte e chiama
+  `captures_at`. La copia resta finché il testo non cambia, quindi tutte le
+  ricerche di uno stesso testo --- ogni tasto di una ricerca incrementale,
+  ogni `C-s` dopo --- ne condividono una; `Utf8Text` segna il byte di ogni 256° carattere, e le
   conversioni fra byte e caratteri contano al più 256 caratteri invece che
   dall'inizio. Si usa `captures_at` e non una fetta che comincia in `from`
   perché la ricerca deve vedere ciò che precede il punto di partenza:
@@ -3825,25 +3895,26 @@ della regione invece di quella del buffer.
 `search_backward(text, to, floor)` cerca l'ultima corrispondenza che finisce
 entro `to` e comincia da `floor` in poi. Per i letterali prova gli inizi
 all'indietro. Per le espressioni il motore sa cercare solo in avanti, quindi
-cammina tutte le corrispondenze da `floor` e tiene l'ultima, sulla copia del
-testo tagliata a `to` e in un solo passaggio; gli offset di quella tenuta
+cammina tutte le corrispondenze da `floor` e tiene l'ultima, sul testo
+tagliato a `to` e in un solo passaggio; gli offset di quella tenuta
 diventano caratteri alla fine. Prima ogni passo era una `search_forward`, che
 ricopiava il buffer, e su 120 000 caratteri con 40 000 corrispondenze la
 ricerca chiedeva 123 secondi nella build di debug; ora 0,03.
 
 #estratto("text/search.rs")[
 ```rust
-let copy = text.utf8();
-let haystack = &copy.as_str()[..copy.byte_of(to)?];
-let mut at = copy.byte_of(floor)?;
-let mut best = None;
-while at <= haystack.len() {
-    let Some(captures) = regex.captures_at(haystack, at) else { break };
-    let whole = captures.get(0).expect("a capture set has a group zero");
-    at = if whole.is_empty() { /* un carattere dopo */ } else { whole.end() };
-    best = Some(captures);
-}
-best.map(|captures| to_match(&copy, &captures))
+text.with_haystack(floor, to, |text| {
+    let haystack = &text.as_str()[..text.byte_of(to)?];
+    let mut at = text.byte_of(floor)?;
+    let mut best = None;
+    while at <= haystack.len() {
+        let Some(captures) = regex.captures_at(haystack, at) else { break };
+        let whole = captures.get(0).expect("a capture set has a group zero");
+        at = if whole.is_empty() { /* un carattere dopo */ } else { whole.end() };
+        best = Some(captures);
+    }
+    best.map(|captures| to_match(text, &captures))
+})
 ```
 ]
 
@@ -4472,20 +4543,23 @@ Le decisioni:
   diverse di che cosa sia una corrispondenza. Lo stesso vale per l'aritmetica
   di una sostituzione: da dove riparte, di quanto sposta ciò che segue,
   quando si ferma.
-+ *Un'espressione cerca su una copia del testo, una per versione.* Il motore
-  (`regex`) lavora su una `&str`, e il testo è un `Vec<char>`: una copia
-  serve. Prima se ne faceva una a ogni ricerca, e un tasto di una ricerca
-  incrementale in un file di 10 MB costava 19--30 ms, `C-r` 10--14 ms anche
-  con la corrispondenza vicina. Ora `GapBuffer` tiene la copia finché il testo
-  non cambia: il primo tasto la paga, circa 19 ms, i successivi 0,5--1,7 ms, e
-  `C-r` vicino sotto 0,02 ms. Costa memoria, circa la dimensione del testo in
-  UTF-8 più i segni, finché il buffer non cambia o un'altra ricerca non la
-  rifà; una sostituzione, che cambia il testo a ogni risposta, ne rifà una
-  ogni volta, come prima. Scartate le finestre crescenti: un'espressione può
-  dipendere dal testo oltre la finestra, e `$` corrisponderebbe al suo bordo,
-  quindi la risposta non sarebbe sempre quella del testo intero. Quella che
-  scala senza copia darebbe il testo a pezzi alla ricerca a flusso di
-  `regex_automata`, una dipendenza nuova.
++ *Un'espressione cerca nel testo dov'è, o su una copia per versione.* Il
+  motore (`regex`) lavora su una `&str` sola, e `Utf8GapBuffer` ne ha una da
+  ogni lato del cursore: basta a una ricerca che parte dal punto o ci arriva,
+  cioè a quelle del Lisp e a una sostituzione, che riprende da ciò che ha
+  appena scritto. Una ricerca a cavallo del cursore, come un tasto in più di
+  una ricerca incrementale, e ogni ricerca in un `GapBuffer`, leggono una
+  copia, tenuta finché il testo non cambia: in un file di 10 MB la prima la
+  paga, circa 19 ms, le successive costano 0,5--1,7 ms, e `C-r` vicino sotto
+  0,02 ms. Costa memoria, circa la dimensione del testo in UTF-8 più i segni.
+  Con la sola copia chi cerca e modifica in un ciclo la rifaceva a ogni giro:
+  45 µs in un file di 56 KB e 7,5 ms in uno di 10 MB, contro 1,3 µs in tutti
+  e due, e un `replace-regexp` di 1.400 corrispondenze in 20.000 righe 600 ms
+  contro 2. Scartate le finestre crescenti: un'espressione può dipendere dal
+  testo oltre la finestra, e `$` corrisponderebbe al suo bordo, quindi la
+  risposta non sarebbe sempre quella del testo intero. Scartata anche la
+  ricerca a flusso di `regex_automata`, a cui il testo si darebbe a pezzi:
+  toglierebbe la copia anche a cavallo del cursore, ma è una dipendenza nuova.
 + *Le espressioni di `string-match` si compilano una volta.* Compilarne una
   costa circa sette decimi di millisecondo: niente quando un modo dichiara la
   sua grammatica, un blocco quando succede in un ciclo. I moduli chiamano
@@ -5138,7 +5212,7 @@ tiene al massimo `keep`. È il limite che rende la scansione economica:
   [`backward(from, n)`], [Scansione fino a `from` con `keep = n`; il frame rimasto aperto è la lista in cui si trova il punto, e i suoi `children` sono i fratelli prima del punto. Restituisce l'inizio dell'N-esimo dal fondo, prefisso incluso.],
   [`down(from)`], [Scansione finché la profondità non supera quella di partenza: il punto è appena entrato in una lista. Si ferma con `None` quando scende sotto quella di partenza: oltre la fine della lista di `from` una lista più profonda sarebbe annidata in una che segue.],
   [`context_at(pos)`], [Scansione fino a `pos`, poi `context()`: profondità, inizio e delimitatore della lista più interna, inizio della stringa o del commento in corso. È ciò che restituisce `syntax-ppss`.],
-  [`balance_point(pos)`], [La prima posizione dopo `pos` in cui tutte le liste aperte in `pos` sono chiuse. Non chiede se il buffer è bilanciato alla fine: una funzione chiusa resta chiusa anche se quella sotto è ancora da finire.],
+  [`balance_point(pos, reach)`], [La prima posizione dopo `pos` in cui tutte le liste aperte in `pos` sono chiuse. Non chiede se il buffer è bilanciato alla fine: una funzione chiusa resta chiusa anche se quella sotto è ancora da finire. Se una è ancora aperta dopo `reach` caratteri, risponde `None` come se il testo finisse lì.],
   [`enclosing(pos)`], [La lista più interna che contiene `pos`, per intero (fino alla fine del testo se non è chiusa); `None` al livello zero.],
   [`pairing(point, reach)`], [Il delimitatore accanto al punto, se è codice, con quello che gli corrisponde e se sono dello stesso tipo: per un'apertura, passi finché la pila non torna alla sua profondità; per una chiusura, il frame in cima. Non legge più di `reach` caratteri per parte (@evidenziazioni).],
   [`pairing_under(at, reach)`], [Lo stesso per il solo carattere in `at`, apertura o chiusura: il carattere sotto il cursore nello stato Normal di Vim (@evidenziazioni).],
@@ -5176,31 +5250,35 @@ riprende mai e scansiona sempre dall'inizio del buffer.
 
 Le fotografie le produce il `Prescanner`, un lavoro di sfondo come
 l'evidenziatore, in `jobs/prescan.rs` (@lavori-editor). Ne prende una ogni
-`LINES_PER_CHECKPOINT` (64) righe, all'inizio delle righe 64, 128, 192…
-(`checkpoint_line`), e le salva nella `ScanCache` del buffer insieme alla
+`LINES_PER_CHECKPOINT` (64) righe dall'ultima che c'è, e le salva nella
+`ScanCache` del buffer insieme alla
 versione del testo, al nome del modo e all'edizione della tabella con cui le ha
 prese. Una fotografia presa con un'altra tabella sarebbe una risposta sbagliata
 che sembra giusta, e per questo modo ed edizione sono controllati. Dopo una
-modifica alla riga L, `invalidate_from` tiene le fotografie delle righe fino a L
-(lo stato all'ingresso di una riga dipende solo dal testo prima) e scarta le
-altre; `record` accetta solo la fotografia successiva all'ultima valida.
-`Buffer::scan_resume(pos, table)` sceglie quella della riga multipla di 64 più
-vicina sotto `pos`, se versione, modo ed edizione corrispondono. A differenza
-dell'evidenziatore, il `Prescanner` scandisce con il lock di lettura del buffer
-preso.
+modifica alla riga L valgono le fotografie delle righe fino a L (lo stato
+all'ingresso di una riga dipende solo dal testo prima). Il turno dopo riparte
+dall'ultima di quelle e si ferma alla prima delle altre (`Frontier::lines`): se
+vi arriva nello stesso stato, spostato con il testo (`Resume::follow`), `record`
+le fa valere di nuovo tutte (@cache-testo).
+`Buffer::scan_resume(pos, table)` sceglie l'ultima fotografia di una riga non
+oltre quella di `pos`, se versione, modo ed edizione corrispondono. Come
+l'evidenziatore, il `Prescanner` copia sotto il lock di lettura del buffer le
+righe del turno (`PrescanTurn`) e le scandisce senza: `Scan::of_part` riceve la
+parte e l'offset in cui comincia, e gli offset delle fotografie restano quelli
+del buffer.
 
 Anche le query scrivono le fotografie. `syntax-ppss`, `balance-point`,
 `bounds-of-enclosing-list`, i movimenti per espressioni, `narrow-to-defun` e
 le pieghe per parentesi chiedono il punto di ripresa a
 `scan_resume_catching_up`, in `jobs/prescan.rs`: se la posizione è oltre la
 frontiera della cache, calcola prima le fotografie dalla frontiera alla riga
-della posizione, con la stessa `checkpoints_between` del `Prescanner`, e le
+della posizione, con la stessa `checkpoints_at` del `Prescanner`, e le
 salva con `ScanCache::store`. Prima la scansione di una query era buttata via,
 e su un file grande ogni tasto la rifaceva finché il `Prescanner` non arrivava
 lì, cosa che richiede secondi: in fondo a un file Rust di 10 MB appena aperto
 `syntax-ppss` costava 85--115 ms a ogni tasto e `(` con `electric-pair`
 180--330 ms; ora il primo tasto paga la scansione e i successivi ripartono da
-al più 64 righe sopra, sotto 0,1 ms. Il `Prescanner` riparte dalla nuova
+poche righe sopra, sotto 0,1 ms. Il `Prescanner` riparte dalla nuova
 frontiera. Le fotografie sono le stesse che avrebbe preso lui,
 e `scan_cache_tests` lo prova confrontandole una per una.
 
@@ -5212,7 +5290,7 @@ lui. Il lock della cache si prende solo per leggere la frontiera o il punto di
 ripresa, che si copia, e per salvare, mai durante una scansione; e si prende
 sempre dopo quello del buffer, perché si raggiunge attraverso il buffer.
 Chi ha il lock di scrittura del buffer la cambia senza lock (`get_mut`), come
-`invalidate_from` dopo una modifica.
+una porta dopo una modifica.
 
 Lo scanner è una funzione pura del testo, della tabella e di una posizione:
 `sexp_tests` lo prova con tabelle costruite in Rust, senza buffer né registro
@@ -5346,7 +5424,11 @@ in `ui/faces.rs`; le primitive sono in `primitives/theme.rs`.
   profondità sopra zero alla fine, e un `{` con la chiusura alla riga dopo
   risulta aperto. `balance_point` chiede se la profondità torna a zero più
   avanti, e si ferma al primo punto di equilibrio: da dentro una funzione,
-  decine di righe e non migliaia.
+  decine di righe e non migliaia. Il caso comune è però l'altro, un `{` a cui
+  manca la chiusura: un punto di equilibrio non c'è, e cercarlo fino in fondo
+  al file si pagava a ogni `{`. Oltre `sexp::REACH` caratteri (102 400) la
+  lista vale come aperta: il prezzo è una chiusura di troppo quando si riscrive
+  il `{` di una lista che finisce più lontano, o che sta in una che lo fa.
 + *Un file sbilanciato si scandisce lo stesso.* Una chiusura che non
   corrisponde all'apertura la chiude lo stesso, e una chiusura senza niente di
   aperto è testo: un file è sbilanciato per tutto il tempo in cui lo si scrive,
@@ -5358,15 +5440,14 @@ in `ui/faces.rs`; le primitive sono in `primitives/theme.rs`.
   per passo, svegliato da una modifica o da una tabella che cambia, e chi legge
   prende ciò che è pronto e scandisce il resto da sé: senza una fotografia non
   sbaglia, va solo più piano.
-+ *La prescansione legge sotto il lock di lettura.* L'evidenziatore copia le
-  righe e lavora senza lock; lo scanner no, perché lavora in offset assoluti,
-  che le fotografie registrano, e non gli si può dare una lista di righe
-  staccate. Dargli il testo vuol dire dargli il buffer, che non si copia: una
-  copia a ogni turno costerebbe quanto la cache risparmia. Lo rende
-  accettabile la misura del lavoro:
-  un turno di `LINES_PER_TURN` righe di lessico carattere per carattere, senza
-  allocazioni né regex, sono microsecondi, e un lock di lettura blocca solo chi
-  scrive.
++ *La prescansione scandisce una copia.* Scandire il buffer sotto il suo lock
+  di lettura risparmierebbe la copia, ma quel lock ferma chi scrive, e chi
+  scrive è il tasto appena premuto: con un turno dopo l'altro, in un testo di
+  10 MB una lettera aspettava 10 ms, e qualcuna più di 300. Copiare le righe di
+  un turno costa qualche microsecondo. La copia arriva alla riga dell'ultima
+  fotografia e di lì ai caratteri che un passo può leggere più avanti
+  (`SyntaxTable::lookahead`): un delimitatore a cavallo di due righe darebbe
+  altrimenti uno stato diverso da quello del testo intero.
 + *Le fotografie portano la versione, il modo e l'edizione della tabella.* Il
   lock si rilascia tra la scansione e il salvataggio, e nel frattempo il testo o
   il modo possono cambiare: si salva solo se sono ancora quelli letti. Una
@@ -6068,8 +6149,10 @@ riprende il lock e salva solo se la versione, il modo e l'edizione delle
 grammatiche sono ancora quelli copiati, e una cache di un altro modo o di
 un'altra grammatica si ricolora dall'inizio. Un carattere digitato nel
 frattempo rende inutile il turno, che il passo successivo rifà dalla riga
-cambiata. Lo stesso schema regge la prescansione, che però legge le righe sotto
-il lock di lettura perché la scansione è veloce (@riprendere), il controllo dei
+cambiata. Il primo turno dopo una modifica si ferma alla riga sotto di essa
+(`SyntaxCache::turn_end`), dove si vede se il resto vale ancora (@cache-testo):
+per una lettera colora una riga. Lo stesso schema regge la prescansione
+(@riprendere), il controllo dei
 file e il salvataggio automatico. Una riga non si divide tra due turni, ma il
 suo costo cresce linearmente con la sua lunghezza (@grammatica): anche quella
 di un file minificato occupa l'esecutore per un tempo breve.
@@ -6080,7 +6163,9 @@ La colorazione va dall'alto in basso, perché ogni riga comincia nello stato in
 cui finisce la precedente: in un file grande appena aperto, una finestra
 portata in fondo restava senza colore finché il passaggio completo non ci
 arrivava, 500 righe a turno. `provisional_turn` la colora prima: quando la
-finestra con il focus comincia più di un turno sotto `valid_to`, il primo turno
+finestra con il focus comincia più di un turno sotto `valid_to`, e il suo
+colore non è quello di prima di una modifica più in alto (`old_covers`), che è
+migliore di uno provvisorio, il primo turno
 lessica le sue righe a partire da `PROVISIONAL_CONTEXT` (200) righe sopra, nello
 stato vuoto, e `store_turn` le tiene a parte (`set_provisional`), con la
 versione, il modo e l'edizione delle grammatiche. `drawn_spans`, che la
@@ -7392,7 +7477,7 @@ disegnano dove il rispettivo modo è acceso. Le corrispondenze le spegne
   [Che cosa si legge prima dei lock], [Il buffer della finestra con il focus, il suo modo e la tabella sintattica del modo (`paren_table`), se il buffer ha `show-paren-mode` acceso.], [Il `Pattern` della ricerca in corso, o quello della sostituzione con il suo intervallo, da `Runtime` (`search_marks`).],
   [Dove si calcola], [In `paren_spots`, dentro `windows_mut_with_buffers`, con il buffer letto lì, se è ancora in quel modo e ha ancora `show-paren-mode` acceso: `sexp::pairing`, o `sexp::pairing_under` dove il buffer ha la proprietà `show-paren-under-cursor`, dà un `Pair`, e due `SpotMarks` in posizioni del buffer.], [In `match_highlights`, durante la composizione di ogni foglia, dopo lo scorrimento: `Pattern::scan` sulle sole righe visibili.],
   [Faccia], [`show-paren-match`; `show-paren-mismatch` per due delimitatori di tipo diverso o per uno senza compagno.], [`lazy-highlight`, sotto gli overlay e la regione.],
-  [Costo massimo], [`SHOW_PAREN_REACH` caratteri (102 400) per parte del punto.], [Le righe visibili, e al più `MATCHES_PER_WINDOW` (2000) corrispondenze per finestra.],
+  [Costo massimo], [`sexp::REACH` caratteri (102 400) per parte del punto.], [Le righe visibili, e al più `MATCHES_PER_WINDOW` (2000) corrispondenze per finestra.],
 )
 
 Gli spazi a fine riga li trova `trailing_highlights`, durante la
@@ -9152,11 +9237,11 @@ carattere alla volta finché corrisponde ancora, fino all'inizio della parte
 qualunque sia LIMIT, con il testo dopo il punto tolto: è ciò che fa Emacs, che
 restringe il buffer al punto.
 
-Le ricerche leggono la copia UTF-8 del testo, una per versione (@ricerca): un
-ciclo che modifica il buffer dopo ogni corrispondenza la rifà ogni volta, e
-paga il testo intero a ogni giro. Il rimedio vero è un buffer che sia già
-UTF-8 (ED-11). Misurato in release su un buffer di 10 MB: `re-search-forward`
-fino a quasi la fine 39 ms la prima volta, con la copia, e 17 ms dopo;
+Partono tutte dal punto, e il punto è il buco: ciascuna legge il testo da un
+lato solo, dov'è, e non lo copia (@gap-buffer-utf8). Un ciclo che modifica il
+buffer a ogni corrispondenza paga quindi a ogni giro la distanza dalla
+prossima, e non il testo intero (@decisioni-testo). Misurato in release su un
+buffer di 10 MB: `re-search-forward` fino a quasi la fine 17 ms;
 `re-search-backward` fino alla riga prima 0,3 ms, e 8,6 ms per non trovare
 nulla in tutto il testo; un ciclo `while` di `re-search-forward` su 1 MB,
 34 483 corrispondenze, 53 ms, 1,5 µs a giro; `looking-at` e

@@ -339,8 +339,8 @@ primitive!(syntax_ppss, args, _env, ctx, {
 
 pub const BALANCE_POINT_DOC: &str = "(balance-point &optional POS): Return the first position, \
          from POS or point on, by which every list open there has closed: POS itself when none \
-         is, nil when the buffer ends first. It stops there, without reading the rest of the \
-         buffer.\n\n\
+         is, nil when the buffer ends first, or when one is still open 102400 characters on. It \
+         stops there, without reading the rest of the buffer.\n\n\
          Example:\n\
          (balance-point)";
 
@@ -358,6 +358,7 @@ primitive!(balance_point, args, _env, ctx, {
             &table,
             scan_resume_catching_up(buf, pos, &table).as_ref(),
             pos,
+            sexp::REACH,
         )
     });
     Ok(match found {

@@ -273,4 +273,25 @@ impl SyntaxTable {
     pub fn may_start_comment(&self, c: char) -> bool {
         self.comment_starts.contains(c)
     }
+
+    /// Returns how many characters of a line the scan may read to know what
+    /// the line is entered in: a delimiter, or a character literal, could
+    /// begin on the line above. `None`, all there are, in a table where a
+    /// newline is part of a symbol, which the scan goes over whole.
+    pub fn lookahead(&self) -> Option<usize> {
+        if self.class_of('\n') == SyntaxClass::Symbol {
+            return None;
+        }
+        let strings = self
+            .strings
+            .iter()
+            .flat_map(|style| [style.opener.as_str(), &style.closer]);
+        let comments = self.comments.iter().flat_map(|style| match style {
+            CommentStyle::Line { opener } => [opener.as_str(), ""],
+            CommentStyle::Block { opener, closer, .. } => [opener.as_str(), closer],
+        });
+        let longest = strings.chain(comments).map(|text| text.chars().count());
+        // An escaped character literal has four.
+        Some(longest.max().unwrap_or(0).max(4))
+    }
 }

@@ -8,7 +8,7 @@
 //! Design: `doc/architettura-editor.typ, <lavori-editor>`.
 use crate::{
     BufferTrait, EditorState,
-    buffer::syntax::{LINES_PER_TURN, SyntaxCache},
+    buffer::syntax::LINES_PER_TURN,
     editor::{BUFFER_CHANGED, SYNTAX_CHANGED},
     modes::{Grammar, SyntaxSpan, SyntaxState, highlight_line},
     work::{Class, Exit, Job, JobError, Spec, Step, StepContext},
@@ -223,10 +223,10 @@ impl<B: BufferTrait> EditorState<B> {
 
     /// Returns a turn that colours what the focused window shows ahead of the
     /// full pass, when the window starts more than a turn below where the
-    /// colouring has reached and has no provisional colouring for this text:
-    /// from [`PROVISIONAL_CONTEXT`] lines above it, in the empty state. Once
-    /// for each text and place of the window, since the next asks find it
-    /// covered.
+    /// colouring has reached and has no colouring from before the last edits,
+    /// nor a provisional one for this text: from [`PROVISIONAL_CONTEXT`] lines
+    /// above it, in the empty state. Once for each text and place of the window,
+    /// since the next asks find it covered.
     pub(crate) fn provisional_turn(&self) -> Option<Turn> {
         let (name, top, rows) = self.windows(|windows| {
             let window = windows
@@ -248,11 +248,15 @@ impl<B: BufferTrait> EditorState<B> {
                 return None;
             }
             let end = top.saturating_add(rows).min(buf.text.line_count());
+            let syntax = &buf.syntax;
+            let current = syntax.describes(&mode, grammar_epoch);
+            // The top, when what the cache has reached is of another mode or
+            // grammar.
+            let reached = if current { syntax.valid_to() } else { 0 };
             if top >= end
-                || top < reached(&buf.syntax, &mode, grammar_epoch) + LINES_PER_TURN
-                || buf
-                    .syntax
-                    .provisional_covers(buf.version, &mode, grammar_epoch, top, end)
+                || top < reached + LINES_PER_TURN
+                || (current && syntax.old_covers(top, end))
+                || syntax.provisional_covers(buf.version, &mode, grammar_epoch, top, end)
             {
                 return None;
             }
@@ -306,39 +310,29 @@ impl<B: BufferTrait> EditorState<B> {
             // in: what the cache has reached, when it was computed in this
             // mode under this grammar, and otherwise the top in the empty
             // state.
-            let (first_line, entering) = if buf.syntax.describes(&mode, grammar_epoch) {
-                (buf.syntax.valid_to(), buf.syntax.frontier().clone())
+            let syntax = &buf.syntax;
+            let (first_line, entering, end) = if syntax.describes(&mode, grammar_epoch) {
+                let (reached, entering) = (syntax.valid_to(), syntax.frontier().clone());
+                (reached, entering, syntax.turn_end())
             } else {
-                (0, SyntaxState::new())
+                (0, SyntaxState::new(), LINES_PER_TURN)
             };
             // Checked again: since `colouring_behind`, the text may have been
             // coloured, shortened or emptied.
             if first_line >= line_count {
                 return None;
             }
-            let last_line = (first_line + LINES_PER_TURN).min(line_count);
             Some(Turn {
                 buffer: name.to_string(),
                 version: buf.version,
                 mode,
                 grammar_epoch,
                 first_line,
-                lines: buf.text.get_lines(first_line, last_line),
+                lines: buf.text.get_lines(first_line, end.min(line_count)),
                 entering,
                 grammar,
                 provisional: false,
             })
         })?
-    }
-}
-
-/// Returns the line the full pass carries on from in a buffer whose colouring
-/// is CACHE: what the cache has reached, when it was computed in MODE under
-/// GRAMMAR, and otherwise the top.
-fn reached(cache: &SyntaxCache, mode: &str, grammar: u64) -> usize {
-    if cache.describes(mode, grammar) {
-        cache.valid_to()
-    } else {
-        0
     }
 }

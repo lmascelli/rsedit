@@ -108,8 +108,8 @@ fn re_search<B: BufferTrait>(
     let regexp =
         buffer_regexp(&pattern, crate::feature::isearch::case_fold(env)).map_err(invalid_regexp)?;
 
-    // The search reads the text's UTF-8 copy, one per version, under the
-    // buffer's read lock; point moves afterwards, under the write lock.
+    // The search reads the text under the buffer's read lock; point moves
+    // afterwards, under the write lock.
     let (outcome, walked) = ctx.with_current_buffer(|buf| {
         let point = buf.text.cursor_pos_1d();
         let (begv, zv) = (buf.begv(), buf.zv());
@@ -130,26 +130,26 @@ fn re_search<B: BufferTrait>(
             (_, Direction::Forward) => zv,
             (_, Direction::Backward) => begv,
         };
-        let copy = buf.text.utf8();
         let mut at = point;
         let mut found: Option<Spans> = None;
-        for _ in 0..count {
-            let spans = match direction {
-                Direction::Forward => regexp.forward(&copy, at, bound),
-                Direction::Backward => regexp.backward(&copy, at, bound),
-            };
-            let Some(spans) = spans else {
-                found = None;
-                break;
-            };
-            let (start, end) = spans[0].expect("a match has a group zero");
-            at = if direction == Direction::Forward {
-                end
-            } else {
-                start
-            };
-            found = Some(spans);
-        }
+        buf.text
+            .with_haystack(point.min(bound), point.max(bound), |text| {
+                for _ in 0..count {
+                    found = match direction {
+                        Direction::Forward => regexp.forward(text, at, bound),
+                        Direction::Backward => regexp.backward(text, at, bound),
+                    };
+                    let Some(spans) = &found else {
+                        break;
+                    };
+                    let (start, end) = spans[0].expect("a match has a group zero");
+                    at = if direction == Direction::Forward {
+                        end
+                    } else {
+                        start
+                    };
+                }
+            });
         let reached = if found.is_some() { at } else { bound };
         Ok::<_, EvalError<EditorState<B>>>((
             found.map(|spans| (at, spans)).ok_or(bound),
@@ -245,8 +245,11 @@ primitive!(looking_at, args, env, ctx, {
     let source = args::text(args.first())?;
     let regexp =
         buffer_regexp(&source, crate::feature::isearch::case_fold(&env)).map_err(invalid_regexp)?;
-    let found = ctx
-        .with_current_buffer(|buf| regexp.at(&buf.text.utf8(), buf.text.cursor_pos_1d(), buf.zv()));
+    let found = ctx.with_current_buffer(|buf| {
+        let (point, zv) = (buf.text.cursor_pos_1d(), buf.zv());
+        buf.text
+            .with_haystack(point, zv, |text| regexp.at(text, point, zv))
+    });
     let Some(spans) = found else {
         return Ok(ELispExp::nil());
     };
@@ -300,25 +303,27 @@ primitive!(looking_back, args, env, ctx, {
             if limit > point {
                 return Ok((None, 0));
             }
-            let copy = buf.text.utf8();
-            let (found, mut walked) = regexp.ending_at(&copy, point, limit, false);
-            let Some(mut spans) = found else {
-                return Ok((None, walked));
-            };
-            if greedy {
-                // Emacs's own way: back one character while a match that ends
-                // at point still begins there, down to the start of the part
-                // whatever LIMIT was, with the text after point cut away.
-                let mut start = spans[0].expect("a match has a group zero").0;
-                while start > begv && regexp.narrowed_from(&copy, start - 1, point).is_some() {
-                    start -= 1;
+            Ok(buf.text.with_haystack(begv, point, |text| {
+                let (found, mut walked) = regexp.ending_at(text, point, limit, false);
+                let Some(mut spans) = found else {
+                    return (None, walked);
+                };
+                if greedy {
+                    // Emacs's own way: back one character while a match that
+                    // ends at point still begins there, down to the start of
+                    // the part whatever LIMIT was, with the text after point
+                    // cut away.
+                    let mut start = spans[0].expect("a match has a group zero").0;
+                    while start > begv && regexp.narrowed_from(text, start - 1, point).is_some() {
+                        start -= 1;
+                    }
+                    walked = walked.max(point - start);
+                    if let Some(stretched) = regexp.narrowed_from(text, start, point) {
+                        spans = stretched;
+                    }
                 }
-                walked = walked.max(point - start);
-                if let Some(stretched) = regexp.narrowed_from(&copy, start, point) {
-                    spans = stretched;
-                }
-            }
-            Ok((Some(spans), walked))
+                (Some(spans), walked)
+            }))
         },
     )?;
     ctx.consume_fuel(walk_fuel(walked))?;

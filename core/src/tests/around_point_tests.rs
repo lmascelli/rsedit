@@ -9,7 +9,9 @@
 //! Design: `doc/architettura-editor.typ, <intorno-punto>`.
 #[cfg(test)]
 mod tests {
-    use crate::buffer::{BufferTrait, Utf8Text, gap_buffer::GapBuffer};
+    use crate::buffer::{
+        BufferTrait, Utf8Text, gap_buffer::GapBuffer, utf8_gap_buffer::Utf8GapBuffer,
+    };
     use crate::editor::{EditorState, create_global_env};
     use crate::text::search::{BufferRegexp, EndingRegexp, Spans};
     use regex::{Regex, RegexBuilder};
@@ -209,6 +211,86 @@ mod tests {
         let copy = Utf8Text::of("aaa".chars());
         let regexp = BufferRegexp::new("a+", false).unwrap();
         assert_eq!(regexp.backward(&copy, 3, 0), Some(vec![Some((2, 3))]));
+    }
+
+    /// The searches from the cursor on and back from it, which a UTF-8 text
+    /// answers from one side of its gap, against the whole text.
+    #[test]
+    fn a_search_on_one_side_of_the_cursor_answers_as_in_the_whole_text() {
+        for seed in 0..6 {
+            let text = text_of(40, seed);
+            let whole = Utf8Text::of(text.chars());
+            let mut buf = Utf8GapBuffer::from(text.as_str());
+            for pattern in PATTERNS {
+                let regexp = BufferRegexp::new(pattern, false).unwrap();
+                let ending = EndingRegexp::new(pattern, false).unwrap();
+                for point in 0..=buf.len() {
+                    buf.move_gap(point);
+                    let place = || format!("{pattern:?} at {point} in {text:?}");
+                    for bound in [point, (point + 5).min(buf.len()), buf.len()] {
+                        buf.with_haystack(point, bound, |side| {
+                            assert_eq!(
+                                regexp.forward(side, point, bound),
+                                regexp.forward(&whole, point, bound),
+                                "{} up to {bound}",
+                                place()
+                            );
+                            assert_eq!(
+                                regexp.at(side, point, bound),
+                                regexp.at(&whole, point, bound),
+                                "{} and there, up to {bound}",
+                                place()
+                            );
+                        });
+                    }
+                    for floor in [0, point.saturating_sub(5), point] {
+                        buf.with_haystack(floor, point, |side| {
+                            assert_eq!(
+                                regexp.backward(side, point, floor),
+                                regexp.backward(&whole, point, floor),
+                                "{} back to {floor}",
+                                place()
+                            );
+                            assert_eq!(
+                                ending.ending_at(side, point, floor, false),
+                                ending.ending_at(&whole, point, floor, false),
+                                "{} ending there, from {floor}",
+                                place()
+                            );
+                        });
+                    }
+                }
+            }
+            assert!(!buf.is_copied());
+        }
+    }
+
+    /// Returns an editor of texts of type B after a program that edits at
+    /// every match, forwards and then back.
+    fn edited_at_every_match<B: BufferTrait>() -> EditorState<B> {
+        let (ctx, env) = create_global_env::<B>().expect("global env");
+        ctx.with_current_buffer_mut(|b| b.text = B::from("è a1\na2 ba3\n"));
+        let program = r#"(progn
+            (while (re-search-forward "\\ba([0-9])" nil t)
+              (delete-region (match-beginning 0) (match-beginning 1))
+              (insert "€"))
+            (while (re-search-backward "^[^>]" nil t)
+              (when (looking-at "[è€]") (insert ">"))
+              (when (looking-back "^>" (point-min)) (insert "!"))))"#;
+        let program = Parser::new(program).next().expect("it parses");
+        eval(&program, env, &ctx).expect("it runs");
+        ctx
+    }
+
+    #[test]
+    fn searching_and_editing_in_turn_copies_no_text() {
+        const EDITED: &str = ">!è €1\n>!€2 ba3\n";
+        edited_at_every_match::<GapBuffer>()
+            .with_current_buffer(|b| assert_eq!(b.text.to_string(), EDITED));
+        edited_at_every_match::<Utf8GapBuffer>().with_current_buffer(|b| {
+            assert_eq!(b.text.to_string(), EDITED);
+            assert!(!b.text.is_copied());
+        });
     }
 
     // ----------------------------------------------------------------

@@ -16,7 +16,7 @@ use rsedit_core::{
     UnderlineStyle,
 };
 use rsedit_core::{create_global_env, isolate_config_for_tests};
-use std::sync::Arc;
+use std::{sync::Arc, sync::mpsc, time::Duration};
 
 use crate::tests::tui_tests::ColorDepth::Ansi16;
 use crate::tests::tui_tests::ColorDepth::Ansi256;
@@ -25,6 +25,7 @@ use crate::tui::input::translate_key;
 use crate::tui::render::{
     Bars, Screen, base64_encode, osc52_copy, printable, render_screen, render_to,
 };
+use crate::tui::{OLDEST_SCREEN, already_waiting};
 
 const COLS: u16 = 80;
 const ROWS: u16 = 24;
@@ -1880,6 +1881,78 @@ fn a_window_with_no_gutter_starts_its_text_at_the_left_edge() {
             .any(|(x, y, text)| *x == 0 && *y == 0 && text.starts_with("alpha")),
         "the text still starts at the frame's left edge: {printed:?}"
     );
+}
+
+// -----------------------------------------------------------------
+// Drawing once what comes together
+// -----------------------------------------------------------------
+
+#[test]
+fn what_already_waits_is_handled_before_a_frame_is_drawn() {
+    let (sink, inbox) = mpsc::channel();
+    assert_eq!(already_waiting(&inbox, Duration::ZERO), None);
+    for key in ['a', 'b'] {
+        sink.send(key).expect("the inbox is there");
+    }
+    assert_eq!(already_waiting(&inbox, Duration::ZERO), Some('a'));
+    assert_eq!(
+        already_waiting(&inbox, OLDEST_SCREEN),
+        None,
+        "an old screen is drawn first, whatever waits"
+    );
+    assert_eq!(already_waiting(&inbox, Duration::ZERO), Some('b'));
+}
+
+/// More letters than crossterm reads at once.
+#[cfg(unix)]
+const TYPED_TOGETHER: usize = 4000;
+
+#[cfg(unix)]
+#[test]
+fn keys_that_come_together_are_all_read_with_no_other_key() {
+    let (state, env) = editor();
+    let run = |source: &str| {
+        let form = rsedit_core::Parser::new(source).next().expect("parses");
+        rsedit_core::eval(&form, env.clone(), &state).expect("the form runs")
+    };
+    let wait_for = |title: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !run(&format!("(member {title:?} titles)")).is_truthy() {
+            assert!(std::time::Instant::now() < deadline, "no title {title:?}");
+            state.tick(&env);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    run("(defvar titles nil)");
+    let this = std::env::current_exe().expect("this executable");
+    run(&format!(
+        r#"(term-start "keys" {this:?}
+                       '("--ignored" "--exact" "--nocapture"
+                         "tests::tui_tests::reads_the_keys_that_come_together")
+                       (lambda (name kind value) (setq titles (cons value titles))))"#
+    ));
+    wait_for("ready");
+    let letters = "a".repeat(TYPED_TOGETHER);
+    run(&format!(r#"(term-send-string "{letters}" "keys")"#));
+    wait_for("all read");
+}
+
+/// The other side of the test above, which runs it in a terminal: says in
+/// the title when it is ready, and when it has read every letter.
+#[cfg(unix)]
+#[test]
+#[ignore = "run in a terminal by the test above"]
+fn reads_the_keys_that_come_together() {
+    use crossterm::{event, execute, terminal};
+    let say = |title: &str| {
+        execute!(std::io::stdout(), terminal::SetTitle(title)).expect("a terminal");
+    };
+    terminal::enable_raw_mode().expect("a terminal");
+    say("ready");
+    for _ in 0..TYPED_TOGETHER {
+        event::read().expect("a key");
+    }
+    say("all read");
 }
 
 // -----------------------------------------------------------------

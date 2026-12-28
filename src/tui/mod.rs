@@ -28,8 +28,9 @@ use std::{
     io::stdout,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, RecvTimeoutError, Sender},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
+    time::{Duration, Instant},
 };
 
 /// What wakes the event loop.
@@ -89,6 +90,19 @@ fn read_terminal(sink: Sender<Wakeup>, quit: Option<QuitHandle>) -> std::io::Res
             }
         })
         .map(drop)
+}
+
+/// How old the screen gets while events keep coming.
+pub(crate) const OLDEST_SCREEN: Duration = Duration::from_millis(33);
+
+/// Returns what already waits in INBOX, to be handled before a frame is drawn,
+/// so that keys that come together are drawn once: nothing, and the frame is
+/// drawn, once the screen is [`OLDEST_SCREEN`] old, which AGE says.
+pub(crate) fn already_waiting<T>(inbox: &Receiver<T>, age: Duration) -> Option<T> {
+    if age >= OLDEST_SCREEN {
+        return None;
+    }
+    inbox.try_recv().ok()
 }
 
 /// Whether the terminal is the editor's: in raw mode, with bracketed paste
@@ -256,6 +270,11 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
     // that differ from the screen's are written. One composed because time
     // passed is drawn only if it differs.
     let mut forced = true;
+    // Whether the frame is still to be drawn, and when the last one was. One
+    // is composed after every event, since composing it is what scrolls a
+    // window after point, and drawn once no other event waits.
+    let mut owed = false;
+    let mut drawn = Instant::now();
     // What the terminal shows, row by row; `None` when it is not known -- at
     // the start, after a resize, after something else wrote on it -- and the
     // next frame is drawn whole.
@@ -304,45 +323,57 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
                 ));
                 forced = true;
             }
-            // A frame with text for the clipboard is drawn: the only way out
-            // for the text the capture took.
-            if forced || next != frame || next.clipboard.is_some() {
-                on_screen = Some(render_frame(
-                    &next,
-                    depth,
-                    bars,
-                    menus.as_ref(),
-                    on_screen.as_ref(),
-                )?);
-            }
+            owed |= forced || next != frame || next.clipboard.is_some();
             frame = next;
             dirty = false;
             forced = false;
         }
+        // A frame with text for the clipboard is drawn: the only way out for
+        // the text the capture took.
+        let waiting = if owed && frame.clipboard.is_none() {
+            already_waiting(&inbox, drawn.elapsed())
+        } else {
+            None
+        };
+        if owed && waiting.is_none() {
+            on_screen = Some(render_frame(
+                &frame,
+                depth,
+                bars,
+                menus.as_ref(),
+                on_screen.as_ref(),
+            )?);
+            owed = false;
+            drawn = Instant::now();
+        }
 
-        // The editor says how long to wait at most -- a message expiring,
-        // colour arriving, a selection dragged past a window's edge -- and
-        // `None` for as long as anything takes.
-        let wake = [editor.next_redraw_in(&frame), editor.drag_scroll_in()]
-            .into_iter()
-            .flatten()
-            .min();
-        let wakeup = match wake {
-            Some(remaining) => match inbox.recv_timeout(remaining) {
-                Ok(wakeup) => wakeup,
-                // The time is up: what the editor waited for is due.
-                Err(RecvTimeoutError::Timeout) => {
-                    editor.tick();
-                    dirty = true;
-                    continue;
-                }
-                Err(RecvTimeoutError::Disconnected) => break,
-            },
-            // The editor holds a sender, so this only ends with it.
-            None => match inbox.recv() {
-                Ok(wakeup) => wakeup,
-                Err(_) => break,
-            },
+        let wakeup = if let Some(wakeup) = waiting {
+            wakeup
+        } else {
+            // The editor says how long to wait at most -- a message expiring,
+            // colour arriving, a selection dragged past a window's edge -- and
+            // `None` for as long as anything takes.
+            let wake = [editor.next_redraw_in(&frame), editor.drag_scroll_in()]
+                .into_iter()
+                .flatten()
+                .min();
+            match wake {
+                Some(remaining) => match inbox.recv_timeout(remaining) {
+                    Ok(wakeup) => wakeup,
+                    // The time is up: what the editor waited for is due.
+                    Err(RecvTimeoutError::Timeout) => {
+                        editor.tick();
+                        dirty = true;
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                },
+                // The editor holds a sender, so this only ends with it.
+                None => match inbox.recv() {
+                    Ok(wakeup) => wakeup,
+                    Err(_) => break,
+                },
+            }
         };
 
         let event = match wakeup {

@@ -159,7 +159,8 @@ ASKING WHAT THE TEXT MEANS
     the innermost list begins, its prefix included, and where it ends; a
     list not yet closed ends at the end of the buffer. `balance-point'
     gives the first position, from POS on, by which every list open at POS
-    has closed: POS itself when none is, nil when the buffer ends first.
+    has closed: POS itself when none is, nil when the buffer ends first, or
+    when one is still open 102,400 characters on, as far as it reads.
 
 WHAT ELSE A MODE CAN SAY
     The rest is properties of the mode's name, each on the page of what it

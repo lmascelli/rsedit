@@ -141,6 +141,27 @@ mod tests {
     }
 
     #[test]
+    fn a_window_below_an_edit_keeps_the_colour_it_has() {
+        // The comment opened far above is known there: lexed again from a
+        // little above the window, its lines would be code.
+        let text = format!("fn\n/* open\n{}*/\n", "fn x\n".repeat(3000));
+        let (ctx, env) = editor_with(&text);
+        let (top, _) = look_at_the_end(&ctx, &env);
+        ctx.work().run_for(&ctx, Duration::from_secs(1));
+        assert_eq!(drawn(&ctx, top), ["comment"]);
+
+        let ast = Parser::new("(progn (goto-char 0) (insert \"x\\n\"))")
+            .next()
+            .expect("parses");
+        eval(&ast, env.clone(), &ctx).expect("insert");
+        assert_eq!(drawn(&ctx, top + 1), ["comment"], "moved with its line");
+        assert!(ctx.provisional_turn().is_none());
+        ctx.highlight_one_turn().expect("a turn");
+        assert_eq!(valid_to(&ctx), 3005);
+        assert_eq!(drawn(&ctx, top + 1), ["comment"]);
+    }
+
+    #[test]
     fn a_window_near_the_colouring_waits_for_the_full_pass() {
         let (ctx, env) = editor_with(&"fn x\n".repeat(300));
         let (top, _) = look_at_the_end(&ctx, &env);

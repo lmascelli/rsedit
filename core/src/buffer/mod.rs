@@ -16,13 +16,14 @@ pub mod overlay;
 pub mod restriction;
 pub mod role;
 pub mod scan;
+pub mod splice;
 pub mod syntax;
 pub mod touched;
 pub mod undo;
 pub mod utf8_gap_buffer;
 pub mod virtual_text;
 
-pub use buffer_trait::{BufferTrait, Utf8Text};
+pub use buffer_trait::{BufferTrait, Haystack, Utf8Text};
 pub use coding::{Coding, Eol};
 pub use disk::{FileStamp, OnDisk};
 pub use fold::FoldTable;
@@ -315,7 +316,6 @@ impl<B: BufferTrait> Buffer<B> {
         self.scan
             .lock()
             .resume_for(&self.current_mode, self.version, table.edition(), line)
-            .cloned()
     }
 
     /// Replaces everything in this buffer with TEXT, as though it had just

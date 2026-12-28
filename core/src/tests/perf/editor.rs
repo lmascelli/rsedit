@@ -8,7 +8,7 @@ use super::report::{Report, Row};
 use crate::{
     buffer::{
         Buffer, BufferTrait,
-        scan::{ScanCache, checkpoint_line},
+        scan::{LINES_PER_CHECKPOINT, ScanCache},
         utf8_gap_buffer::Utf8GapBuffer,
     },
     editor::create_global_env,
@@ -278,7 +278,7 @@ fn traversal(report: &mut Report) {
 
 fn sexp_scan(report: &mut Report) {
     const LINES: usize = 10_000;
-    const CP: usize = crate::buffer::scan::LINES_PER_CHECKPOINT;
+    const CP: usize = LINES_PER_CHECKPOINT;
 
     let source = "(a (b \"c ( d\") e) ; ) in a comment\n".repeat(LINES);
     let text = Text::from(source.as_str());
@@ -298,14 +298,11 @@ fn sexp_scan(report: &mut Report) {
     let mut cache = ScanCache::default();
     cache.reset(1, "fundamental-mode", table.edition());
     let mut scan = sexp::Scan::begin(&text, &table, usize::MAX, None, 1);
-    let mut index = 0;
-    while checkpoint_line(index) < LINES {
-        let target = text.cursor_2d_to_1d(checkpoint_line(index), 0);
-        scan.run_to(target);
+    for line in (CP..LINES).step_by(CP) {
+        scan.run_to(text.cursor_2d_to_1d(line, 0));
         cache
-            .record(index, scan.snapshot())
+            .record(line, scan.snapshot())
             .expect("checkpoints are built in order");
-        index += 1;
     }
     let resume_at = |pos: usize| {
         cache.resume_for(
@@ -321,13 +318,13 @@ fn sexp_scan(report: &mut Report) {
     });
     let warm_end = time_median(|| {
         assert_eq!(
-            sexp::context_at(&text, &table, resume_at(deep), deep).depth,
+            sexp::context_at(&text, &table, resume_at(deep).as_ref(), deep).depth,
             0
         );
     });
     let warm_head = time_median(|| {
         assert_eq!(
-            sexp::context_at(&text, &table, resume_at(shallow), shallow).depth,
+            sexp::context_at(&text, &table, resume_at(shallow).as_ref(), shallow).depth,
             0
         );
     });
@@ -342,14 +339,15 @@ fn sexp_scan(report: &mut Report) {
     let near_top = text.cursor_2d_to_1d(CP + CP / 2, 0);
     let whole_buffer = time_median(|| {
         assert_eq!(
-            sexp::context_at(&text, &table, resume_at(near_top), len).depth,
+            sexp::context_at(&text, &table, resume_at(near_top).as_ref(), len).depth,
             0
         );
     });
     let to_the_closer = time_median(|| {
-        assert!(
-            sexp::balance_point(&text, &table, resume_at(near_top + 1), near_top + 1).is_some()
-        );
+        let from = near_top + 1;
+        let resume = resume_at(from);
+        let found = sexp::balance_point(&text, &table, resume.as_ref(), from, sexp::REACH);
+        assert!(found.is_some());
     });
     let bounded = ratio(whole_buffer.as_secs_f64(), to_the_closer.as_secs_f64());
 
@@ -800,8 +798,7 @@ fn file_index(report: &mut Report) {
         [".git", "target"].into_iter().map(String::from).collect();
     let plain = repeat_elapsed(|| {
         let start = Instant::now();
-        let (paths, _) =
-            crate::host::local::walk_files(&tree.0, &prune, &[], 100_000, &|| true);
+        let (paths, _) = crate::host::local::walk_files(&tree.0, &prune, &[], 100_000, &|| true);
         let elapsed = start.elapsed();
         assert_eq!(paths.len(), kept);
         elapsed
@@ -1073,8 +1070,6 @@ fn project_tab(report: &mut Report) {
     report.verdict(
         listed == TwoProjects::FILES && same.is_truthy(),
         "a tab of a project offers its buffers and no other",
-        format!(
-            "{listed} of {buffers} buffers offered, the same as project-buffer-p finds"
-        ),
+        format!("{listed} of {buffers} buffers offered, the same as project-buffer-p finds"),
     );
 }

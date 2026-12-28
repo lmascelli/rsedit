@@ -144,6 +144,44 @@ mod tests {
         }
     }
 
+    /// What lies on one side of the cursor is read where it is, with the
+    /// character across it; what lies across it, in a copy of the text.
+    #[test]
+    fn the_text_on_one_side_of_the_cursor_is_searched_with_no_copy() {
+        let mut text = Utf8GapBuffer::from("uno è\ndue");
+        text.move_gap(5);
+        let read = |text: &Utf8GapBuffer, from, to| {
+            text.with_haystack(from, to, |side| side.as_str().to_string())
+        };
+        assert_eq!(read(&text, 0, 5), "uno è\n");
+        assert_eq!(read(&text, 5, 9), "è\ndue");
+        text.insert('€');
+        assert_eq!(read(&text, 2, 4), "uno è€\n");
+        assert_eq!(read(&text, 7, 7), "€\ndue");
+        assert!(!text.is_copied());
+        assert_eq!(read(&text, 5, 7), "uno è€\ndue");
+        assert!(text.is_copied());
+    }
+
+    /// Typed into until the gap is full and grows, at every character: the
+    /// gap keeps room for what it repeats at its edges.
+    #[test]
+    fn a_gap_almost_full_still_repeats_the_characters_across_it() {
+        for typed in ['a', 'é', '𝄞'] {
+            let mut text = Utf8GapBuffer::from("𝄞𝄞");
+            text.move_gap(1);
+            let first = text.storage_len();
+            while first - text.to_string().len() > 40 {
+                text.insert(typed);
+            }
+            for _ in 0..40 {
+                text.insert(typed);
+                text.assert_index_valid();
+            }
+            assert!(text.storage_len() > first, "the gap has grown");
+        }
+    }
+
     /// A text read whole has room for a sixty-fourth of it to be typed; once
     /// full, the gap grows by an eighth of the text, not by the text: a large
     /// file does not double in memory at the first keys typed in it.

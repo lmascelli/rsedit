@@ -5,7 +5,7 @@
 //! regexp engine's bytes are converted here, and nowhere else.
 //!
 //! Design: `doc/architettura-editor.typ, <ricerca>`.
-use crate::buffer::{BufferTrait, Utf8Text};
+use crate::buffer::{BufferTrait, Haystack};
 use regex::{Regex, RegexBuilder};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -106,20 +106,14 @@ impl Pattern {
                     .find(|&start| matches_at(text, start, chars, *fold))
                     .map(|start| Match::literal(start, start + chars.len()))
             }
-            Pattern::Regex(regex) => {
-                // `regex` matches a `&str`: the text's UTF-8 copy, made once
-                // for every search of this text until it changes, cut at
-                // LIMIT. Copying it at each search cost a key of an
-                // incremental search the whole text up to LIMIT.
-                let copy = text.utf8();
-                let haystack = &copy.as_str()[..copy.byte_of(limit)?];
+            Pattern::Regex(regex) => text.with_haystack(from, limit, |text| {
+                let haystack = &text.as_str()[..text.byte_of(limit)?];
                 // `captures_at` rather than a slice from FROM: it starts at the
                 // given byte while still seeing what came before it, so `^`
                 // and a look-behind mean what they should.
-                let byte_from = copy.byte_of(from)?;
-                let captures = regex.captures_at(haystack, byte_from)?;
-                Some(to_match(&copy, &captures))
-            }
+                let captures = regex.captures_at(haystack, text.byte_of(from)?)?;
+                Some(to_match(text, &captures))
+            }),
         }
     }
 
@@ -143,17 +137,13 @@ impl Pattern {
                     .find(|&start| matches_at(text, start, chars, *fold))
                     .map(|start| Match::literal(start, start + chars.len()))
             }
-            Pattern::Regex(regex) => {
+            Pattern::Regex(regex) => text.with_haystack(floor, to, |text| {
                 // The engine only searches forwards, so the last match is
-                // found by walking every one and keeping the final one: over
-                // one copy of the text up to TO, in one pass, with the offsets
-                // of the one kept turned into characters at the end. A copy
-                // per step made the walk quadratic in the length of the text;
-                // the copy is the text's, shared by every search until it
-                // changes.
-                let copy = text.utf8();
-                let haystack = &copy.as_str()[..copy.byte_of(to)?];
-                let mut at = copy.byte_of(floor)?;
+                // found by walking every one and keeping the final one: in
+                // one pass over the text up to TO, with the offsets of the
+                // one kept turned into characters at the end.
+                let haystack = &text.as_str()[..text.byte_of(to)?];
+                let mut at = text.byte_of(floor)?;
                 let mut best = None;
                 while at <= haystack.len() {
                     let Some(captures) = regex.captures_at(haystack, at) else {
@@ -170,8 +160,8 @@ impl Pattern {
                     };
                     best = Some(captures);
                 }
-                best.map(|captures| to_match(&copy, &captures))
-            }
+                best.map(|captures| to_match(text, &captures))
+            }),
         }
     }
 }
@@ -618,15 +608,15 @@ fn char_to_byte(haystack: &str, chars: usize) -> Option<usize> {
         .or_else(|| (haystack.chars().count() == chars).then_some(haystack.len()))
 }
 
-/// Returns a regexp capture set, found in COPY, as the character-offset
+/// Returns a regexp capture set, found in TEXT, as the character-offset
 /// [`Match`] the rest of the editor speaks.
-fn to_match(copy: &Utf8Text, captures: &regex::Captures<'_>) -> Match {
+fn to_match(text: &dyn Haystack, captures: &regex::Captures<'_>) -> Match {
     let whole = captures
         .get(0)
         .expect("a capture set always has a group zero");
     Match {
-        start: copy.char_of(whole.start()),
-        end: copy.char_of(whole.end()),
+        start: text.char_of(whole.start()),
+        end: text.char_of(whole.end()),
         groups: captures
             .iter()
             .map(|group| group.map(|m| m.as_str().to_string()))
@@ -696,19 +686,19 @@ impl BufferRegexp {
         })
     }
 
-    /// Returns the first match in COPY that starts at or after FROM and ends
+    /// Returns the first match in TEXT that starts at or after FROM and ends
     /// at or before BOUND: the text is cut at BOUND, as Emacs cuts it at a
     /// search's bound.
-    pub fn forward(&self, copy: &Utf8Text, from: usize, bound: usize) -> Option<Spans> {
+    pub fn forward(&self, text: &dyn Haystack, from: usize, bound: usize) -> Option<Spans> {
         if from > bound {
             return None;
         }
-        let haystack = &copy.as_str()[..copy.byte_of(bound)?];
-        let captures = self.search.captures_at(haystack, copy.byte_of(from)?)?;
-        Some(spans(copy, &captures, 0, None))
+        let haystack = &text.as_str()[..text.byte_of(bound)?];
+        let captures = self.search.captures_at(haystack, text.byte_of(from)?)?;
+        Some(spans(text, &captures, 0, None))
     }
 
-    /// Returns the match in COPY that starts last at or after FLOOR and ends
+    /// Returns the match in TEXT that starts last at or after FLOOR and ends
     /// at or before ORIGIN: the one Emacs finds, trying each position back
     /// from ORIGIN.
     ///
@@ -717,12 +707,12 @@ impl BufferRegexp {
     /// the walk of the first window that has any finds: none starts where
     /// the walk went on searching, past that one's end. Only that match's
     /// positions are tried, anchored.
-    pub fn backward(&self, copy: &Utf8Text, origin: usize, floor: usize) -> Option<Spans> {
+    pub fn backward(&self, text: &dyn Haystack, origin: usize, floor: usize) -> Option<Spans> {
         if floor > origin {
             return None;
         }
-        let haystack = &copy.as_str()[..copy.byte_of(origin)?];
-        let floor = copy.byte_of(floor)?;
+        let haystack = &text.as_str()[..text.byte_of(origin)?];
+        let floor = text.byte_of(floor)?;
         // Matches starting in [low, high); the first window takes in an empty
         // match at the origin itself.
         let mut high = haystack.len() + 1;
@@ -741,12 +731,12 @@ impl BufferRegexp {
                     .take_while(|&at| at > start)
                     .find(|&at| self.begins_at(haystack, at));
                 return match later {
-                    Some(at) => self.anchored_spans(copy, haystack, at),
+                    Some(at) => self.anchored_spans(text, haystack, at),
                     // The walk's own match: found again from its start, which
                     // gives the match an anchored search there would.
                     None => {
                         let captures = self.search.captures_at(haystack, start)?;
-                        Some(spans(copy, &captures, 0, None))
+                        Some(spans(text, &captures, 0, None))
                     }
                 };
             }
@@ -758,14 +748,14 @@ impl BufferRegexp {
         }
     }
 
-    /// Returns the match in COPY that begins at POS and ends at or before
+    /// Returns the match in TEXT that begins at POS and ends at or before
     /// LIMIT, if there is one.
-    pub fn at(&self, copy: &Utf8Text, pos: usize, limit: usize) -> Option<Spans> {
+    pub fn at(&self, text: &dyn Haystack, pos: usize, limit: usize) -> Option<Spans> {
         if pos > limit {
             return None;
         }
-        let haystack = &copy.as_str()[..copy.byte_of(limit)?];
-        self.anchored_spans(copy, haystack, copy.byte_of(pos)?)
+        let haystack = &text.as_str()[..text.byte_of(limit)?];
+        self.anchored_spans(text, haystack, text.byte_of(pos)?)
     }
 
     /// Returns the start and end, in bytes, of the last match a walk forward
@@ -810,12 +800,12 @@ impl BufferRegexp {
             .is_match(&haystack[before(haystack, at)..])
     }
 
-    /// Returns the match that begins at byte AT of HAYSTACK, found in COPY,
+    /// Returns the match that begins at byte AT of HAYSTACK, found in TEXT,
     /// if there is one.
-    fn anchored_spans(&self, copy: &Utf8Text, haystack: &str, at: usize) -> Option<Spans> {
+    fn anchored_spans(&self, text: &dyn Haystack, haystack: &str, at: usize) -> Option<Spans> {
         let from = before(haystack, at);
         let captures = self.anchored(at).captures(&haystack[from..])?;
-        Some(spans(copy, &captures, from, Some(at)))
+        Some(spans(text, &captures, from, Some(at)))
     }
 }
 
@@ -828,11 +818,11 @@ fn before(haystack: &str, at: usize) -> usize {
         .map_or(at, |c| at - c.len_utf8())
 }
 
-/// Returns CAPTURES, of a haystack that begins at byte OFFSET of COPY, as
+/// Returns CAPTURES, of a haystack that begins at byte OFFSET of TEXT, as
 /// character spans; group 0 begins at START when given, past the character
 /// an anchored form matched before it.
 fn spans(
-    copy: &Utf8Text,
+    text: &dyn Haystack,
     captures: &regex::Captures<'_>,
     offset: usize,
     start: Option<usize>,
@@ -846,7 +836,7 @@ fn spans(
                     (0, Some(start)) => start,
                     _ => offset + m.start(),
                 };
-                (copy.char_of(begin), copy.char_of(offset + m.end()))
+                (text.char_of(begin), text.char_of(offset + m.end()))
             })
         })
         .collect()
@@ -912,7 +902,7 @@ impl EndingRegexp {
         })
     }
 
-    /// Returns the match in COPY that ends at POINT and starts last, at or
+    /// Returns the match in TEXT that ends at POINT and starts last, at or
     /// after FLOOR: the one Emacs finds, trying each position back from
     /// POINT, and how far back the search went, in characters. With NARROWED,
     /// the text after POINT is not looked at, as Emacs narrows it away for
@@ -924,13 +914,12 @@ impl EndingRegexp {
     /// are tried, anchored. A failure costs a walk of the text back to FLOOR.
     pub fn ending_at(
         &self,
-        copy: &Utf8Text,
+        text: &dyn Haystack,
         point: usize,
         floor: usize,
         narrowed: bool,
     ) -> (Option<Spans>, usize) {
-        let text = copy.as_str();
-        let (Some(origin), Some(low_floor)) = (copy.byte_of(point), copy.byte_of(floor)) else {
+        let (Some(origin), Some(low_floor)) = (text.byte_of(point), text.byte_of(floor)) else {
             return (None, 0);
         };
         if low_floor > origin {
@@ -939,9 +928,9 @@ impl EndingRegexp {
         let after = if narrowed {
             None
         } else {
-            text[origin..].chars().next()
+            text.as_str()[origin..].chars().next()
         };
-        let haystack = &text[..origin + after.map_or(0, char::len_utf8)];
+        let haystack = &text.as_str()[..origin + after.map_or(0, char::len_utf8)];
         let suffix = usize::from(after.is_some());
         let mut width = BACKWARD_WINDOW;
         loop {
@@ -951,7 +940,7 @@ impl EndingRegexp {
             }
             if let Some(first) = self.ends[suffix].find_at(haystack, low) {
                 let first = first.start();
-                let walked = point - copy.char_of(low);
+                let walked = point - text.char_of(low);
                 // The first start ends at POINT, so the walk stops by it.
                 let start = std::iter::once(origin)
                     .chain(
@@ -966,7 +955,7 @@ impl EndingRegexp {
                     })
                     .unwrap_or(first);
                 return (
-                    self.spans_from(copy, haystack, start, origin, suffix),
+                    self.spans_from(text, haystack, start, origin, suffix),
                     walked,
                 );
             }
@@ -979,12 +968,12 @@ impl EndingRegexp {
 
     /// Returns whether a match that ends at POINT begins at START, the text
     /// after POINT not looked at: the test of Emacs's greedy extension.
-    pub fn narrowed_from(&self, copy: &Utf8Text, start: usize, point: usize) -> Option<Spans> {
-        let (Some(at), Some(origin)) = (copy.byte_of(start), copy.byte_of(point)) else {
+    pub fn narrowed_from(&self, text: &dyn Haystack, start: usize, point: usize) -> Option<Spans> {
+        let (Some(at), Some(origin)) = (text.byte_of(start), text.byte_of(point)) else {
             return None;
         };
-        let haystack = &copy.as_str()[..origin];
-        self.spans_from(copy, haystack, at, origin, 0)
+        let haystack = &text.as_str()[..origin];
+        self.spans_from(text, haystack, at, origin, 0)
     }
 
     /// Returns the form for a match that begins at byte AT, with SUFFIX the
@@ -998,11 +987,11 @@ impl EndingRegexp {
     }
 
     /// Returns the spans of the match from byte AT to byte ORIGIN, in
-    /// characters of COPY, if it is one: group 0 from AT to ORIGIN, past the
+    /// characters of TEXT, if it is one: group 0 from AT to ORIGIN, past the
     /// characters the form matched either side of it.
     fn spans_from(
         &self,
-        copy: &Utf8Text,
+        text: &dyn Haystack,
         haystack: &str,
         at: usize,
         origin: usize,
@@ -1016,8 +1005,8 @@ impl EndingRegexp {
                 .enumerate()
                 .map(|(group, found)| {
                     found.map(|m| match group {
-                        0 => (copy.char_of(at), copy.char_of(origin)),
-                        _ => (copy.char_of(from + m.start()), copy.char_of(from + m.end())),
+                        0 => (text.char_of(at), text.char_of(origin)),
+                        _ => (text.char_of(from + m.start()), text.char_of(from + m.end())),
                     })
                 })
                 .collect(),

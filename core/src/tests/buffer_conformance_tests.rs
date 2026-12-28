@@ -188,6 +188,36 @@ mod tests {
         check(&buf);
     }
 
+    /// Between any two positions, wherever the cursor is, a haystack holds the
+    /// text and the character either side of it, as far as a regular
+    /// expression looks, and says where each of them is.
+    fn a_haystack_holds_the_text_and_the_character_either_side<B: BufferTrait>() {
+        let chars: Vec<char> = SAMPLE.chars().collect();
+        let len = chars.len();
+        let mut buf = B::from(SAMPLE);
+        for cursor in 0..=len {
+            let (line, col) = buf.cursor_1d_to_2d(cursor);
+            buf.cursor_move(line, col);
+            for from in 0..=len {
+                for to in from..=len {
+                    let (first, last) = (from.saturating_sub(1), (to + 1).min(len));
+                    buf.with_haystack(from, to, |text| {
+                        let place = || format!("{from} to {to}, the cursor at {cursor}");
+                        let bytes: Vec<usize> = (first..=last)
+                            .map(|at| text.byte_of(at).unwrap_or_else(|| panic!("{}", place())))
+                            .collect();
+                        let held = &text.as_str()[bytes[0]..bytes[last - first]];
+                        assert!(held.chars().eq(chars[first..last].iter().copied()));
+                        for (at, &byte) in (first..=last).zip(&bytes) {
+                            assert_eq!(text.char_of(byte), at, "{}", place());
+                        }
+                        assert_eq!(text.byte_of(len + 1), None);
+                    });
+                }
+            }
+        }
+    }
+
     // ----------------------------------------------------------------
     // Against a model
     // ----------------------------------------------------------------
@@ -440,6 +470,10 @@ mod tests {
                 #[test]
                 fn line_length_agrees_with_the_lines() {
                     super::line_length_agrees_with_the_lines::<$buffer>();
+                }
+                #[test]
+                fn a_haystack_holds_the_text_and_the_character_either_side() {
+                    super::a_haystack_holds_the_text_and_the_character_either_side::<$buffer>();
                 }
                 #[test]
                 fn a_random_session_agrees_with_a_model() {

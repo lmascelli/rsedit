@@ -222,6 +222,7 @@ mod tests {
         ),
         ("buffer/role.rs", include_str!("../buffer/role.rs")),
         ("buffer/scan.rs", include_str!("../buffer/scan.rs")),
+        ("buffer/splice.rs", include_str!("../buffer/splice.rs")),
         ("buffer/syntax.rs", include_str!("../buffer/syntax.rs")),
         ("buffer/touched.rs", include_str!("../buffer/touched.rs")),
         ("buffer/undo.rs", include_str!("../buffer/undo.rs")),

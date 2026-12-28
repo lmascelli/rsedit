@@ -43,6 +43,7 @@ mod doc_pointer_tests;
 mod echo_area_tests;
 mod echo_tests;
 mod edit_protection_tests;
+mod edited_caches_tests;
 mod editor_strings_tests;
 mod electric_indent_tests;
 mod emacs_buffer_tests;

@@ -2,9 +2,8 @@
 //! index of its newlines, and marks that turn characters into bytes.
 //!
 //! Design: `doc/architettura-editor.typ, <gap-buffer-utf8>`.
-use crate::buffer::BufferTrait;
-use crate::buffer::buffer_trait::Utf8Text;
 use crate::buffer::gap_buffer::Utf8Copy;
+use crate::buffer::{BufferTrait, Haystack, Utf8Text};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError};
 
@@ -19,6 +18,9 @@ const NEAR: usize = 8;
 
 /// How many bytes of gap a new buffer has, and the least a full one grows by.
 const BASE_GAP: usize = 4096;
+
+/// How many bytes the longest character has.
+const WIDEST: usize = 4;
 
 /// The start of the text, where character 0 begins at byte 0.
 const START: Mark = Mark { chars: 0, bytes: 0 };
@@ -185,6 +187,8 @@ struct Mark {
 /// ```
 #[derive(Clone)]
 pub struct Utf8GapBuffer {
+    /// The text either side of the gap, which repeats at each edge the
+    /// character across it, so that a [`Side`] of the text is one string.
     bytes: Vec<u8>,
     gap_start: usize,
     gap_end: usize,
@@ -295,7 +299,7 @@ impl<'input> From<&'input str> for Utf8GapBuffer {
             };
         }
         marks.reverse();
-        Self {
+        let mut built = Self {
             bytes,
             gap_start: 0,
             gap_end: gap,
@@ -310,7 +314,9 @@ impl<'input> From<&'input str> for Utf8GapBuffer {
             run: Run::default(),
             spot: Spot::default(),
             utf8: Utf8Copy::default(),
-        }
+        };
+        built.repeat_the_next();
+        built
     }
 }
 
@@ -444,8 +450,8 @@ impl BufferTrait for Utf8GapBuffer {
         self.spot.forget();
         let mut encoded = [0; 4];
         let encoded = c.encode_utf8(&mut encoded).as_bytes();
-        if self.gap_end - self.gap_start < encoded.len() {
-            self.grow(encoded.len());
+        if self.gap_end - self.gap_start < encoded.len() + 2 * WIDEST {
+            self.grow(encoded.len() + 2 * WIDEST);
         }
         self.ascii &= c.is_ascii();
         // The character typed is marked once the last mark is STRIDE behind.
@@ -459,13 +465,18 @@ impl BufferTrait for Utf8GapBuffer {
         if c == '\n' {
             self.newlines_before.push(self.gap_start);
         }
+        // At the start of the gap, and repeated at its end.
+        let edge = self.gap_end - encoded.len();
         if let [byte] = encoded {
             self.bytes[self.gap_start] = *byte;
+            self.bytes[edge] = *byte;
         } else {
             self.bytes[self.gap_start..self.gap_start + encoded.len()].copy_from_slice(encoded);
+            self.bytes[edge..self.gap_end].copy_from_slice(encoded);
         }
         self.gap_start += encoded.len();
         self.chars_before += 1;
+        self.repeat_the_next();
     }
 
     fn delete(&mut self) {
@@ -490,6 +501,8 @@ impl BufferTrait for Utf8GapBuffer {
         {
             self.marks_before.pop();
         }
+        self.repeat_the_last();
+        self.repeat_the_next();
     }
 
     fn line_count(&self) -> usize {
@@ -525,6 +538,42 @@ impl BufferTrait for Utf8GapBuffer {
         *self.utf8.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(copy.clone());
         copy
     }
+
+    fn with_haystack<R>(&self, from: usize, to: usize, f: impl FnOnce(&dyn Haystack) -> R) -> R {
+        if from >= self.chars_before {
+            f(&self.after_the_gap())
+        } else if to <= self.chars_before {
+            f(&self.before_the_gap())
+        } else {
+            f(&*self.utf8())
+        }
+    }
+}
+
+/// The text on one side of the gap of a [`Utf8GapBuffer`], with the character
+/// across it: what a regular expression is matched against with no copy.
+struct Side<'text> {
+    text: &'text str,
+    /// The byte of the whole text where `text` begins.
+    first: usize,
+    of: &'text Utf8GapBuffer,
+}
+
+impl Haystack for Side<'_> {
+    fn as_str(&self) -> &str {
+        self.text
+    }
+
+    fn byte_of(&self, chars: usize) -> Option<usize> {
+        (chars <= self.of.len())
+            .then(|| self.of.byte_of(chars).checked_sub(self.first))
+            .flatten()
+            .filter(|&byte| byte <= self.text.len())
+    }
+
+    fn char_of(&self, byte: usize) -> usize {
+        self.of.char_of(self.first + byte)
+    }
 }
 
 impl Utf8GapBuffer {
@@ -547,6 +596,66 @@ impl Utf8GapBuffer {
     /// Returns the bytes after the gap.
     fn back(&self) -> &[u8] {
         &self.bytes[self.gap_end..]
+    }
+
+    /// Returns the text before the gap, with the character after it.
+    fn before_the_gap(&self) -> Side<'_> {
+        let next = self.back().first().map_or(0, |&lead| char_width(lead));
+        Side {
+            text: self.string(0..self.gap_start + next),
+            first: 0,
+            of: self,
+        }
+    }
+
+    /// Returns the text after the gap, with the character before it.
+    fn after_the_gap(&self) -> Side<'_> {
+        let first = match self.gap_start {
+            0 => 0,
+            start => self.char_start_before(start),
+        };
+        let last = self.gap_start - first;
+        Side {
+            text: self.string(self.gap_end - last..self.bytes.len()),
+            first,
+            of: self,
+        }
+    }
+
+    /// Returns RANGE of the storage, one side of the gap and the character
+    /// repeated at its edge, as a string: not checked, or every search would
+    /// read the whole side first.
+    fn string(&self, range: std::ops::Range<usize>) -> &str {
+        let bytes = &self.bytes[range];
+        debug_assert!(std::str::from_utf8(bytes).is_ok(), "a side is UTF-8");
+        // SAFETY: every byte of the text was written from a `char` or a
+        // `&str`, the gap lies between two characters, and every change to
+        // the text or to where the gap is ends by repeating at its edges the
+        // whole characters across it.
+        unsafe { std::str::from_utf8_unchecked(bytes) }
+    }
+
+    /// Repeats the character before the gap at the gap's end: [`WIDEST`]
+    /// bytes whatever its width, in one move save at the start of the text.
+    #[inline]
+    fn repeat_the_last(&mut self) {
+        let (start, end) = (self.gap_start, self.gap_end);
+        if let Some(&last) = self.bytes[..start].last_chunk::<WIDEST>() {
+            self.bytes[end - WIDEST..end].copy_from_slice(&last);
+        } else {
+            self.bytes.copy_within(..start, end - start);
+        }
+    }
+
+    /// Repeats the character after the gap at the gap's start, the same way.
+    #[inline]
+    fn repeat_the_next(&mut self) {
+        let (start, end) = (self.gap_start, self.gap_end);
+        if let Some(&next) = self.bytes[end..].first_chunk::<WIDEST>() {
+            self.bytes[start..start + WIDEST].copy_from_slice(&next);
+        } else {
+            self.bytes.copy_within(end.., start);
+        }
     }
 
     /// Returns how many bytes the text holds.
@@ -929,6 +1038,8 @@ impl Utf8GapBuffer {
         }
         self.chars_before = chars;
         self.chars_after = length - chars;
+        self.repeat_the_last();
+        self.repeat_the_next();
     }
 
     /// Puts a mark at the gap, as it is left, if the marks either side of it
@@ -959,6 +1070,12 @@ impl Utf8GapBuffer {
         self.bytes.len()
     }
 
+    /// Returns whether the text has been copied as it is now. Only for tests.
+    #[cfg(test)]
+    pub(crate) fn is_copied(&self) -> bool {
+        self.utf8.0.lock().is_ok_and(|copy| copy.is_some())
+    }
+
     /// Checks every index against a reading of the text, and panics where
     /// they disagree. Only for tests.
     #[cfg(test)]
@@ -976,6 +1093,13 @@ impl Utf8GapBuffer {
             self.chars_before,
             "the characters before the gap"
         );
+        let (front, back) = text.split_at(self.gap_start);
+        let next = back.chars().next().map_or(0, char::len_utf8);
+        let last = front.chars().next_back().map_or(0, char::len_utf8);
+        let (before, after) = (self.before_the_gap(), self.after_the_gap());
+        assert_eq!(before.text, &text[..front.len() + next], "up to the gap");
+        assert_eq!(after.text, &text[front.len() - last..], "from the gap on");
+        assert_eq!((before.first, after.first), (0, front.len() - last));
         let scanned: Vec<usize> = text.match_indices('\n').map(|(at, _)| at).collect();
         let indexed: Vec<usize> = (0..self.newline_count()).map(|k| self.newline(k)).collect();
         assert_eq!(indexed, scanned, "the newlines");

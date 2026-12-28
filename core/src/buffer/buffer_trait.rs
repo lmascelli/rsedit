@@ -4,6 +4,22 @@
 //! Design: `doc/architettura-editor.typ, <gap-buffer>`.
 use std::sync::Arc;
 
+/// What a regular expression is matched against: a text in UTF-8, or a side
+/// of it with the character next to it, and where the text's characters are
+/// in it. The engine looks at no more than one character either side of a
+/// match, for `^`, `$` and `\b`, so it finds in the side what it finds in the
+/// whole.
+pub trait Haystack {
+    /// Returns the UTF-8.
+    fn as_str(&self) -> &str;
+    /// Returns the byte offset in it of the text's character CHARS, or its
+    /// length for the character after its last; `None` outside it.
+    fn byte_of(&self, chars: usize) -> Option<usize>;
+    /// Returns the text's character that begins at byte offset BYTE of it, a
+    /// boundary between characters.
+    fn char_of(&self, byte: usize) -> usize;
+}
+
 /// A copy of a text in UTF-8, with the byte offset of every
 /// [`Utf8Text::STRIDE`]th character: what a regular expression is matched
 /// against, the engine reading `&str`, and how its byte offsets become the
@@ -91,6 +107,20 @@ impl Utf8Text {
             return 0;
         };
         index * Self::STRIDE + self.text[mark..byte].chars().count()
+    }
+}
+
+impl Haystack for Utf8Text {
+    fn as_str(&self) -> &str {
+        self.as_str()
+    }
+
+    fn byte_of(&self, chars: usize) -> Option<usize> {
+        self.byte_of(chars)
+    }
+
+    fn char_of(&self, byte: usize) -> usize {
+        self.char_of(byte)
     }
 }
 
@@ -200,5 +230,14 @@ pub trait BufferTrait:
     /// search, each `C-s` after it -- share one copy.
     fn utf8(&self) -> Arc<Utf8Text> {
         Arc::new(Utf8Text::of(self.chars_from(0)))
+    }
+
+    /// Runs F on what a regular expression is matched against to look
+    /// between FROM and TO: the UTF-8 copy ([`Self::utf8`]), or the text
+    /// itself where an implementation has that stretch of it in one piece,
+    /// as [`Utf8GapBuffer`](crate::Utf8GapBuffer) has what lies on one side
+    /// of the cursor.
+    fn with_haystack<R>(&self, _from: usize, _to: usize, f: impl FnOnce(&dyn Haystack) -> R) -> R {
+        f(&*self.utf8())
     }
 }

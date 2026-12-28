@@ -8,6 +8,7 @@
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
+    use crate::modes::sexp::REACH;
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
 
@@ -180,5 +181,15 @@ mod tests {
             "and nowhere near the end of a {}-character buffer",
             text.len()
         );
+    }
+
+    #[test]
+    fn a_closer_out_of_reach_is_none() {
+        let (ctx, env) = editor();
+        let block = |body: usize| format!("fn a() {{{}}}\n", "x\n".repeat(body / 2));
+        rust_buffer("near", &block(REACH - 2), 0, &env, &ctx);
+        assert_eq!(balance_point(&ctx, &env, 8), Some(8 + REACH - 1));
+        rust_buffer("far", &block(REACH), 0, &env, &ctx);
+        assert_eq!(balance_point(&ctx, &env, 8), None);
     }
 }

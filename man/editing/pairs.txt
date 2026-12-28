@@ -41,7 +41,9 @@ TYPING A PAIR
     inside a comment or a string. A closing bracket typed where the list
     is closed further on goes to that bracket rather than adding one, and
     the line it was typed on goes too when only spaces and tabs are left
-    on it. A } typed on the line opened under a block's body:
+    on it. Further on is as far as 102,400 characters: a list that ends
+    past that, or one of those around it, counts as not closed. A } typed
+    on the line opened under a block's body:
 
         fn main() {
             body

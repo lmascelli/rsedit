@@ -24,11 +24,6 @@ pub(crate) const HIGHLIGHT_ALL_MATCHES: &str = "highlight-all-matches";
 /// two: the delimiter paired is then the one under it, and only that one.
 pub(crate) const SHOW_PAREN_UNDER_CURSOR: &str = "lisp:show-paren-under-cursor";
 
-/// How many characters the delimiter at point is looked for over, on either
-/// side of point: the reach of Emacs' `blink-matching-paren-distance`, so
-/// that a frame never scans a whole large file.
-pub(crate) const SHOW_PAREN_REACH: usize = 102_400;
-
 /// Returns whether every match of a search or a replace is drawn, as Lisp has
 /// it now; unset counts as on.
 fn highlighting_matches<B: BufferTrait>(env: &Arc<Env<EditorState<B>>>) -> bool {
@@ -72,9 +67,9 @@ fn paren_spots<B: BufferTrait>(
         .data::<ELispExp<B>>(SHOW_PAREN_UNDER_CURSOR)
         .is_some_and(|value| !value.is_nil());
     let pair = if under {
-        sexp::pairing_under(&buf.text, &parens.table, resume, point, SHOW_PAREN_REACH)
+        sexp::pairing_under(&buf.text, &parens.table, resume, point, sexp::REACH)
     } else {
-        sexp::pairing(&buf.text, &parens.table, resume, point, SHOW_PAREN_REACH)
+        sexp::pairing(&buf.text, &parens.table, resume, point, sexp::REACH)
     }?;
     let face = if pair.matched {
         Face::SHOW_PAREN_MATCH

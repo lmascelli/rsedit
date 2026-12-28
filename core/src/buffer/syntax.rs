@@ -1,16 +1,25 @@
 //! The colouring cache: per line, the spans to draw and the lexer state
 //! entering the line, filled by the highlighter [`LINES_PER_TURN`] lines at a
-//! time. After an edit the old spans are drawn until new ones replace them.
-//! Past where the colouring has reached, a window can be given provisional
-//! spans, lexed from a little above it, which the full pass replaces.
+//! time. After an edit the old spans are drawn until new ones replace them,
+//! and those of the lines below it stand once the colouring comes to one of
+//! them in the state it had. Past where the colouring has reached, a window
+//! can be given provisional spans, lexed from a little above it, which the
+//! full pass replaces.
 //!
 //! Design: `doc/architettura-editor.typ, <cache-testo>`.
+use crate::buffer::splice::Splice;
 use crate::modes::{SyntaxSpan, SyntaxState};
+use std::iter::repeat_n;
+use std::ops::Range;
 
 /// How many lines one turn of the highlighter, or of the prescanner, goes
 /// through before yielding: a large file costs many short turns rather than
 /// one long one.
 pub const LINES_PER_TURN: usize = 500;
+
+/// How many edits that add or take away lines, with no line coloured between
+/// them, move the lines below them.
+const MAX_MOVES: usize = 64;
 
 /// A buffer's colouring, as far as it has been computed.
 #[derive(Clone, Debug, Default)]
@@ -33,6 +42,14 @@ pub struct SyntaxCache {
     /// The state entering line `valid_to`: the one the next line to be
     /// computed starts in. See [`Self::frontier`].
     frontier: SyntaxState,
+    /// Lines computed before the last edits, all in one pass, and below them
+    /// all: past `valid_to`, once the pass comes to one of them in the state
+    /// it has, they are what it would compute from there on.
+    old: Range<usize>,
+    /// The state the last of `old` was left in.
+    old_frontier: SyntaxState,
+    /// How many edits have moved lines since one was last recorded.
+    moves: usize,
     /// The distinct states seen so far: interned because almost every line is
     /// entered in the empty state, and a state stored per line would make the
     /// cache grow with the file.
@@ -131,6 +148,24 @@ impl SyntaxCache {
         self.valid_to
     }
 
+    /// Returns the line a turn that colours from [`Self::valid_to`] on is to
+    /// stop before: [`LINES_PER_TURN`] further, or the first line below the last
+    /// edits, where the pass may find that the rest still holds.
+    pub fn turn_end(&self) -> usize {
+        let end = self.valid_to + LINES_PER_TURN;
+        if self.valid_to < self.old.start {
+            end.min(self.old.start)
+        } else {
+            end
+        }
+    }
+
+    /// Returns whether the lines from FIRST to END, excluded, were computed
+    /// before the last edits, and are below them.
+    pub fn old_covers(&self, first: usize, end: usize) -> bool {
+        first >= self.old.start && end <= self.old.end
+    }
+
     /// Returns the buffer version this was computed from.
     pub fn version(&self) -> u64 {
         self.version
@@ -169,39 +204,69 @@ impl SyntaxCache {
     /// the old colour is drawn until the new arrives, rather than the whole
     /// buffer flashing to plain text while a mode's file is being loaded.
     pub fn restamp(&mut self, version: u64, mode: &str, grammar: u64) {
-        self.version = version;
+        self.invalidate_from(version, 0);
         mode.clone_into(&mut self.mode);
         self.grammar = grammar;
-        self.valid_to = 0;
-        self.frontier.clear();
     }
 
     /// Forgets everything: a different buffer version entirely, or a mode
     /// change that means the old colouring describes the wrong grammar.
     pub fn reset(&mut self, version: u64) {
-        self.version = version;
-        self.mode.clear();
-        self.grammar = 0;
-        self.states.clear();
-        self.spans.clear();
-        self.table.clear();
-        self.valid_to = 0;
-        self.frontier.clear();
-        self.provisional = Provisional::default();
+        *self = Self {
+            version,
+            ..Self::default()
+        };
     }
 
-    /// Stops trusting anything from LINE on, where an edit landed.
+    /// Stops trusting anything from LINE on.
     ///
-    /// The spans are *kept*. They are wrong below the edit -- a line inserted
-    /// above shifts every one of them -- but wrong for a few milliseconds beats
-    /// blank, and the highlighter is already on its way.
+    /// The spans are *kept*: wrong for a few milliseconds beats blank, and the
+    /// highlighter is already on its way.
     pub fn invalidate_from(&mut self, version: u64, line: usize) {
         self.version = version;
+        self.old = 0..0;
         if line < self.valid_to {
             // The state entering LINE was worked out from the lines above it,
-            // and the edit touched none of those.
+            // which are as they were.
             self.frontier = self.state_at(line).unwrap_or_default();
             self.valid_to = line;
+        }
+    }
+
+    /// Follows an edit, to LINES of the text, which left it at VERSION. The
+    /// lines above it stand, as in [`Self::invalidate_from`], and those below
+    /// it, moved by as many as it added, wait for the pass to come to them.
+    pub fn edited(&mut self, version: u64, lines: &Splice) {
+        // Of one pass: what has been computed since the edits before is not of
+        // the pass that computed the lines below them.
+        let (mut old, frontier) = if self.valid_to < self.old.end {
+            let start = self.old.start.max(self.valid_to);
+            (start..self.old.end, self.old_frontier.clone())
+        } else {
+            (0..self.valid_to, self.frontier.clone())
+        };
+        self.invalidate_from(version, lines.head);
+        if lines.before != lines.after {
+            self.moves += 1;
+            if self.moves > MAX_MOVES {
+                // One after another, as in replacing every match: moving the
+                // rest of the file each time would cost more than colouring it.
+                self.states.truncate(lines.after);
+                self.spans.truncate(lines.after);
+                return;
+            }
+            // The first line edited keeps its colour until it has another.
+            let from = (lines.head + 1).min(self.states.len());
+            let to = lines.below().clamp(from, self.states.len());
+            let new = lines.after - lines.tail - (lines.head + 1);
+            self.states.splice(from..to, repeat_n(0, new));
+            self.spans.splice(from..to, repeat_n(Vec::new(), new));
+        }
+        old.start = old.start.max(lines.below());
+        if old.start < old.end {
+            let moved = |line: usize| line + lines.after - lines.before;
+            self.old = moved(old.start)..moved(old.end);
+            self.old_frontier = frontier;
         }
     }
 
@@ -232,22 +297,19 @@ impl SyntaxCache {
         self.spans[line] = spans;
         self.valid_to = line + 1;
         leaving.clone_into(&mut self.frontier);
+        self.moves = 0;
+        if self.old.contains(&self.valid_to)
+            && self.table[self.states[self.valid_to] as usize] == self.frontier
+        {
+            self.valid_to = self.old.end;
+            self.frontier.clone_from(&self.old_frontier);
+            self.old = 0..0;
+        }
         // The full pass has got past what was coloured ahead of it.
         if !self.provisional.spans.is_empty() && self.valid_to >= self.provisional.end() {
             self.provisional = Provisional::default();
         }
         Ok(())
-    }
-
-    /// Drops everything past LINE_COUNT, for a buffer that got shorter.
-    pub fn truncate(&mut self, line_count: usize) {
-        if line_count < self.valid_to {
-            // Read before the states it is read from are dropped.
-            self.frontier = self.state_at(line_count).unwrap_or_default();
-            self.valid_to = line_count;
-        }
-        self.states.truncate(line_count);
-        self.spans.truncate(line_count);
     }
 
     /// Returns STATE's number in the table, adding it when it is new.

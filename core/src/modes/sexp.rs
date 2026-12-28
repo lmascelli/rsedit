@@ -5,8 +5,14 @@
 //!
 //! Design: `doc/architettura-editor.typ, <scanner>`.
 use crate::BufferTrait;
+use crate::buffer::splice::Splice;
 use crate::modes::{CommentStyle, SyntaxClass, SyntaxTable};
 use std::collections::VecDeque;
+
+/// How many characters past point, on either side, a question asked at a key
+/// or at a frame reads for a delimiter: the reach of Emacs'
+/// `blink-matching-paren-distance`, so that none scans a whole large file.
+pub(crate) const REACH: usize = 102_400;
 
 /// One expression: where it begins, prefix included, and where it ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,7 +62,7 @@ enum State {
 }
 
 /// One level of nesting, and the last few expressions completed inside it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Frame {
     /// Where the expression opening this level begins: at its prefix, if it
     /// has one, rather than at the delimiter, as `'(a b)` opens at the quote.
@@ -72,7 +78,7 @@ struct Frame {
 /// the whole state, not a depth, without the children of the frames, which
 /// depend on the `keep` of the scan that took it. So [`backward`], which
 /// reads them, never resumes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resume {
     pos: usize,
     state: State,
@@ -86,6 +92,28 @@ impl Resume {
     /// position at or after it that the scan stopped on.
     pub fn offset(&self) -> usize {
         self.pos
+    }
+
+    /// Moves the offsets with the text, by EDIT, made above where this carries
+    /// on. One in the text edited is past any text from here on, so that this
+    /// is not what a scan of the new text finds.
+    pub(crate) fn follow(&mut self, edit: &Splice) {
+        let start = match &mut self.state {
+            State::Code => None,
+            State::Str { start, .. }
+            | State::StyledStr { start, .. }
+            | State::Comment { start, .. } => Some(start),
+        };
+        // The outermost frame is the buffer itself, which begins where it did.
+        let frames = self.stack.iter_mut().skip(1);
+        let offsets = frames
+            .flat_map(|frame| [&mut frame.start, &mut frame.delimiter])
+            .chain([&mut self.pos])
+            .chain(start)
+            .chain(&mut self.prefix);
+        for at in offsets {
+            *at = edit.moved(*at).unwrap_or(usize::MAX);
+        }
     }
 }
 
@@ -103,6 +131,8 @@ enum Step {
 /// lists open, and the last expressions completed in each.
 pub struct Scan<'a, B: BufferTrait> {
     text: &'a B,
+    /// The buffer's offset where `text` begins: 0, but for [`Self::of_part`].
+    base: usize,
     table: &'a SyntaxTable,
     pos: usize,
     state: State,
@@ -130,6 +160,7 @@ impl<'a, B: BufferTrait> Scan<'a, B> {
         if let Some(from) = resume.filter(|from| from.pos <= before) {
             return Self {
                 text,
+                base: 0,
                 table,
                 pos: from.pos,
                 state: from.state.clone(),
@@ -141,6 +172,7 @@ impl<'a, B: BufferTrait> Scan<'a, B> {
         }
         Self {
             text,
+            base: 0,
             table,
             pos: 0,
             state: State::Code,
@@ -156,6 +188,29 @@ impl<'a, B: BufferTrait> Scan<'a, B> {
             keep: keep.max(1),
             closed: None,
         }
+    }
+
+    /// Returns a scan with TABLE of a part of a buffer: PART is its text from
+    /// offset BASE on, and RESUME, at BASE or after it, what to carry on
+    /// from. With no RESUME, PART begins where the buffer does. The offsets
+    /// the scan takes and gives are the buffer's.
+    pub(crate) fn of_part(
+        part: &'a B,
+        base: usize,
+        table: &'a SyntaxTable,
+        resume: Option<&Resume>,
+    ) -> Self {
+        // `usize::MAX` as the position this scan will be asked about: it is
+        // asked about all of PART, and no snapshot is beyond that question.
+        Self {
+            base,
+            ..Self::begin(part, table, usize::MAX, resume, 1)
+        }
+    }
+
+    /// Returns the character at AT, an offset in the buffer.
+    fn at(&self, at: usize) -> Option<char> {
+        self.text.at(at - self.base)
     }
 
     /// Returns how many lists are open.
@@ -189,14 +244,14 @@ impl<'a, B: BufferTrait> Scan<'a, B> {
         literal
             .chars()
             .enumerate()
-            .all(|(i, c)| self.text.at(at + i) == Some(c))
+            .all(|(i, c)| self.at(at + i) == Some(c))
     }
 
     /// Returns the string style that opens at AT, if any: the one with the
     /// longest opener, as in `comment_at`, so that a raw string's opener wins
     /// over the plain quote it begins with.
     fn string_at(&self, at: usize) -> Option<usize> {
-        let c = self.text.at(at)?;
+        let c = self.at(at)?;
         if !self.table.could_begin_string(c) {
             return None;
         }
@@ -211,7 +266,7 @@ impl<'a, B: BufferTrait> Scan<'a, B> {
 
     /// Returns the comment style that opens at AT, if any.
     fn comment_at(&self, at: usize) -> Option<usize> {
-        let c = self.text.at(at)?;
+        let c = self.at(at)?;
         if !self.table.may_start_comment(c) {
             return None;
         }
@@ -238,11 +293,11 @@ impl<'a, B: BufferTrait> Scan<'a, B> {
     /// Takes one step: reads what is at the scan's position in the state it
     /// is in, and says what that completed.
     fn step(&mut self) -> Step {
-        let len = self.text.len();
+        let len = self.base + self.text.len();
         if self.pos >= len {
             return Step::End;
         }
-        let Some(c) = self.text.at(self.pos) else {
+        let Some(c) = self.at(self.pos) else {
             return Step::End;
         };
 
@@ -361,10 +416,7 @@ impl<'a, B: BufferTrait> Scan<'a, B> {
                 // a character in `'a'`, begins a lifetime in `'static` and is
                 // an apostrophe in prose. The whole literal is one atom, so
                 // the `"` in `let c = '"';` opens no string.
-                if let Some(end) = self
-                    .table
-                    .char_literal_at(self.pos, len, |at| self.text.at(at))
-                {
+                if let Some(end) = self.table.char_literal_at(self.pos, len, |at| self.at(at)) {
                     let start = self.opening(self.pos);
                     self.pos = end;
                     return self.complete(start, end);
@@ -418,7 +470,6 @@ impl<'a, B: BufferTrait> Scan<'a, B> {
                         let mut end = self.pos;
                         while end < len
                             && self
-                                .text
                                 .at(end)
                                 .map(|c| matches!(self.table.class_of(c), SyntaxClass::Symbol))
                                 == Some(true)
@@ -650,7 +701,9 @@ pub fn context_at<B: BufferTrait>(
 }
 
 /// Returns the first offset after POS at which every list open at POS has
-/// been closed, or `None` when the text runs out with one still open.
+/// been closed, or `None` when the text runs out with one still open, or when
+/// one still is REACH characters on: an opener without its closer, the answer
+/// at most keys that ask, must not cost the rest of the file.
 ///
 /// Not whether the buffer balances: a function that is closed stays closed
 /// while the one below it is still being typed, and the scan stops at the
@@ -660,6 +713,7 @@ pub fn balance_point<B: BufferTrait>(
     table: &SyntaxTable,
     resume: Option<&Resume>,
     pos: usize,
+    reach: usize,
 ) -> Option<usize> {
     let mut scan = Scan::begin(text, table, pos, resume, 1);
     scan.run_to(pos);
@@ -667,7 +721,7 @@ pub fn balance_point<B: BufferTrait>(
         if scan.depth() == 0 {
             return Some(scan.offset());
         }
-        if matches!(scan.step(), Step::End) {
+        if scan.offset() - pos >= reach || matches!(scan.step(), Step::End) {
             return None;
         }
     }
