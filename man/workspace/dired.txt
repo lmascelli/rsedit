@@ -17,6 +17,8 @@ SYNOPSIS
     (dired-do-flagged-delete)
     (dired-do-rename)
     (dired-do-copy)
+    (dired-create-empty-file)
+    (dired-create-directory)
     (dired-do-shell-command)
     (dired-delete-file)
     (dired-rename-file)
@@ -30,6 +32,12 @@ SYNOPSIS
     (dired-do-symlink)
     (dired-do-relsymlink)
     (dired-do-hardlink)
+    (dired-sidebar)
+    (dired-sidebar-left)
+    (dired-sidebar-right)
+    dired-sidebar-side
+    dired-sidebar-width
+    dired-sidebar-listing-style
     dired-listing-style
     dired-human-readable
     dired-show-owner
@@ -119,6 +127,26 @@ MOVING AND OPENING
     windows, not ten. Other keys keep their meaning: C-n, C-x o and M-x
     work as anywhere else.
 
+THE SIDEBAR
+    C-x C-d keeps the listing at the side of the frame, as tall as the
+    frame, and pressed again closes it. `dired-sidebar-side' says which
+    side, left or right, and `dired-sidebar-width' how wide it opens; its
+    border can be dragged. `dired-sidebar-left' and `dired-sidebar-right'
+    open it at one side, or move it there.
+
+    A file opens in the window last used beside it, and a directory in it;
+    C-x d and C-x p d list in it too. It stays through C-x 0, C-x 1 and a
+    change of tab, and a buffer you switch to in it opens beside it. q, or
+    C-x C-d again, closes it.
+
+    It opens in `dired-sidebar-listing-style', names alone; ( changes that
+    as anywhere, and closing it gives back the style there was.
+
+THE CONTEXT MENU
+    A right click on an entry, or S-<f10>, offers Open, New File, New
+    Folder, Rename, Delete and Refresh. Rename and Delete act on the entry
+    clicked, and on the other marked ones only when it is marked itself.
+
 MARKING
         m               mark the file, for the commands below
         d               flag it for deletion by x
@@ -146,6 +174,8 @@ CHANGING FILES
         x               delete the files flagged with d
         R               rename this file, or move the marked ones
         C               copy this file, or the marked ones
+        N               make an empty file
+        +               make a directory
         !               run a shell command on them
 
     Every one of them acts on the files marked with *, or, when there are
@@ -163,6 +193,11 @@ CHANGING FILES
     copy, and copies a directory with everything under it. Neither ever
     replaces a file that is there already: that one is left, and the
     message says how many could not be moved or copied.
+
+    N and + ask for a name in the directory listed, and make the
+    directories the name goes through: + src/new makes both. From the
+    sidebar, a new file opens at once. On another machine, N opens the
+    file, which is there once you save it.
 
     M changes permissions on local Unix files and directories. Enter three
     or four octal digits, such as 0755, or a string like rwxr-xr-x. On
@@ -211,6 +246,11 @@ FINDING A FILE ANYWHERE
     then is offered once that walk has ended.
 
 LIMITS
+    The sidebar cannot be opened while a prompt or a list at the bottom of
+    the frame, as grep's, is open; one closed meanwhile comes back after
+    it. Opening it gives the windows new ids. A saved desktop holds an
+    empty window in its place.
+
     Of the .gitignore syntax, everything but [:alpha:] and the other
     named classes is understood; a line with one is skipped, so the search
     may offer a file git would hide, but never hides one git would show.
@@ -242,8 +282,7 @@ EXAMPLES
 
     Make a directory here, and see it in the listing:
 
-        M-! mkdir old <ret>
-        g
+        + old <ret>
 
     To keep a compact listing without icons, set these in init.lisp.
 
@@ -253,6 +292,12 @@ EXAMPLES
     Directories first, in every listing:
 
         (setq dired-sort 'type)
+
+    The sidebar at the right, wider, open from the start:
+
+        (setq dired-sidebar-side 'right)
+        (setq dired-sidebar-width 36)
+        (dired-sidebar)
 
     A wider listing beside the files o opens:
 
@@ -279,6 +324,7 @@ EXAMPLES
 KEYS
     C-x d                   dired
     C-x C-r                 dired-find-recursive
+    C-x C-d                 dired-sidebar
 
 KEYS IN DIRED MODE
     (                       dired-hide-details-mode
@@ -305,6 +351,8 @@ KEYS IN DIRED MODE
     x                       dired-do-flagged-delete
     R                       dired-do-rename
     C                       dired-do-copy
+    N                       dired-create-empty-file
+    +                       dired-create-directory
     !                       dired-do-shell-command
     n                       next-line
     p                       previous-line

@@ -275,7 +275,7 @@ Each pair of ranges describes permissions (optional) and name, in characters."
         (progn
           (unless (equal (current-buffer) dired-buffer-name)
             (buffer-create dired-buffer-name :mode 'dired-mode :role 'view)
-            (switch-to-buffer dired-buffer-name))
+            (unless (dired--sidebar-select) (switch-to-buffer dired-buffer-name)))
           (unless (equal directory (dired--directory)) (setq dired--marks nil))
           (dired--render directory (dired--sort-entries (nth 1 result)) anchor fallback))
         (message "Cannot list %s: %s" directory (nth 2 result)))))
@@ -326,10 +326,15 @@ another machine, once its connection is open."
   (cond
    ((dired--parent-entry-p) (dired-up-directory))
    ((not (string= path (directory-file-name path))) (dired--show path))
-   (t (find-file-async path))))
+   (t (dired--find-file path))))
+
+(defun dired--find-file (path)
+  "Open the file PATH in this window, or beside the sidebar when this is it."
+  (when (dired--in-sidebar-p) (select-window (dired--main-window)))
+  (find-file-async path))
 
 (defcommand dired-find-file () nil
-  "Open what the cursor is on, in this window."
+  "Open what the cursor is on, in this window, or beside the sidebar."
   (let ((path (dired--path-here)))
     (if path
         (dired--visit path)
@@ -352,6 +357,8 @@ another machine, once its connection is open."
      ;; A directory opens here: there is one listing buffer.
      ((or (dired--parent-entry-p) (not (string= path (directory-file-name path))))
       (dired--visit path))
+     ;; The sidebar has its files beside it already.
+     ((dired--in-sidebar-p) (dired--find-file path))
      (t (dired--visit-other-window path)))))
 
 (defun dired--visit-other-window (path)
@@ -364,6 +371,221 @@ another machine, once its connection is open."
         (other-window 1)
         (setq dired--file-window (selected-window))
         (find-file-async path))))
+
+;; ---------------------------------------------------------------------------
+;; The sidebar
+;; ---------------------------------------------------------------------------
+;;
+;; The listing kept in a window of its own, the height of the frame, at the
+;; left or the right of every tab until it is closed. No window is dedicated
+;; to a buffer here: once a command has changed the windows, a hook puts the
+;; sidebar back where it was closed, and gives a buffer that took its place
+;; to the window beside it.
+
+(defvar dired-sidebar-side 'left
+  "The side `dired-sidebar' opens the listing at: left or right.")
+
+(defvar dired-sidebar-width 30
+  "How many columns the sidebar is opened with.")
+
+(defvar dired-sidebar-listing-style 'compact
+  "The `dired-listing-style' the sidebar is opened with.")
+
+;; The side the sidebar is at, nil while it is closed.
+(setq dired--sidebar nil)
+;; The `dired-listing-style' to go back to when it closes.
+(setq dired--sidebar-outer-style nil)
+
+;; Of each tab: the sidebar's window, as (WINDOW SIDE), and the window last
+;; selected beside it. Window ids mean nothing in a saved tab.
+(tab-set-transient 'dired--sidebar-window t)
+(tab-set-transient 'dired--main-window t)
+
+(defun dired--listing-windows ()
+  "The windows of this tab that show the listing, in layout order."
+  (seq-filter (lambda (window) (equal (window-buffer window) dired-buffer-name))
+              (window-list)))
+
+(defun dired--sidebar-window ()
+  "The sidebar's window in this tab, whatever it shows now, or nil."
+  (let ((mine (tab-get 'dired--sidebar-window)))
+    (if (and mine (member (car mine) (window-list)))
+        (car mine)
+        (dired--sidebar-restored))))
+
+(defun dired--sidebar-restored ()
+  "The sidebar's window in a layout put back with new ids, as `winner-undo'
+does: the listing alone at its side of the frame. Nil when there is none."
+  (let* ((state (window-state-get))
+         (left (eq dired--sidebar 'left))
+         (edge (and dired--sidebar (equal (car state) "cols")
+                    (nth (if left 3 4) state)))
+         (windows (dired--listing-windows)))
+    (when (and edge windows (equal (car edge) "buffer")
+               (equal (nth 1 edge) dired-buffer-name))
+      (let ((window (car (if left windows (last windows)))))
+        (tab-put 'dired--sidebar-window (list window dired--sidebar))
+        window))))
+
+(defun dired--in-sidebar-p ()
+  "Whether the window with the focus is the sidebar."
+  (and dired--sidebar (equal (selected-window) (dired--sidebar-window))))
+
+(defun dired--main-window ()
+  "The window files open in from the sidebar: the last selected beside it."
+  (let* ((side (dired--sidebar-window))
+         (beside (seq-filter (lambda (window) (not (equal window side))) (window-list)))
+         (last-one (tab-get 'dired--main-window)))
+    (if (member last-one beside) last-one (car beside))))
+
+(defun dired--sidebar-note-selected (selected previous)
+  "Remember SELECTED as the window to open files in, unless it is the sidebar
+or shows something only to be read, as a list at the bottom does."
+  (when (and dired--sidebar
+             (not (equal selected (dired--sidebar-window)))
+             (not (buffer-role-derived-p (buffer-role (window-buffer selected)) 'view)))
+    (tab-put 'dired--main-window selected)))
+
+(defun dired--unrecorded (action)
+  "Call ACTION, keeping what it does to the windows out of `winner-undo',
+which would otherwise undo the sidebar, see it put back, and go no further."
+  (let ((recording (and (boundp 'winner-mode) winner-mode)))
+    (when recording (setq winner-mode nil))
+    (unwind-protect (funcall action)
+      (when recording (setq winner-mode recording)))))
+
+(defun dired--selected-leaf (tree)
+  "The window with the focus in TREE, a window configuration."
+  (if (member (car tree) '("rows" "cols"))
+      (or (dired--selected-leaf (nth 3 tree)) (dired--selected-leaf (nth 4 tree)))
+      (and (nth 5 tree) tree)))
+
+(defun dired--leave-listing-windows ()
+  "Close the windows of this tab showing the listing, or have the only one
+show another buffer: the listing goes to the sidebar."
+  (dolist (window (dired--listing-windows))
+    (if (> (count-windows) 1)
+        (delete-window window)
+        (progn
+          (select-window window)
+          (switch-to-buffer (or (other-buffer dired-buffer-name)
+                                (buffer-create "*scratch*")))))))
+
+(defun dired--sidebar-install ()
+  "Put the listing at its side of this tab, the height of the frame, leaving
+the focus where it was. The windows get new ids."
+  (dired--unrecorded
+   (lambda ()
+     (dired--leave-listing-windows)
+     (let ((rest (current-window-configuration)) (leaf nil))
+       ;; A configuration names a buffer by a token only another one gives:
+       ;; shown here for a moment, the listing gets its own.
+       (switch-to-buffer dired-buffer-name)
+       (setq leaf (dired--selected-leaf (current-window-configuration))
+             leaf (list (car leaf) (nth 1 leaf) (nth 2 leaf) 0 0 nil nil))
+       (if (set-window-configuration
+            (if (eq dired--sidebar 'left)
+                (list "cols" "first" dired-sidebar-width leaf rest)
+                (list "cols" "second" dired-sidebar-width rest leaf)))
+           (let ((windows (dired--listing-windows)))
+             (tab-put 'dired--sidebar-window (list (car windows) dired--sidebar))
+             (tab-put 'dired--main-window (selected-window)))
+           (set-window-configuration rest))))))
+
+(defun dired--sidebar-remove (window)
+  "Close WINDOW, the sidebar of this tab, unless it is the only one."
+  (tab-put 'dired--sidebar-window nil)
+  (when (and (member window (window-list)) (> (count-windows) 1))
+    (dired--unrecorded
+     (lambda ()
+       (when (equal (selected-window) window)
+         (select-window (car (seq-filter (lambda (other) (not (equal other window)))
+                                         (window-list)))))
+       (delete-window window)))))
+
+(defun dired--sidebar-give-back (window)
+  "Show the listing again in WINDOW, the sidebar, and what took its place in
+the window beside it, with the focus if it had it."
+  (let ((name (window-buffer window)) (here (selected-window)) (at nil))
+    (select-window window)
+    (setq at (point))
+    (switch-to-buffer dired-buffer-name)
+    (select-window (dired--main-window))
+    (switch-to-buffer name)
+    ;; A window that showed NAME already has a point of its own.
+    (goto-char at)
+    (unless (equal here window) (select-window here))))
+
+(defun dired--sidebar-keep (&rest ignored)
+  "Make this tab agree with the sidebar, once its windows have changed."
+  (let ((mine (tab-get 'dired--sidebar-window)))
+    ;; Closed, or moved to the other side, while another tab was in view.
+    (when (and mine (not (eq (nth 1 mine) dired--sidebar)))
+      (dired--sidebar-remove (car mine))))
+  (when dired--sidebar
+    (let ((window (dired--sidebar-window)))
+      (cond
+       ;; The listing was closed, and the sidebar with it.
+       ((not (member dired-buffer-name (all-buffer-names))) (dired--sidebar-close))
+       ((or (null window) (= (count-windows) 1))
+        ;; Not under a prompt or a list at the bottom: closing those changes
+        ;; the windows, and brings here again.
+        (when (window-configuration-ready-p) (dired--sidebar-install)))
+       ;; A prompt keeps the focus, and Wdired shows its preview here.
+       ((and (not (equal (window-buffer window) dired-buffer-name))
+             (member (selected-window) (window-list))
+             (not (buffer-get 'wdired--session dired-buffer-name)))
+        (dired--sidebar-give-back window))))))
+
+(defun dired--sidebar-select ()
+  "Give the focus to the sidebar and return t, or nil when there is none."
+  (when dired--sidebar
+    (dired--sidebar-keep)
+    (let ((window (dired--sidebar-window)))
+      (and window (equal (window-buffer window) dired-buffer-name)
+           (select-window window)))))
+
+(defun dired--sidebar-open (side)
+  "Open the sidebar at SIDE, or move it there, and give it the focus. It shows
+the directory last listed, or else the working directory."
+  (cond
+   ((not (member side '(left right))) (message "The sidebar goes left or right, not %s" side))
+   ((not (window-configuration-ready-p))
+    (message "Close the prompt or the list at the bottom first"))
+   (t
+    (unless dired--sidebar
+      (setq dired--sidebar-outer-style dired-listing-style
+            dired-listing-style dired-sidebar-listing-style))
+    (setq dired--sidebar side)
+    (if (member dired-buffer-name (all-buffer-names))
+        (progn (dired--sidebar-select) (dired-refresh))
+        (dired ".")))))
+
+(defun dired--sidebar-close ()
+  "Close the sidebar here, and in each other tab once it is selected."
+  (when dired--sidebar
+    (setq dired--sidebar nil
+          dired-listing-style dired--sidebar-outer-style)
+    (dired--sidebar-keep)))
+
+(defcommand dired-sidebar () nil
+  "Open the listing as a sidebar at `dired-sidebar-side', kept in every tab
+until this closes it."
+  (if dired--sidebar (dired--sidebar-close) (dired--sidebar-open dired-sidebar-side)))
+
+(defcommand dired-sidebar-left () nil
+  "Open the sidebar at the left of the frame, or move it there."
+  (dired--sidebar-open 'left))
+
+(defcommand dired-sidebar-right () nil
+  "Open the sidebar at the right of the frame, or move it there."
+  (dired--sidebar-open 'right))
+
+(add-hook nil "window-configuration-change-hook" 'dired--sidebar-keep)
+(add-hook nil "window-buffer-change-functions" 'dired--sidebar-keep)
+(add-hook nil "window-selection-change-functions" 'dired--sidebar-note-selected)
+
+(define-key nil "C-x C-d" 'dired-sidebar)
 
 ;; ---------------------------------------------------------------------------
 ;; Changing the filesystem
@@ -505,17 +727,21 @@ path may go to a new name, or into a directory; more go into a directory."
   "Rename the file under the cursor, asking for the new name, or move the
 marked files into a directory; a relative name is taken from the directory
 being listed."
-  (let ((paths (dired--targets))
-        ;; Read now: in the callback the current buffer may be another.
-        (directory (dired--directory)))
+  (let ((paths (dired--targets)))
     (cond
      ((dired--parent-entry-p) (message "Refusing to rename .."))
      ((null paths) (message "No file on this line"))
-     (t (dired--transfer "Rename" paths directory
-                         (lambda (path to)
-                           (let ((outcome (rename-file path to)))
-                             (if outcome (dired--forget-mark path))
-                             outcome)))))))
+     (t (dired--rename paths)))))
+
+(defun dired--rename (paths)
+  "Ask for the new name of PATHS, or the directory they go into, and move them."
+  ;; The directory is read now: in the callback the current buffer may be
+  ;; another.
+  (dired--transfer "Rename" paths (dired--directory)
+                   (lambda (path to)
+                     (let ((outcome (rename-file path to)))
+                       (if outcome (dired--forget-mark path))
+                       outcome))))
 
 ;; The command `R' ran before marks: kept, as what it always meant.
 (defun dired-rename-file ()
@@ -533,6 +759,69 @@ existing file is never replaced."
      ((null paths) (message "No file on this line"))
      (t (dired--transfer "Copy" paths directory
                          (lambda (path to) (copy-file path to t)))))))
+
+(defun dired--ask-new (what action)
+  "Ask for the name of a new WHAT, a word for the question, in the directory
+being listed, then call ACTION with its path if nothing is there yet."
+  (let ((directory (dired--directory)))
+    (if (null directory)
+        (message "No directory is listed here")
+        (minibuffer-read
+         (format "New %s in %s:" what (abbreviate-file-name directory))
+         (lambda (answer)
+           (let ((path (dired--destination directory answer)))
+             (cond
+              ((string-empty-p answer) (message "Nothing done"))
+              ((file-exists-p path) (message "%s is there already" path))
+              (t (funcall action path)))))
+         nil nil))))
+
+(defun dired--reveal (path)
+  "Read the listing again, with the cursor on PATH when it is listed there."
+  (when (and (eq (major-mode) 'dired-mode) (dired--directory))
+    (dired--read-directory (dired--directory)
+                           (if (equal (dired--parent path) (dired--directory))
+                               (file-name-nondirectory (directory-file-name path))
+                               (car (dired--entry-at-point)))
+                           (line-number-at-point))))
+
+(defun dired--make-empty-file (path)
+  "Make an empty file at PATH, with the directories it needs, and return t;
+nil, saying why, when it could not be made."
+  (condition-case why
+      (let ((parent (file-name-directory path)))
+        (unless (file-directory-p parent) (make-directory parent t))
+        ;; The last argument refuses a file made since the question.
+        (write-region "" nil path nil 'quiet nil t)
+        t)
+    (error (message "Cannot create %s: %s" path (nth 1 why)) nil)))
+
+(defcommand dired-create-empty-file () nil
+  "Ask for a name and make an empty file of that name in the directory being
+listed, with the directories the name goes through. From the sidebar, open it."
+  (dired--ask-new
+   "file"
+   (lambda (path)
+     (cond
+      ((string-empty-p (file-name-nondirectory path)) (message "A file needs a name"))
+      ;; `write-region' writes local files only.
+      ((file-remote-p path)
+       (dired--find-file path)
+       (message "%s will be there once it is saved" path))
+      ((dired--make-empty-file path)
+       (dired--reveal path)
+       (message "Created %s" path)
+       (when (dired--in-sidebar-p) (dired--find-file path)))))))
+
+(defcommand dired-create-directory () nil
+  "Ask for a name and make a directory of that name in the one being listed,
+with the directories the name goes through."
+  (dired--ask-new
+   "folder"
+   (lambda (path)
+     (if (make-directory path t)
+         (progn (dired--reveal path) (message "Created %s" path))
+         (message "Could not create %s -- see M-x switch-to-messages" path)))))
 
 (defun dired--shell-line (command paths)
   "COMMAND with PATHS, quoted for the shell, put where a * standing alone in
@@ -686,6 +975,8 @@ files go, and without one they go after it. What it prints is shown as by
 (define-key 'dired-mode "D" 'dired-do-delete)
 (define-key 'dired-mode "R" 'dired-do-rename)
 (define-key 'dired-mode "C" 'dired-do-copy)
+(define-key 'dired-mode "N" 'dired-create-empty-file)
+(define-key 'dired-mode "+" 'dired-create-directory)
 (define-key 'dired-mode "!" 'dired-do-shell-command)
 (define-key 'dired-mode "m" 'dired-mark)
 (define-key 'dired-mode "d" 'dired-flag-file-deletion)
@@ -713,6 +1004,8 @@ files go, and without one they go after it. What it prints is shown as by
 (menu-bar-add '("Dired" "Unmark All") 'dired-unmark-all-marks nil :mode 'dired-mode)
 (menu-bar-add '("Dired" "Toggle Marks") 'dired-toggle-marks nil :mode 'dired-mode)
 (menu-bar-add '("Dired" "--do") nil nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "New File...") 'dired-create-empty-file nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "New Folder...") 'dired-create-directory nil :mode 'dired-mode)
 (menu-bar-add '("Dired" "Copy...") 'dired-do-copy nil :mode 'dired-mode)
 (menu-bar-add '("Dired" "Rename...") 'dired-do-rename nil :mode 'dired-mode)
 (menu-bar-add '("Dired" "Delete...") 'dired-do-delete nil :mode 'dired-mode)
@@ -733,9 +1026,34 @@ files go, and without one they go after it. What it prints is shown as by
 (menu-bar-add '("Dired" "--find") nil nil :mode 'dired-mode)
 (menu-bar-add '("Dired" "Find File Below...") 'dired-find-recursive nil
               :mode 'dired-mode)
+(menu-bar-add '("Dired" "--sidebar") nil nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "Sidebar on the Left") 'dired-sidebar-left nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "Sidebar on the Right") 'dired-sidebar-right nil :mode 'dired-mode)
+(menu-bar-add '("Dired" "Close Sidebar") 'dired-sidebar 'dired--sidebar :mode 'dired-mode)
 (menu-bar-add '("Dired" "Close") '(close-buffer dired-buffer-name) nil
               :mode 'dired-mode)
 
+;; The context menu of a listing. A right click puts the cursor on the entry
+;; under it first.
+
+(defun dired--clicked ()
+  "What the context menu acts on: the entry under the cursor, with the other
+marked ones when it is marked itself, so that a click on one file never
+deletes others marked before; nil off an entry."
+  (let ((path (dired--path-here)))
+    (cond ((or (null path) (dired--parent-entry-p)) nil)
+          ((equal (dired--mark-of path) dired-marker-char) (dired--targets))
+          (t (list path)))))
+
+(context-menu-add 'dired-mode "Open" 'dired-find-file 'dired--path-here)
+(context-menu-add 'dired-mode "--new" nil)
+(context-menu-add 'dired-mode "New File..." 'dired-create-empty-file 'dired--directory)
+(context-menu-add 'dired-mode "New Folder..." 'dired-create-directory 'dired--directory)
+(context-menu-add 'dired-mode "--change" nil)
+(context-menu-add 'dired-mode "Rename..." '(dired--rename (dired--clicked)) 'dired--clicked)
+(context-menu-add 'dired-mode "Delete..." '(dired--delete (dired--clicked)) 'dired--clicked)
+(context-menu-add 'dired-mode "--refresh" nil)
+(context-menu-add 'dired-mode "Refresh" 'dired-refresh)
 
 ;; ---------------------------------------------------------------------------
 ;; Finding a file anywhere below here

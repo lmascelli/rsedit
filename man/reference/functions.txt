@@ -1745,7 +1745,7 @@ WORKSPACE
             List DIRECTORY in a buffer where keys open, delete and rename its
             files; on another machine, once its connection is open.
         (dired-find-file)                                                  M-x
-            Open what the cursor is on, in this window.
+            Open what the cursor is on, in this window, or beside the sidebar.
         (dired-find-file-other-window)                                     M-x
             Open what the cursor is on in a window beside the listing, the one
             the last `o' opened when it is still there.
@@ -1781,6 +1781,13 @@ WORKSPACE
         (dired-do-copy)                                                    M-x
             Copy the file under the cursor to a name asked for, or the marked
             files into a directory.
+        (dired-create-empty-file)                                          M-x
+            Ask for a name and make an empty file of that name in the
+            directory being listed, with the directories the name goes
+            through.
+        (dired-create-directory)                                           M-x
+            Ask for a name and make a directory of that name in the one being
+            listed, with the directories the name goes through.
         (dired-do-shell-command)                                           M-x
             Run a shell command on the marked files, or the one under the
             cursor, in the directory being listed.
@@ -1810,6 +1817,19 @@ WORKSPACE
             Create relative symbolic links.
         (dired-do-hardlink)                                                M-x
             Create hard links.
+        (dired-sidebar)                                                C-x C-d
+            Open the listing as a sidebar at `dired-sidebar-side', kept in
+            every tab until this closes it.
+        (dired-sidebar-left)                                               M-x
+            Open the sidebar at the left of the frame, or move it there.
+        (dired-sidebar-right)                                              M-x
+            Open the sidebar at the right of the frame, or move it there.
+        dired-sidebar-side
+            The side `dired-sidebar' opens the listing at: left or right.
+        dired-sidebar-width
+            How many columns the sidebar is opened with.
+        dired-sidebar-listing-style
+            The `dired-listing-style' the sidebar is opened with.
         dired-listing-style
             Show compact, short or long listings.
         dired-human-readable

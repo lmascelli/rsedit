@@ -117,7 +117,9 @@
     :init (default-configuration--language 'matlab-mode))
 
   (use-package dired
-    :bind (("C-x d" . dired) ("C-x C-r" . dired-find-recursive))
+    :bind (("C-x d" . dired) ("C-x C-r" . dired-find-recursive)
+           ("C-x C-d" . dired-sidebar))
+    :commands (dired-sidebar-left dired-sidebar-right)
     :init (setq *open-directory-callback* 'dired))
 
   (use-package dired-details :defer t)
