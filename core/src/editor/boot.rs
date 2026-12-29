@@ -145,6 +145,7 @@ impl<B: BufferTrait> EditorState<B> {
             session_failing: Arc::default(),
             focused: Arc::new(std::sync::Mutex::new(None)),
             capabilities: Arc::new(std::sync::Mutex::new(Default::default())),
+            toggle_maximized: Arc::default(),
             child_processes: Arc::new(std::sync::Mutex::new(Vec::new())),
             processes: Arc::new(processes::Processes::default()),
             terminals: Arc::new(terminals::Terminals::default()),

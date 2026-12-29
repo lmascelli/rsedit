@@ -101,10 +101,10 @@ primitive!(mouse_wheel_text_scale, args, env, ctx, {
 });
 
 pub const FRAME_CAPABILITY_DOC: &str = "(frame-capability CAPABILITY): Return t when the front \
-         end draws what CAPABILITY names, nil when it does not or the name is not known. In a \
+         end can do what CAPABILITY names, nil when it cannot or the name is not known. In a \
          session, t only when every front end attached does. scaled-text: a buffer's text drawn \
-         larger or smaller than the frame's, as `text-scale-increase' asks; the GUI does, a \
-         terminal does not.\n\n\
+         larger or smaller than the frame's, as `text-scale-increase' asks. maximize: a window \
+         that `toggle-frame-maximized' maximizes. The GUI does both, a terminal neither.\n\n\
          Example:\n\
          (frame-capability 'scaled-text)";
 
@@ -114,6 +114,7 @@ primitive!(frame_capability, args, _env, ctx, {
     let capabilities = ctx.capabilities();
     let on = match name.as_str() {
         "scaled-text" => capabilities.scaled_text,
+        "maximize" => capabilities.maximize,
         _ => false,
     };
     Ok(if on { ELispExp::t() } else { ELispExp::nil() })

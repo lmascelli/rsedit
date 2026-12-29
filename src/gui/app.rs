@@ -4,8 +4,6 @@
 //!
 //! Design: `doc/architettura-editor.typ, <gui>`.
 use super::Core;
-use crate::backend::Backend;
-use crate::front_end::FrontEnd;
 use super::fonts::{fallback_fonts, find, font_definitions};
 use super::keys::{character, character_shortcut, mods, special_key};
 use super::menus::{PopupMenu, beside_in_bar, entries};
@@ -13,8 +11,9 @@ use super::paint::{Grid, colors, paint_view, row};
 use super::tabs::show_tab_bar;
 use eframe::egui::{self, FontData, FontId, Rect, Stroke, Vec2};
 use rsedit_core::{
-    Capabilities, Face, FrameSnapshot, MAX_FONT_SIZE, MIN_FONT_SIZE, Menu, MenuItem, MenuItemId,
-    MenuKind, MenuRequest, MouseButton, MouseKind, TabBar, Theme, WindowFont, is_menu_separator,
+    Backend, Capabilities, Face, FrameSnapshot, FrontEnd, MAX_FONT_SIZE, MIN_FONT_SIZE, Menu,
+    MenuItem, MenuItemId, MenuKind, MenuRequest, MouseButton, MouseKind, TabBar, Theme, WindowFont,
+    is_menu_separator,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,9 +29,11 @@ pub(super) struct WindowFront {
 
 impl FrontEnd for WindowFront {
     /// Text in cells of any size: a buffer's text scale, `C-x C-+`, is drawn
-    /// with a font as much larger.
+    /// with a font as much larger. And a window of its own to maximize.
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default().with_scaled_text(true)
+        Capabilities::default()
+            .with_scaled_text(true)
+            .with_maximize(true)
     }
 
     fn first_size(&self) -> (usize, usize) {
@@ -45,6 +46,14 @@ impl FrontEnd for WindowFront {
     fn waker(&self) -> Box<dyn Fn() + Send + Sync + 'static> {
         let ctx = self.ctx.clone();
         Box::new(move || ctx.request_repaint())
+    }
+
+    /// As the window's own button does, from what the system last said of the
+    /// window: one maximized by hand is given back its size.
+    fn toggle_maximized(&self) {
+        let maximized = self.ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        self.ctx
+            .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
     }
 }
 
@@ -703,6 +712,7 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                 if let Some(text) = &snapshot.clipboard {
                     ctx.copy_text(text.clone());
                 }
+                WindowFront { ctx: ctx.clone() }.carry_out(&snapshot);
                 // The bars' panels were shown before the frame was taken: a
                 // bar that changed is shown at the next update, which comes
                 // now.

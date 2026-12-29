@@ -195,7 +195,8 @@ lì e nella mappa di `lib.rs`.
   [`tests/`], [Circa cento file di test dell'editor, più `perf/` (@test).],
   [`../lisp/`], [I moduli Lisp distribuiti con l'editor, in tre cartelle: `base/`, `features/`, `languages/` (@moduli-lisp).],
   [`../build.rs`], [Scrive in `OUT_DIR/shipped_data.rs` la tabella dei moduli, dei temi e delle pagine del manuale, presi con `include_bytes!`, e il timbro che dice quali dati sono (@dati-distribuiti).],
-  [`../../src/`], [I front-end: `main.rs` (la riga di comando e l'avvio); `front_end.rs`, il trait `FrontEnd`, ciò che l'editor sa di un front-end e il suo avvio (@front-end); `tui/`, il terminale, con il ciclo in `mod.rs`, i tasti e il mouse in `input.rs`, i colori in `colour.rs` e il disegno in `render.rs` (@ciclo-tui, @tui); `gui/`, una finestra grafica con egui, con `Core` in `mod.rs`, il ciclo in `app.rs`, i tasti in `keys.rs` e il disegno in `paint.rs` (@gui).],
+  [`front_end/`], [I due trait tra un front-end e l'editor che disegna: `FrontEnd`, ciò che l'editor sa di un front-end, ciò che gli chiede e il suo avvio (`mod.rs`, @front-end); `Backend`, ciò che un front-end chiede all'editor, e `Local`, che lo realizza con l'editor del processo (`backend.rs`, @remoto-schermo).],
+  [`../../src/`], [I front-end: `main.rs` (la riga di comando e l'avvio); `tui/`, il terminale, con il ciclo in `mod.rs`, i tasti e il mouse in `input.rs`, i colori in `colour.rs` e il disegno in `render.rs` (@ciclo-tui, @tui); `gui/`, una finestra grafica con egui, con `Core` in `mod.rs`, il ciclo in `app.rs`, i tasti in `keys.rs` e il disegno in `paint.rs` (@gui).],
   [`../../agent/`], [Il crate `rsedit-agent`, con `rsedit_core` come sola dipendenza: `main.rs`, che con `--print-env` chiama `print_env` e altrimenti `serve_agent` sul suo stdin e sul suo stdout; `tests/`, che avvia l'eseguibile (@remoto-agente).],
   [`../../build.rs`], [Con la feature `embedded-agents`, scrive in `OUT_DIR/agents.rs` la tabella degli agenti presi da `target/agents` con `include_bytes!` (@remoto-distribuzione).],
   [`../../scripts/`], [`build-agents.sh`, che compila gli agenti per ogni sistema in `target/agents` con `SHA256SUMS`, e `agents-requirements.txt`, le versioni fissate di cargo-zigbuild e Zig (@remoto-distribuzione).],
@@ -209,7 +210,7 @@ Un front-end vede soltanto ciò che `lib.rs` riesporta: `EditorState`,
 della fotografia (`FrameSnapshot`, `RenderableWindowView`, `Highlight`,
 `GutterCell`, `Separator`, `Rect`, `Face`, `Style`, `Color`, `Theme`,
 `NAMED_COLORS`), ciò che un front-end sa disegnare (`Capabilities`,
-@capacita), dall'interprete `Env`, `LispContext`, `Parser` ed `eval`, i
+@capacita), i trait `FrontEnd` e `Backend` con `Local` (@front-end), dall'interprete `Env`, `LispContext`, `Parser` ed `eval`, i
 compartimenti `Buffers` e `Windows`, le directory dell'editor (`app_dir`,
 `AppDir`, `DirOptions`, `DirError` e i nomi delle variabili `CONFIG_DIR`,
 `CACHE_DIR`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, @directory), più
@@ -909,6 +910,7 @@ while editor.is_running() {
         let (cols, rows) = terminal::size()?;
         // le righe delle barre dei menu e delle tab non sono del frame
         let next = editor.snapshot(cols as usize, (rows - top) as usize); // lock
+        front.carry_out(&next);      // ciò che la fotografia chiede una volta sola
         if let Some(request) = next.menu.clone() {
             menus = Some(open_requested(request, &next, top, (cols as usize, rows as usize)));
             forced = true;
@@ -1234,6 +1236,7 @@ dopo aver lasciato il buffer, e nessuno prende altro mentre lo tiene
 (@term-editor, @term-disegno). Il pty e il frame trattenuto di una `Console`
 hanno un lock ciascuno, anch'esso una foglia. E lo è `capabilities`, ciò che
 il front-end sa disegnare: si copia e si rilascia (@capacita).
+`toggle_maximized` è un atomico (@massimizza).
 
 #canvas(height: 3.4cm)[
   #node(1.4cm, 1.0cm, 2.4cm, 0.8cm, [ambiente Lisp\ (`Env`)], fill: paper)
@@ -7358,7 +7361,8 @@ lock in un ordine fisso e non fa I/O; il disegno avviene dopo, senza lock.
   nel rettangolo del frame meno quelle righe, raccogliendo i separatori, e
   poi le flottanti. Una domanda con i pulsanti si aggiunge per ultima, con il
   focus (@domande).
-+ Consuma il testo destinato agli appunti (`take_pending_clipboard`).
++ Consuma il testo destinato agli appunti (`take_pending_clipboard`) e la
+  richiesta di massimizzare la finestra (@massimizza).
 
 Ogni foglia si compone come dice @composizione. Le finestre flottanti si
 compongono dopo, ognuna nel suo rettangolo, senza margine né riga di stato.
@@ -7400,6 +7404,7 @@ segnalazione (@segnalazioni-schermo), e quindi non allarga mai l'area.
   [`focused_window_id`, `width`, `height`], [Come dice il nome.],
   [`colouring_pending`], [La colorazione non ha finito: ridisegnare tra 40 ms.],
   [`clipboard`], [Testo che il front-end deve mettere negli appunti di sistema, se presente.],
+  [`toggle_maximized`], [Se il front-end deve massimizzare la sua finestra, o ridarle la sua dimensione (@massimizza).],
   [`menu_bar`], [Le etichette dei menu della barra, mentre `menu-bar-mode` è acceso, un separatore tra due gruppi come `--`; vuoto altrimenti.],
   [`menu`], [Un `MenuRequest`: il menu che il front-end deve aprire, su un frame solo (@menu).],
   [`tab_bar`], [La barra delle tab, mentre `tab-bar-show` la mostra: ogni tab con il suo numero, il nome, l'etichetta, il buffer e se è la scelta; `None` altrimenti. Non prende righe del frame: dove metterla e come disegnarla è del front-end (@barra-tab).],
@@ -8132,8 +8137,11 @@ una famiglia.
 == Il front-end e le sue capacità <front-end>
 
 `Backend` è ciò che un front-end chiede all'editor (@remoto-schermo);
-`FrontEnd` (`src/front_end.rs`) è ciò che l'editor deve sapere del
-front-end, e le chiamate che avviano l'editor su di lui. Lo realizzano
+`FrontEnd` è ciò che l'editor deve sapere del front-end e ciò che può
+chiedergli, e le chiamate che avviano l'editor su di lui. I due trait stanno
+nel nucleo, in `core/src/front_end/`, pubblici in `lib.rs` con `Local`: un
+front-end in un altro crate li realizza e li usa come i due di qui. Lo
+realizzano
 `TerminalFront` (`src/tui/mod.rs`), con la dimensione del terminale meno le
 righe delle barre e il canale su cui il ciclo aspetta, e `WindowFront`
 (`src/gui/app.rs`), con `FIRST_SIZE` finché il primo aggiornamento non
@@ -8145,6 +8153,8 @@ misura la griglia e con il contesto di egui.
   [`capabilities()`], [Ciò che il front-end sa disegnare, un `Capabilities`; per default nulla oltre una griglia di celle di una sola misura.],
   [`first_size()`], [La dimensione del frame, in celle, prima di ogni fotografia.],
   [`waker()`], [La funzione che sveglia il ciclo quando l'editor cambia qualcosa che il ciclo non aspetta; la chiamano i thread dell'editor.],
+  [`toggle_maximized()`], [Massimizza la finestra, o le ridà la sua dimensione; per default nulla (@massimizza).],
+  [`carry_out(frame)`], [Già scritto: fa ciò che la fotografia `frame` chiede una volta sola, ogni cosa con il suo metodo. Il ciclo lo chiama una volta con ogni fotografia che prende.],
   [`start(core)`], [Già scritto: avvia `core`, un `Backend`, su questo front-end.],
 )
 
@@ -8162,11 +8172,12 @@ front-end sa disegnare oltre una griglia di celle di una sola misura, ognuna
 un carattere. Ogni capacità è un campo, spento in `Default`, che è ciò che è
 un front-end che non dichiara nulla; il tipo è `non_exhaustive`, così un
 front-end fuori dal crate parte da `Capabilities::default()` e la accende con
-un metodo, come `with_scaled_text`. Oggi ne ha una, `scaled_text`: il testo
-di una finestra disegnato in celle più grandi o più piccole di quelle del
-frame, che `WindowFront` dichiara e `TerminalFront` no (@zoom). Sul filo è
-il codice 1, con un byte, 1 per acceso; il Lisp la legge con
-`(frame-capability 'scaled-text)`. Una capacità nuova vi si aggiunge senza
+un metodo, come `with_scaled_text`. Oggi ne ha due, che `WindowFront`
+dichiara e `TerminalFront` no: `scaled_text`, il testo di una finestra
+disegnato in celle più grandi o più piccole di quelle del frame (@zoom), e
+`maximize`, una finestra propria da massimizzare (@massimizza). Sul filo sono
+i codici 1 e 2, con un byte, 1 per acceso; il Lisp le legge con
+`(frame-capability 'scaled-text)` e `(frame-capability 'maximize)`. Una capacità nuova vi si aggiunge senza
 toccare i front-end che non la usano.
 
 `EditorState` le tiene in `capabilities`, un `Mutex` foglia: `set_capabilities`
@@ -8211,6 +8222,34 @@ cornice passa il filo e salta le voci che non conosce; `front_end_tests` che
 che `scaled_text` passa il filo e che `common` è l'_e_ dei campi, e
 `server_tests` che una sessione scala il testo solo mentre ogni client
 attaccato lo sa disegnare.
+
+=== Massimizzare la finestra <massimizza>
+
+`toggle-frame-maximized` (`primitives/frames.rs`), su `M-<f10>` come in Emacs,
+massimizza la finestra o le ridà la sua dimensione. Il comando lascia una
+richiesta in `EditorState::toggle_maximized`, la `snapshot` successiva la
+prende e la porta in `FrameSnapshot::toggle_maximized`, su una fotografia
+sola, come il testo per gli appunti; il ciclo del front-end la passa a
+`FrontEnd::carry_out`, che chiama `toggle_maximized`. `WindowFront` legge da
+egui se la finestra è massimizzata e manda `ViewportCommand::Maximized`.
+
++ *La richiesta viaggia nella fotografia.* In una sessione il front-end è in
+  un altro processo, e l'editor non può chiamarlo; il front-end che la riceve
+  usa un metodo del trait, che chi non ha una finestra non scrive. Il costo è
+  un campo in più sul filo, e `SCREEN_PROTOCOL` 10.
++ *Si inverte, non si imposta.* Se la finestra è massimizzata lo sa il
+  front-end, perché l'utente lo fa anche a mano: l'editor non ne tiene una
+  copia che può mentire. Due richieste prima della stessa fotografia si
+  annullano.
++ *Solo a chi lo sa fare.* Senza la capacità `maximize` il comando non chiede
+  nulla, lo dice nell'area dell'eco e restituisce `nil`, invece di tacere. In
+  una sessione vale la regola di ogni capacità, ciò che i client hanno in
+  comune: con un terminale attaccato accanto non si massimizza nulla, e con
+  due finestre si invertono tutte e due.
+
+Lo provano `capabilities_tests` nell'editor, `front_end_tests` per il trait
+visto da fuori del nucleo, `client_tests` in una sessione e i test della
+finestra per il comando che va a egui.
 
 == La scala del testo <zoom>
 
@@ -8823,6 +8862,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`environment`], [4], [`getenv`, `setenv`, `path-separator`, `data-directory`.],
   [`modes`], [4], [`make-mode`, `add-hook`, `remove-hook`, `add-auto-mode`.],
   [`shell`], [4], [Comandi di shell, in background o fino alla fine; `parse-overstrike`.],
+  [`frames`], [1], [`toggle-frame-maximized` (@massimizza).],
   [`text_scale`], [4], [La scala del testo di un buffer, letta, scritta e cambiata dalla rotella; `frame-capability` (@zoom).],
   [`lines`], [4], [Le righe intere: `sort-lines`, `move-line-up`, `move-line-down`, `align-regexp` (@righe-intere).],
   [`virtual_text`], [4], [Testo virtuale: metterlo, cercarlo, toglierlo.],
@@ -9183,6 +9223,20 @@ dei tasti a quelli del modulo.
   chiude il modo e lascia un insieme ordinario.
 + *Le righe senza cursore sono piegature.* `mc-hide-unmatched-lines-mode` le
   nasconde con `make-fold`, nella categoria `mc-hidden`.
++ *L'anello dei mark sta nel modulo.* L'editor ha un mark solo per buffer;
+  `mc/mark-pop` ha bisogno anche di quelli di prima. Due funzioni globali, su
+  `pre-command-hook` e `post-command-hook`, guardano se `(mark)` è cambiato, e
+  tengono in `mc--marks` un marcatore per ognuno, 17 al più. Prima del comando
+  si vede il mark che una ricerca ha messo finendo. `C-x C-x`, i comandi del
+  modulo e una sessione aperta spostano l'ultimo invece di aggiungerne uno:
+  lì il mark è solo l'altro capo della selezione. Perché l'anello si riempia
+  da subito il modulo si carica dopo un secondo di quiete (`:defer 1`), non al
+  primo tasto. Costo: poche chiamate per comando.
++ *I due tag di un elemento si trovano leggendo dall'inizio.* Non c'è un modo
+  per l'HTML: `mc--tag-pair` scorre i tag con una regexp e una pila, e si
+  ferma alla prima coppia che contiene il punto. Un tag mai chiuso, come
+  `<br>`, esce dalla pila quando si chiude quello che lo contiene; così non
+  serve la lista di quelli vuoti, che in XML sarebbe un'altra.
 
 I rettangoli calcolano gli span una volta (`spans`, @rettangoli) e
 `each_line` li percorre dal basso. Inserire allunga prima una riga corta fino
@@ -11096,7 +11150,9 @@ della riga di stato, la testata porta il numero di intervalli seguiti da inizio,
 fine esclusa e faccia di ciascuno, anche negli aggiornamenti parziali.
 Il lettore verifica ordine e limiti. Dalla versione 9 lo stato del front-end
 finisce con il font della finestra (@gui-font): le famiglie, e i bit di due
-`f32`, la dimensione e lo spazio tra le righe. Un client di una versione prima è
+`f32`, la dimensione e lo spazio tra le righe. Dalla versione 10 la testata
+di una fotografia finisce con un `bool`, se la finestra è da massimizzare
+(@massimizza). Un client di una versione prima è
 rifiutato al saluto. Il
 saluto dello schermo, `ScreenHello`, dice `SCREEN_PROTOCOL` e la versione di
 rsedit. Le richieste del client, i menu, lo stato del front-end e quello della
@@ -12596,8 +12652,8 @@ client, a `Local::open`, che lo rifiuta mentre un prompt è aperto. I tipi sono 
 `write_snapshot_to` scrive una fotografia come differenza.
 
 Ogni fotografia composta che cambia qualcosa prende un numero. Ciò che una
-fotografia dice una volta sola --- il testo per gli appunti, un menu da aprire
---- se ne toglie, e diventa un debito verso ogni client attaccato, saldato con
+fotografia dice una volta sola --- il testo per gli appunti, un menu da aprire,
+la finestra da massimizzare --- se ne toglie, e diventa un debito verso ogni client attaccato, saldato con
 la prima fotografia che gli si manda. Per ogni client il ciclo tiene la
 fotografia in volo, una al più, e quella confermata, base della differenza
 successiva: quando non ne ha in volo e non ha l'ultima, gli manda l'ultima,
@@ -12605,8 +12661,7 @@ preceduta da `State` se `FrontEndState` è cambiato da quello che gli ha
 detto. `FrontEndState` porta ciò che un front-end legge oggi dall'ambiente o
 valutando Lisp --- `menu-bar-mode`, se la barra delle tab si vede,
 `mouse-mode`, se un prompt o una domanda con i pulsanti aspetta la risposta
-(`EditorState::prompt_open`), lo stato di vim --- calcolato a ogni composizione come lo calcola la finestra
-(`Core::prompt_open`, `Core::vim_state`). Più client vedono la stessa
+(`EditorState::prompt_open`), lo stato di vim --- chiesto a ogni composizione a `Local`, come lo chiede la finestra. Più client vedono la stessa
 fotografia, con lo stesso numero.
 
 Quando `is_running` diventa falso --- `quit`, con le domande sui buffer da
@@ -12626,7 +12681,7 @@ saluta e legge il saluto del server; se la sessione parla un altro protocollo
 dello schermo, dice quale versione di rsedit è e non si attacca. `Remote` va
 poi a `tui_main`, o a `gui_main` con `--gui`, gli stessi cicli che disegnano
 l'editor del processo: entrambi sono generici sul trait `Backend`
-(`src/backend.rs`), che raccoglie ciò che chiedevano a `EditorState` e
+(`core/src/front_end/backend.rs`), che raccoglie ciò che chiedevano a `EditorState` e
 all'ambiente --- ciò che il front-end sa disegnare, la fotografia, la dimensione, l'attesa e `tick`, la callback
 di `on_background_change`, gli eventi, i menu, `tab_bar_action`,
 `request_quit`, `open`, `menu_bar_mode`, `tab_bar_shown`, `mouse_mode`,
@@ -17330,12 +17385,13 @@ arrivano da un socket e le fotografie che vi partono (@remoto-schermo). Un
 front-end in un altro processo non ha l'editor: si attacca a una sessione con
 i tipi di `screen/` --- `FromClient`, `FromServer` ---, chiede i menu con
 `Request` e trova in `FrontEndState` ciò che gli altri leggono dall'editor.
-`src/tui/` e `src/gui/` chiedono tutto ciò a un `Backend` (`src/backend.rs`),
+`src/tui/` e `src/gui/` chiedono tutto ciò a un `Backend` (`core/src/front_end/`),
 non a `EditorState`: lo stesso ciclo disegna l'editor del processo (`Local`) o
 una sessione (`Remote`, `src/client/`). Un front-end nuovo che fa lo stesso
 sa disegnare anche le sessioni; realizzando `FrontEnd`, si avvia con
 `start`, che dichiara, dà la prima dimensione e registra la callback
-nell'ordine giusto (@front-end).
+nell'ordine giusto, e fa con `carry_out` ciò che una fotografia gli chiede
+(@front-end). I trait e `Local` sono pubblici in `rsedit_core`.
 
 // ===========================================================================
 = Appendice

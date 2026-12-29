@@ -6,12 +6,11 @@
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
 use super::server_tests::{DEADLINE, shows, socket_dir, start_with};
-use crate::backend::Backend;
 use crate::client::{End, Remote};
 use crate::server::attach_stdio;
 use rsedit_core::{
-    FrameSnapshot, FromClient, FromServer, KeyCode, KeyEvent, KeyModifiers, SCREEN_PROTOCOL,
-    ScreenHello,
+    Backend, FrameSnapshot, FromClient, FromServer, KeyCode, KeyEvent, KeyModifiers,
+    SCREEN_PROTOCOL, ScreenHello,
 };
 use std::io::{PipeReader, PipeWriter, Write};
 use std::os::unix::net::UnixListener;

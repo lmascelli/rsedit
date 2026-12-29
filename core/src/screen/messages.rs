@@ -301,14 +301,21 @@ fn write_front_end_state(w: &mut Writer, state: &FrontEndState) {
 /// server that does not know it composes as if it were off.
 fn write_capabilities(w: &mut Writer, capabilities: &Capabilities) {
     // Every field named, so that a capability added is a capability written.
-    let Capabilities { scaled_text } = capabilities;
-    w.count(1);
+    let Capabilities {
+        scaled_text,
+        maximize,
+    } = capabilities;
+    w.count(2);
     w.u16(SCALED_TEXT).bytes(&[u8::from(*scaled_text)]);
+    w.u16(MAXIMIZE).bytes(&[u8::from(*maximize)]);
 }
 
 /// The code of [`Capabilities::scaled_text`] on the wire, its value one byte,
 /// 1 for on. A code is never given to another capability.
 const SCALED_TEXT: u16 = 1;
+
+/// The code of [`Capabilities::maximize`], written as [`SCALED_TEXT`] is.
+const MAXIMIZE: u16 = 2;
 
 /// Reads what [`write_capabilities`] wrote: an entry whose code is not known
 /// is skipped, and the capability it stands for stays off.
@@ -317,8 +324,10 @@ fn read_capabilities(r: &mut Reader) -> Result<Capabilities, WireError> {
     for _ in 0..r.count()? {
         let code = r.u16()?;
         let value = r.bytes()?;
-        if code == SCALED_TEXT {
-            capabilities.scaled_text = value == [1];
+        match code {
+            SCALED_TEXT => capabilities.scaled_text = value == [1],
+            MAXIMIZE => capabilities.maximize = value == [1],
+            _ => {}
         }
     }
     Ok(capabilities)

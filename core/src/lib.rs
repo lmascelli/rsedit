@@ -82,11 +82,15 @@
 //!                the file watcher and auto-save.
 //!   feature/     the two features whose mechanics could not be left to a
 //!                .lisp file: the minibuffer and incremental search.
+//!   front_end/   the two traits between a front end and the editor it draws:
+//!                Backend, what its loop asks of the editor, done by Local
+//!                for the one in this process; and FrontEnd, what the editor
+//!                asks of it. Nothing above names it.
 //! ```
 //!
-//! The last five are one layer, not an order: they use one another --
-//! `editor/` installs the primitives and starts the jobs, which act on the
-//! editor -- and the map lists them by what they are. `layering_tests`
+//! From `editor/` to `feature/` is one layer, not an order: they use one
+//! another -- `editor/` installs the primitives and starts the jobs, which act
+//! on the editor -- and the map lists them by what they are. `layering_tests`
 //! holds each module from `wire/` to `managers/` to what its entry names.
 //!
 //! Two boundaries are the load-bearing ones. The interpreter is a crate of its
@@ -155,6 +159,9 @@ pub(crate) mod ui;
 // Design: `doc/architettura-editor.typ, <remoto-protocollo>`.
 pub(crate) mod screen;
 pub(crate) mod wire;
+// What a front end and the editor ask of each other.
+// Design: `doc/architettura-editor.typ, <front-end>`.
+pub(crate) mod front_end;
 // Where all asynchronous work runs. Design:
 // `doc/architettura-editor.typ, <sfondo>`. Without the allow, the compiler
 // would call dead code what only the tests use: the manual mode's drives, the
@@ -179,6 +186,7 @@ pub use crate::{
         EditorState, MENU_BAR_MODE, MOUSE_MODE, QuitHandle, create_global_env,
         isolate_config_for_tests, menu_bar_mode, mouse_mode, window_font,
     },
+    front_end::{Backend, FrontEnd, Local},
     host::process::in_own_session,
     host::remote::askpass::{ASKPASS, askpass_helper},
     host::remote::bootstrap::{embed_agents, embedded_agents},

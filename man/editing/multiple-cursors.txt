@@ -19,6 +19,8 @@ SYNOPSIS
     (mc/skip-to-previous-like-this)
     (mc/unmark-next-like-this)
     (mc/unmark-previous-like-this)
+    (mc/mark-pop)
+    (mc/mark-sgml-tag-pair)
 
     (mc/mark-all-like-this)
     (mc/mark-all-words-like-this)
@@ -110,6 +112,22 @@ SELECTING OCCURRENCES
     starts from the word at point. `mc/mark-next-like-this', with nothing
     selected, adds a cursor on the next line instead of taking the symbol.
 
+    In a file of HTML or XML C-c m d on the name of a tag does as C-c m t.
+    That one works anywhere: it selects the name of the tag point is in and
+    that of the one that goes with it, or, with point in the text, those of
+    the element around it. A tag with no other, as <br>, is left alone.
+
+GOING BACK ALONG THE MARKS
+    Set the mark with C-<space> at each place that wants a cursor, go to the
+    last, and press C-c m C-<space> once for each mark. It leaves a cursor
+    at point and goes to the mark, and the mark goes to where it was before
+    that. A place that has a cursor already is passed over.
+
+    Each buffer remembers its last 17 marks, and they follow the text. C-y,
+    a search and a selection made with Shift set the mark too, so their
+    places are among them. Those set before this module was loaded, a second
+    after the editor starts, are not, but for the last.
+
 EDITING LINES
     C-c m C-n adds a cursor on the next line, at the same column, and C-c m
     C-p on the one before; with a count, on that many.
@@ -195,11 +213,9 @@ ENDING
     Each buffer can have up to `mc/max-cursors' cursors, 256 to begin with.
 
 LIMITS
-    Of what Emacs has, three commands are missing: the one that adds a
-    cursor where you click, since a click with a key held cannot be bound,
-    the one that goes back along the marks, since there is no ring of
-    them, and the one for the two tags of an HTML element. The keys that
-    make cursors are the editor's own, since Emacs sets none.
+    Of what Emacs has, one command is missing: the one that adds a cursor
+    where you click, since a click with a key held cannot be bound. The keys
+    that make cursors are the editor's own, since Emacs sets none.
 
 EXAMPLES
     Rename a variable. With the cursor on it, C-c m a puts a cursor at each
@@ -240,6 +256,10 @@ EXAMPLES
 
         C-c m C-a  C-u 1 C-c m i  .  <space>  <ret>
 
+    Change <b>one</b> into <i>one</i>, with point anywhere in it:
+
+        C-c m t  i  <ret>
+
     Run a command of your own at every cursor, in init.lisp:
 
         (with-eval-after-load 'multiple-cursors
@@ -267,6 +287,8 @@ KEYS
     C-c m C-a               mc/edit-beginnings-of-lines
     C-c m C-e               mc/edit-ends-of-lines
     C-c m <space>           set-rectangular-region-anchor
+    C-c m C-<space>         mc/mark-pop
+    C-c m t                 mc/mark-sgml-tag-pair
     C-c m i                 mc/insert-numbers
     C-c m I                 mc/insert-letters
     C-c m s                 mc/sort-regions

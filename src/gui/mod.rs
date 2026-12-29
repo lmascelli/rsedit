@@ -13,10 +13,9 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 
-use crate::backend::Backend;
 pub use fonts::system_families;
 use keys::character_shortcut;
-use rsedit_core::{KeyCode, KeyEvent, KeyModifiers};
+use rsedit_core::{Backend, KeyCode, KeyEvent, KeyModifiers};
 use std::path::PathBuf;
 
 /// The editor, as the window reaches it beyond what the loop asks of any

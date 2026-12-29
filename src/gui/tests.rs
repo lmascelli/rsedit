@@ -5,8 +5,6 @@
 //!
 //! Design: `doc/architettura-editor.typ, <gui>`.
 use super::Core;
-use crate::backend::{Backend, Local};
-use crate::front_end::FrontEnd;
 use super::app::{EditorApp, WindowFront, set_up_context};
 use super::fonts::{fallback_paths, font_definitions};
 use super::keys::{character_shortcut, special_key};
@@ -15,8 +13,9 @@ use super::paint::{Grid, colors, paint_view, text_format, underline};
 use super::tabs::{CLOSE, PADDING, show_tab_bar};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use rsedit_core::{
-    Color, ELispExp, FrameSnapshot, GapBuffer, KeyCode, KeyModifiers, Parser, Style, TabBar,
-    TabBarAction, TabId, Theme, UnderlineStyle, WindowFont, create_global_env, eval,
+    Backend, Color, ELispExp, FrameSnapshot, FrontEnd, GapBuffer, KeyCode, KeyModifiers, Local,
+    Parser, Style, TabBar, TabBarAction, TabId, Theme, UnderlineStyle, WindowFont,
+    create_global_env, eval,
 };
 use std::path::PathBuf;
 
@@ -1235,6 +1234,38 @@ fn the_window_says_it_draws_scaled_text() {
         ctx: egui::Context::default(),
     };
     assert!(front.capabilities().scaled_text);
+}
+
+#[test]
+fn a_frame_that_asks_maximizes_the_window_or_gives_it_back_its_size() {
+    let toggled_from = |maximized: bool| {
+        let app = app();
+        let ctx = egui::Context::default();
+        set_up_context(&ctx);
+        app.core.declare(WindowFront { ctx: ctx.clone() }.capabilities());
+        app.core.run_named_command("toggle-frame-maximized");
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .maximized = Some(maximized);
+        let output = ctx.run(input, |ctx| {
+            let snapshot = frame(&app.core);
+            WindowFront { ctx: ctx.clone() }.carry_out(&snapshot);
+        });
+        output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .clone()
+    };
+    assert_eq!(
+        toggled_from(false),
+        [egui::ViewportCommand::Maximized(true)]
+    );
+    assert_eq!(
+        toggled_from(true),
+        [egui::ViewportCommand::Maximized(false)]
+    );
 }
 
 #[test]

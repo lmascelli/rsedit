@@ -1,17 +1,17 @@
-//! What the terminal's loop and the window's ask of the editor they draw:
-//! [`Backend`], done by [`Local`], the editor in this process, and by the
-//! client of `src/client/`, a session's across its socket.
+//! What a front end's loop asks of the editor it draws: [`Backend`], done by
+//! [`Local`], the editor in this process, and by whatever reaches one
+//! elsewhere, as rsedit's client reaches a session's across its socket.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
-use rsedit_core::{
-    BufferTrait, Capabilities, ELispExp, EditorState, Env, FrameSnapshot, KeyEvent, LispContext,
-    Menu, MenuItemId, MouseEvent, QuitHandle, TabBarAction, WindowFont, eval, menu_bar_mode,
-    mouse_mode, window_font,
+use crate::{
+    ELispExp,
+    buffer::BufferTrait,
+    editor::{EditorState, QuitHandle, menu_bar_mode, mouse_mode, window_font},
+    input::{KeyEvent, MouseEvent},
+    ui::{Capabilities, FrameSnapshot, Menu, MenuItemId, TabBarAction, WindowFont},
 };
+use risp::{Env, LispContext, eval};
 use std::{path::Path, sync::Arc, time::Duration};
-
-/// The version of rsedit a session and its clients say in their hello.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The editor, as a front end's loop reaches it: the events handed on, the
 /// snapshot to draw, how long to wait, the menus, and what the front end
@@ -81,20 +81,21 @@ pub trait Backend {
     }
 }
 
-/// The editor STATE in this process, with ENV: what the loops reached
-/// before there were sessions, and as they did.
+/// The editor in this process, as a host that made one with
+/// [`create_global_env`](crate::create_global_env) holds it.
 pub struct Local<'editor, B: BufferTrait> {
-    pub(crate) state: &'editor EditorState<B>,
-    pub(crate) env: Arc<Env<EditorState<B>>>,
+    pub state: &'editor EditorState<B>,
+    pub env: Arc<Env<EditorState<B>>>,
 }
 
 impl<'editor, B: BufferTrait> Local<'editor, B> {
+    /// Returns the editor STATE, with ENV, for a front end to draw.
     pub fn new(state: &'editor EditorState<B>, env: Arc<Env<EditorState<B>>>) -> Self {
         Self { state, env }
     }
 
     /// Returns the form `'NAME`.
-    pub(crate) fn quote(name: &str) -> ELispExp<B> {
+    pub fn quote(name: &str) -> ELispExp<B> {
         ELispExp::form(vec![
             ELispExp::symbol("quote".into()),
             ELispExp::symbol(name.into()),
@@ -102,7 +103,7 @@ impl<'editor, B: BufferTrait> Local<'editor, B> {
     }
 
     /// Returns the value of `(NAME ARGS...)`, or the error with its backtrace.
-    pub(crate) fn value(&self, name: &str, args: Vec<ELispExp<B>>) -> Result<ELispExp<B>, String> {
+    pub fn value(&self, name: &str, args: Vec<ELispExp<B>>) -> Result<ELispExp<B>, String> {
         let mut form = vec![ELispExp::symbol(name.into())];
         form.extend(args);
         eval(&ELispExp::form(form), self.env.clone(), self.state)

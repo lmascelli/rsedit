@@ -533,9 +533,14 @@ whole buffer when it is in none."
   "Add cursors at the occurrences of the region, or at the whole symbols like
 the one at point, in the definition point is in; pressed again, or when there
 are no more there, in the whole buffer, and then at those inside other names
-too. With ARG do as `mc/mark-all-like-this'."
-  (if arg
-      (mc/mark-all-like-this)
+too. On the name of a tag, in HTML or XML, do as `mc/mark-sgml-tag-pair'. With
+ARG do as `mc/mark-all-like-this'."
+  (cond
+   (arg (mc/mark-all-like-this))
+   ((and (not (mc--selected-p (mc--primary (mc--current-ranges))))
+         (mc--on-tag-name-p))
+    (mc/mark-sgml-tag-pair))
+   (t
     (let* ((again (and mc--dwim (= (car mc--dwim) mc--shown)))
            (ranges (mc--current-ranges))
            (count (length ranges))
@@ -547,7 +552,7 @@ too. With ARG do as `mc/mark-all-like-this'."
                           mc/mark-all-symbols-like-this mc/mark-all-like-this)
                       '(mc/mark-all-like-this-in-defun mc/mark-all-like-this)))
         (when (<= (length (mc--current-ranges)) count) (funcall mark)))
-      (setq mc--dwim (list mc--shown symbols)))))
+      (setq mc--dwim (list mc--shown symbols))))))
 
 (defcommand mc/mark-all-dwim (&optional arg) ("P")
   "With several lines selected ask for a text and mark it in them, as
@@ -606,6 +611,170 @@ went one too far."
   "Take away the first cursor of the buffer, as when
 `mc/mark-previous-like-this' went one too far."
   (mc--unmark 'previous))
+
+;; ---------------------------------------------------------------------------
+;; The marks there have been
+;; ---------------------------------------------------------------------------
+;;
+;; The editor has one mark for each buffer. The ones before it are kept here,
+;; as Emacs' mark ring: `mc--marks' of a buffer is a list of markers, first
+;; that of the mark there is now, and `mc--mark' the position it was seen at.
+;; That does not follow the text once the region is over; its marker does.
+
+(defconst mc--marks-kept 17
+  "How many marks of a buffer are remembered, with the one there is now.")
+
+(defun mc--mark-new-p (mark)
+  "Return t when MARK, where the mark is, is not where it was last seen, nor
+where the text has carried it since."
+  (let ((seen (buffer-get 'mc--mark)) (marks (buffer-get 'mc--marks)))
+    (not (or (null mark)
+             (equal mark seen)
+             (and marks (equal mark (marker-position (car marks))))
+             ;; Text went from the end of the buffer, and the mark with it.
+             (and seen (> seen mark) (= mark (point-max)))))))
+
+(defun mc--note-mark (&optional again)
+  "Remember the mark before the others if it is a new one, or with AGAIN
+wherever it is."
+  (let ((mark (mark)) (marks (buffer-get 'mc--marks)))
+    (cond ((and mark (or again (mc--mark-new-p mark)))
+           (let ((marks (cons (make-marker mark) marks)))
+             (mapc 'delete-marker (nthcdr mc--marks-kept marks))
+             (buffer-put 'mc--marks (seq-take marks mc--marks-kept))
+             (buffer-put 'mc--mark mark)))
+          ((and marks (equal mark (marker-position (car marks))))
+           (buffer-put 'mc--mark mark)))))
+
+(defun mc--move-mark ()
+  "Take the mark, if it is a new one, as the last one remembered, moved."
+  (let ((mark (mark)) (marks (buffer-get 'mc--marks)))
+    (if (null marks)
+        (mc--note-mark)
+      (when (mc--mark-new-p mark)
+        (set-marker (car marks) mark)
+        (buffer-put 'mc--mark mark)))))
+
+(defun mc--mark-shows-p ()
+  "Return t while the mark is only the other end of the primary selection."
+  (or (minor-mode-p 'multiple-cursors-mode)
+      (minor-mode-p 'rectangular-region-mode)))
+
+(defun mc--mark-before-command ()
+  "Remember a mark set since the last command, as a search does when it ends."
+  (if (mc--mark-shows-p) (mc--move-mark) (mc--note-mark)))
+
+(defun mc--mark-after-command ()
+  "Remember the mark the command has set."
+  (cond ((member this-command '(set-mark set-rectangular-region-anchor))
+         (mc--note-mark t))
+        ((or (mc--mark-shows-p)
+             (mc--own-p this-command)
+             (eq this-command 'exchange-point-and-mark))
+         (mc--move-mark))
+        (t (mc--note-mark))))
+
+(add-hook nil "pre-command-hook" 'mc--mark-before-command)
+(add-hook nil "post-command-hook" 'mc--mark-after-command)
+
+(defun mc--next-mark (marks ranges)
+  "Return MARKS from the first that none of RANGES is at, or nil."
+  (member (seq-find
+           (lambda (marker)
+             (let ((at (marker-position marker)))
+               (and at (<= (point-min) at (point-max))
+                    (not (seq-some (lambda (range) (<= (car range) at (nth 1 range)))
+                                   ranges)))))
+           marks)
+          marks))
+
+(defcommand mc/mark-pop nil nil
+  "Leave a cursor at point, and go to the mark, which the one set before it
+takes the place of. Again, a cursor goes to that one too, and so on back. A
+mark where a cursor is already is passed over."
+  (when (mc--ready-p)
+    (mc--note-mark)
+    (let* ((ranges (mapcar (lambda (range)
+                             (if (nth 2 range)
+                                 (mc--range (mc--caret range) (mc--caret range) nil)
+                               range))
+                           (mc--current-ranges)))
+           (marks (buffer-get 'mc--marks))
+           (rest (mc--next-mark marks ranges)))
+      (cond ((null rest) (message "No other mark in this buffer"))
+            ((mc--too-many-p (+ (length ranges) 1)) nil)
+            (t
+             ;; Point goes to the end, after the marks passed over, in the
+             ;; place of the mark it leaves for.
+             (let* ((at (marker-position (car rest)))
+                    (passed (seq-take marks (- (length marks) (length rest))))
+                    (marks (append (cdr rest) passed (list (car rest)))))
+               (set-marker (car rest) (point))
+               (buffer-put 'mc--marks marks)
+               (set-mark (or (marker-position (car marks)) (point)))
+               (mc--report (mc--merged (cons (mc--range at at t) ranges)))
+               (buffer-put 'mc--mark (mark))))))))
+
+;; ---------------------------------------------------------------------------
+;; The two tags of an element
+;; ---------------------------------------------------------------------------
+
+(defconst mc--tag
+  "<!--[\\s\\S]*?-->|<(/?)([A-Za-z_][-\\w:.]*)(?:\"[^\"]*\"|'[^']*'|[^\"'<>])*>"
+  "A tag of HTML or XML, its slash and its name as groups, or a comment, which
+has neither.")
+
+(defun mc--tag-pair ()
+  "Return the tags around point as (OPEN CLOSE), each as (NAME START END), the
+place of the name. If point is in a tag it is one of the two; if that has no
+other, or there are none around, return nil."
+  (let ((at (if (and (not (looking-at-p "</?[A-Za-z_]")) (looking-back ">" (- (point) 1)))
+                (- (point) 1)
+              (point)))
+        (case-fold-search nil) (stack nil) (here nil) (pair nil))
+    (save-excursion
+      (goto-char (point-min))
+      (while (and (not pair) (re-search-forward mc--tag nil t))
+        (when (match-beginning 2)
+          (let* ((start (match-beginning 0)) (end (match-end 0))
+                 (name (downcase (match-string 2)))
+                 (tag (list name (match-beginning 2) (match-end 2) start)))
+            (when (and (<= start at) (< at end)) (setq here tag))
+            (cond ((< (match-beginning 1) (match-end 1))
+                   ;; What was opened after its own was never closed, as <br>
+                   ;; is not; one that closes nothing is passed over.
+                   (let ((rest stack))
+                     (while (and rest (not (string= (caar rest) name)))
+                       (setq rest (cdr rest)))
+                     (when rest
+                       (when (and (<= (nth 3 (car rest)) at) (< at end))
+                         (setq pair (list (car rest) tag)))
+                       (setq stack (cdr rest)))))
+                  ((not (string= (buffer-substring (- end 2) (- end 1)) "/"))
+                   (setq stack (cons tag stack))))))))
+    (if (or (null here) (member here pair)) pair nil)))
+
+(defcommand mc/mark-sgml-tag-pair nil nil
+  "Select the names of the tag point is in and of the one that goes with it, to
+change them together; with point in no tag, those of the element it is in."
+  (when (mc--ready-p)
+    (let ((pair (mc--tag-pair)))
+      (if (not pair)
+          (message "Place point inside tag to rename")
+        (let ((names (mapcar (lambda (tag) (mc--range (nth 2 tag) (nth 1 tag) nil))
+                             pair)))
+          (mc--report
+           (mc--merged
+            (append (list (mc--made-primary (car names)) (nth 1 names))
+                    (seq-filter (lambda (range) (not (nth 2 range)))
+                                (mc--current-ranges))))))))))
+
+(defun mc--on-tag-name-p ()
+  "Return t when point is on the name of a tag, in a file of HTML or XML."
+  (and (string-match-p "(?i)\\.(x?html?|xml|svg)$" (or (buffer-file-name) ""))
+       (or (looking-at-p "</?[A-Za-z_]")
+           (looking-back "</?[-\\w:.]*" (line-beginning-position)))
+       t))
 
 (defun mc--region ()
   "Return the region as (START END), or nil, with a message, when it is empty."

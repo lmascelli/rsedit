@@ -5,12 +5,12 @@
 //! runs for a client on another machine. Unix only.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
-use crate::backend::{Backend, Local, VERSION};
+use crate::VERSION;
 use rsedit_core::{
-    AppDir, BufferTrait, Capabilities, DirError, DirOptions, ELispExp, EditorState, Env,
-    FrameSnapshot, FromClient, FromServer, FrontEndState, Input, LispContext, MenuRequest,
-    QuitHandle, Request, SCREEN_PROTOCOL, ScreenHello, SessionStatus, WireError, app_dir, eval,
-    menu_bar_mode, mouse_mode, window_font, write_snapshot_to,
+    AppDir, Backend, BufferTrait, Capabilities, DirError, DirOptions, EditorState, Env,
+    FrameSnapshot, FromClient, FromServer, FrontEndState, Input, LispContext, Local, MenuRequest,
+    QuitHandle, Request, SCREEN_PROTOCOL, ScreenHello, SessionStatus, WireError, app_dir,
+    write_snapshot_to,
 };
 use std::collections::HashMap;
 use std::io::{ErrorKind, Write};
@@ -87,10 +87,12 @@ struct Client {
     sent: u32,
     /// What it was last told besides the snapshots.
     front: Option<FrontEndState>,
-    /// Text for its clipboard, and a menu to open, that came with a snapshot
-    /// it was too far behind to be sent: they come with the next.
+    /// Text for its clipboard, a menu to open and its window to maximize or
+    /// give back, that came with a snapshot it was too far behind to be sent:
+    /// they come with the next.
     owed_clipboard: Option<String>,
     owed_menu: Option<MenuRequest>,
+    owed_toggle_maximized: bool,
 }
 
 impl Client {
@@ -106,6 +108,7 @@ impl Client {
             front: None,
             owed_clipboard: None,
             owed_menu: None,
+            owed_toggle_maximized: false,
         }
     }
 
@@ -125,10 +128,14 @@ impl Client {
         if self.front.as_ref() != Some(front) {
             FromServer::State(front.clone()).write_to(&mut bytes)?;
         }
-        let snapshot = if self.owed_clipboard.is_some() || self.owed_menu.is_some() {
+        let snapshot = if self.owed_clipboard.is_some()
+            || self.owed_menu.is_some()
+            || self.owed_toggle_maximized
+        {
             let mut owed = FrameSnapshot::clone(frame);
             owed.clipboard = self.owed_clipboard.take();
             owed.menu = self.owed_menu.take();
+            owed.toggle_maximized = std::mem::take(&mut self.owed_toggle_maximized);
             Arc::new(owed)
         } else {
             frame.clone()
@@ -216,8 +223,8 @@ impl Listening {
         shared.height.store(size.1, Ordering::SeqCst);
         let mut clients: HashMap<usize, Client> = HashMap::new();
         // The session's last snapshot, by its number, without what is said
-        // once -- the clipboard's text, a menu to open -- which is owed to
-        // the clients attached when it was composed.
+        // once -- the clipboard's text, a menu to open, a window to maximize --
+        // which is owed to the clients attached when it was composed.
         let mut frame = Arc::new(FrameSnapshot::default());
         let mut number: u32 = 0;
         let mut front = FrontEndState::default();
@@ -238,6 +245,7 @@ impl Listening {
                 let next_front = front_end_state(state, &env);
                 let clipboard = next.clipboard.take();
                 let menu = next.menu.take();
+                let toggle_maximized = std::mem::take(&mut next.toggle_maximized);
                 for client in clients.values_mut().filter(|client| client.size.is_some()) {
                     if clipboard.is_some() {
                         client.owed_clipboard = clipboard.clone();
@@ -245,8 +253,15 @@ impl Listening {
                     if menu.is_some() {
                         client.owed_menu = menu.clone();
                     }
+                    // Asked twice before it is sent, it is as it was.
+                    client.owed_toggle_maximized ^= toggle_maximized;
                 }
-                if clipboard.is_some() || menu.is_some() || next != *frame || next_front != front {
+                if clipboard.is_some()
+                    || menu.is_some()
+                    || toggle_maximized
+                    || next != *frame
+                    || next_front != front
+                {
                     number = number.wrapping_add(1);
                     frame = Arc::new(next);
                     front = next_front;
@@ -445,29 +460,14 @@ fn front_end_state<B: BufferTrait>(
     state: &EditorState<B>,
     env: &Arc<Env<EditorState<B>>>,
 ) -> FrontEndState {
-    let value = |name: &str, arg: ELispExp<B>| {
-        eval(
-            &ELispExp::form(vec![ELispExp::symbol(name.into()), arg]),
-            env.clone(),
-            state,
-        )
-        .map_err(|_| state.take_backtrace_suffix())
-    };
-    let quoted = ELispExp::form(vec![
-        ELispExp::symbol("quote".into()),
-        ELispExp::symbol("vim-state".into()),
-    ]);
-    let vim_state = match value("buffer-get", quoted) {
-        Ok(ELispExp::Symbol(name)) if name.as_str() != "nil" => name.to_string(),
-        _ => String::new(),
-    };
+    let editor = Local::new(state, env.clone());
     FrontEndState {
-        menu_bar_mode: menu_bar_mode(env),
-        tab_bar: state.tab_bar_shown(env),
-        mouse_mode: mouse_mode(env),
-        prompt_open: state.prompt_open(),
-        vim_state,
-        font: window_font(env),
+        menu_bar_mode: editor.menu_bar_mode(),
+        tab_bar: editor.tab_bar_shown(),
+        mouse_mode: editor.mouse_mode(),
+        prompt_open: editor.prompt_open(),
+        vim_state: editor.vim_state(),
+        font: editor.window_font(),
     }
 }
 

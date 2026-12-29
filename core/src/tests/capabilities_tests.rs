@@ -1,6 +1,6 @@
-//! What a front end can draw: kept by the editor as it was declared, and
+//! What a front end can do: kept by the editor as it was declared, and
 //! sent by a session's client in a frame of its own, whose entries a reader
-//! that does not know them skips.
+//! that does not know them skips; and what is asked only of one that can.
 //!
 //! Design: `doc/architettura-editor.typ, <capacita>`.
 #[cfg(test)]
@@ -10,6 +10,7 @@ mod tests {
     use crate::screen::{FromClient, Message};
     use crate::ui::Capabilities;
     use crate::wire::{Frame, Writer, write_frame};
+    use risp::{Parser, eval};
 
     fn sent_and_read(message: &FromClient) -> Option<FromClient> {
         let mut bytes = Vec::new();
@@ -29,6 +30,44 @@ mod tests {
     fn capabilities_cross_the_wire_unchanged() {
         let sent = FromClient::Capabilities(Capabilities::default());
         assert_eq!(sent_and_read(&sent), Some(sent));
+    }
+
+    #[test]
+    fn a_window_to_maximize_crosses_the_wire_and_is_what_all_have() {
+        let window = Capabilities::default().with_maximize(true);
+        let sent = FromClient::Capabilities(window);
+        assert_eq!(sent_and_read(&sent), Some(sent));
+        assert!(window.common(window).maximize);
+        assert!(!window.common(Capabilities::default()).maximize);
+    }
+
+    #[test]
+    fn maximizing_is_asked_on_one_snapshot_of_a_front_end_that_can() {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+        let toggle = || {
+            let form = Parser::new("(toggle-frame-maximized)").next().unwrap();
+            eval(&form, env.clone(), &ctx).unwrap().is_truthy()
+        };
+        let asked = || ctx.snapshot(&env, 80, 24).toggle_maximized;
+
+        // One that cannot is not asked, and the user is told.
+        assert!(!toggle());
+        assert!(!asked());
+        assert_eq!(
+            ctx.visible_message(&env).as_deref(),
+            Some("This front end has no window it can maximize")
+        );
+
+        ctx.set_capabilities(Capabilities::default().with_maximize(true));
+        assert!(!asked(), "nothing was left over");
+        assert!(toggle());
+        assert!(asked());
+        assert!(!asked(), "asked once");
+
+        // Twice before a snapshot is as it was.
+        toggle();
+        toggle();
+        assert!(!asked());
     }
 
     #[test]

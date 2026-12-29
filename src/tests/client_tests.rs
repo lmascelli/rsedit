@@ -6,11 +6,10 @@
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
 use super::server_tests::{DEADLINE, shows, socket_dir, start_with};
-use crate::backend::Backend;
 use crate::client::{End, Remote};
 use rsedit_core::{
-    FrameSnapshot, FromClient, FromServer, KeyCode, KeyEvent, KeyModifiers, MenuItem,
-    SCREEN_PROTOCOL, ScreenHello,
+    Backend, Capabilities, FrameSnapshot, FromClient, FromServer, KeyCode, KeyEvent, KeyModifiers,
+    MenuItem, SCREEN_PROTOCOL, ScreenHello,
 };
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -117,6 +116,22 @@ fn a_menu_of_the_bar_is_the_sessions_and_runs_there() {
     assert_eq!(label, "Mark");
     remote.run_menu_item(*id);
     until(&remote, &woken, |frame| shows(frame, "M3nu"));
+    quit(&remote, &ended);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_request_to_maximize_the_window_comes_once() {
+    let (dir, path, ended) = session("maximize");
+    let (remote, woken) = attach(&path);
+    remote.declare(Capabilities::default().with_maximize(true));
+    until(&remote, &woken, |_| true);
+    remote.run_named_command("toggle-frame-maximized");
+    until(&remote, &woken, |frame| frame.toggle_maximized);
+    assert!(
+        !remote.snapshot(0, 0).toggle_maximized,
+        "drawn again, the snapshot does not ask again"
+    );
     quit(&remote, &ended);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -421,6 +421,8 @@ SEVERAL CURSORS
         mc/unmark-next-like-this  take away the last cursor
         mc/unmark-previous-like-this
                                   take away the first cursor
+        mc/mark-pop               a cursor at point, and on to the mark
+        mc/mark-sgml-tag-pair     the names of a tag and of its other one
         mc/mark-all-like-this     a cursor at every occurrence
         mc/mark-all-words-like-this
                                   at every whole word

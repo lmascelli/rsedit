@@ -138,7 +138,10 @@
   (use-package auto-revert)
   (use-package fill)
   (use-package visual-line)
+  ;; Loaded as soon as there is time, so that `mc/mark-pop' finds the marks set
+  ;; before the first command of it.
   (use-package multiple-cursors
+    :defer 1
     :bind (("C-c m n" . mc/mark-next-like-this-symbol)
            ("C-c m p" . mc/mark-previous-like-this-symbol)
            ("C-c m C-n" . mc/mark-next-lines)
@@ -156,6 +159,8 @@
            ("C-c m C-a" . mc/edit-beginnings-of-lines)
            ("C-c m C-e" . mc/edit-ends-of-lines)
            ("C-c m <space>" . set-rectangular-region-anchor)
+           ("C-c m C-<space>" . mc/mark-pop)
+           ("C-c m t" . mc/mark-sgml-tag-pair)
            ("C-c m i" . mc/insert-numbers)
            ("C-c m I" . mc/insert-letters)
            ("C-c m s" . mc/sort-regions)

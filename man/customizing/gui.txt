@@ -1,11 +1,12 @@
 NAME
-    gui - the font of the window, its size and the room between lines
+    gui - the window: its font, the room between lines, and maximizing it
 
 SYNOPSIS
     gui-font-family
     gui-font-size
     gui-line-spacing
     (font-family-list &optional MONOSPACED)
+    (toggle-frame-maximized)
 
 DESCRIPTION
     Started with --gui, the editor draws in a window of its own, and three
@@ -46,10 +47,20 @@ THE SIZE
     `gui-line-spacing' is the room between two lines, in points too: 2 from
     the start, from 0 to 40.
 
+MAXIMIZING THE WINDOW
+    M-<f10> maximizes the window, and gives it back the size it had when it
+    is maximized, by this key or by hand. Where the desktop keeps that key
+    for itself, M-x toggle-frame-maximized does the same. A terminal cannot
+    be asked, and the echo area says so; (frame-capability 'maximize) says
+    from Lisp whether the window can.
+
 IN A SESSION
     A window on a session, opened with --attach, follows the settings of the
     session's editor, and looks for the font on its own machine: name in a
     list one that each machine has. See the `server' page.
+
+    M-<f10> maximizes every window attached to the session, and none while a
+    terminal is attached to it too.
 
 EXAMPLES
     The first there is of three fonts, one for each system:
@@ -66,6 +77,9 @@ EXAMPLES
         (when (member "Iosevka" (font-family-list))
           (setq gui-font-family "Iosevka")
           (setq gui-font-size 18))
+
+KEYS
+    M-<f10>                 toggle-frame-maximized
 
 SEE ALSO
     rsedit, configuration, themes, text-scale, menus, server

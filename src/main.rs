@@ -5,16 +5,13 @@
 //! runs to one.
 //!
 //! Design: `doc/architettura-editor.typ, <ciclo-vita>`.
-mod backend;
 mod client;
-mod front_end;
 mod gui;
 #[cfg(unix)]
 mod server;
 mod tui;
-use backend::Local;
 use rsedit_core::{
-    AppDir, DirOptions, EditorState, Env, SshHost, Utf8GapBuffer, app_dir, create_global_env,
+    AppDir, DirOptions, EditorState, Env, Local, SshHost, Utf8GapBuffer, app_dir, create_global_env,
     restore_data,
 };
 use std::io::{self, IsTerminal};
@@ -27,6 +24,10 @@ use tui::tui_main;
 
 #[cfg(test)]
 mod tests;
+
+/// The version of rsedit a session and its clients say in their hello: this
+/// crate's, not the core's.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The text of every buffer: UTF-8 with a gap, a byte for most characters
 /// (`doc/architettura-editor.typ, <gap-buffer-utf8>`).

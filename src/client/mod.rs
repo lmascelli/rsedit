@@ -5,15 +5,15 @@
 //! ssh is not.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-schermo>`.
-use crate::backend::{Backend, VERSION};
+use crate::VERSION;
 use crate::gui::gui_main;
 use crate::tui::tui_main;
 #[cfg(unix)]
 use rsedit_core::{AppDir, DirError, DirOptions, app_dir};
 use rsedit_core::{
-    Capabilities, FrameSnapshot, FromClient, FromServer, FrontEndState, Greeting, Input, KeyEvent,
-    MAX_PREAMBLE, Menu, MenuItemId, MouseEvent, Request, SCREEN_PROTOCOL, ScreenHello, SshHost,
-    TabBarAction, Unheard, WindowFont, attach_script, read_greeting, send_program, sh_c,
+    Backend, Capabilities, FrameSnapshot, FromClient, FromServer, FrontEndState, Greeting, Input,
+    KeyEvent, MAX_PREAMBLE, Menu, MenuItemId, MouseEvent, Request, SCREEN_PROTOCOL, ScreenHello,
+    SshHost, TabBarAction, Unheard, WindowFont, attach_script, read_greeting, send_program, sh_c,
     ssh_arguments,
 };
 use std::cell::{Cell, RefCell};
@@ -530,6 +530,7 @@ impl Backend for Remote {
         let mut shown = frame.clone();
         shown.clipboard = None;
         shown.menu = None;
+        shown.toggle_maximized = false;
         seen.shown = shown;
         drop(seen);
         self.send(FromClient::Ack(number));

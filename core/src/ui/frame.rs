@@ -84,6 +84,13 @@ pub struct FrameSnapshot {
     /// as [`Self::clipboard`] is, so it is on one frame only.
     pub menu: Option<super::MenuRequest>,
 
+    /// Whether the editor asks the front end to maximize its window, or to
+    /// give it back its size when it is: `toggle-frame-maximized`. Taken from
+    /// the editor by the capture, as [`Self::clipboard`] is, so it is on one
+    /// frame only; asked only of a front end that declared
+    /// [`Capabilities::maximize`](super::Capabilities::maximize).
+    pub toggle_maximized: bool,
+
     /// The tab bar, every tab with its label, or `None` when `tab-bar-show`
     /// hides it. It takes no row of the frame: the front end gives it a row
     /// or a panel above, and draws it as it likes.

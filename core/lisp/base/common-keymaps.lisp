@@ -246,6 +246,9 @@ C-j a newline, as in Emacs."
 ;; M-:, with its command above: the `minibuffer' manual page.
 (define-key nil "M-:" 'eval-expression-prompt)
 
+;; The window the editor is drawn in: the `gui' manual page.
+(define-key nil "M-<f10>" 'toggle-frame-maximized)
+
 ;; ---------------------------------------------------------------------------
 ;; C-x: files, buffers, windows and the rest
 ;; ---------------------------------------------------------------------------

@@ -85,6 +85,7 @@ mod tests {
             style: None,
         });
         frame.clipboard = Some("copiato".into());
+        frame.toggle_maximized = true;
         frame.pending_input = "C-x".into();
         frame.menu_bar = vec!["File".into(), "--".into(), "Help".into()];
         frame.menu = Some(MenuRequest {

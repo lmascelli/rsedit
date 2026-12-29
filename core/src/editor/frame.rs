@@ -100,7 +100,8 @@ impl<B: BufferTrait> EditorState<B> {
     /// Returns everything the host needs to draw one frame of SCREEN_WIDTH by
     /// SCREEN_HEIGHT cells: each window's rectangle, text, highlights, cursor
     /// and status line, the separators, the echo area and what is being typed,
-    /// the theme, and the text owed to the system clipboard.
+    /// the theme, the text owed to the system clipboard, and whether the
+    /// window is to be maximized or given back its size.
     ///
     /// Taken at once, holding the locks and doing no I/O, so that a frame is a
     /// state the editor was in: the jobs, the threads of the shell commands and
@@ -448,6 +449,7 @@ impl<B: BufferTrait> EditorState<B> {
             clipboard: self.take_pending_clipboard(),
             menu_bar,
             menu,
+            toggle_maximized: self.toggle_maximized.swap(false, Ordering::SeqCst),
             tab_bar,
         }
     }
@@ -487,6 +489,18 @@ impl<B: BufferTrait> EditorState<B> {
             .capabilities
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Asks the front end, with the next snapshot, to maximize its window, or
+    /// to give it back its size when it is maximized; asked twice before that
+    /// snapshot, it is asked nothing. Returns whether it was asked: a front
+    /// end that did not declare [`Capabilities::maximize`] is not.
+    pub(crate) fn request_toggle_maximized(&self) -> bool {
+        let can = self.capabilities().maximize;
+        if can {
+            self.toggle_maximized.fetch_xor(true, Ordering::SeqCst);
+        }
+        can
     }
 
     /// The unexpired message, shared by Lisp readers and the frame.

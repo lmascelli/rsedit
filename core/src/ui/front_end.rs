@@ -1,7 +1,8 @@
 //! What a front end can draw, which the editor composes its frames for:
 //! declared by the front end when it starts, kept by the editor, and, for a
-//! session, what every client attached can draw. Today one thing: text in
-//! cells of another size, a buffer's text scale.
+//! session, what every client attached can draw. Today text in cells of
+//! another size, a buffer's text scale; and, though nothing is composed for
+//! it, a window of its own to maximize.
 //!
 //! Design: `doc/architettura-editor.typ, <capacita>`.
 
@@ -22,6 +23,12 @@ pub struct Capabilities {
     /// text scale, `C-x C-+`, be seen. Off, every window is composed in the
     /// frame's cells, whatever its buffer's scale.
     pub scaled_text: bool,
+    /// Whether it has a window it can maximize and give back its size when a
+    /// frame asks, [`FrameSnapshot::toggle_maximized`]. Off, no frame asks:
+    /// `toggle-frame-maximized` says that it cannot.
+    ///
+    /// [`FrameSnapshot::toggle_maximized`]: crate::FrameSnapshot::toggle_maximized
+    pub maximize: bool,
 }
 
 impl Capabilities {
@@ -31,6 +38,7 @@ impl Capabilities {
     pub fn common(self, other: Capabilities) -> Capabilities {
         Capabilities {
             scaled_text: self.scaled_text && other.scaled_text,
+            maximize: self.maximize && other.maximize,
         }
     }
 
@@ -41,5 +49,10 @@ impl Capabilities {
             scaled_text,
             ..self
         }
+    }
+
+    /// Returns these, with a window to maximize when MAXIMIZE.
+    pub fn with_maximize(self, maximize: bool) -> Capabilities {
+        Capabilities { maximize, ..self }
     }
 }

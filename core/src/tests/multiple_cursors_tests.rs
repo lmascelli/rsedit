@@ -693,3 +693,136 @@ fn a_session_leaves_no_marker_behind() {
     assert!(run("(buffer-get 'mc--held)", &ctx, &env).is_nil());
     assert!(run("(buffer-get 'rrm--anchor)", &ctx, &env).is_nil());
 }
+
+/// Where the cursors are, as a Lisp list of the bounds of each.
+fn bounds(ctx: &Ctx, env: &Arc<Env<Ctx>>) -> LispExp<Ctx> {
+    run(
+        "(mapcar (lambda (range) (list (car range) (nth 1 range))) (buffer-get 'mc--ranges))",
+        ctx,
+        env,
+    )
+}
+
+/// Goes to each of STOPS in TEXT, sets the mark at all but the last, and ends
+/// the region there with C-g when QUIET.
+fn marked(text: &str, stops: &[usize], quiet: bool) -> (Ctx, Arc<Env<Ctx>>) {
+    let (ctx, env) = editor(text);
+    for (i, stop) in stops.iter().enumerate() {
+        run(&format!("(goto-char {stop})"), &ctx, &env);
+        if i + 1 < stops.len() {
+            keys(if quiet { "C-<space> C-g" } else { "C-<space>" }, &ctx, &env);
+        }
+    }
+    (ctx, env)
+}
+
+const FRIEND: &str = "hello\nthere, my friend";
+
+#[test]
+fn popping_the_marks_leaves_a_cursor_at_each() {
+    for quiet in [true, false] {
+        let (ctx, env) = marked(FRIEND, &[0, 6], quiet);
+        keys("C-c m C-<space>", &ctx, &env);
+        assert_eq!(cursors(&ctx, &env), LispExp::number(2.0));
+
+        let (ctx, env) = marked(FRIEND, &[0, 13, 16], quiet);
+        keys("C-c m C-<space>", &ctx, &env);
+        // Point is at the last mark, and the mark at the one before.
+        assert_eq!(run("(point)", &ctx, &env), LispExp::number(13.0));
+        assert_eq!(run("(mark)", &ctx, &env), LispExp::number(0.0));
+        assert!(run("(use-region-p)", &ctx, &env).is_nil());
+        keys("C-c m C-<space>", &ctx, &env);
+        assert_eq!(cursors(&ctx, &env), LispExp::number(3.0));
+        // All have a cursor: once more changes nothing.
+        keys("C-c m C-<space>", &ctx, &env);
+        assert_eq!(cursors(&ctx, &env), LispExp::number(3.0));
+        keys("!", &ctx, &env);
+        assert_eq!(text(&ctx), "!hello\nthere, !my !friend");
+    }
+}
+
+#[test]
+fn a_mark_at_point_is_passed_over_when_popping() {
+    let (ctx, env) = marked(FRIEND, &[0, 13, 16, 16], true);
+    keys("C-c m C-<space> C-c m C-<space>", &ctx, &env);
+    assert_eq!(cursors(&ctx, &env), LispExp::number(3.0));
+    let (ctx, env) = editor(FRIEND);
+    keys("C-c m C-<space>", &ctx, &env);
+    assert_eq!(cursors(&ctx, &env), LispExp::number(0.0));
+}
+
+#[test]
+fn the_marks_follow_the_text_and_are_those_every_command_sets() {
+    // The second mark is where C-y put it, and typing before both moves them.
+    let (ctx, env) = editor("one two");
+    run("(kill-new \"X\")", &ctx, &env);
+    run("(goto-char 4)", &ctx, &env);
+    keys("C-<space> C-g C-e C-y", &ctx, &env);
+    run("(goto-char 0)", &ctx, &env);
+    keys("a b C-c m C-<space> C-c m C-<space>", &ctx, &env);
+    assert_eq!(bounds(&ctx, &env), run("'((2 2) (6 6) (9 9))", &ctx, &env));
+}
+
+#[test]
+fn swapping_point_and_mark_and_a_session_add_no_marks() {
+    let (ctx, env) = marked("foo foo foo", &[0, 4], true);
+    keys("C-x C-x C-g C-x C-x C-g", &ctx, &env);
+    assert_eq!(run("(length (buffer-get 'mc--marks))", &ctx, &env), LispExp::number(1.0));
+    keys("C-c m a C-f <ret>", &ctx, &env);
+    assert_eq!(run("(length (buffer-get 'mc--marks))", &ctx, &env), LispExp::number(1.0));
+}
+
+#[test]
+fn only_so_many_marks_are_kept() {
+    let stops: Vec<usize> = (0..40).collect();
+    let (ctx, env) = marked(&"x".repeat(50), &stops, true);
+    assert_eq!(run("(length (buffer-get 'mc--marks))", &ctx, &env), LispExp::number(17.0));
+}
+
+const PAGE: &str = "<!-- <b> -->\n<div class=\"a>b\"\n     id=x>\n  <br><b>one</b><img/>\n  <div>two</div>\n</div>";
+
+#[test]
+fn the_tags_of_an_element_are_renamed_together() {
+    let at = |needle: &str, more: usize| PAGE.find(needle).unwrap() + more;
+    let renamed = |from: &str, to: &str| PAGE.replace(from, to);
+    let outer = renamed("<div class", "<X class").replace("\n</div>", "\n</X>");
+    let bold = renamed("<b>one</b>", "<X>one</X>");
+    let inner = renamed("<div>two</div>", "<X>two</X>");
+    for (point, expected) in [
+        (at("div class", 1), &outer), // in the name
+        (at("id=x", 0), &outer),      // in the tag, on another line
+        (at("\n</div>", 1), &outer),  // before the closing one
+        (PAGE.len(), &outer),         // after it
+        (at("<br>", 0) - 1, &outer),  // in the text between
+        (at("<b>one", 0), &bold),
+        (at("one", 1), &bold),
+        (at("</b>", 3), &bold),
+        (at("two", 0), &inner),
+    ] {
+        let (ctx, env) = editor(PAGE);
+        run(&format!("(goto-char {point})"), &ctx, &env);
+        keys("C-c m t X", &ctx, &env);
+        assert_eq!(&text(&ctx), expected, "at {point}");
+    }
+    // One with no other, one in a comment, and no element at all.
+    for point in [at("<br>", 2), at("<img", 2), at("<b> --", 1), 0] {
+        let (ctx, env) = editor(PAGE);
+        run(&format!("(goto-char {point})"), &ctx, &env);
+        keys("C-c m t", &ctx, &env);
+        assert_eq!(cursors(&ctx, &env), LispExp::number(0.0), "at {point}");
+    }
+}
+
+#[test]
+fn guessing_takes_the_pair_on_the_name_of_a_tag_in_a_page() {
+    let source = "<b>b</b> <i>b</i>";
+    let (ctx, env) = editor(source);
+    run("(goto-char 1)", &ctx, &env);
+    ctx.with_current_buffer_mut(|buf| buf.file_path = Some("page.html".into()));
+    keys("C-c m d X", &ctx, &env);
+    assert_eq!(text(&ctx), "<X>b</X> <i>b</i>");
+    let (ctx, env) = editor(source);
+    run("(goto-char 1)", &ctx, &env);
+    keys("C-c m d X", &ctx, &env);
+    assert_eq!(text(&ctx), "<X>X</X> <i>X</i>");
+}

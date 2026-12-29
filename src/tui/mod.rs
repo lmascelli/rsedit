@@ -20,10 +20,10 @@ use crossterm::event::{
     EnableFocusChange, EnableMouseCapture, Event, KeyEventKind, MouseButton as CrossMouseButton,
     MouseEventKind as CrossMouseKind, read,
 };
-use crate::backend::Backend;
-use crate::front_end::FrontEnd;
 use crossterm::{cursor, execute, terminal};
-use rsedit_core::{FrameSnapshot, KeyCode, KeyEvent, MenuKind, MenuRequest, QuitHandle};
+use rsedit_core::{
+    Backend, FrameSnapshot, FrontEnd, KeyCode, KeyEvent, MenuKind, MenuRequest, QuitHandle,
+};
 use std::{
     io::stdout,
     sync::{
@@ -244,14 +244,14 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
     let (wakeups, inbox) = mpsc::channel();
     // The editor started on the terminal, whose size less the bars' rows is
     // the frame's first.
-    {
+    let front = {
         let (cols, rows) = terminal::size()?;
         TerminalFront {
             size: (cols as usize, rows.saturating_sub(top) as usize),
             wakeups: wakeups.clone(),
         }
-        .start(editor);
-    }
+    };
+    front.start(editor);
     // The menus open over the frame, which take the keys and the mouse while
     // they are.
     let mut menus: Option<OpenMenus> = None;
@@ -314,6 +314,7 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
             // The capture holds locks and does no I/O; the drawing, the other
             // way round.
             let next = editor.snapshot(cols as usize, rows.saturating_sub(top) as usize);
+            front.carry_out(&next);
             if let Some(request) = next.menu.clone() {
                 menus = Some(open_requested(
                     request,

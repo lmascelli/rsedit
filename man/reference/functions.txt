@@ -976,6 +976,12 @@ EDITING
         (mc/unmark-previous-like-this)                                 C-c m U
             Take away the first cursor of the buffer, as when
             `mc/mark-previous-like-this' went one too far.
+        (mc/mark-pop)                                          C-c m C-<space>
+            Leave a cursor at point, and go to the mark, which the one set
+            before it takes the place of.
+        (mc/mark-sgml-tag-pair)                                        C-c m t
+            Select the names of the tag point is in and of the one that goes
+            with it, to change them together.
         (mc/mark-all-like-this)                                        C-c m a
             Add cursors at all non-overlapping occurrences of the region or
             symbol.
@@ -2257,8 +2263,8 @@ WORKSPACE
             smaller when STEPS is negative, as `text-scale-increase' does,
             without moving the focus or point.
         (frame-capability CAPABILITY)
-            Return t when the front end draws what CAPABILITY names, nil when
-            it does not or the name is not known.
+            Return t when the front end can do what CAPABILITY names, nil when
+            it cannot or the name is not known.
         text-scale-mode-step
             How much larger each step of `text-scale-increase' makes a
             buffer's text, and smaller each step of `text-scale-decrease', as
@@ -3255,6 +3261,9 @@ CUSTOMIZING
         (font-family-list &optional MONOSPACED)
             Return the names of the font families the system has, as strings,
             sorted: the names `gui-font-family' takes.
+        (toggle-frame-maximized)                                       M-<f10>
+            Maximize the window the editor is drawn in, or give it back the
+            size it had when it is maximized.
 
     On the `status-line' page:
 
