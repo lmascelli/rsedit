@@ -84,7 +84,8 @@ TYPING A COMMAND
     line after the last prompt, without its prompt, for you to change
     and send again. C-a on the prompt's line goes to where the command
     starts, after the prompt; C-c C-u deletes what you have typed there.
-    C-c M-o clears the buffer of everything above the prompt.
+    C-c M-o clears the buffer of everything above the prompt, and takes
+    the cursor to the prompt from wherever it was in what was printed.
 
     The lines you sent are drawn in eshell-input, bold unless your
     theme says otherwise. The shell's prompt, and what a program prints,

@@ -498,6 +498,21 @@ mod tests {
     }
 
     #[test]
+    fn clearing_takes_point_to_the_prompt_or_leaves_it_in_the_input() {
+        let (ctx, env) = editor();
+        shell_buffer("$ ls\nfile\n$ ", &env, &ctx);
+        run("(goto-char 6) (eshell-clear)", &env, &ctx);
+        assert_eq!(contents(&ctx, "*eshell*"), "$ ");
+        assert_eq!(run("(point)", &env, &ctx), LispExp::number(2.0));
+        // From above, before what is typed; from inside it, where it was.
+        run("(insert \"make\") (goto-char 0) (eshell-clear)", &env, &ctx);
+        assert_eq!(contents(&ctx, "*eshell*"), "$ make");
+        assert_eq!(run("(point)", &env, &ctx), LispExp::number(2.0));
+        run("(goto-char 4) (eshell-clear)", &env, &ctx);
+        assert_eq!(run("(point)", &env, &ctx), LispExp::number(4.0));
+    }
+
+    #[test]
     fn a_line_for_a_shell_that_has_ended_is_not_taken() {
         let (ctx, env) = editor();
         shell_buffer("$ ", &env, &ctx);

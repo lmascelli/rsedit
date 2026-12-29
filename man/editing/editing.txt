@@ -4,6 +4,7 @@ NAME
 SYNOPSIS
     (self-insert STRING)
     (quoted-insert &optional N)
+    (read-quoted-char ACTION)
     (insert-newline)
     (overwrite-mode &optional ARG)
     (delete-char &optional N)

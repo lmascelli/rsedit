@@ -2,26 +2,76 @@ NAME
     multiple-cursors - edit several occurrences or lines together
 
 SYNOPSIS
-    (mc/mark-next-like-this)
-    (mc/mark-previous-like-this)
-    (mc/mark-all-like-this)
+    (mc/mark-next-like-this &optional N)
+    (mc/mark-previous-like-this &optional N)
+    (mc/mark-next-like-this-word &optional N)
+    (mc/mark-previous-like-this-word &optional N)
+    (mc/mark-next-like-this-symbol &optional N)
+    (mc/mark-previous-like-this-symbol &optional N)
+    (mc/mark-next-word-like-this &optional N)
+    (mc/mark-previous-word-like-this &optional N)
+    (mc/mark-next-symbol-like-this &optional N)
+    (mc/mark-previous-symbol-like-this &optional N)
+    (mc/mark-next-lines &optional N)
+    (mc/mark-previous-lines &optional N)
+    (mc/mark-more-like-this-extended)
     (mc/skip-to-next-like-this)
     (mc/skip-to-previous-like-this)
     (mc/unmark-next-like-this)
     (mc/unmark-previous-like-this)
+
+    (mc/mark-all-like-this)
+    (mc/mark-all-words-like-this)
+    (mc/mark-all-symbols-like-this)
+    (mc/mark-all-like-this-in-defun)
+    (mc/mark-all-words-like-this-in-defun)
+    (mc/mark-all-symbols-like-this-in-defun)
+    (mc/mark-all-like-this-dwim &optional ARG)
+    (mc/mark-all-dwim &optional ARG)
     (mc/mark-all-in-region TEXT)
-    (mc/edit-lines)
+    (mc/mark-all-in-region-regexp REGEXP)
+
+    (mc/edit-lines &optional ARG)
     (mc/edit-beginnings-of-lines)
     (mc/edit-ends-of-lines)
+    (set-rectangular-region-anchor)
+    (rrm/switch-to-multiple-cursors)
+    (rrm/keyboard-quit)
+
     (mc/insert-numbers &optional N)
+    (mc/insert-letters &optional N)
+    (mc/sort-regions)
+    (mc/reverse-regions)
+    (mc/vertical-align)
+    (mc/vertical-align-with-space)
+
+    (mc/cycle-forward)
+    (mc/cycle-backward)
+    (mc/repeat-command)
+    (mc-hide-unmatched-lines-mode &optional ARG)
+    (hum/keyboard-quit)
+    (mc/keyboard-quit)
     (mc/clear)
+
     mc/cmds-to-run-for-all
+    mc/cmds-to-run-once
+    mc/always-run-for-all
+    mc/always-repeat-command
+    mc/max-cursors
+    mc/enclose-search-term
+    mc/edit-lines-empty-lines
+    mc/insert-numbers-default
+    mc/cycle-looping-behaviour
+    hum/lines-to-expand
+    hum/placeholder
 
 DESCRIPTION
     A cursor at each of several places: what you type goes in at all of
     them, and what you delete goes at all of them. It is for a name that
     changes everywhere in a piece of text, and for lines that all want the
-    same change, seen as you make it.
+    same change, seen as you make it. The commands are those of Emacs'
+    multiple-cursors, under the same names; the status line says how many
+    cursors there are.
 
     M-% asks about each match instead, C-x r t types one text in front of
     many lines, and a macro does what differs from line to line: see
@@ -31,31 +81,61 @@ SELECTING OCCURRENCES
     Select some text or put point on a symbol. C-c m n adds the next
     occurrence and C-c m p the previous one. Repeat to extend the set in
     either direction. C-c m a selects all occurrences. The original
-    occurrence stays primary. Matching uses literal text and follows
-    case-fold-search. Matches do not wrap or overlap.
+    occurrence stays primary. An occurrence is the same text, capitals
+    included, whatever case-fold-search says. Matches do not wrap or
+    overlap. With different texts selected, an occurrence of any will do.
 
     An occurrence to leave as it is: C-c m N goes on to the next and takes
     the cursor from the one it was on, and C-c m P does so backwards. C-c m
     u takes away the last cursor, when C-c m n went one too far, and C-c m U
-    the first.
+    the first. So do C-c m n and C-c m p after M-0, which skip, and after
+    M--, which take away. C-c m m adds the next occurrence and then reads
+    the arrows: <down> and <up> add one that way, and of <left> and <right>
+    one skips the last added and the other takes it away. Any other key
+    does what it always does.
 
-    C-c m r asks for a text and selects each place it is at in the region.
+    C-c m d guesses. On a symbol it selects it wherever it is a whole
+    symbol in the definition point is in; again, in the whole buffer; and
+    again, inside longer names too. With several lines selected it asks for
+    a text and selects that in them.
+
+    C-c m r asks for a text and selects each place it is at in the region,
+    and C-c m C-r for a regular expression.
+
+    M-x has the rest: `mc/mark-all-words-like-this' and
+    `mc/mark-all-symbols-like-this' pass over what is part of a longer word
+    or symbol, and so do `mc/mark-next-word-like-this',
+    `mc/mark-next-symbol-like-this' and the two backwards; the names that
+    end in -in-defun stay in the definition; `mc/mark-next-like-this-word'
+    starts from the word at point. `mc/mark-next-like-this', with nothing
+    selected, adds a cursor on the next line instead of taking the symbol.
 
 EDITING LINES
+    C-c m C-n adds a cursor on the next line, at the same column, and C-c m
+    C-p on the one before; with a count, on that many.
+
     Select a region and press C-c m l to place a cursor at point's character
-    column on every line it reaches. Short and empty lines get a cursor at
-    their end. A region ending at the start of a line excludes that line.
+    column on every line from the mark's to point's. Point's line always
+    has one; the mark's has none when only its start is in the region.
+    Short and empty lines get a cursor at their end; after M-- they get
+    none, and after C-u they are filled out with spaces up to the column.
+    `mc/edit-lines-empty-lines' says what is done without an argument.
     C-c m C-a puts the cursors at the start of the lines instead, and C-c m
     C-e at their ends.
 
+    C-c m <space> starts a rectangle at point. As you move, each line from
+    there to point has a cursor, and a selection between the two columns; a
+    line too short for them has none. Type to replace what is selected, or
+    <ret> to go on with the cursors as they are; C-g ends it all.
+
 EDITING TOGETHER
-    Typing, paste, C-y, Return, Backspace and Delete act at every cursor.
+    Typing, paste, C-y, C-j, Backspace and Delete act at every cursor.
     Typing and pasting replace the active selections; with
     `electric-pair-mode' on, a bracket or a quote goes around each instead,
     as the `pairs' page says of one. Each simultaneous edit takes one undo
-    step. Return inserts literal newlines, and typing where nothing is
-    selected has no automatic pairing, indentation or filling while multiple
-    cursors are active.
+    step. C-j inserts a newline, since Return ends the session, and typing
+    where nothing is selected has no automatic pairing, indentation or
+    filling while multiple cursors are active. C-q reads one key for all.
 
     The arrow keys, Home and End, and the character, word, line, paragraph
     and expression motions move the whole set. Line motions use logical
@@ -66,31 +146,64 @@ EDITING TOGETHER
     starts a selection at each, which the motions then extend, and C-x C-x
     goes to its other end.
 
-    M-u, M-l and M-c, C-t and M-t, M-<space> and M-\, C-o, M-^, <tab> and
-    M-; run once at each cursor: they are the commands of
-    `mc/cmds-to-run-for-all', where you can add your own. A command that
-    fails at one cursor leaves that one where it is.
+    M-u, M-l and M-c, C-t, M-t and C-x C-t, M-<space> and M-\, C-o, C-x C-o,
+    M-^, <tab> and M-; run once at each cursor. A command that fails at one
+    cursor leaves that one where it is.
 
     C-c m i inserts a number at each cursor, 0 at the first and one more at
-    each after it; C-u 1 C-c m i starts from 1.
+    each after it; C-u 1 C-c m i starts from 1. C-c m I inserts letters, a,
+    b and so on. C-c m s puts the selected texts in alphabetical order and
+    C-c m R in the opposite one, or, with nothing selected, the expressions
+    after the cursors. C-c m | adds spaces before the cursors until they are
+    in one column; `mc/vertical-align' asks for another character.
+
+OTHER COMMANDS
+    A command that is not among those above runs at the primary cursor, as
+    with one. If it moved the cursor or changed the text the editor then
+    asks whether to do it for all: y runs it at the others too, n leaves
+    them where they are. The answer is kept, for the next runs as well, and
+    the command goes in `mc/cmds-to-run-for-all' or in
+    `mc/cmds-to-run-once'; put it there yourself in init.lisp and there is
+    no question. `mc/always-run-for-all' set to t takes a yes for granted.
+    A command that asks for something, as a text at a prompt, runs once.
+
+    C-: runs at the other cursors the last command that ran at one alone.
+
+    A command run with M-x acts as one run with its key. Undo and redo keep
+    the cursors, each with its text. C-s and C-r are refused.
 
 KILLING AND YANKING
-    C-k, M-d, M-<backspace>, C-M-k and the other kills take from every
+    C-k, M-d, M-<backspace>, C-M-k, M-z and the other kills take from every
     cursor what they take from one, C-w and M-w every selection. C-y then
     gives each cursor back what it killed, as long as there are as many
-    cursors as there were. Elsewhere, and after C-g, the same kill is one
-    text, with a line for each cursor.
+    cursors as there were, and M-y after it what it killed before.
+    Elsewhere, and once the session is over, the same kill is one text,
+    with a line for each cursor; C-x r y inserts it as a rectangle.
+
+SEEING THE CURSORS
+    C-v goes to the next cursor, which becomes the primary one, and shows
+    it in the middle of the window; M-v goes to the one before.
+    `mc/cycle-looping-behaviour' says what they do at the last.
+
+    C-' hides the lines without a cursor, but for two above and below each,
+    and shows them again; so do <ret> and C-g, leaving the cursors.
 
 ENDING
-    C-g or C-c m e ends the session. The cursor set belongs to its buffer.
-    A command outside the supported set runs as usual and ends the session
-    if it moves point, changes the primary selection or edits that buffer.
-    Undo and redo change the text and end the session. Each buffer can
-    have up to 256 cursors.
+    C-g ends the selections, when there are any, and with none the session,
+    as <ret> and C-c m e do. The cursor set belongs to its buffer. What
+    changes the text from elsewhere ends it, as reading the file again.
+    Each buffer can have up to `mc/max-cursors' cursors, 256 to begin with.
+
+LIMITS
+    Of what Emacs has, three commands are missing: the one that adds a
+    cursor where you click, since a click with a key held cannot be bound,
+    the one that goes back along the marks, since there is no ring of
+    them, and the one for the two tags of an HTML element. The keys that
+    make cursors are the editor's own, since Emacs sets none.
 
 EXAMPLES
     Rename a variable. With the cursor on it, C-c m a puts a cursor at each
-    place it is at; type the new name over the old, and C-g:
+    place it is at; type the new name over the old, and <ret>:
 
         count = 0                       total = 0
         for x in list:                  for x in list:
@@ -105,7 +218,7 @@ EXAMPLES
 
         C-c m l
         C-a - <space>  C-e ,
-        C-g
+        <ret>
 
         ann             - ann,
         bob             - bob,
@@ -113,19 +226,19 @@ EXAMPLES
 
     A colon after the first word of every line, with the lines selected:
 
-        C-c m l  C-a  M-f  :  C-g
+        C-c m l  C-a  M-f  :  <ret>
 
     Swap the two halves of each line, with the lines selected: kill the
     first word at each cursor, and yank it at the end.
 
-        C-c m C-a  M-d  C-d  C-e  <space>  C-y  C-g
+        C-c m C-a  M-d  C-d  C-e  <space>  C-y  <ret>
 
         ann smith       smith ann
         bob jones       jones bob
 
     Number a list, with its lines selected:
 
-        C-c m C-a  C-u 1 C-c m i  .  <space>  C-g
+        C-c m C-a  C-u 1 C-c m i  .  <space>  <ret>
 
     Run a command of your own at every cursor, in init.lisp:
 
@@ -137,19 +250,31 @@ EXAMPLES
         (mc/mark-all-like-this)
 
 KEYS
-    C-c m n                 mc/mark-next-like-this
-    C-c m p                 mc/mark-previous-like-this
+    C-c m n                 mc/mark-next-like-this-symbol
+    C-c m p                 mc/mark-previous-like-this-symbol
+    C-c m C-n               mc/mark-next-lines
+    C-c m C-p               mc/mark-previous-lines
+    C-c m m                 mc/mark-more-like-this-extended
     C-c m a                 mc/mark-all-like-this
+    C-c m d                 mc/mark-all-dwim
     C-c m N                 mc/skip-to-next-like-this
     C-c m P                 mc/skip-to-previous-like-this
     C-c m u                 mc/unmark-next-like-this
     C-c m U                 mc/unmark-previous-like-this
     C-c m r                 mc/mark-all-in-region
+    C-c m C-r               mc/mark-all-in-region-regexp
     C-c m l                 mc/edit-lines
     C-c m C-a               mc/edit-beginnings-of-lines
     C-c m C-e               mc/edit-ends-of-lines
+    C-c m <space>           set-rectangular-region-anchor
     C-c m i                 mc/insert-numbers
+    C-c m I                 mc/insert-letters
+    C-c m s                 mc/sort-regions
+    C-c m R                 mc/reverse-regions
+    C-c m |                 mc/vertical-align-with-space
     C-c m e                 mc/clear
+
+    With several cursors, <ret>, C-v, M-v, C-' and C-: are as told above.
 
 SEE ALSO
     editing, killing, pairs, keymaps, rectangles, macros

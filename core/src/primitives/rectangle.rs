@@ -213,6 +213,38 @@ primitive!(killed_rectangle, _args, _env, ctx, {
     })
 });
 
+/// Returns EXP, a list of strings, as the rows of a block.
+fn rows<B: BufferTrait>(exp: &ELispExp<B>) -> Result<Vec<String>, EvalError<EditorState<B>>> {
+    let (items, tail) = exp.split_list();
+    if !tail.is_nil() {
+        return Err(EvalError::RuntimeMessage("Expected a list of rows".into()));
+    }
+    let lines = items
+        .iter()
+        .map(|item| args::text(Some(item)))
+        .collect::<Result<Vec<_>, _>>()?;
+    if lines.iter().any(|line| line.contains('\n')) {
+        return Err(EvalError::RuntimeMessage(
+            "A rectangle row cannot contain a newline".into(),
+        ));
+    }
+    Ok(lines)
+}
+
+pub const SET_KILLED_RECTANGLE_DOC: &str = "(set-killed-rectangle LINES): Keep LINES, a list of \
+         strings, as the block `yank-rectangle' inserts, as a rectangle kill keeps what it takes. \
+         Return the number of lines.\n\n\
+         Example:\n\
+         (set-killed-rectangle '(\"one\" \"two\"))";
+
+primitive!(set_killed_rectangle, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let lines = rows(&args[0])?;
+    let height = lines.len();
+    ctx.kill_yank_mut(|kill_yank| kill_yank.set_rectangle(lines));
+    Ok(ELispExp::number(height as f64))
+});
+
 // ---------------------------------------------------------------------------
 // Putting one in
 // ---------------------------------------------------------------------------
@@ -282,19 +314,7 @@ pub const INSERT_RECTANGLE_DOC: &str = "(insert-rectangle LINES): Insert LINES, 
 
 primitive!(insert_rectangle, args, _env, ctx, {
     exact_arity(args, 1)?;
-    let (items, tail) = args[0].split_list();
-    if !tail.is_nil() {
-        return Err(EvalError::RuntimeMessage("Expected a list of rows".into()));
-    }
-    let lines = items
-        .iter()
-        .map(|item| args::text(Some(item)))
-        .collect::<Result<Vec<_>, _>>()?;
-    if lines.iter().any(|line| line.contains('\n')) {
-        return Err(EvalError::RuntimeMessage(
-            "A rectangle row cannot contain a newline".into(),
-        ));
-    }
+    let lines = rows(&args[0])?;
     if let Some(refused) = refused_if_read_only(ctx) {
         return Ok(refused);
     }
@@ -435,4 +455,9 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     );
     into.function("insert-rectangle", insert_rectangle, INSERT_RECTANGLE_DOC);
     into.function("killed-rectangle", killed_rectangle, KILLED_RECTANGLE_DOC);
+    into.function(
+        "set-killed-rectangle",
+        set_killed_rectangle,
+        SET_KILLED_RECTANGLE_DOC,
+    );
 }

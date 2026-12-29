@@ -191,6 +191,9 @@ EDITING
             Read a key, and insert the character it stands for N times, 1 by
             default, whatever the key is bound to and without the hooks of a
             typed character.
+        (read-quoted-char ACTION)
+            Read a key, whatever it is bound to, and call ACTION with the
+            character it stands for, as a string.
         (insert-newline)                                                   M-x
             Insert a newline at point, without indenting the new line.
         (overwrite-mode &optional ARG)                                <insert>
@@ -915,18 +918,51 @@ EDITING
         (killed-rectangle)
             Return the block kept by the last rectangle kill or copy, as a
             list of strings, one per line, or nil when none is kept.
+        (set-killed-rectangle LINES)
+            Keep LINES, a list of strings, as the block `yank-rectangle'
+            inserts, as a rectangle kill keeps what it takes.
 
     On the `multiple-cursors' page:
 
-        (mc/mark-next-like-this)                                       C-c m n
-            Add a cursor at the next occurrence of the region or symbol at
-            point.
-        (mc/mark-previous-like-this)                                   C-c m p
-            Add a cursor at the previous occurrence of the region or symbol at
-            point.
-        (mc/mark-all-like-this)                                        C-c m a
-            Add cursors at all non-overlapping occurrences of the region or
-            symbol.
+        (mc/mark-next-like-this &optional N)                               M-x
+            Add a cursor at the next occurrence of the region or, with nothing
+            selected, on the next line, or the next N.
+        (mc/mark-previous-like-this &optional N)                           M-x
+            Add a cursor at the previous occurrence of the region or, with
+            nothing selected, on the line before, or the N before.
+        (mc/mark-next-like-this-word &optional N)                          M-x
+            Add a cursor at the next occurrence of the region, or of the word
+            at point.
+        (mc/mark-previous-like-this-word &optional N)                      M-x
+            Add a cursor at the previous occurrence of the region, or of the
+            word at point.
+        (mc/mark-next-like-this-symbol &optional N)                    C-c m n
+            Add a cursor at the next occurrence of the region, or of the
+            symbol at point.
+        (mc/mark-previous-like-this-symbol &optional N)                C-c m p
+            Add a cursor at the previous occurrence of the region, or of the
+            symbol at point.
+        (mc/mark-next-word-like-this &optional N)                          M-x
+            Do as `mc/mark-next-like-this', with N, for occurrences that are
+            whole words.
+        (mc/mark-previous-word-like-this &optional N)                      M-x
+            Do as `mc/mark-previous-like-this', with N, for occurrences that
+            are whole words.
+        (mc/mark-next-symbol-like-this &optional N)                        M-x
+            Do as `mc/mark-next-like-this', with N, for occurrences that are
+            whole symbols.
+        (mc/mark-previous-symbol-like-this &optional N)                    M-x
+            Do as `mc/mark-previous-like-this', with N, for occurrences that
+            are whole symbols.
+        (mc/mark-next-lines &optional N)                             C-c m C-n
+            Add a cursor on each of the next N lines, 1 by default, at the
+            column of the last one there.
+        (mc/mark-previous-lines &optional N)                         C-c m C-p
+            Add a cursor on each of the N lines before, 1 by default, at the
+            column of the first one there.
+        (mc/mark-more-like-this-extended)                              C-c m m
+            Add a cursor as `mc/mark-next-like-this', and let the arrows go on
+            until another key is pressed.
         (mc/skip-to-next-like-this)                                    C-c m N
             Add a cursor at the next occurrence, as `mc/mark-next-like-this'
             does, and take away the last one there.
@@ -940,23 +976,115 @@ EDITING
         (mc/unmark-previous-like-this)                                 C-c m U
             Take away the first cursor of the buffer, as when
             `mc/mark-previous-like-this' went one too far.
+        (mc/mark-all-like-this)                                        C-c m a
+            Add cursors at all non-overlapping occurrences of the region or
+            symbol.
+        (mc/mark-all-words-like-this)                                      M-x
+            Add cursors at all the whole words like the region or the word at
+            point.
+        (mc/mark-all-symbols-like-this)                                    M-x
+            Add cursors at all the whole symbols like the region or the symbol
+            at point.
+        (mc/mark-all-like-this-in-defun)                                   M-x
+            Do as `mc/mark-all-like-this' in the definition point is in.
+        (mc/mark-all-words-like-this-in-defun)                             M-x
+            Do as `mc/mark-all-words-like-this' in the definition point is in.
+        (mc/mark-all-symbols-like-this-in-defun)                           M-x
+            Do as `mc/mark-all-symbols-like-this' in the definition point is
+            in.
+        (mc/mark-all-like-this-dwim &optional ARG)                         M-x
+            Add cursors at the occurrences of the region, or at the whole
+            symbols like the one at point, in the definition point is in.
+        (mc/mark-all-dwim &optional ARG)                               C-c m d
+            With several lines selected ask for a text and mark it in them, as
+            `mc/mark-all-in-region', or with ARG put a cursor on each, as
+            `mc/edit-lines'.
         (mc/mark-all-in-region TEXT)                                   C-c m r
             Put a cursor at each occurrence of TEXT in the region, selecting
             it.
-        (mc/edit-lines)                                                C-c m l
-            Put a cursor on each line reached by the region, at point's
+        (mc/mark-all-in-region-regexp REGEXP)                        C-c m C-r
+            Put a cursor at each match of REGEXP in the region, selecting it.
+        (mc/edit-lines &optional ARG)                                  C-c m l
+            Put a cursor on each line from the mark's to point's, at point's
             column.
         (mc/edit-beginnings-of-lines)                                C-c m C-a
-            Put a cursor at the start of each line reached by the region.
+            Put a cursor at the start of each line from the mark's to point's.
         (mc/edit-ends-of-lines)                                      C-c m C-e
-            Put a cursor at the end of each line reached by the region.
+            Put a cursor at the end of each line from the mark's to point's.
+        (set-rectangular-region-anchor)                          C-c m <space>
+            Start a rectangle at point: as it moves, each line from here to
+            there has a cursor and a selection, between the two columns.
+        (rrm/switch-to-multiple-cursors)                                   M-x
+            End the rectangle, and go on with its cursors and selections.
+        (rrm/keyboard-quit)                                                M-x
+            End the rectangle, its cursors and its selections.
         (mc/insert-numbers &optional N)                                C-c m i
-            Insert a number at each cursor, or in place of its selection.
+            Insert a number at each cursor: N, or `mc/insert-numbers-default',
+            at the first in the buffer, and one more at each after it.
+        (mc/insert-letters &optional N)                                C-c m I
+            Insert a letter at each cursor.
+        (mc/sort-regions)                                              C-c m s
+            Put the selections in alphabetical order; with nothing selected,
+            the expressions after the cursors.
+        (mc/reverse-regions)                                           C-c m R
+            Put the selections in the opposite order, the first in the place
+            of the last.
+        (mc/vertical-align)                                                M-x
+            Read a character, and insert it before the cursors until all are
+            at the column of the one furthest to the right.
+        (mc/vertical-align-with-space)                                 C-c m |
+            Insert spaces before the cursors until all are at the column of
+            the one furthest to the right.
+        (mc/cycle-forward)                                                 M-x
+            Go to the next cursor, and after the last to the first, as
+            `mc/cycle-looping-behaviour' says: it becomes the primary one.
+        (mc/cycle-backward)                                                M-x
+            Go to the cursor before, and before the first to the last, as
+            `mc/cycle-looping-behaviour' says: it becomes the primary one.
+        (mc/repeat-command)                                                M-x
+            Run at the other cursors the last command that ran at the primary
+            one alone, asking first unless `mc/always-repeat-command' is set.
+        (mc-hide-unmatched-lines-mode &optional ARG)                       M-x
+            Hide the lines without a cursor, but for `hum/lines-to-expand'
+            above and below each.
+        (hum/keyboard-quit)                                                M-x
+            Show again the lines `mc-hide-unmatched-lines-mode' hid, keeping
+            the cursors.
+        (mc/keyboard-quit)                                                 M-x
+            End the selections, keeping the cursors, or, with nothing
+            selected, end multiple-cursor editing and run the usual keyboard
+            quit.
         (mc/clear)                                                     C-c m e
             End multiple-cursor editing in the current buffer.
         mc/cmds-to-run-for-all
             The commands run once at each cursor while there are several,
             beside those that type, delete, kill and yank.
+        mc/cmds-to-run-once
+            The commands that act at the primary cursor alone while there are
+            several, and leave the others where they are.
+        mc/always-run-for-all
+            Whether a command in neither `mc/cmds-to-run-for-all' nor
+            `mc/cmds-to-run-once' runs at every cursor without asking.
+        mc/always-repeat-command
+            Whether `mc/repeat-command' repeats the command without asking.
+        mc/max-cursors
+            The most cursors one buffer can have, or nil for no limit.
+        mc/enclose-search-term
+            What an occurrence must be for the commands that mark more of
+            them.
+        mc/edit-lines-empty-lines
+            What `mc/edit-lines' does with a line too short for the column.
+        mc/insert-numbers-default
+            The number `mc/insert-numbers' starts from with no argument.
+        mc/cycle-looping-behaviour
+            What `mc/cycle-forward' does past the last cursor and
+            `mc/cycle-backward' before the first.
+        hum/lines-to-expand
+            How many lines `mc-hide-unmatched-lines-mode' leaves in view above
+            and below each cursor.
+        hum/placeholder
+            What `mc-hide-unmatched-lines-mode' shows in the place of hidden
+            lines.
 
     On the `registers' page:
 
@@ -2621,7 +2749,9 @@ SYSTEM
         (eshell-kill-input)                                                M-x
             Delete what has been typed after the prompt.
         (eshell-clear)                                                     M-x
-            Delete everything above the prompt's line.
+            Delete everything above the prompt's line, and move point to the
+            prompt, where the input starts, unless it is in what has been
+            typed there.
         (eshell-interrupt)                                                 M-x
             Interrupt what the shell is running, as C-c does at a terminal:
             the shell stays.

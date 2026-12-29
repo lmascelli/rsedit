@@ -14,6 +14,7 @@ SYNOPSIS
     (extract-rectangle)
     (insert-rectangle LINES)
     (killed-rectangle)
+    (set-killed-rectangle LINES)
 
 DESCRIPTION
     The region between point and the mark is a run of text: from the

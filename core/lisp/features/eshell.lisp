@@ -860,9 +860,11 @@ input starts."
         (beginning-of-line))))
 
 (defcommand eshell-clear () nil
-  "Delete everything above the prompt's line."
+  "Delete everything above the prompt's line, and move point to the prompt,
+where the input starts, unless it is in what has been typed there."
   (when (buffer-get 'eshell--marker)
-    (delete-region 0 (eshell--line-start (eshell--marker-position)))))
+    (delete-region 0 (eshell--line-start (eshell--marker-position)))
+    (goto-char (max (point) (eshell--marker-position)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Signals, the end of the input, stopping

@@ -139,19 +139,37 @@
   (use-package fill)
   (use-package visual-line)
   (use-package multiple-cursors
-    :bind (("C-c m n" . mc/mark-next-like-this)
-           ("C-c m p" . mc/mark-previous-like-this)
+    :bind (("C-c m n" . mc/mark-next-like-this-symbol)
+           ("C-c m p" . mc/mark-previous-like-this-symbol)
+           ("C-c m C-n" . mc/mark-next-lines)
+           ("C-c m C-p" . mc/mark-previous-lines)
+           ("C-c m m" . mc/mark-more-like-this-extended)
            ("C-c m a" . mc/mark-all-like-this)
+           ("C-c m d" . mc/mark-all-dwim)
            ("C-c m N" . mc/skip-to-next-like-this)
            ("C-c m P" . mc/skip-to-previous-like-this)
            ("C-c m u" . mc/unmark-next-like-this)
            ("C-c m U" . mc/unmark-previous-like-this)
            ("C-c m r" . mc/mark-all-in-region)
+           ("C-c m C-r" . mc/mark-all-in-region-regexp)
            ("C-c m l" . mc/edit-lines)
            ("C-c m C-a" . mc/edit-beginnings-of-lines)
            ("C-c m C-e" . mc/edit-ends-of-lines)
+           ("C-c m <space>" . set-rectangular-region-anchor)
            ("C-c m i" . mc/insert-numbers)
-           ("C-c m e" . mc/clear)))
+           ("C-c m I" . mc/insert-letters)
+           ("C-c m s" . mc/sort-regions)
+           ("C-c m R" . mc/reverse-regions)
+           ("C-c m |" . mc/vertical-align-with-space)
+           ("C-c m e" . mc/clear))
+    :commands (mc/mark-next-like-this mc/mark-previous-like-this
+               mc/mark-next-like-this-word mc/mark-previous-like-this-word
+               mc/mark-next-word-like-this mc/mark-previous-word-like-this
+               mc/mark-next-symbol-like-this mc/mark-previous-symbol-like-this
+               mc/mark-all-words-like-this mc/mark-all-symbols-like-this
+               mc/mark-all-like-this-in-defun mc/mark-all-words-like-this-in-defun
+               mc/mark-all-symbols-like-this-in-defun
+               mc/mark-all-like-this-dwim mc/vertical-align))
 
   ;; Folding, on hideshow's keys: the `folding' manual page. Loaded at once,
   ;; so that a file opened gets back the folds the session kept for it.

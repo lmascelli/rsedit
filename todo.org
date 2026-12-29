@@ -5,6 +5,8 @@
 
 --------------------------------------------------
 * Fixes todo
+- [ ] eshell muovere cursore all'inizio del prompt dopo C-c M-o
+- [ ] allineare multiple cursors con il corrispettivo emacs
 
 --------------------------------------------------
 * Macro todo

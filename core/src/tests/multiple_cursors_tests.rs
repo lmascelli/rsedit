@@ -1,3 +1,4 @@
+use crate::buffer::BufferTrait;
 use crate::buffer::gap_buffer::GapBuffer;
 use crate::editor::{EditorState, create_global_env};
 use crate::input::parse_key_sequence;
@@ -43,9 +44,12 @@ fn marking_both_directions_replaces_unicode_selections_in_one_undo() {
     assert_eq!(text(&ctx), "xx e xx e xx");
     keys("C-x u", &ctx, &env);
     assert_eq!(text(&ctx), "città e città e città");
-    assert!(run("(minor-mode-p 'multiple-cursors-mode)", &ctx, &env).is_nil());
+    // The cursors stay, after the text that is back.
+    assert_eq!(cursors(&ctx, &env), LispExp::number(3.0));
     ctx.run_named_command("redo", &env);
     assert_eq!(text(&ctx), "xx e xx e xx");
+    keys("!", &ctx, &env);
+    assert_eq!(text(&ctx), "xx! e xx! e xx!");
 }
 
 #[test]
@@ -92,7 +96,7 @@ fn another_buffers_input_has_no_secondary_cursors() {
 #[test]
 fn vertical_motion_keeps_distinct_cursors_that_land_on_the_same_line() {
     let (ctx, env) = editor("aaaaaa a!\na!bbbbbb");
-    run("(progn (goto-char 7) (set-mark 9))", &ctx, &env);
+    run("(progn (goto-char 9) (set-mark 7))", &ctx, &env);
     keys("C-c m a", &ctx, &env);
     keys("<down>", &ctx, &env);
     keys("x", &ctx, &env);
@@ -157,7 +161,7 @@ fn a_kill_at_every_cursor_is_yanked_back_to_each_its_own() {
     keys("C-x u C-x u C-x u", &ctx, &env);
     assert_eq!(text(&ctx), "a one\na two\na three");
     // To a cursor that killed nothing of it, the whole of it.
-    keys("M-> <ret> C-y", &ctx, &env);
+    keys("C-g M-> <ret> C-y", &ctx, &env);
     assert_eq!(text(&ctx), "a one\na two\na three\none\ntwo\nthree");
 }
 
@@ -283,14 +287,409 @@ fn all_in_the_region_asks_for_the_text() {
 fn numbers_count_from_the_argument() {
     steps(
         "x x x",
-        &[("C-c m a C-c m i", "0 1 2"), ("M-9 C-c m i", "09 110 211")],
+        &[
+            ("C-c m a C-c m i", "x0 x1 x2"),
+            ("M-9 C-c m i", "x09 x110 x211"),
+            ("C-u C-c m i", "x094 x1105 x2116"),
+        ],
     );
+    let (ctx, env) = editor("x x");
+    run(
+        "(progn (goto-char 0) (setq mc/insert-numbers-default 1))",
+        &ctx,
+        &env,
+    );
+    keys("C-c m a C-c m i", &ctx, &env);
+    assert_eq!(text(&ctx), "x1 x2");
 }
 
 #[test]
 fn a_command_for_one_cursor_is_not_taken_from_another_buffer() {
     let (ctx, env) = editor("one two\none six");
     run("(goto-char 0)", &ctx, &env);
-    keys("C-c m a C-g M-u", &ctx, &env);
+    keys("C-c m a C-g C-g M-u", &ctx, &env);
     assert_eq!(text(&ctx), "one TWO\none six");
+}
+
+// ----------------------------------------------------------------
+// As Emacs' multiple-cursors.el does, after its own scenarios
+// ----------------------------------------------------------------
+
+const SENTENCE: &str = "This text contains the word text twice";
+
+/// Runs STEPS from TEXT with a cursor before each occurrence of MARKED, the
+/// first the primary one.
+fn at_each(marked: &str, start: &str, wanted: &[(&str, &str)]) -> (Ctx, Arc<Env<Ctx>>) {
+    let (ctx, env) = editor(start);
+    let at = start.find(marked).expect("marked");
+    let at = start[..at].chars().count();
+    run(
+        &format!("(progn (goto-char {at}) (set-mark {}))", at + marked.chars().count()),
+        &ctx,
+        &env,
+    );
+    keys("C-c m a C-g", &ctx, &env);
+    for (sequence, expected) in wanted {
+        keys(sequence, &ctx, &env);
+        assert_eq!(text(&ctx), *expected, "after {sequence}");
+    }
+    (ctx, env)
+}
+
+fn is_on(ctx: &Ctx, env: &Arc<Env<Ctx>>) -> bool {
+    !run("(minor-mode-p 'multiple-cursors-mode)", ctx, env).is_nil()
+}
+
+fn point(ctx: &Ctx) -> usize {
+    ctx.with_current_buffer(|buf| buf.text.cursor_pos_1d())
+}
+
+/// Defines NAME, a command on <f9> that runs BODY.
+fn command(name: &str, body: &str, ctx: &Ctx, env: &Arc<Env<Ctx>>) {
+    run(
+        &format!(
+            "(progn (defcommand {name} () nil \"Do it.\" {body})
+                    (define-key nil \"<f9>\" '{name}))"
+        ),
+        ctx,
+        env,
+    );
+}
+
+#[test]
+fn quit_ends_the_selections_first_and_return_ends_the_cursors() {
+    let (ctx, env) = at_each("text", SENTENCE, &[]);
+    assert_eq!(cursors(&ctx, &env), LispExp::number(2.0));
+    keys("C-g", &ctx, &env);
+    assert!(!is_on(&ctx, &env));
+    let (ctx, env) = at_each("text", SENTENCE, &[]);
+    keys("<ret>", &ctx, &env);
+    assert!(!is_on(&ctx, &env));
+    assert_eq!(text(&ctx), SENTENCE);
+    at_each("b", "ab\nab", &[("C-j", "a\nb\na\nb")]);
+}
+
+#[test]
+fn with_nothing_selected_the_next_like_this_is_the_next_line() {
+    let (ctx, env) = editor("aaa\nbbb\nccc");
+    run("(goto-char 4)", &ctx, &env);
+    ctx.run_named_command("mc/mark-next-like-this", &env);
+    ctx.run_named_command("mc/mark-previous-like-this", &env);
+    keys("C-f _", &ctx, &env);
+    assert_eq!(text(&ctx), "a_aa\nb_bb\nc_cc");
+    // As many as the count, past a short line, and no further than the last.
+    let (ctx, env) = editor("aaa\n\nccc\nddd");
+    run("(goto-char 2)", &ctx, &env);
+    keys("C-u 2 C-c m C-n C-c m C-n C-c m C-n _", &ctx, &env);
+    assert_eq!(text(&ctx), "aa_a\n_\ncc_c\ndd_d");
+}
+
+#[test]
+fn a_negative_count_unmarks_and_zero_skips() {
+    steps(
+        "a a a a",
+        &[("C-c m n M-0 C-c m n C-c m n M-- C-c m n b", "b a b a")],
+    );
+    let (ctx, env) = editor("a a a a");
+    run("(goto-char 6)", &ctx, &env);
+    keys("C-c m p M-0 C-c m p C-c m p M-- C-c m p b", &ctx, &env);
+    assert_eq!(text(&ctx), "a b a b");
+}
+
+#[test]
+fn occurrences_are_those_written_the_same() {
+    steps("foo Foo foo", &[("C-c m a x", "x Foo x")]);
+    steps("foo Foo foo", &[("C-c m n x", "x Foo x")]);
+}
+
+#[test]
+fn whole_words_and_symbols_leave_the_others() {
+    for (name, expected) in [
+        ("mc/mark-all-symbols-like-this", "x x my-foo food"),
+        ("mc/mark-all-words-like-this", "x x my-x food"),
+        ("mc/mark-all-like-this", "x x my-x xd"),
+    ] {
+        let (ctx, env) = editor("foo foo my-foo food");
+        run("(goto-char 0)", &ctx, &env);
+        ctx.run_named_command(name, &env);
+        keys("x", &ctx, &env);
+        assert_eq!(text(&ctx), expected, "{name}");
+    }
+    let (ctx, env) = editor("foo food my-foo foo");
+    run("(progn (goto-char 3) (set-mark 0))", &ctx, &env);
+    ctx.run_named_command("mc/mark-next-symbol-like-this", &env);
+    keys("x", &ctx, &env);
+    assert_eq!(text(&ctx), "x food my-foo x");
+    let (ctx, env) = editor("foo food my-foo foo");
+    run("(progn (goto-char 19) (set-mark 16))", &ctx, &env);
+    ctx.run_named_command("mc/mark-previous-word-like-this", &env);
+    keys("x", &ctx, &env);
+    assert_eq!(text(&ctx), "foo food my-x x");
+}
+
+const DEFUNS: &str = "(defun abc (ghi) (message ghi))\n\n(defun def (ghi) (message other-ghi))\n";
+
+#[test]
+fn dwim_marks_the_definition_then_the_buffer_then_every_text() {
+    for (presses, expected) in [
+        (1, DEFUNS.replacen("ghi", "x", 2)),
+        (2, DEFUNS.replacen("ghi", "x", 3)),
+        (3, DEFUNS.replace("ghi", "x")),
+    ] {
+        let (ctx, env) = editor(DEFUNS);
+        ctx.with_current_buffer_mut(|buf| buf.current_mode = "risp-mode".to_string());
+        run("(goto-char 12)", &ctx, &env);
+        for _ in 0..presses {
+            keys("C-c m d", &ctx, &env);
+        }
+        keys("x", &ctx, &env);
+        assert_eq!(text(&ctx), expected, "pressed {presses} times");
+    }
+    // With lines selected, a text to mark in them.
+    let (ctx, env) = editor("a b\na b");
+    run("(progn (goto-char 7) (set-mark 0))", &ctx, &env);
+    keys("C-c m d b <ret> x", &ctx, &env);
+    assert_eq!(text(&ctx), "a x\na x");
+}
+
+#[test]
+fn the_arrows_go_on_after_the_extended_command() {
+    let (ctx, env) = steps(
+        "a a a a a",
+        &[("C-c m n C-g C-g", "a a a a a")],
+    );
+    run("(progn (goto-char 1) (set-mark 0))", &ctx, &env);
+    // Marked, skipped, marked, taken away; any other key is itself again.
+    keys("C-c m m <right> <down> <left> b", &ctx, &env);
+    assert_eq!(text(&ctx), "b a b a a");
+}
+
+#[test]
+fn matches_of_a_regexp_in_the_region_are_marked() {
+    let (ctx, env) = editor("a1 b22 c333 d4");
+    run("(progn (goto-char 11) (set-mark 0))", &ctx, &env);
+    keys("C-c m C-r [ 0 - 9 ] + <ret> x", &ctx, &env);
+    assert_eq!(text(&ctx), "ax bx cx d4");
+}
+
+#[test]
+fn short_lines_are_filled_or_passed_over_as_asked() {
+    for (argument, expected) in [
+        ("", "helloyou\nyou\nthereyou"),
+        ("M-1 ", "helloyou\n     you\nthereyou"),
+        ("M-- ", "helloyou\n\nthereyou"),
+    ] {
+        let (ctx, env) = editor("hello\n\nthere");
+        run("(progn (set-mark 5) (goto-char 12))", &ctx, &env);
+        keys(&format!("{argument}C-c m l y o u"), &ctx, &env);
+        assert_eq!(text(&ctx), expected, "with {argument}");
+    }
+    // Point's line is one of them even when point is at its start.
+    let (ctx, env) = editor("ab\ncd\nef");
+    run("(progn (set-mark 0) (goto-char 6))", &ctx, &env);
+    keys("C-c m l -", &ctx, &env);
+    assert_eq!(text(&ctx), "-ab\n-cd\n-ef");
+}
+
+#[test]
+fn undo_keeps_the_cursors() {
+    at_each(
+        "text",
+        SENTENCE,
+        &[
+            ("M-f M-<backspace>", "This  contains the word  twice"),
+            ("C-x u", SENTENCE),
+            ("!", "This text! contains the word text! twice"),
+        ],
+    );
+}
+
+#[test]
+fn an_unknown_command_asks_and_remembers() {
+    let (ctx, env) = at_each("text", SENTENCE, &[]);
+    command("put-a", "(insert \"a\")", &ctx, &env);
+    keys("<f9> y", &ctx, &env);
+    assert_eq!(text(&ctx), "This atext contains the word atext twice");
+    keys("<f9>", &ctx, &env);
+    assert_eq!(text(&ctx), "This aatext contains the word aatext twice");
+    assert_eq!(
+        run("(session-value 'mc-commands)", &ctx, &env),
+        run("'((\"put-a\" t))", &ctx, &env)
+    );
+
+    let (ctx, env) = at_each("text", SENTENCE, &[]);
+    command("put-b", "(insert \"b\")", &ctx, &env);
+    keys("<f9> n", &ctx, &env);
+    keys("<f9>", &ctx, &env);
+    assert_eq!(text(&ctx), "This bbtext contains the word text twice");
+    // The others are still there, and C-: runs it at them.
+    assert_eq!(cursors(&ctx, &env), LispExp::number(2.0));
+    keys("C-: y", &ctx, &env);
+    assert_eq!(text(&ctx), "This bbtext contains the word btext twice");
+
+    let (ctx, env) = at_each("text", SENTENCE, &[]);
+    run("(setq mc/always-run-for-all t)", &ctx, &env);
+    command("put-c", "(insert \"c\")", &ctx, &env);
+    keys("<f9> <f9>", &ctx, &env);
+    assert_eq!(text(&ctx), "This cctext contains the word cctext twice");
+}
+
+#[test]
+fn a_command_run_by_name_acts_at_every_cursor() {
+    let (ctx, env) = at_each("text", SENTENCE, &[]);
+    keys("( M-x f o r w a r d - w o r d <ret>", &ctx, &env);
+    keys(")", &ctx, &env);
+    assert_eq!(text(&ctx), "This (text) contains the word (text) twice");
+    // One that changes nothing asks nothing.
+    command("say-hello", "(message \"hello\")", &ctx, &env);
+    keys("<f9> !", &ctx, &env);
+    assert_eq!(text(&ctx), "This (text)! contains the word (text)! twice");
+}
+
+#[test]
+fn a_search_is_refused_and_the_cursors_stay() {
+    let (ctx, env) = at_each("text", SENTENCE, &[]);
+    keys("C-s !", &ctx, &env);
+    assert_eq!(text(&ctx), "This !text contains the word !text twice");
+}
+
+#[test]
+fn yank_pop_gives_each_cursor_its_own_kill_before() {
+    at_each(
+        "text",
+        SENTENCE,
+        &[
+            ("M-d C-f M-d", "This   the word  "),
+            ("C-y", "This  contains the word  twice"),
+            ("M-y", "This  text the word  text"),
+        ],
+    );
+}
+
+#[test]
+fn a_character_is_zapped_to_and_quoted_at_every_cursor() {
+    at_each(
+        "text",
+        "text/0 and text/11",
+        &[("M-z /", "0 and 11"), ("C-q (", "(0 and (11"), ("C-y", "(text/0 and (text/11")],
+    );
+}
+
+#[test]
+fn what_the_cursors_killed_is_a_rectangle_afterwards() {
+    at_each(
+        "text",
+        SENTENCE,
+        &[(
+            "M-f C-f C-<space> M-f M-w <ret> C-a C-k C-x r y",
+            "contains\ntwice",
+        )],
+    );
+}
+
+#[test]
+fn the_primary_cursor_goes_round_the_others() {
+    let (ctx, env) = at_each("_", "1_34567_9", &[]);
+    let mut seen = Vec::new();
+    for sequence in ["C-v", "C-v", "C-v", "M-v", "M-v"] {
+        keys(sequence, &ctx, &env);
+        seen.push(point(&ctx));
+    }
+    assert_eq!(seen, [7, 1, 7, 1, 7]);
+    assert_eq!(cursors(&ctx, &env), LispExp::number(2.0));
+    run("(setq mc/cycle-looping-behaviour 'stop)", &ctx, &env);
+    keys("C-v", &ctx, &env);
+    assert_eq!(point(&ctx), 7);
+}
+
+#[test]
+fn letters_go_on_after_z() {
+    at_each("text", "text text text", &[("C-c m I", "atext btext ctext")]);
+    at_each(
+        "text",
+        "text text text",
+        &[("C-u 2 5 C-c m I", "ztext aatext abtext")],
+    );
+}
+
+#[test]
+fn selections_are_reversed_and_sorted() {
+    let start = "This text contains the word text thrice (text here)";
+    at_each(
+        "text",
+        start,
+        &[(
+            "M-f C-f C-<space> M-f C-c m R",
+            "This text here the word text thrice (text contains)",
+        )],
+    );
+    at_each(
+        "text",
+        start,
+        &[(
+            "M-f C-f C-<space> M-f C-c m s",
+            "This text contains the word text here (text thrice)",
+        )],
+    );
+    // With one cursor, the expression and the one below it.
+    steps("(a b)\n(c)\n", &[("C-c m R !", "!(c)\n(a b)\n")]);
+}
+
+#[test]
+fn the_cursors_are_lined_up() {
+    let start = "One word\nAnother word";
+    at_each("word", start, &[("C-c m |", "One     word\nAnother word")]);
+    let (ctx, env) = at_each("word", start, &[]);
+    ctx.run_named_command("mc/vertical-align", &env);
+    keys("x", &ctx, &env);
+    assert_eq!(text(&ctx), "One xxxxword\nAnother word");
+}
+
+#[test]
+fn a_rectangle_is_typed_over_and_leaves_its_cursors() {
+    let (ctx, env) = editor("This is some text\nshort\nThis is more text");
+    run("(goto-char 5)", &ctx, &env);
+    // The line too short for both columns has none.
+    keys("C-c m <space> M-f C-n C-n w a s", &ctx, &env);
+    assert_eq!(text(&ctx), "This was some text\nshort\nThis was more text");
+    assert_eq!(cursors(&ctx, &env), LispExp::number(2.0));
+    keys("C-e !", &ctx, &env);
+    assert_eq!(text(&ctx), "This was some text!\nshort\nThis was more text!");
+    // On one line it is an ordinary selection; C-g ends all of it.
+    let (ctx, env) = editor("some text\nsome text");
+    run("(goto-char 9)", &ctx, &env);
+    keys("C-c m <space> M-b C-w x", &ctx, &env);
+    assert_eq!(text(&ctx), "some x\nsome text");
+    keys("C-a C-c m <space> C-n C-g -", &ctx, &env);
+    assert_eq!(text(&ctx), "some x\n-some text");
+    assert!(run("(minor-mode-p 'rectangular-region-mode)", &ctx, &env).is_nil());
+}
+
+#[test]
+fn the_lines_without_a_cursor_are_hidden_until_quit() {
+    let start = "0\nline\n2\n3\nline\n5\n6\n7\n8\n9\n10\n11\nline\n13\n14\n15\n16";
+    let (ctx, env) = at_each("line", start, &[]);
+    keys("C-'", &ctx, &env);
+    assert_eq!(
+        run(
+            "(mapcar (lambda (fold) (list (line-number-at-pos (fold-start fold) t)
+                                          (line-number-at-pos (fold-end fold) t)))
+                     (folds-in 0 (point-max) 'mc-hidden))",
+            &ctx,
+            &env
+        ),
+        run("'((7 10) (15 17))", &ctx, &env)
+    );
+    keys("C-g", &ctx, &env);
+    assert!(run("(folds-in 0 (point-max) 'mc-hidden)", &ctx, &env).is_nil());
+    assert_eq!(cursors(&ctx, &env), LispExp::number(3.0));
+}
+
+#[test]
+fn a_session_leaves_no_marker_behind() {
+    let (ctx, env) = at_each("text", SENTENCE, &[]);
+    command("put-a", "(insert \"a\")", &ctx, &env);
+    keys("M-f <next> C-x u <f9> n <f9> C-c m <space> C-f C-g C-g", &ctx, &env);
+    assert!(run("(buffer-get 'mc--held)", &ctx, &env).is_nil());
+    assert!(run("(buffer-get 'rrm--anchor)", &ctx, &env).is_nil());
 }

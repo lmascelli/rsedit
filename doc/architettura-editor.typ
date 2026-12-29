@@ -9140,11 +9140,12 @@ a blocco riceve le righe avvolte in uno. Decommentare toglie l'apertura e lo
 spazio che il comando aveva messo, non di più: `//   x` tiene l'indentazione
 che era dentro il commento.
 
-*I cursori multipli.* Il modulo `multiple-cursors` tiene nel buffer una lista
-ordinata di intervalli, uno per cursore, ognuno con il lato su cui sta il
-cursore; quello primario è anche il punto e la regione veri. Finché ce n'è più
-d'uno, la proprietà `command-remapping` del buffer manda i comandi dei tasti a
-quelli del modulo.
+*I cursori multipli.* Il modulo `multiple-cursors` porta qui i comandi del
+multiple-cursors.el di Emacs, con i loro nomi e i loro argomenti. Tiene nel
+buffer una lista ordinata di intervalli, uno per cursore, ognuno con il lato su
+cui sta il cursore; quello primario è anche il punto e la regione veri. Finché
+ce n'è più d'uno, la proprietà `command-remapping` del buffer manda i comandi
+dei tasti a quelli del modulo.
 
 + *Scrivere, cancellare e uccidere sono un `replace-regions`.* Che cosa
   toglie ogni cursore si calcola prima, con il movimento che il comando
@@ -9156,15 +9157,32 @@ quelli del modulo.
   Un solo comando sta per tutti: `this-original-command` dice quale tasto è
   stato premuto. Se il testo non è cambiato, dove il punto è arrivato
   allunga la selezione, con Shift o dopo `C-<space>`. Costo: una
-  `call-interactively` per cursore, al più 256.
+  `call-interactively` per cursore, al più `mc/max-cursors`.
++ *Un comando che il modulo non conosce gira prima al cursore primario.*
+  `mc--before-command`, su `pre-command-hook`, mette un marcatore a ogni
+  cursore; `mc--after-command`, su `post-command-hook`, ricompone l'insieme se
+  il punto, la regione o il testo sono cambiati. `mc/cmds-to-run-once` dice che
+  basta così, e l'undo è fra questi; `mc/cmds-to-run-for-all` che il comando
+  giri anche agli altri, come per `M-x`, che non passa dal
+  `command-remapping`. Se non è in nessuna delle due lo chiede `y-or-n`, e la
+  risposta resta nella sessione (`mc-commands`). Emacs chiede anche per un
+  comando che non ha cambiato nulla; qui no.
 + *Ogni cursore riprende ciò che ha ucciso.* Nel kill ring va un testo solo,
   una riga per cursore, così che si possa incollare anche altrove; il modulo
-  ricorda i pezzi, e li rende se l'ultima uccisione è quella e i cursori sono
-  altrettanti. Le uccisioni di seguito si uniscono pezzo per pezzo, e la voce
-  del ring si riscrive con `(kill-new TESTO t)`.
+  ricorda i pezzi delle ultime uccisioni (`mc--kills`), e `C-y` e `M-y` li
+  rendono se i cursori sono altrettanti. Le uccisioni di seguito si uniscono
+  pezzo per pezzo, e la voce del ring si riscrive con `(kill-new TESTO t)`.
+  Alla fine della sessione i pezzi dell'ultima vanno a `yank-rectangle`, con
+  `set-killed-rectangle`.
 + *La colonna è di ogni cursore.* Un movimento verticale ricorda la sua oltre
   una riga corta; la colonna dell'editor è una sola, e servirebbe a un cursore
   solo.
++ *Il rettangolo ha un modo suo.* Con `rectangular-region-mode` i movimenti
+  non sono rimandati: si muove il punto, e dopo ogni comando le selezioni si
+  rifanno dall'ancora al punto. Il primo comando che agisce sulle selezioni
+  chiude il modo e lascia un insieme ordinario.
++ *Le righe senza cursore sono piegature.* `mc-hide-unmatched-lines-mode` le
+  nasconde con `make-fold`, nella categoria `mc-hidden`.
 
 I rettangoli calcolano gli span una volta (`spans`, @rettangoli) e
 `each_line` li percorre dal basso. Inserire allunga prima una riga corta fino

@@ -172,6 +172,7 @@ TYPING AND INSERTING
 
         self-insert               one character, as a key types it
         quoted-insert             the next key, as the character it is
+        read-quoted-char          the same, given to a function
         insert-newline            a newline, not indented
         overwrite-mode            type over the text, in this buffer
 
@@ -386,6 +387,7 @@ RECTANGLES
         extract-rectangle         read the block without killing it
         insert-rectangle          put a list of rows at point's column
         killed-rectangle          the block kept last, as strings
+        set-killed-rectangle      put strings in its place
 
 SEVERAL CURSORS
     On the `multiple-cursors' page:
@@ -393,20 +395,72 @@ SEVERAL CURSORS
         mc/mark-next-like-this    a cursor at the next occurrence too
         mc/mark-previous-like-this
                                   a cursor at the one before too
-        mc/mark-all-like-this     a cursor at every occurrence
-        mc/skip-to-next-like-this
-                                  the next occurrence in place of the last
+        mc/mark-next-like-this-word
+                                  the next, of the word at point
+        mc/mark-previous-like-this-word
+                                  the one before, of the word at point
+        mc/mark-next-like-this-symbol
+                                  the next, of the symbol at point
+        mc/mark-previous-like-this-symbol
+                                  the one before, of the symbol
+        mc/mark-next-word-like-this
+                                  the next that is a whole word
+        mc/mark-previous-word-like-this
+                                  the one before that is a whole word
+        mc/mark-next-symbol-like-this
+                                  the next that is a whole symbol
+        mc/mark-previous-symbol-like-this
+                                  the one before that is a whole symbol
+        mc/mark-next-lines        a cursor on the next line too
+        mc/mark-previous-lines    a cursor on the line before too
+        mc/mark-more-like-this-extended
+                                  mark, skip and unmark with the arrows
+        mc/skip-to-next-like-this the next occurrence in place of the last
         mc/skip-to-previous-like-this
                                   the previous one in place of the first
         mc/unmark-next-like-this  take away the last cursor
         mc/unmark-previous-like-this
                                   take away the first cursor
+        mc/mark-all-like-this     a cursor at every occurrence
+        mc/mark-all-words-like-this
+                                  at every whole word
+        mc/mark-all-symbols-like-this
+                                  at every whole symbol
+        mc/mark-all-like-this-in-defun
+                                  at every one in the definition
+        mc/mark-all-words-like-this-in-defun
+                                  at every whole word in it
+        mc/mark-all-symbols-like-this-in-defun
+                                  at every whole symbol in it
+        mc/mark-all-like-this-dwim
+                                  in the definition, then in the buffer
+        mc/mark-all-dwim          the same, or in the lines selected
         mc/mark-all-in-region     a cursor at each TEXT in the region
+        mc/mark-all-in-region-regexp
+                                  a cursor at each match of a regexp in it
         mc/edit-lines             a cursor on each line of the region
         mc/edit-beginnings-of-lines
                                   a cursor at the start of each of them
         mc/edit-ends-of-lines     a cursor at the end of each of them
+        set-rectangular-region-anchor
+                                  a rectangle, with a cursor on each line
+        rrm/switch-to-multiple-cursors
+                                  go on with the cursors of the rectangle
+        rrm/keyboard-quit         end the rectangle
         mc/insert-numbers         a number at each cursor, counting up
+        mc/insert-letters         a letter at each cursor, a, b, c
+        mc/sort-regions           the selections in alphabetical order
+        mc/reverse-regions        the selections in the opposite order
+        mc/vertical-align         line the cursors up with a character
+        mc/vertical-align-with-space
+                                  line the cursors up with spaces
+        mc/cycle-forward          go to the next cursor
+        mc/cycle-backward         go to the cursor before
+        mc/repeat-command         the last command, at the other cursors
+        mc-hide-unmatched-lines-mode
+                                  hide the lines without a cursor
+        hum/keyboard-quit         show them again
+        mc/keyboard-quit          end the selections, then the cursors
         mc/clear                  go back to one cursor
 
 REGISTERS AND BOOKMARKS

@@ -71,21 +71,30 @@ letter with Control is its control character. nil when it stands for none."
       (char-to-string (logand (string-to-char (substring key 2 3)) 31)))
      (t nil))))
 
+(defun read-quoted-char (action)
+  "Read a key, whatever it is bound to, and call ACTION with the character it
+stands for, as a string: a tab for Tab, ^M for Return, ^A for C-a. A key that
+is no character is refused with a message, and ACTION is not called."
+  ;; Under a keymap that refuses what it does not bind, no key begins a
+  ;; sequence: C-x comes alone.
+  (set-transient-keymap '(("C-g" . clear-transient-keymap)) "C-q-")
+  (read-key-sequence
+   (lambda (key target source)
+     (clear-transient-keymap)
+     (let ((character (quoted-insert--character key)))
+       (if character
+           (funcall action character)
+         (message "%s is not a character" key))))))
+
 (defun quoted-insert (&optional n)
   "Read a key, and insert the character it stands for N times, 1 by default,
 whatever the key is bound to and without the hooks of a typed character: a tab
 for Tab, a bracket without its partner. Return is a carriage return, ^M, and
 C-j a newline, as in Emacs."
   (let ((times (or n 1)))
-    ;; Under a keymap that refuses what it does not bind, no key begins a
-    ;; sequence: C-x comes alone.
-    (set-transient-keymap '(("C-g" . clear-transient-keymap)) "C-q-")
-    (read-key-sequence
-     (lambda (key target source)
-       (clear-transient-keymap)
-       (let ((character (quoted-insert--character key)))
-         (cond ((null character) (message "%s is not a character" key))
-               ((> times 0) (insert (make-string times character)))))))))
+    (read-quoted-char
+     (lambda (character)
+       (when (> times 0) (insert (make-string times character)))))))
 (register-command "quoted-insert" '("p"))
 
 ;; ---------------------------------------------------------------------------
