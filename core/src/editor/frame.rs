@@ -101,7 +101,8 @@ impl<B: BufferTrait> EditorState<B> {
     /// SCREEN_HEIGHT cells: each window's rectangle, text, highlights, cursor
     /// and status line, the separators, the echo area and what is being typed,
     /// the theme, the text owed to the system clipboard, and whether the
-    /// window is to be maximized or given back its size.
+    /// window is to be maximized, to fill the screen or to be given back its
+    /// size.
     ///
     /// Taken at once, holding the locks and doing no I/O, so that a frame is a
     /// state the editor was in: the jobs, the threads of the shell commands and
@@ -450,6 +451,7 @@ impl<B: BufferTrait> EditorState<B> {
             menu_bar,
             menu,
             toggle_maximized: self.toggle_maximized.swap(false, Ordering::SeqCst),
+            toggle_fullscreen: self.toggle_fullscreen.swap(false, Ordering::SeqCst),
             tab_bar,
         }
     }
@@ -499,6 +501,17 @@ impl<B: BufferTrait> EditorState<B> {
         let can = self.capabilities().maximize;
         if can {
             self.toggle_maximized.fetch_xor(true, Ordering::SeqCst);
+        }
+        can
+    }
+
+    /// Asks the front end to fill the screen with its window, or to give it
+    /// back its size, as [`Self::request_toggle_maximized`] asks it to
+    /// maximize it: only one that declared [`Capabilities::fullscreen`].
+    pub(crate) fn request_toggle_fullscreen(&self) -> bool {
+        let can = self.capabilities().fullscreen;
+        if can {
+            self.toggle_fullscreen.fetch_xor(true, Ordering::SeqCst);
         }
         can
     }

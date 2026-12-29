@@ -149,6 +149,7 @@ fn write_head(w: &mut Writer, frame: &FrameSnapshot) {
         menu_bar,
         menu,
         toggle_maximized,
+        toggle_fullscreen,
         tab_bar: _,
     } = frame;
     w.count(separators.len());
@@ -168,7 +169,7 @@ fn write_head(w: &mut Writer, frame: &FrameSnapshot) {
     });
     write_texts(w, menu_bar);
     write_option(w, menu.as_ref(), write_menu_request);
-    w.bool(*toggle_maximized);
+    w.bool(*toggle_maximized).bool(*toggle_fullscreen);
 }
 
 fn read_head(r: &mut Reader, theme: Arc<Theme>) -> Result<FrameSnapshot, WireError> {
@@ -198,6 +199,7 @@ fn read_head(r: &mut Reader, theme: Arc<Theme>) -> Result<FrameSnapshot, WireErr
         menu_bar: read_texts(r)?,
         menu: read_option(r, read_menu_request)?,
         toggle_maximized: r.bool()?,
+        toggle_fullscreen: r.bool()?,
         tab_bar: None,
     })
 }

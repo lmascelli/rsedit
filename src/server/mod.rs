@@ -87,12 +87,13 @@ struct Client {
     sent: u32,
     /// What it was last told besides the snapshots.
     front: Option<FrontEndState>,
-    /// Text for its clipboard, a menu to open and its window to maximize or
-    /// give back, that came with a snapshot it was too far behind to be sent:
-    /// they come with the next.
+    /// Text for its clipboard, a menu to open and its window to maximize, to
+    /// fill the screen or to give back its size, that came with a snapshot it
+    /// was too far behind to be sent: they come with the next.
     owed_clipboard: Option<String>,
     owed_menu: Option<MenuRequest>,
     owed_toggle_maximized: bool,
+    owed_toggle_fullscreen: bool,
 }
 
 impl Client {
@@ -109,6 +110,7 @@ impl Client {
             owed_clipboard: None,
             owed_menu: None,
             owed_toggle_maximized: false,
+            owed_toggle_fullscreen: false,
         }
     }
 
@@ -131,11 +133,13 @@ impl Client {
         let snapshot = if self.owed_clipboard.is_some()
             || self.owed_menu.is_some()
             || self.owed_toggle_maximized
+            || self.owed_toggle_fullscreen
         {
             let mut owed = FrameSnapshot::clone(frame);
             owed.clipboard = self.owed_clipboard.take();
             owed.menu = self.owed_menu.take();
             owed.toggle_maximized = std::mem::take(&mut self.owed_toggle_maximized);
+            owed.toggle_fullscreen = std::mem::take(&mut self.owed_toggle_fullscreen);
             Arc::new(owed)
         } else {
             frame.clone()
@@ -223,8 +227,8 @@ impl Listening {
         shared.height.store(size.1, Ordering::SeqCst);
         let mut clients: HashMap<usize, Client> = HashMap::new();
         // The session's last snapshot, by its number, without what is said
-        // once -- the clipboard's text, a menu to open, a window to maximize --
-        // which is owed to the clients attached when it was composed.
+        // once -- the clipboard's text, a menu to open, a window to maximize
+        // or to fill the screen -- which is owed to the clients attached when it was composed.
         let mut frame = Arc::new(FrameSnapshot::default());
         let mut number: u32 = 0;
         let mut front = FrontEndState::default();
@@ -246,6 +250,7 @@ impl Listening {
                 let clipboard = next.clipboard.take();
                 let menu = next.menu.take();
                 let toggle_maximized = std::mem::take(&mut next.toggle_maximized);
+                let toggle_fullscreen = std::mem::take(&mut next.toggle_fullscreen);
                 for client in clients.values_mut().filter(|client| client.size.is_some()) {
                     if clipboard.is_some() {
                         client.owed_clipboard = clipboard.clone();
@@ -255,10 +260,12 @@ impl Listening {
                     }
                     // Asked twice before it is sent, it is as it was.
                     client.owed_toggle_maximized ^= toggle_maximized;
+                    client.owed_toggle_fullscreen ^= toggle_fullscreen;
                 }
                 if clipboard.is_some()
                     || menu.is_some()
                     || toggle_maximized
+                    || toggle_fullscreen
                     || next != *frame
                     || next_front != front
                 {

@@ -3264,6 +3264,10 @@ CUSTOMIZING
         (toggle-frame-maximized)                                       M-<f10>
             Maximize the window the editor is drawn in, or give it back the
             size it had when it is maximized.
+        (toggle-frame-fullscreen)                                        <f11>
+            Fill the screen with the window the editor is drawn in, without
+            its title or borders, or give it back the size it had when it
+            fills it.
 
     On the `status-line' page:
 

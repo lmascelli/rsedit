@@ -104,7 +104,9 @@ pub const FRAME_CAPABILITY_DOC: &str = "(frame-capability CAPABILITY): Return t 
          end can do what CAPABILITY names, nil when it cannot or the name is not known. In a \
          session, t only when every front end attached does. scaled-text: a buffer's text drawn \
          larger or smaller than the frame's, as `text-scale-increase' asks. maximize: a window \
-         that `toggle-frame-maximized' maximizes. The GUI does both, a terminal neither.\n\n\
+         that `toggle-frame-maximized' maximizes. fullscreen: one that \
+         `toggle-frame-fullscreen' fills the screen with. The GUI does all three, a terminal \
+         none.\n\n\
          Example:\n\
          (frame-capability 'scaled-text)";
 
@@ -115,6 +117,7 @@ primitive!(frame_capability, args, _env, ctx, {
     let on = match name.as_str() {
         "scaled-text" => capabilities.scaled_text,
         "maximize" => capabilities.maximize,
+        "fullscreen" => capabilities.fullscreen,
         _ => false,
     };
     Ok(if on { ELispExp::t() } else { ELispExp::nil() })

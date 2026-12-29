@@ -1236,7 +1236,7 @@ dopo aver lasciato il buffer, e nessuno prende altro mentre lo tiene
 (@term-editor, @term-disegno). Il pty e il frame trattenuto di una `Console`
 hanno un lock ciascuno, anch'esso una foglia. E lo è `capabilities`, ciò che
 il front-end sa disegnare: si copia e si rilascia (@capacita).
-`toggle_maximized` è un atomico (@massimizza).
+`toggle_maximized` e `toggle_fullscreen` sono atomici (@massimizza).
 
 #canvas(height: 3.4cm)[
   #node(1.4cm, 1.0cm, 2.4cm, 0.8cm, [ambiente Lisp\ (`Env`)], fill: paper)
@@ -7361,8 +7361,8 @@ lock in un ordine fisso e non fa I/O; il disegno avviene dopo, senza lock.
   nel rettangolo del frame meno quelle righe, raccogliendo i separatori, e
   poi le flottanti. Una domanda con i pulsanti si aggiunge per ultima, con il
   focus (@domande).
-+ Consuma il testo destinato agli appunti (`take_pending_clipboard`) e la
-  richiesta di massimizzare la finestra (@massimizza).
++ Consuma il testo destinato agli appunti (`take_pending_clipboard`) e le
+  richieste sulla finestra (@massimizza).
 
 Ogni foglia si compone come dice @composizione. Le finestre flottanti si
 compongono dopo, ognuna nel suo rettangolo, senza margine né riga di stato.
@@ -7404,7 +7404,7 @@ segnalazione (@segnalazioni-schermo), e quindi non allarga mai l'area.
   [`focused_window_id`, `width`, `height`], [Come dice il nome.],
   [`colouring_pending`], [La colorazione non ha finito: ridisegnare tra 40 ms.],
   [`clipboard`], [Testo che il front-end deve mettere negli appunti di sistema, se presente.],
-  [`toggle_maximized`], [Se il front-end deve massimizzare la sua finestra, o ridarle la sua dimensione (@massimizza).],
+  [`toggle_maximized`, `toggle_fullscreen`], [Se il front-end deve massimizzare la sua finestra, o riempirne lo schermo, o ridarle la sua dimensione (@massimizza).],
   [`menu_bar`], [Le etichette dei menu della barra, mentre `menu-bar-mode` è acceso, un separatore tra due gruppi come `--`; vuoto altrimenti.],
   [`menu`], [Un `MenuRequest`: il menu che il front-end deve aprire, su un frame solo (@menu).],
   [`tab_bar`], [La barra delle tab, mentre `tab-bar-show` la mostra: ogni tab con il suo numero, il nome, l'etichetta, il buffer e se è la scelta; `None` altrimenti. Non prende righe del frame: dove metterla e come disegnarla è del front-end (@barra-tab).],
@@ -8153,7 +8153,7 @@ misura la griglia e con il contesto di egui.
   [`capabilities()`], [Ciò che il front-end sa disegnare, un `Capabilities`; per default nulla oltre una griglia di celle di una sola misura.],
   [`first_size()`], [La dimensione del frame, in celle, prima di ogni fotografia.],
   [`waker()`], [La funzione che sveglia il ciclo quando l'editor cambia qualcosa che il ciclo non aspetta; la chiamano i thread dell'editor.],
-  [`toggle_maximized()`], [Massimizza la finestra, o le ridà la sua dimensione; per default nulla (@massimizza).],
+  [`toggle_maximized()`, `toggle_fullscreen()`], [Massimizza la finestra, o ne riempie lo schermo, o le ridà la sua dimensione; per default nulla (@massimizza).],
   [`carry_out(frame)`], [Già scritto: fa ciò che la fotografia `frame` chiede una volta sola, ogni cosa con il suo metodo. Il ciclo lo chiama una volta con ogni fotografia che prende.],
   [`start(core)`], [Già scritto: avvia `core`, un `Backend`, su questo front-end.],
 )
@@ -8172,12 +8172,12 @@ front-end sa disegnare oltre una griglia di celle di una sola misura, ognuna
 un carattere. Ogni capacità è un campo, spento in `Default`, che è ciò che è
 un front-end che non dichiara nulla; il tipo è `non_exhaustive`, così un
 front-end fuori dal crate parte da `Capabilities::default()` e la accende con
-un metodo, come `with_scaled_text`. Oggi ne ha due, che `WindowFront`
+un metodo, come `with_scaled_text`. Oggi ne ha tre, che `WindowFront`
 dichiara e `TerminalFront` no: `scaled_text`, il testo di una finestra
 disegnato in celle più grandi o più piccole di quelle del frame (@zoom), e
-`maximize`, una finestra propria da massimizzare (@massimizza). Sul filo sono
-i codici 1 e 2, con un byte, 1 per acceso; il Lisp le legge con
-`(frame-capability 'scaled-text)` e `(frame-capability 'maximize)`. Una capacità nuova vi si aggiunge senza
+`maximize` e `fullscreen`, una finestra propria da massimizzare e di cui
+riempire lo schermo (@massimizza). Sul filo sono i codici da 1 a 3, con un byte, 1 per acceso; il Lisp le legge con
+`(frame-capability 'scaled-text)`, e così le altre. Una capacità nuova vi si aggiunge senza
 toccare i front-end che non la usano.
 
 `EditorState` le tiene in `capabilities`, un `Mutex` foglia: `set_capabilities`
@@ -8223,29 +8223,30 @@ che `scaled_text` passa il filo e che `common` è l'_e_ dei campi, e
 `server_tests` che una sessione scala il testo solo mentre ogni client
 attaccato lo sa disegnare.
 
-=== Massimizzare la finestra <massimizza>
+=== La finestra massimizzata e a schermo intero <massimizza>
 
-`toggle-frame-maximized` (`primitives/frames.rs`), su `M-<f10>` come in Emacs,
-massimizza la finestra o le ridà la sua dimensione. Il comando lascia una
-richiesta in `EditorState::toggle_maximized`, la `snapshot` successiva la
-prende e la porta in `FrameSnapshot::toggle_maximized`, su una fotografia
-sola, come il testo per gli appunti; il ciclo del front-end la passa a
-`FrontEnd::carry_out`, che chiama `toggle_maximized`. `WindowFront` legge da
-egui se la finestra è massimizzata e manda `ViewportCommand::Maximized`.
+`toggle-frame-maximized` e `toggle-frame-fullscreen` (`primitives/frames.rs`),
+su `M-<f10>` e `<f11>` come in Emacs, massimizzano la finestra o ne riempiono
+lo schermo, o le ridanno la sua dimensione. Ogni comando lascia una richiesta
+in un atomico di `EditorState`, `toggle_maximized` o `toggle_fullscreen`; la
+`snapshot` successiva la prende e la porta nel campo di `FrameSnapshot` con lo
+stesso nome, su una fotografia sola, come il testo per gli appunti; il ciclo
+del front-end la passa a `FrontEnd::carry_out`, che chiama il metodo con lo
+stesso nome. `WindowFront` legge da egui com'è la finestra e manda
+`ViewportCommand::Maximized` o `ViewportCommand::Fullscreen`.
 
 + *La richiesta viaggia nella fotografia.* In una sessione il front-end è in
   un altro processo, e l'editor non può chiamarlo; il front-end che la riceve
-  usa un metodo del trait, che chi non ha una finestra non scrive. Il costo è
-  un campo in più sul filo, e `SCREEN_PROTOCOL` 10.
-+ *Si inverte, non si imposta.* Se la finestra è massimizzata lo sa il
-  front-end, perché l'utente lo fa anche a mano: l'editor non ne tiene una
-  copia che può mentire. Due richieste prima della stessa fotografia si
-  annullano.
-+ *Solo a chi lo sa fare.* Senza la capacità `maximize` il comando non chiede
-  nulla, lo dice nell'area dell'eco e restituisce `nil`, invece di tacere. In
-  una sessione vale la regola di ogni capacità, ciò che i client hanno in
-  comune: con un terminale attaccato accanto non si massimizza nulla, e con
-  due finestre si invertono tutte e due.
+  usa un metodo del trait, che chi non ha una finestra non scrive. Il costo
+  sono due campi in più sul filo, e `SCREEN_PROTOCOL` 10.
++ *Si inverte, non si imposta.* Com'è la finestra lo sa il front-end, perché
+  l'utente la cambia anche a mano: l'editor non ne tiene una copia che può
+  mentire. Due richieste uguali prima della stessa fotografia si annullano.
++ *Solo a chi lo sa fare.* Senza la capacità, `maximize` o `fullscreen`, il
+  comando non chiede nulla, lo dice nell'area dell'eco e restituisce `nil`,
+  invece di tacere. In una sessione vale la regola di ogni capacità, ciò che i
+  client hanno in comune: con un terminale attaccato accanto non cambia
+  nulla, e con due finestre cambiano tutte e due.
 
 Lo provano `capabilities_tests` nell'editor, `front_end_tests` per il trait
 visto da fuori del nucleo, `client_tests` in una sessione e i test della
@@ -8862,7 +8863,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`environment`], [4], [`getenv`, `setenv`, `path-separator`, `data-directory`.],
   [`modes`], [4], [`make-mode`, `add-hook`, `remove-hook`, `add-auto-mode`.],
   [`shell`], [4], [Comandi di shell, in background o fino alla fine; `parse-overstrike`.],
-  [`frames`], [1], [`toggle-frame-maximized` (@massimizza).],
+  [`frames`], [2], [`toggle-frame-maximized` e `toggle-frame-fullscreen` (@massimizza).],
   [`text_scale`], [4], [La scala del testo di un buffer, letta, scritta e cambiata dalla rotella; `frame-capability` (@zoom).],
   [`lines`], [4], [Le righe intere: `sort-lines`, `move-line-up`, `move-line-down`, `align-regexp` (@righe-intere).],
   [`virtual_text`], [4], [Testo virtuale: metterlo, cercarlo, toglierlo.],
@@ -11151,8 +11152,8 @@ fine esclusa e faccia di ciascuno, anche negli aggiornamenti parziali.
 Il lettore verifica ordine e limiti. Dalla versione 9 lo stato del front-end
 finisce con il font della finestra (@gui-font): le famiglie, e i bit di due
 `f32`, la dimensione e lo spazio tra le righe. Dalla versione 10 la testata
-di una fotografia finisce con un `bool`, se la finestra è da massimizzare
-(@massimizza). Un client di una versione prima è
+di una fotografia finisce con due `bool`, se la finestra è da massimizzare
+e se è da mettere a schermo intero (@massimizza). Un client di una versione prima è
 rifiutato al saluto. Il
 saluto dello schermo, `ScreenHello`, dice `SCREEN_PROTOCOL` e la versione di
 rsedit. Le richieste del client, i menu, lo stato del front-end e quello della
@@ -12653,7 +12654,7 @@ client, a `Local::open`, che lo rifiuta mentre un prompt è aperto. I tipi sono 
 
 Ogni fotografia composta che cambia qualcosa prende un numero. Ciò che una
 fotografia dice una volta sola --- il testo per gli appunti, un menu da aprire,
-la finestra da massimizzare --- se ne toglie, e diventa un debito verso ogni client attaccato, saldato con
+la finestra da massimizzare o da mettere a schermo intero --- se ne toglie, e diventa un debito verso ogni client attaccato, saldato con
 la prima fotografia che gli si manda. Per ogni client il ciclo tiene la
 fotografia in volo, una al più, e quella confermata, base della differenza
 successiva: quando non ne ha in volo e non ha l'ultima, gli manda l'ultima,

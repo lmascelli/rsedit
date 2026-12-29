@@ -91,6 +91,13 @@ pub struct FrameSnapshot {
     /// [`Capabilities::maximize`](super::Capabilities::maximize).
     pub toggle_maximized: bool,
 
+    /// Whether the editor asks the front end to fill the screen with its
+    /// window, or to give it back its size when it does:
+    /// `toggle-frame-fullscreen`. On one frame only, as
+    /// [`Self::toggle_maximized`], and asked only of a front end that declared
+    /// [`Capabilities::fullscreen`](super::Capabilities::fullscreen).
+    pub toggle_fullscreen: bool,
+
     /// The tab bar, every tab with its label, or `None` when `tab-bar-show`
     /// hides it. It takes no row of the frame: the front end gives it a row
     /// or a panel above, and draws it as it likes.

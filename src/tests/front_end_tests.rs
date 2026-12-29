@@ -35,10 +35,12 @@ fn starting_a_front_end_declares_it_and_gives_the_frame_its_first_size() {
     assert_eq!((number("frame-width"), number("frame-height")), (77., 21.));
 }
 
-/// A front end with a window, which counts the times it was toggled.
+/// A front end with a window, which counts the times it was maximized and
+/// the times it filled the screen, or was given back its size.
 #[derive(Default)]
 struct Windowed {
-    toggled: Cell<usize>,
+    maximized: Cell<usize>,
+    fullscreen: Cell<usize>,
 }
 
 impl FrontEnd for Windowed {
@@ -51,21 +53,33 @@ impl FrontEnd for Windowed {
     }
 
     fn toggle_maximized(&self) {
-        self.toggled.set(self.toggled.get() + 1);
+        self.maximized.set(self.maximized.get() + 1);
+    }
+
+    fn toggle_fullscreen(&self) {
+        self.fullscreen.set(self.fullscreen.get() + 1);
     }
 }
 
 #[test]
 fn a_frame_that_asks_toggles_the_window_and_another_does_not() {
     let front = Windowed::default();
+    let toggled = || (front.maximized.get(), front.fullscreen.get());
     front.carry_out(&FrameSnapshot::default());
-    assert_eq!(front.toggled.get(), 0);
-    let asking = FrameSnapshot {
+    assert_eq!(toggled(), (0, 0));
+    let maximize = FrameSnapshot {
         toggle_maximized: true,
         ..FrameSnapshot::default()
     };
-    front.carry_out(&asking);
-    assert_eq!(front.toggled.get(), 1);
-    // One that says nothing of it does nothing.
-    Fixed.carry_out(&asking);
+    front.carry_out(&maximize);
+    assert_eq!(toggled(), (1, 0));
+    let fullscreen = FrameSnapshot {
+        toggle_fullscreen: true,
+        ..FrameSnapshot::default()
+    };
+    front.carry_out(&fullscreen);
+    assert_eq!(toggled(), (1, 1));
+    // One that says nothing of them does nothing.
+    Fixed.carry_out(&maximize);
+    Fixed.carry_out(&fullscreen);
 }

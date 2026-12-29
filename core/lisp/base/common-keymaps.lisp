@@ -248,6 +248,7 @@ C-j a newline, as in Emacs."
 
 ;; The window the editor is drawn in: the `gui' manual page.
 (define-key nil "M-<f10>" 'toggle-frame-maximized)
+(define-key nil "<f11>" 'toggle-frame-fullscreen)
 
 ;; ---------------------------------------------------------------------------
 ;; C-x: files, buffers, windows and the rest

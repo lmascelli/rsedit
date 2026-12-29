@@ -1237,19 +1237,18 @@ fn the_window_says_it_draws_scaled_text() {
 }
 
 #[test]
-fn a_frame_that_asks_maximizes_the_window_or_gives_it_back_its_size() {
-    let toggled_from = |maximized: bool| {
+fn a_frame_that_asks_changes_the_window_or_gives_it_back_its_size() {
+    // What the window is told by COMMAND, when it is as ON says already.
+    let told = |command: &str, on: bool| {
         let app = app();
         let ctx = egui::Context::default();
         set_up_context(&ctx);
         app.core.declare(WindowFront { ctx: ctx.clone() }.capabilities());
-        app.core.run_named_command("toggle-frame-maximized");
+        app.core.run_named_command(command);
         let mut input = egui::RawInput::default();
-        input
-            .viewports
-            .entry(egui::ViewportId::ROOT)
-            .or_default()
-            .maximized = Some(maximized);
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        window.maximized = Some(on);
+        window.fullscreen = Some(on);
         let output = ctx.run(input, |ctx| {
             let snapshot = frame(&app.core);
             WindowFront { ctx: ctx.clone() }.carry_out(&snapshot);
@@ -1258,14 +1257,16 @@ fn a_frame_that_asks_maximizes_the_window_or_gives_it_back_its_size() {
             .commands
             .clone()
     };
-    assert_eq!(
-        toggled_from(false),
-        [egui::ViewportCommand::Maximized(true)]
-    );
-    assert_eq!(
-        toggled_from(true),
-        [egui::ViewportCommand::Maximized(false)]
-    );
+    for on in [false, true] {
+        assert_eq!(
+            told("toggle-frame-maximized", on),
+            [egui::ViewportCommand::Maximized(!on)]
+        );
+        assert_eq!(
+            told("toggle-frame-fullscreen", on),
+            [egui::ViewportCommand::Fullscreen(!on)]
+        );
+    }
 }
 
 #[test]

@@ -263,6 +263,9 @@ pub struct EditorState<B: BufferTrait> {
     /// to give it back its size: the next snapshot takes it.
     toggle_maximized: Arc<std::sync::atomic::AtomicBool>,
 
+    /// The same for a window that fills the screen.
+    toggle_fullscreen: Arc<std::sync::atomic::AtomicBool>,
+
     /// The buffers whose closing is asking `close-buffer-query-functions` or
     /// running `before-close-hook`: closed again from there, they are not
     /// asked again.

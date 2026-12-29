@@ -29,11 +29,13 @@ pub(super) struct WindowFront {
 
 impl FrontEnd for WindowFront {
     /// Text in cells of any size: a buffer's text scale, `C-x C-+`, is drawn
-    /// with a font as much larger. And a window of its own to maximize.
+    /// with a font as much larger. And a window of its own to maximize
+    /// and to fill the screen with.
     fn capabilities(&self) -> Capabilities {
         Capabilities::default()
             .with_scaled_text(true)
             .with_maximize(true)
+            .with_fullscreen(true)
     }
 
     fn first_size(&self) -> (usize, usize) {
@@ -54,6 +56,13 @@ impl FrontEnd for WindowFront {
         let maximized = self.ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         self.ctx
             .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+    }
+
+    /// From what the system last said of the window, as above.
+    fn toggle_fullscreen(&self) {
+        let fullscreen = self.ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        self.ctx
+            .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
     }
 }
 

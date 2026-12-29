@@ -165,7 +165,7 @@ CUSTOMIZING
         keymaps               how a key becomes a command, and changing one
         which-key             the keys that can follow, listed after a pause
         themes                colours: choosing them, and changing one
-        gui                   the window: its font, its size, maximizing it
+        gui                   the window: its font, its size, the whole screen
         status-line           what the line under a window says
         use-package           when a module is loaded, and how it is set up
         plugins               modules written by others

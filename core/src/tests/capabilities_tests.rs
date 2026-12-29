@@ -33,41 +33,63 @@ mod tests {
     }
 
     #[test]
-    fn a_window_to_maximize_crosses_the_wire_and_is_what_all_have() {
-        let window = Capabilities::default().with_maximize(true);
-        let sent = FromClient::Capabilities(window);
-        assert_eq!(sent_and_read(&sent), Some(sent));
-        assert!(window.common(window).maximize);
-        assert!(!window.common(Capabilities::default()).maximize);
+    fn what_a_window_can_do_crosses_the_wire_and_is_what_all_have() {
+        let none = Capabilities::default();
+        for window in [none.with_maximize(true), none.with_fullscreen(true)] {
+            let sent = FromClient::Capabilities(window);
+            assert_eq!(sent_and_read(&sent), Some(sent));
+            assert_eq!(window.common(window), window);
+            assert_eq!(window.common(none), none);
+        }
     }
 
     #[test]
-    fn maximizing_is_asked_on_one_snapshot_of_a_front_end_that_can() {
-        let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
-        let toggle = || {
-            let form = Parser::new("(toggle-frame-maximized)").next().unwrap();
-            eval(&form, env.clone(), &ctx).unwrap().is_truthy()
-        };
-        let asked = || ctx.snapshot(&env, 80, 24).toggle_maximized;
+    fn a_change_of_the_window_is_asked_on_one_snapshot_of_a_front_end_that_can() {
+        let none = Capabilities::default();
+        // Each command, what lets it ask, what it asks, as maximizing and as
+        // filling the screen, and what it says when it cannot.
+        let commands = [
+            (
+                "(toggle-frame-maximized)",
+                none.with_maximize(true),
+                (true, false),
+                "This front end has no window it can maximize",
+            ),
+            (
+                "(toggle-frame-fullscreen)",
+                none.with_fullscreen(true),
+                (false, true),
+                "This front end has no window that can fill the screen",
+            ),
+        ];
+        for (command, able, asks, refusal) in commands {
+            let (ctx, env) = create_global_env::<GapBuffer>().expect("global env");
+            let toggle = || {
+                let form = Parser::new(command).next().unwrap();
+                eval(&form, env.clone(), &ctx).unwrap().is_truthy()
+            };
+            let asked = || {
+                let frame = ctx.snapshot(&env, 80, 24);
+                (frame.toggle_maximized, frame.toggle_fullscreen)
+            };
+            let nothing = (false, false);
 
-        // One that cannot is not asked, and the user is told.
-        assert!(!toggle());
-        assert!(!asked());
-        assert_eq!(
-            ctx.visible_message(&env).as_deref(),
-            Some("This front end has no window it can maximize")
-        );
+            // One that cannot is not asked, and the user is told.
+            assert!(!toggle());
+            assert_eq!(asked(), nothing);
+            assert_eq!(ctx.visible_message(&env).as_deref(), Some(refusal));
 
-        ctx.set_capabilities(Capabilities::default().with_maximize(true));
-        assert!(!asked(), "nothing was left over");
-        assert!(toggle());
-        assert!(asked());
-        assert!(!asked(), "asked once");
+            ctx.set_capabilities(able);
+            assert_eq!(asked(), nothing, "nothing was left over");
+            assert!(toggle());
+            assert_eq!(asked(), asks);
+            assert_eq!(asked(), nothing, "asked once");
 
-        // Twice before a snapshot is as it was.
-        toggle();
-        toggle();
-        assert!(!asked());
+            // Twice before a snapshot is as it was.
+            toggle();
+            toggle();
+            assert_eq!(asked(), nothing);
+        }
     }
 
     #[test]

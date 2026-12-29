@@ -304,10 +304,12 @@ fn write_capabilities(w: &mut Writer, capabilities: &Capabilities) {
     let Capabilities {
         scaled_text,
         maximize,
+        fullscreen,
     } = capabilities;
-    w.count(2);
+    w.count(3);
     w.u16(SCALED_TEXT).bytes(&[u8::from(*scaled_text)]);
     w.u16(MAXIMIZE).bytes(&[u8::from(*maximize)]);
+    w.u16(FULLSCREEN).bytes(&[u8::from(*fullscreen)]);
 }
 
 /// The code of [`Capabilities::scaled_text`] on the wire, its value one byte,
@@ -316,6 +318,9 @@ const SCALED_TEXT: u16 = 1;
 
 /// The code of [`Capabilities::maximize`], written as [`SCALED_TEXT`] is.
 const MAXIMIZE: u16 = 2;
+
+/// The code of [`Capabilities::fullscreen`], written as [`SCALED_TEXT`] is.
+const FULLSCREEN: u16 = 3;
 
 /// Reads what [`write_capabilities`] wrote: an entry whose code is not known
 /// is skipped, and the capability it stands for stays off.
@@ -327,6 +332,7 @@ fn read_capabilities(r: &mut Reader) -> Result<Capabilities, WireError> {
         match code {
             SCALED_TEXT => capabilities.scaled_text = value == [1],
             MAXIMIZE => capabilities.maximize = value == [1],
+            FULLSCREEN => capabilities.fullscreen = value == [1],
             _ => {}
         }
     }

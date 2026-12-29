@@ -1,5 +1,5 @@
 NAME
-    gui - the window: its font, the room between lines, and maximizing it
+    gui - the window: its font, the room between lines, and its own size
 
 SYNOPSIS
     gui-font-family
@@ -7,6 +7,7 @@ SYNOPSIS
     gui-line-spacing
     (font-family-list &optional MONOSPACED)
     (toggle-frame-maximized)
+    (toggle-frame-fullscreen)
 
 DESCRIPTION
     Started with --gui, the editor draws in a window of its own, and three
@@ -47,20 +48,24 @@ THE SIZE
     `gui-line-spacing' is the room between two lines, in points too: 2 from
     the start, from 0 to 40.
 
-MAXIMIZING THE WINDOW
+MAXIMIZED, OR THE WHOLE SCREEN
     M-<f10> maximizes the window, and gives it back the size it had when it
-    is maximized, by this key or by hand. Where the desktop keeps that key
-    for itself, M-x toggle-frame-maximized does the same. A terminal cannot
-    be asked, and the echo area says so; (frame-capability 'maximize) says
-    from Lisp whether the window can.
+    is maximized, by this key or by hand. <f11> fills the screen with it,
+    without its title or borders, and gives it back its size.
+
+    Where the desktop keeps one of these keys for itself, M-x
+    toggle-frame-maximized and M-x toggle-frame-fullscreen do the same. A
+    terminal cannot be asked, and the echo area says so: its own keys do it.
+    From Lisp, (frame-capability 'maximize) and (frame-capability
+    'fullscreen) say whether the window can.
 
 IN A SESSION
     A window on a session, opened with --attach, follows the settings of the
     session's editor, and looks for the font on its own machine: name in a
     list one that each machine has. See the `server' page.
 
-    M-<f10> maximizes every window attached to the session, and none while a
-    terminal is attached to it too.
+    M-<f10> and <f11> change every window attached to the session, and none
+    while a terminal is attached to it too.
 
 EXAMPLES
     The first there is of three fonts, one for each system:
@@ -80,6 +85,7 @@ EXAMPLES
 
 KEYS
     M-<f10>                 toggle-frame-maximized
+    <f11>                   toggle-frame-fullscreen
 
 SEE ALSO
     rsedit, configuration, themes, text-scale, menus, server

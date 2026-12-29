@@ -2,7 +2,7 @@
 //! declared by the front end when it starts, kept by the editor, and, for a
 //! session, what every client attached can draw. Today text in cells of
 //! another size, a buffer's text scale; and, though nothing is composed for
-//! it, a window of its own to maximize.
+//! it, a window of its own to maximize and to fill the screen with.
 //!
 //! Design: `doc/architettura-editor.typ, <capacita>`.
 
@@ -29,6 +29,12 @@ pub struct Capabilities {
     ///
     /// [`FrameSnapshot::toggle_maximized`]: crate::FrameSnapshot::toggle_maximized
     pub maximize: bool,
+    /// Whether it has a window that can fill the screen, and be given back its
+    /// size, when a frame asks, [`FrameSnapshot::toggle_fullscreen`]. Off, no
+    /// frame asks: `toggle-frame-fullscreen` says that it cannot.
+    ///
+    /// [`FrameSnapshot::toggle_fullscreen`]: crate::FrameSnapshot::toggle_fullscreen
+    pub fullscreen: bool,
 }
 
 impl Capabilities {
@@ -39,6 +45,7 @@ impl Capabilities {
         Capabilities {
             scaled_text: self.scaled_text && other.scaled_text,
             maximize: self.maximize && other.maximize,
+            fullscreen: self.fullscreen && other.fullscreen,
         }
     }
 
@@ -54,5 +61,10 @@ impl Capabilities {
     /// Returns these, with a window to maximize when MAXIMIZE.
     pub fn with_maximize(self, maximize: bool) -> Capabilities {
         Capabilities { maximize, ..self }
+    }
+
+    /// Returns these, with a window that can fill the screen when FULLSCREEN.
+    pub fn with_fullscreen(self, fullscreen: bool) -> Capabilities {
+        Capabilities { fullscreen, ..self }
     }
 }

@@ -121,17 +121,26 @@ fn a_menu_of_the_bar_is_the_sessions_and_runs_there() {
 }
 
 #[test]
-fn the_request_to_maximize_the_window_comes_once() {
-    let (dir, path, ended) = session("maximize");
+fn a_request_to_change_the_window_comes_once() {
+    let (dir, path, ended) = session("window");
     let (remote, woken) = attach(&path);
-    remote.declare(Capabilities::default().with_maximize(true));
+    remote.declare(
+        Capabilities::default()
+            .with_maximize(true)
+            .with_fullscreen(true),
+    );
     until(&remote, &woken, |_| true);
     remote.run_named_command("toggle-frame-maximized");
-    until(&remote, &woken, |frame| frame.toggle_maximized);
+    let frame = until(&remote, &woken, |frame| frame.toggle_maximized);
+    assert!(!frame.toggle_fullscreen);
     assert!(
         !remote.snapshot(0, 0).toggle_maximized,
         "drawn again, the snapshot does not ask again"
     );
+    remote.run_named_command("toggle-frame-fullscreen");
+    let frame = until(&remote, &woken, |frame| frame.toggle_fullscreen);
+    assert!(!frame.toggle_maximized);
+    assert!(!remote.snapshot(0, 0).toggle_fullscreen);
     quit(&remote, &ended);
     let _ = std::fs::remove_dir_all(&dir);
 }

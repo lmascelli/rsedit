@@ -40,6 +40,12 @@ pub trait FrontEnd {
     /// with [`Capabilities::maximize`], or it is never asked.
     fn toggle_maximized(&self) {}
 
+    /// Fills the screen with this front end's window, or gives it back the
+    /// size it had when it does: `toggle-frame-fullscreen`. By default
+    /// nothing, as [`Self::toggle_maximized`]; one that does it says so with
+    /// [`Capabilities::fullscreen`].
+    fn toggle_fullscreen(&self) {}
+
     /// Does what FRAME asks of the front end once, each thing with its own
     /// method here. The loop calls it with every snapshot it takes, one time
     /// each. The clipboard's text and a menu to open stay the loop's, which
@@ -47,6 +53,9 @@ pub trait FrontEnd {
     fn carry_out(&self, frame: &FrameSnapshot) {
         if frame.toggle_maximized {
             self.toggle_maximized();
+        }
+        if frame.toggle_fullscreen {
+            self.toggle_fullscreen();
         }
     }
 

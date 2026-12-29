@@ -531,6 +531,7 @@ impl Backend for Remote {
         shown.clipboard = None;
         shown.menu = None;
         shown.toggle_maximized = false;
+        shown.toggle_fullscreen = false;
         seen.shown = shown;
         drop(seen);
         self.send(FromClient::Ack(number));
