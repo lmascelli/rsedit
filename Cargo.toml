@@ -11,6 +11,9 @@ rsedit_core = { path = "./core" }
 crossterm = { version = "*", features = ["use-dev-tty"] }
 eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 fontdb = "0.23"
+# Only with the feature of the same name. Without huge pages, which Linux would
+# give it from the start: twice the memory of an editor that does nothing.
+mimalloc = { version = "0.1", default-features = false, features = ["no_thp"], optional = true }
 ttf-parser = "0.25"
 
 [features]
@@ -20,6 +23,10 @@ embedded-agents = []
 # Machine code for the Lisp functions made with defkernel: about five
 # megabytes more in the executable. The agents never have it.
 native-kernels = ["rsedit_core/native-kernels"]
+# mimalloc for the memory of the whole editor, in place of the system's own
+# allocator. It is written in C, and the build needs a C compiler. It is the
+# executable's alone: the core, risp and the agents never have it.
+mimalloc = ["dep:mimalloc"]
 
 [profile.release]
 opt-level = 3

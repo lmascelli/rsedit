@@ -68,25 +68,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # mimalloc dove lo si è misurato, su Linux; altrove l'allocatore del
+        # sistema.
         include:
           - runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             rustflags: ""
+            features: embedded-agents,native-kernels,mimalloc
           # Eseguibile statico, senza dipendenza da glibc: per le macchine
           # Linux vecchie. Non può caricare le librerie grafiche, quindi
           # funziona solo nel terminale.
           - runner: ubuntu-22.04
             target: x86_64-unknown-linux-musl
             rustflags: ""
+            features: embedded-agents,native-kernels,mimalloc
           - runner: windows-2022
             target: x86_64-pc-windows-msvc
             rustflags: "-C target-feature=+crt-static"
+            features: embedded-agents,native-kernels
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             rustflags: ""
+            features: embedded-agents,native-kernels
           - runner: macos-15
             target: aarch64-apple-darwin
             rustflags: ""
+            features: embedded-agents,native-kernels
 
     defaults:
       run:
@@ -95,6 +102,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       RUSTFLAGS: ${{ matrix.rustflags }}
+      FEATURES: ${{ matrix.features }}
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -135,24 +143,26 @@ jobs:
               output.write("RELEASE_LABEL=" + label + "\n")
           PY
 
+      # musl-tools ha il compilatore C per musl, che mimalloc vuole.
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
+          sudo apt-get install --no-install-recommends -y musl-tools \
             pkg-config libxkbcommon-dev libwayland-dev libx11-dev \
             libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev
 
-      # Con il compilatore dei kernel, come l'eseguibile. Su Windows solo i
-      # suoi test e quelli del pty, che la compilazione incrociata non prova:
-      # che un programma parta davvero su una ConPTY.
+      # Con il compilatore dei kernel, come l'eseguibile, e su Linux con il
+      # suo allocatore. Su Windows solo i test del compilatore e quelli del
+      # pty, che la compilazione incrociata non prova: che un programma parta
+      # davvero su una ConPTY.
       - name: Run workspace tests
         env:
           NO_COLOR: ""
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            cargo test --locked --workspace --features native-kernels \
-              --target "$TARGET"
+            cargo test --locked --workspace \
+              --features native-kernels,mimalloc --target "$TARGET"
           elif [ "$RUNNER_OS" = Windows ]; then
             cargo test --locked -p rsedit_core --features native-kernels \
               --target "$TARGET" -- pty_tests kernel_tests
@@ -204,7 +214,7 @@ jobs:
         run: |
           cargo build --locked --release \
             --target "$TARGET" --bin rsedit \
-            --features embedded-agents,native-kernels
+            --features "$FEATURES"
 
       - name: Create and verify archive
         run: |

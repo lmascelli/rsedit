@@ -853,6 +853,21 @@ chiudono nulla; le altre varianti, più rare, con il loro nome.
   una funzione se ne vanno con lei. `eval_file` valuta alla radice
   (`top_level`), da dovunque venga la chiamata: un modulo caricato da una
   funzione, o con `M-:`, definisce ciò che definirebbe `init.lisp`.
++ *L'allocatore lo sceglie l'eseguibile, e mimalloc è una sua feature.* Le
+  righe, i nomi e le liste del Lisp sono molti pezzi piccoli di memoria, e con
+  l'allocatore del sistema chiederli e renderli pesa. Con `mimalloc`, su
+  Linux, 300.000 liste si creano in 140 ms invece di 235, e `file-index` di
+  50.000 file ne prende 2,5 invece di 6. Nell'eseguibile statico, che senza ha
+  l'allocatore di musl, le liste ne prendono 160 invece di 245, e con un file
+  di 20 MB aperto invece di 750. Il costo: un compilatore C, 170 KB di
+  eseguibile, e la memoria: da 2 a 3 MB per un editor fermo, da 9 a 19 con un
+  file di 20 MB; e quella liberata resta in parte all'editor, come con glibc,
+  mentre musl la rende. È spenta per default, e la accende il rilascio dove la
+  si è misurata, su Linux. Sta in `main.rs`: `rsedit_core` e risp vanno con
+  qualunque allocatore, e `rsedit-agent` si compila senza. `no_thp` toglie le
+  pagine da 2 MB, che mimalloc chiede subito a Linux e che raddoppiavano la
+  memoria di un editor fermo. Scartato: jemalloc, che con il Lisp va circa lo
+  stesso ma non si compila per Windows con MSVC.
 
 == Il ciclo degli eventi della TUI <ciclo-tui>
 
@@ -12423,7 +12438,8 @@ metterlo dentro un altro: prima gli agenti, poi l'editor.
   cargo-zigbuild, esegue lo script e carica `target/agents` come artefatto.
   Il job `build` lo aspetta (`needs: agents`), lo scarica in
   `target/agents` e compila con `--features embedded-agents,native-kernels`
-  (per la seconda, @kernel-compilati). Sui runner
+  (per la seconda, @kernel-compilati), e su Linux anche con `mimalloc`
+  (@decisioni-avvio). Sui runner
   macOS e Windows esegue una volta con `--print-env` l'agente del proprio
   sistema, copiato con il bit di esecuzione e con `.exe`; nel passo
   dell'archivio controlla `SHA256SUMS` e confronta `rsedit --agents` con
