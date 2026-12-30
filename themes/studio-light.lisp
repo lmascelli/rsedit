@@ -1,0 +1,66 @@
+;;; studio-light --- Studio workbench for rsedit
+;;; (FACE FOREGROUND BACKGROUND ATTRIBUTES)
+
+(put 'studio-light-theme 'faces
+     '(;; Editor
+       (default                 "#242424" "#ffffff" nil)
+       (region                  nil       "#add6ff" nil)
+       (hl-line                 nil       "#f1f3f5" nil)
+       (minibuffer-prompt       "#005fb8" nil       ("bold"))
+       (fill-column-indicator   "#d4d4d4" nil       nil)
+       (truncation-indicator    "#666666" nil       nil)
+
+       ;; Gutter, status line and tabs
+       (line-number             "#646e78" nil       nil)
+       (line-number-current     "#202020" nil       nil)
+       (mode-line               "#ffffff" "#006fba" nil)
+       (mode-line-inactive      "#454545" "#e5e5e5" nil)
+       (mode-line-buffer        "#ffffff" nil       ("bold"))
+       (mode-line-mode          "#ffffff" nil       nil)
+       (mode-line-position      "#ffffff" nil       nil)
+       (mode-line-project       "#ffffff" nil       nil)
+       (mode-line-findings      "#ffffff" nil       nil)
+       (window-separator        "#c8c8c8" nil       nil)
+       (tab-bar                 "#505050" "#f3f3f3" nil)
+       (tab-bar-tab             "#202020" "#ffffff" ("bold"))
+       (tab-bar-tab-inactive    "#555555" "#ececec" nil)
+
+       ;; Menus
+       (menu                    "#333333" "#f3f3f3" nil)
+       (menu-selected           "#ffffff" "#0060a8" nil)
+       (menu-disabled           "#696969" "#f3f3f3" nil)
+
+       ;; Syntax
+       (keyword                 "#0000ff" nil       nil)
+       (type                    "#006f68" nil       nil)
+       (function                "#795e26" nil       nil)
+       (builtin                 "#812b91" nil       nil)
+       (string                  "#a31515" nil       nil)
+       (comment                 "#008000" nil       nil)
+       (doc-comment             "#008000" nil       nil)
+       (attribute               "#001080" nil       nil)
+       (preprocessor            "#af00db" nil       nil)
+       (error                   "#bf1616" nil       ("bold"))
+
+       ;; Search, diagnostics and previews
+       (replace-match           "#282000" "#ffcf66" nil)
+       (lazy-highlight          nil       "#ffedb5" nil)
+       (isearch-current         "#282000" "#ffcf66" ("bold"))
+       (show-paren-match        nil       "#d8edd6" ("bold"))
+       (show-paren-mismatch     "#ffffff" "#bf2626" ("bold"))
+       (trailing-whitespace     nil       "#ffd6d6" nil)
+       (results-here            nil       "#d6ebff" nil)
+       (results-target          nil       "#f1f3f5" nil)
+       (finding-error           "#bf1616" nil       ("underline"))
+       (finding-error-sign      "#bf1616" nil       ("bold"))
+       (finding-warning         "#865800" nil       ("underline"))
+       (finding-warning-sign    "#865800" nil       ("bold"))
+       (finding-info            "#005fb8" nil       ("underline"))
+       (finding-info-sign       "#005fb8" nil       ("bold"))
+       (finding-hint            "#646e78" nil       ("underline"))
+       (finding-hint-sign       "#646e78" nil       ("bold"))
+       (preview                 "#666666" nil       ("italic"))
+       (completion-match        "#005fb8" nil       ("bold"))
+       (completion-annotation   "#666666" nil       nil)
+       (manpage-bold            "#795e26" nil       ("bold"))
+       (manpage-underline       "#006f68" nil       ("underline"))))

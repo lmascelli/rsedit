@@ -2313,7 +2313,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 [[package]]
 name = "risp"
 version = "0.2.0"
-source = "git+https://github.com/lmascelli/risp.git?branch=main#2620a9705f236078e8a857f796c5cdaa063f2b22"
+source = "git+https://github.com/lmascelli/risp.git?branch=main#65b8dade88bc5d48f1a6defcace47827c78a8808"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -2333,7 +2333,7 @@ dependencies = [
 
 [[package]]
 name = "rsedit"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "crossterm",
  "eframe",

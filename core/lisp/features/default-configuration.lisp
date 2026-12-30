@@ -260,6 +260,7 @@
     :commands compilation-recompile
     :autoload compile-buffer-file)
   (use-package project
+    :defer 0.1
     :bind (("C-x p f" . project-find-file) ("C-x p g" . project-grep)
            ("C-x p G" . project-grep-regexp) ("C-x p r" . project-find-recent-file)
            ("C-x p l" . project-findings) ("C-x p c" . project-compile)
