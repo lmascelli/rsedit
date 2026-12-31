@@ -10084,7 +10084,7 @@ mai attraverso il disco. `EditorState::locate` fa tutto il resto.
   #node(13.4cm, 0.8cm, 4.6cm, 0.9cm, [`Known`: nessun disco], fill: paper)
   #node(7.4cm, 2.4cm, 3.6cm, 0.9cm, [già fuori, o \ `CLIMBS` fuori?])
   #node(13.4cm, 2.4cm, 4.6cm, 0.9cm, [`Unanswered`: subito], fill: paper)
-  #node(7.4cm, 4.2cm, 3.6cm, 1.1cm, [thread `locate` \ (`spawn_work`)])
+  #node(7.4cm, 4.2cm, 3.6cm, 1.1cm, [thread `locate-N` \ (`spawn_work`)])
   #node(13.4cm, 3.8cm, 4.6cm, 0.7cm, [entro l'attesa: `Known`], fill: paper)
   #node(13.4cm, 4.8cm, 4.6cm, 0.7cm, [oltre: `Unanswered`], fill: paper)
   #node(2.2cm, 4.2cm, 3.6cm, 1.1cm, [al ritorno: registra \ se `generation` è la stessa], fill: paper)
@@ -10112,7 +10112,10 @@ mai attraverso il disco. `EditorState::locate` fa tutto il resto.
   non accumula thread, per quante volte lo si interroghi. Un thread appeso su
   una `stat` resta nel registro del WorkManager, che lo segnala dopo
   `stuck-step` e lo abbandona allo `shutdown`; uno fermato con `cancel` esce
-  alla directory seguente e non registra nulla.
+  alla directory seguente e non registra nulla. Ogni risalita ha un nome suo,
+  `locate-N`: avviare un lavoro con un nome in uso ferma quello che lo aveva
+  (@thread-dedicati), e una domanda annullerebbe la precedente ancora fuori.
+  Per la stessa ragione una visita dell'indice (@indice-file) è `file-index-N`.
 - *Dimenticare è esplicito.* `forget_located` toglie le risposte delle domande
   partite da una directory o da sotto --- creare o cancellare un nome in una
   directory cambia la risposta solo per quelle ---, oppure tutte, e sposta
@@ -10172,7 +10175,7 @@ allora; alla fine ordina tutto.
   #node(2.2cm, 0.8cm, 3.6cm, 0.9cm, [`file_index(radice, regole)`], fill: accent.lighten(85%))
   #node(7.4cm, 0.8cm, 3.6cm, 0.9cm, [visita dovuta? \ al più `WALKS` fuori])
   #node(13.4cm, 0.8cm, 4.6cm, 0.9cm, [copia di `paths` e stato: subito], fill: paper)
-  #node(7.4cm, 2.8cm, 3.6cm, 1.1cm, [thread `file-index` \ (`spawn_work`)])
+  #node(7.4cm, 2.8cm, 3.6cm, 1.1cm, [thread `file-index-N` \ (`spawn_work`)])
   #node(13.4cm, 2.8cm, 4.6cm, 1.1cm, [prima visita: ogni blocco \ si aggiunge a `paths`], fill: paper)
   #node(7.4cm, 4.7cm, 3.6cm, 0.9cm, [`walk` finita])
   #node(13.4cm, 4.7cm, 4.6cm, 0.9cm, [la lista ordinata sostituisce \ `paths`, se il numero è lo stesso], fill: paper)
@@ -15515,6 +15518,18 @@ usa l'indice del nucleo (@indice-file).
   c'è, non si corregge per accordarsi a ciò che ci si aspettava. Un file
   cancellato durante la lettura si salta, come fa l'agente su un'altra
   macchina: in una directory di file temporanei succede di continuo.
++ *Un elenco lungo si disegna a pezzi.* Una riga costa più di mille unità di
+  carburante, e un comando ne ha dieci milioni: 7 300 voci lo esaurivano.
+  `dired--render` disegna le prime `dired--rows-at-once` e un timer a zero
+  secondi chiama `dired--draw-more` per le altre, tra un comando e l'altro e
+  ogni volta con il carburante di un comando. Ciò che resta sta nel buffer
+  (`dired--undrawn`), con le larghezze e lo stile del primo pezzo; un disegno
+  nuovo annulla il timer, e un testo cambiato da altri ferma il seguito. Il
+  punto aspetta sull'intestazione, dove nessun tasto agisce su un file,
+  finché la sua riga non c'è. Costa un `wdired` che deve aspettare l'elenco
+  intero. Scartato: alleggerire la riga, che sposta soltanto il limite, dato
+  che ogni `concat` si paga a carattere; alzare `command-fuel`, che è una
+  scelta dell'utente e terrebbe ferma la tastiera.
 + *Un buffer di elenco.* Una directory aperta in un'altra finestra sarebbe un
   secondo elenco nello stesso buffer: si apre qui. `o` riusa la finestra in cui
   ha aperto l'ultimo file.

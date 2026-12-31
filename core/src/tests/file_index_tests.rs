@@ -525,6 +525,23 @@ fn the_same_directory_under_other_rules_is_another_index() {
 }
 
 #[test]
+fn a_walk_does_not_stop_that_of_another_index() {
+    let tree = Tree::new();
+    for n in 0..200 {
+        tree.file(&format!("many/d{n:03}/f"), "");
+    }
+    tree.file("one/f", "");
+    let (ctx, env) = editor();
+    let many = format!("(file-index {:?})", tree.path("many"));
+    run(&ctx, &env, &many);
+    run(&ctx, &env, &format!("(file-index {:?})", tree.path("one")));
+    until_no_walk_is_out(&ctx);
+    // One stopped half way answers `walking': the question starts it again.
+    let found = answer(&run(&ctx, &env, &many));
+    assert_eq!((found.0.as_str(), found.1.len()), ("complete", 200));
+}
+
+#[test]
 fn forgetting_a_directory_drops_only_the_indexes_in_it_or_under_it() {
     let tree = Tree::new();
     tree.file("in/deep/x", "").file("out/y", "");

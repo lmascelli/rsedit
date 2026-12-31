@@ -300,10 +300,17 @@ mod tests {
                 told.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
         });
-        // Still running once it has spoken, so that only the line itself can
-        // have told the host -- the end of the thread tells it too.
+        // It speaks when the test says so, not after a time a loaded machine
+        // may take to compose the frame. Still running once it has spoken, so
+        // that only the line itself can have told the host -- the end of the
+        // thread tells it too.
+        let go = std::env::temp_dir().join(format!("rsedit-shell-go-{}", std::process::id()));
+        let _ = std::fs::remove_file(&go);
         let name = started(
-            r#"(shell-command-start "sleep 0.3; echo late; sleep 30")"#,
+            &format!(
+                r#"(shell-command-start "until [ -e '{}' ]; do sleep 0.02; done; echo late; sleep 30")"#,
+                go.display()
+            ),
             &env,
             &ctx,
         );
@@ -318,12 +325,15 @@ mod tests {
                 .is_none_or(|wait| wait > soon),
             "nothing has been said yet, so nothing is due"
         );
+        std::fs::write(&go, "").unwrap();
         // The whole line: the command at the top says `late' too.
         shows(&ctx, &name, "\nlate\n");
-        assert!(
-            told.load(std::sync::atomic::Ordering::SeqCst) > before,
-            "the host was told"
-        );
+        // The line is in the buffer a moment before the host is told of it.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while told.load(std::sync::atomic::Ordering::SeqCst) == before {
+            assert!(Instant::now() < deadline, "the host was not told");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert!(
             ctx.next_redraw_in(&env, &frame)
                 .is_some_and(|wait| wait <= soon),
@@ -331,6 +341,7 @@ mod tests {
         );
         run(&format!(r#"(stop-worker "{name}")"#), &env, &ctx);
         settle(&ctx);
+        let _ = std::fs::remove_file(&go);
     }
 
     // ----------------------------------------------------------------

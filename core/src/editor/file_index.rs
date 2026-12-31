@@ -194,7 +194,9 @@ impl<B: BufferTrait> EditorState<B> {
     fn start_walk(&self, key: (String, Rules), number: u64, wanted: Arc<AtomicBool>, shows: bool) {
         let walking = key.clone();
         let (host, there) = self.host_of(&key.0);
-        let started = self.spawn_work("file-index", move |state, stop, _| {
+        // A name of its own, as a climb of `EditorState::locate` has: a walk
+        // must not stop that of another index.
+        let started = self.spawn_work(&format!("file-index-{number}"), move |state, stop, _| {
             let began = Instant::now();
             let keep_going = || wanted.load(Ordering::Relaxed) && !stop.is_cancelled();
             let mut show = |batch: &[Arc<str>]| {

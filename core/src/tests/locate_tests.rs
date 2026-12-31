@@ -271,6 +271,33 @@ fn a_disk_that_does_not_answer_costs_one_wait_and_its_answer_is_kept_when_it_com
 }
 
 #[test]
+fn a_climb_does_not_stop_the_one_before_it() {
+    let tree = Tree::new();
+    tree.touch("m-slow");
+    let (ctx, _env) = create_global_env::<GapBuffer>().unwrap();
+    let slow = tree.question("outer/inner/leaf", "m-slow");
+    let (release, disk) = stalled();
+    assert_eq!(
+        ctx.locate(slow.clone(), Duration::from_millis(5), disk),
+        Located::Unanswered
+    );
+    assert_eq!(
+        ctx.locate(
+            tree.question("outer", "m-none"),
+            Duration::from_secs(60),
+            there
+        ),
+        Located::Known(None)
+    );
+    drop(release);
+    until_no_climb_is_out(&ctx);
+    assert_eq!(
+        ctx.locate(slow, Duration::ZERO, |_: &Path| panic!("it was remembered")),
+        Located::Known(Some(crate::paths::as_directory(&tree.path("")))),
+    );
+}
+
+#[test]
 fn no_more_climbs_than_the_limit_are_out_at_once() {
     let tree = Tree::new();
     let (ctx, _env) = create_global_env::<GapBuffer>().unwrap();

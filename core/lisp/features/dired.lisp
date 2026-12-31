@@ -216,15 +216,19 @@ for deletion stay flagged."
     (setq dired--marks (reverse kept))
     (dired-refresh)))
 
-(defun dired--render (directory entries anchor fallback)
-  "Build the text and all field offsets together before replacing the view.
-Each pair of ranges describes permissions (optional) and name, in characters."
-  (let* ((detailed (not (eq dired-listing-style 'compact)))
-         (header (concat (dired--one-line directory) ":\n  ..\n"))
-         (pos (length header)) (line 3) (found nil) (lines nil) (fields nil) (icons nil)
-         (widths nil))
+(defvar dired--rows-at-once 1000
+  "How many entries are drawn before the keys typed meanwhile are looked at.")
+
+;; What draws the rest of a listing with more entries than that.
+(setq dired--timer nil)
+
+(defun dired--rows (directory entries pos widths)
+  "The rows of ENTRIES, the first of which begins at POS, as (TEXT FIELDS ICONS).
+FIELDS has for each entry the ranges of its permissions, or nil, and of its
+name, in characters; ICONS has pairs of a position and what is shown there.
+WIDTHS is the answer of `dired--owner-widths' for the whole listing."
+  (let ((detailed (not (eq dired-listing-style 'compact))) (lines nil) (fields nil) (icons nil))
     (when detailed (require 'dired-details))
-    (when (eq dired-listing-style 'long) (setq widths (dired--owner-widths entries)))
     (when dired-show-icons (require 'dired-icons))
     (dolist (entry entries)
       (let* ((name (car entry)) (display (dired--one-line name))
@@ -247,26 +251,90 @@ Each pair of ranges describes permissions (optional) and name, in characters."
         ;; buffer column, even when inserting at the very start of a name.
         (when dired-show-icons
           (setq icons (cons (cons (- start 1) (dired--icon entry)) icons)))
-        (when (equal anchor name) (setq found line))
         (setq fields (cons (list mode (list start (+ start (length display)))) fields)
-              lines (cons text lines) pos (+ pos (length text)) line (+ line 1))))
-    (let ((text (concat header (string-join (reverse lines) ""))))
-      (set-buffer-read-only nil)
-      (unwind-protect
-          (progn
-            (clear-virtual-text 'dired-icon)
-            (clear-buffer)
-            (insert text)
-            (dolist (icon (reverse icons))
-              (make-virtual-text (car icon) (cdr icon) 'default 0 'dired-icon))
-            (set-buffer-directory directory)
-            (buffer-put 'dired--directory directory)
-            (buffer-put 'dired--entries entries)
-            (buffer-put 'dired--fields (reverse fields))
-            (buffer-put 'dired--tick (buffer-modified-tick))
-            (set-buffer-modified-p nil))
-        (set-buffer-read-only t)))
-    (goto-line (or found (min fallback (- line 1))))))
+              lines (cons text lines) pos (+ pos (length text)))))
+    (list (string-join (reverse lines) "") (reverse fields) (reverse icons))))
+
+(defun dired--append (rows)
+  "Add ROWS, an answer of `dired--rows', at the end of the listing."
+  (goto-char (point-max))
+  (insert (car rows))
+  (dolist (icon (nth 2 rows))
+    (make-virtual-text (car icon) (cdr icon) 'default 0 'dired-icon))
+  (buffer-put 'dired--fields (append (buffer-get 'dired--fields) (nth 1 rows))))
+
+(defun dired--render (directory entries anchor fallback)
+  "Replace the view with ENTRIES, those of DIRECTORY. Point goes to the entry
+called ANCHOR or, without it, to the line FALLBACK.
+
+Of many entries only the first are drawn here, and `dired--draw-more' adds the
+others: drawing a row spends fuel, and a command has only so much."
+  (let* ((header (concat (dired--one-line directory) ":\n  ..\n"))
+         (found (and anchor (seq-position (mapcar 'car entries) anchor)))
+         (line (if found (+ found 3) (min fallback (+ (length entries) 2))))
+         (widths (when (eq dired-listing-style 'long)
+                   (require 'dired-details)
+                   (dired--owner-widths entries)))
+         (first (seq-take entries dired--rows-at-once))
+         ;; Before the view is touched, so that an error leaves it as it was.
+         (rows (dired--rows directory first (length header) widths))
+         (rest (nthcdr (length first) entries))
+         (drawn (+ (length first) 2)))
+    (when dired--timer (cancel-timer dired--timer) (setq dired--timer nil))
+    (set-buffer-read-only nil)
+    (unwind-protect
+        (progn
+          (clear-virtual-text 'dired-icon)
+          (clear-buffer)
+          (insert header)
+          (set-buffer-directory directory)
+          (buffer-put 'dired--directory directory)
+          (buffer-put 'dired--entries entries)
+          (buffer-put 'dired--fields nil)
+          (dired--append rows)
+          (buffer-put 'dired--tick (buffer-modified-tick))
+          (set-buffer-modified-p nil))
+      (set-buffer-read-only t))
+    ;; On the header, where no key acts on a file, until the line is drawn.
+    (goto-line (if (> line drawn) 1 line))
+    (buffer-put 'dired--undrawn
+                (and rest (list rest drawn widths dired-listing-style
+                                (and (> line drawn) line))))
+    (when rest (setq dired--timer (run-with-timer 0 nil 'dired--draw-more)))))
+
+(defun dired--draw-more ()
+  "Draw the next rows of the listing, then come back for the others."
+  (setq dired--timer nil)
+  (when (member dired-buffer-name (all-buffer-names))
+    (with-current-buffer dired-buffer-name
+      (lambda ()
+        (let ((undrawn (buffer-get 'dired--undrawn)) (tick (buffer-get 'dired--tick)))
+          ;; Not after a text somebody else has changed.
+          (when (and undrawn (or (null tick) (equal tick (buffer-modified-tick))))
+            (apply 'dired--draw-rows undrawn)
+            (when tick (buffer-put 'dired--tick (buffer-modified-tick)))))))))
+
+(defun dired--draw-rows (entries drawn widths style line)
+  "Add the first of ENTRIES below the DRAWN lines of the listing, in STYLE and
+WIDTHS, and go to LINE if it is one of them and point still waits for it."
+  (let* ((outer dired-listing-style) (here (point))
+         (next (seq-take entries dired--rows-at-once))
+         (rest (nthcdr (length next) entries))
+         (now (+ drawn (length next)))
+         (reached (and line (<= line now))))
+    (unwind-protect
+        (progn
+          ;; Closing the sidebar changes it, and the listing keeps its own.
+          (setq dired-listing-style style)
+          (set-buffer-read-only nil)
+          (dired--append (dired--rows (dired--directory) next (point-max) widths))
+          (set-buffer-modified-p nil))
+      (set-buffer-read-only t)
+      (setq dired-listing-style outer))
+    (goto-char here)
+    (when (and reached (= (line-number-at-point) 1)) (goto-line line))
+    (buffer-put 'dired--undrawn (and rest (list rest now widths style (if reached nil line))))
+    (when rest (setq dired--timer (run-with-timer 0 nil 'dired--draw-more)))))
 
 (defun dired--read-directory (directory anchor fallback)
   "Keep the last good listing on errors, including errors from remote hosts."
@@ -946,7 +1014,9 @@ files go, and without one they go after it. What it prints is shown as by
 (defcommand wdired-change-to-wdired-mode () nil
   "Edit names in place. Finish with C-c C-c or discard with C-c C-k."
   (require 'wdired)
-  (wdired--begin))
+  (if (buffer-get 'dired--undrawn)
+      (message "Still listing %s: try again in a moment" (dired--directory))
+      (wdired--begin)))
 
 (define-key 'dired-mode "(" 'dired-hide-details-mode)
 (define-key 'dired-mode "s" 'dired-sort-toggle)

@@ -541,6 +541,12 @@ mod tests {
         0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
     }
 
+    /// The contrast of two colours, from 1 to 21, as defined by WCAG 2.
+    fn contrast(one: Color, other: Color) -> f64 {
+        let (one, other) = (luminance(one), luminance(other));
+        (one.max(other) + 0.05) / (one.min(other) + 0.05)
+    }
+
     #[test]
     fn shipped_themes_keep_text_legible_and_marks_distinct() {
         let (ctx, env) = editor_with_modules();
@@ -597,14 +603,53 @@ mod tests {
                     );
                     continue;
                 }
-                let fg = luminance(style.fg.or(page.fg).expect("foreground"));
-                let bg = luminance(style.bg.or(page.bg).expect("background"));
-                let contrast = (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+                let contrast = contrast(
+                    style.fg.or(page.fg).expect("foreground"),
+                    style.bg.or(page.bg).expect("background"),
+                );
                 assert!(
                     contrast >= 4.5,
                     "{name}: {} has contrast {contrast:.3}",
                     face.name()
                 );
+            }
+        }
+    }
+
+    /// A part of the status line is drawn on the line of its window, the
+    /// selected one's or another's: a colour that reads on one of them may not
+    /// on the other. Three is what WCAG asks of the parts of an interface.
+    #[test]
+    fn every_shipped_theme_keeps_the_parts_of_both_mode_lines_legible() {
+        let (ctx, env) = editor_with_modules();
+        for name in run("(available-themes)", &env, &ctx).iter() {
+            let LispExp::String(name) = name else {
+                panic!("expected a theme name")
+            };
+            if name.as_str() == "monochrome" {
+                continue;
+            }
+            run(&format!("(select-theme {name:?})"), &env, &ctx);
+            let theme = ctx.theme();
+            for line in [Face::MODE_LINE, Face::MODE_LINE_INACTIVE] {
+                for part in [
+                    Face::MODE_LINE_BUFFER,
+                    Face::MODE_LINE_MODE,
+                    Face::MODE_LINE_POSITION,
+                    Face::MODE_LINE_PROJECT,
+                    Face::MODE_LINE_FINDINGS,
+                ] {
+                    let mut style = theme.style(line);
+                    style.merge(theme.style(part));
+                    let contrast =
+                        contrast(style.fg.expect("foreground"), style.bg.expect("background"));
+                    assert!(
+                        contrast >= 3.0,
+                        "{name}: {} on {} has contrast {contrast:.3}",
+                        part.name(),
+                        line.name()
+                    );
+                }
             }
         }
     }

@@ -1947,6 +1947,142 @@ mod tests {
         );
     }
 
+    // ---------------- many entries ----------------
+
+    /// A listing of FILES files, `f-00` and so on, drawn ten entries at a time.
+    fn many(name: &str, files: usize) -> (Ctx, Arc<Env<Ctx>>, Sandbox) {
+        let (ctx, env) = with_defaults();
+        let sandbox = Sandbox::new(name);
+        for n in 0..files {
+            sandbox.file(&format!("f-{n:02}"), "");
+        }
+        eval_str(
+            &format!(
+                r#"(setq dired-listing-style 'compact dired-show-icons nil dired--rows-at-once 10)
+                   (dired "{}")"#,
+                sandbox.lisp()
+            ),
+            &env,
+            &ctx,
+        )
+        .expect("listing");
+        (ctx, env, sandbox)
+    }
+
+    fn now(src: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> LispExp<Ctx> {
+        eval_str(src, env, ctx).unwrap_or_else(|why| panic!("evaluating {src}: {why:?}"))
+    }
+
+    fn text_now(env: &Arc<Env<Ctx>>, ctx: &Ctx) -> String {
+        string_of(&now("(buffer-string)", env, ctx))
+    }
+
+    /// Runs the timers due until the listing is whole.
+    fn drawn(env: &Arc<Env<Ctx>>, ctx: &Ctx) {
+        for _ in 0..200 {
+            if now("(buffer-get 'dired--undrawn dired-buffer-name)", env, ctx).is_nil() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            ctx.tick(env);
+        }
+        panic!("the listing was never whole");
+    }
+
+    #[test]
+    fn a_long_listing_is_drawn_in_pieces_and_ends_whole() {
+        let (ctx, env, _sandbox) = many("pieces", 35);
+        assert_eq!(text_now(&env, &ctx).lines().count(), 12, "the first ten");
+        drawn(&env, &ctx);
+        let text = text_now(&env, &ctx);
+        let names: Vec<&str> = text.lines().skip(2).map(str::trim).collect();
+        let expected: Vec<String> = (0..35).map(|n| format!("f-{n:02}")).collect();
+        assert_eq!(names, expected);
+        assert_eq!(
+            now(
+                "(list (line-number-at-point) (buffer-modified-p))",
+                &env,
+                &ctx
+            ),
+            now("(list 2 nil)", &env, &ctx)
+        );
+        // What Wdired edits is where each name is, in every piece.
+        assert!(
+            now(
+                "(equal (mapcar (lambda (f) (buffer-substring (car (nth 1 f)) (nth 1 (nth 1 f))))
+                                (buffer-get 'dired--fields))
+                        (mapcar 'car (dired--entries)))",
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+    }
+
+    #[test]
+    fn reading_a_long_listing_again_goes_back_to_the_file_once_it_is_drawn() {
+        let (ctx, env, _sandbox) = many("again", 35);
+        drawn(&env, &ctx);
+        now("(goto-line 30) (dired-refresh)", &env, &ctx);
+        assert!(
+            now("(dired--name-here)", &env, &ctx).is_nil(),
+            "on no file until its line is there"
+        );
+        drawn(&env, &ctx);
+        assert_eq!(string_of(&now("(dired--name-here)", &env, &ctx)), "f-27");
+    }
+
+    #[test]
+    fn point_and_marks_stay_where_they_are_put_while_the_rest_is_drawn() {
+        let (ctx, env, sandbox) = many("moved", 35);
+        drawn(&env, &ctx);
+        now(
+            "(goto-line 30) (dired-refresh) (goto-line 5) (dired-mark)",
+            &env,
+            &ctx,
+        );
+        drawn(&env, &ctx);
+        assert_eq!(string_of(&now("(dired--name-here)", &env, &ctx)), "f-03");
+        assert_eq!(
+            now("(dired--marked dired-marker-char)", &env, &ctx),
+            LispExp::proper_list(vec![LispExp::string(sandbox.native("f-02"))])
+        );
+        assert_eq!(text_now(&env, &ctx).lines().nth(4), Some("* f-02"));
+    }
+
+    #[test]
+    fn another_directory_takes_the_place_of_a_listing_half_drawn() {
+        let (ctx, env, _sandbox) = many("left", 35);
+        let other = Sandbox::new("left-for");
+        other.file("only", "");
+        now(&format!(r#"(dired "{}")"#, other.lisp()), &env, &ctx);
+        drawn(&env, &ctx);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        ctx.tick(&env);
+        let text = text_now(&env, &ctx);
+        assert_eq!(text.lines().skip(2).collect::<Vec<_>>(), ["  only"]);
+    }
+
+    #[test]
+    fn wdired_waits_for_the_whole_listing() {
+        let (ctx, env, _sandbox) = many("wdired", 35);
+        now("(wdired-change-to-wdired-mode)", &env, &ctx);
+        assert_eq!(
+            now("(major-mode)", &env, &ctx),
+            LispExp::symbol("dired-mode".into())
+        );
+        assert!(
+            ctx.get_echo_message()
+                .contains("Still listing")
+        );
+        drawn(&env, &ctx);
+        now("(wdired-change-to-wdired-mode)", &env, &ctx);
+        assert_eq!(
+            now("(major-mode)", &env, &ctx),
+            LispExp::symbol("wdired-mode".into())
+        );
+    }
+
     // ---------------- one-key answers ----------------
 
     #[test]

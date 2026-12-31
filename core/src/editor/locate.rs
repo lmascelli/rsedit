@@ -53,6 +53,8 @@ pub(crate) struct Locate {
 struct LocateState {
     answers: HashMap<Question, Option<String>>,
     climbing: HashSet<Question>,
+    /// How many climbs have started: what tells one's thread from another's.
+    started: u64,
     /// Moved by every forgetting: a climb that started before one does not
     /// record what it found.
     generation: u64,
@@ -161,7 +163,7 @@ impl<B: BufferTrait> EditorState<B> {
         enum Start {
             Known(Option<String>),
             Refused,
-            Climb(u64),
+            Climb { number: u64, generation: u64 },
         }
         let start = self.locate.with(|state| {
             if let Some(answer) = state.answers.get(&question) {
@@ -170,17 +172,23 @@ impl<B: BufferTrait> EditorState<B> {
                 Start::Refused
             } else {
                 state.climbing.insert(question.clone());
-                Start::Climb(state.generation)
+                state.started += 1;
+                Start::Climb {
+                    number: state.started,
+                    generation: state.generation,
+                }
             }
         });
-        let generation = match start {
+        let (number, generation) = match start {
             Start::Known(answer) => return Located::Known(answer),
             Start::Refused => return Located::Unanswered,
-            Start::Climb(generation) => generation,
+            Start::Climb { number, generation } => (number, generation),
         };
         let (answered, answer) = std::sync::mpsc::sync_channel(1);
         let asked = question.clone();
-        let started = self.spawn_work("locate", move |state, stop, _| {
+        // A name of its own: work started under a name in use stops what ran
+        // under it, and a climb must not stop the one before it.
+        let started = self.spawn_work(&format!("locate-{number}"), move |state, stop, _| {
             let found = disk.climb(&asked, &|| !stop.is_cancelled());
             state.locate.with(|locate| {
                 locate.climbing.remove(&asked);

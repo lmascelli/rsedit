@@ -246,6 +246,11 @@ FINDING A FILE ANYWHERE
     then is offered once that walk has ended.
 
 LIMITS
+    A directory with more than a thousand entries is listed a thousand at
+    a time, the first at once and the others between one key and the next.
+    Until its line is there, the file g goes back to leaves the cursor on
+    the first line, and C-x C-q says that the listing is not finished.
+
     The sidebar cannot be opened while a prompt or a list at the bottom of
     the frame, as grep's, is open; one closed meanwhile comes back after
     it. Opening it gives the windows new ids. A saved desktop holds an
