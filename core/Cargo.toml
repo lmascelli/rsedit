@@ -7,6 +7,8 @@ edition = "2024"
 # Risp compiles the functions of defkernel into machine code, with Cranelift.
 # Without it they are interpreted.
 native-kernels = ["risp/native-kernels"]
+# Risp makes mimalloc the allocator of the whole program.
+mimalloc = ["risp/mimalloc"]
 
 [dependencies]
 risp = { git = "https://github.com/lmascelli/risp.git", branch = "main" }

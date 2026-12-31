@@ -853,21 +853,25 @@ chiudono nulla; le altre varianti, più rare, con il loro nome.
   una funzione se ne vanno con lei. `eval_file` valuta alla radice
   (`top_level`), da dovunque venga la chiamata: un modulo caricato da una
   funzione, o con `M-:`, definisce ciò che definirebbe `init.lisp`.
-+ *L'allocatore lo sceglie l'eseguibile, e mimalloc è una sua feature.* Le
-  righe, i nomi e le liste del Lisp sono molti pezzi piccoli di memoria, e con
++ *L'allocatore si sceglie compilando, con la feature `mimalloc`.* Le righe,
+  i nomi e le liste del Lisp sono molti pezzi piccoli di memoria, e con
   l'allocatore del sistema chiederli e renderli pesa. Con `mimalloc`, su
   Linux, 300.000 liste si creano in 140 ms invece di 235, e `file-index` di
   50.000 file ne prende 2,5 invece di 6. Nell'eseguibile statico, che senza ha
-  l'allocatore di musl, le liste ne prendono 160 invece di 245, e con un file
-  di 20 MB aperto invece di 750. Il costo: un compilatore C, 170 KB di
-  eseguibile, e la memoria: da 2 a 3 MB per un editor fermo, da 9 a 19 con un
-  file di 20 MB; e quella liberata resta in parte all'editor, come con glibc,
-  mentre musl la rende. È spenta per default, e la accende il rilascio dove la
-  si è misurata, su Linux. Sta in `main.rs`: `rsedit_core` e risp vanno con
-  qualunque allocatore, e `rsedit-agent` si compila senza. `no_thp` toglie le
-  pagine da 2 MB, che mimalloc chiede subito a Linux e che raddoppiavano la
-  memoria di un editor fermo. Scartato: jemalloc, che con il Lisp va circa lo
-  stesso ma non si compila per Windows con MSVC.
+  l'allocatore di musl, le liste ne prendono 160 invece di 245, e 170 invece di
+  800 mentre un lavoro di sfondo legge ancora un file di 20 MB: musl ha un lock
+  solo per tutti i thread. La memoria liberata torna al sistema in un paio di
+  secondi, mentre glibc la tiene. Il costo: un compilatore C, 170 KB di
+  eseguibile e, per un editor fermo, da 2 a 3 MB di memoria, che con un file di
+  20 MB non si vedono più. È spenta per default, e la accende il rilascio dove
+  la si è misurata, su Linux. È una feature di risp, che dichiara l'allocatore
+  di tutto il programma e di mimalloc ha la versione e le opzioni; rsedit gliela
+  passa come `native-kernels`, e con lei girano anche i test di `rsedit_core`.
+  In cambio mimalloc si compila due volte, perché usa risp anche lo script di
+  compilazione di `rsedit_core`. `rsedit-agent`, che si compila da solo, non
+  l'ha. Scartato: dichiararlo in `main.rs`, che ogni altro programma con risp
+  dovrebbe ripetere; e jemalloc, che con il Lisp va circa lo stesso ma non si
+  compila per Windows con MSVC.
 
 == Il ciclo degli eventi della TUI <ciclo-tui>
 

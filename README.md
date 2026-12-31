@@ -124,11 +124,11 @@ cargo build --release --features mimalloc
 
 On Linux, building lists takes from a fifth to a third less time, and the
 static executable gains the most. An editor that does nothing takes from 2 to
-3 MB more, and one with a file of 20 MB open from 9 to 19. mimalloc is written
-in C: the build needs a C compiler, and for the static executable `musl-gcc`,
-of the package `musl-tools`. The release archives for Linux have this feature
-too. Those for macOS and Windows, where nobody has measured it, have the
-system's allocator.
+3 MB more; one with a large file open takes no more. mimalloc is written in C:
+the build needs a C compiler, and for the static executable `musl-gcc`, of the
+package `musl-tools`. The release archives for Linux have this feature too.
+Those for macOS and Windows, where nobody has measured it, have the system's
+allocator.
 
 ## Documentation
 

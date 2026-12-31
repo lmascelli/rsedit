@@ -2331,13 +2331,14 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 [[package]]
 name = "risp"
 version = "0.2.0"
-source = "git+https://github.com/lmascelli/risp.git?branch=main#65b8dade88bc5d48f1a6defcace47827c78a8808"
+source = "git+https://github.com/lmascelli/risp.git?branch=main#e192fc6831c8ea67584c731ff6b7e5b4e8661d21"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
  "cranelift-jit",
  "cranelift-module",
  "cranelift-native",
+ "mimalloc",
 ]
 
 [[package]]
@@ -2356,7 +2357,6 @@ dependencies = [
  "crossterm",
  "eframe",
  "fontdb",
- "mimalloc",
  "rsedit_core",
  "ttf-parser",
 ]

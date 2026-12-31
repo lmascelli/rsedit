@@ -33,13 +33,6 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// (`doc/architettura-editor.typ, <gap-buffer-utf8>`).
 type BufferType = Utf8GapBuffer;
 
-/// With the feature `mimalloc`, where the memory of the whole editor comes
-/// from. An allocator is the executable's to choose: the core and risp work
-/// with any.
-#[cfg(feature = "mimalloc")]
-#[global_allocator]
-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
 /// The agents this executable carries, for the other machines: the table
 /// `build.rs` writes from `target/agents`.
 #[cfg(feature = "embedded-agents")]
