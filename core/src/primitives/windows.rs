@@ -295,6 +295,46 @@ primitive!(window_list, args, _env, ctx, {
     ))
 });
 
+pub const SET_WINDOW_SCROLL_GROUP_DOC: &str = "(set-window-scroll-group WINDOW GROUP): Make \
+         WINDOW, the focused one when nil, scroll together with the other windows of GROUP, a \
+         symbol, or alone when GROUP is nil, and return t, or nil when there is no such tiled \
+         window. Whenever one of them scrolls, the others show the same row at the top, a wrapped \
+         line counted as one, and the same column at the left. A window leaves the group while it \
+         shows another buffer.\n\n\
+         Example:\n\
+         (dolist (window (window-list)) (set-window-scroll-group window 'my-pair))";
+
+primitive!(set_window_scroll_group, args, _env, ctx, {
+    if args.len() != 2 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 2,
+            got: args.len(),
+        });
+    }
+    let window = window_arg(args, 0)?.unwrap_or_else(|| ctx.get_focused_window_id());
+    let group = args::optional_name(args.get(1), "Symbol naming a group, or nil")?;
+    Ok(ELispExp::boolean(
+        ctx.set_window_scroll_group(window, group),
+    ))
+});
+
+pub const WINDOW_SCROLL_GROUP_DOC: &str = "(window-scroll-group &optional WINDOW): Return the \
+         group WINDOW, the focused one by default, scrolls with, as a symbol, or nil when it \
+         scrolls alone. See `set-window-scroll-group'.";
+
+primitive!(window_scroll_group, args, _env, ctx, {
+    if args.len() > 1 {
+        return Err(EvalError::WrongNumberOfArguments {
+            expected: 1,
+            got: args.len(),
+        });
+    }
+    let window = window_arg(args, 0)?.unwrap_or_else(|| ctx.get_focused_window_id());
+    Ok(ctx
+        .window_scroll_group(window)
+        .map_or_else(ELispExp::nil, ELispExp::symbol))
+});
+
 pub const WINDOW_HISTORY_DOC: &str = "(window-history &optional WINDOW): Return the names of \
          the buffers WINDOW, the focused one by default, showed before the one it shows, the \
          most recent first: at most 16, none twice, never the one it shows, and none closed \
@@ -741,6 +781,16 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("window-buffer", window_buffer, WINDOW_BUFFER_DOC);
     into.function("window-list", window_list, WINDOW_LIST_DOC);
     into.function("window-history", window_history, WINDOW_HISTORY_DOC);
+    into.function(
+        "set-window-scroll-group",
+        set_window_scroll_group,
+        SET_WINDOW_SCROLL_GROUP_DOC,
+    );
+    into.function(
+        "window-scroll-group",
+        window_scroll_group,
+        WINDOW_SCROLL_GROUP_DOC,
+    );
     into.function(
         "make-floating-window",
         make_floating_window,

@@ -8,6 +8,7 @@
 //! Design: `doc/architettura-editor.typ, <password>`.
 #[cfg(test)]
 mod tests {
+    use crate::buffer::coding::Coding;
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
     use crate::feature::minibuffer::PROMPT_BUFFER;
@@ -107,7 +108,17 @@ mod tests {
         assert_eq!(secret.reveal(), "password");
         secret.delete(4, 0);
         assert_eq!(secret.reveal(), "word");
-        assert_eq!(secret.bytes_with("\n"), b"word\n");
+        assert_eq!(
+            secret.bytes_with("\n", Coding::Utf8).as_deref(),
+            Some(&b"word\n"[..])
+        );
+        let accented = Secret::from_text("caf\u{e9}");
+        assert_eq!(
+            accented.bytes_with("", Coding::Windows1252).as_deref(),
+            Some(&b"caf\xe9"[..])
+        );
+        let greek = Secret::from_text("\u{3b1}");
+        assert!(greek.bytes_with("", Coding::Windows1252).is_none());
         assert_eq!(format!("{secret:?}"), "Secret(4 characters)");
         // Growing past the room it started with keeps the text whole.
         let long: String = std::iter::repeat_n('x', 1000).collect();

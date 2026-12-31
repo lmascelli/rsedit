@@ -61,4 +61,45 @@
        (show-paren-mismatch nil nil ("bold" "underline" "reverse"))
        (trailing-whitespace nil nil ("reverse"))
        (preview            nil nil ("italic"))
-       (completion-annotation nil nil ("italic"))))
+       (completion-annotation nil nil ("italic"))
+
+       ;; Diffs: the sign before each line says what was added and what removed
+       (diff-added         nil nil ("bold"))
+       (diff-removed       nil nil ("italic"))
+       (diff-changed       nil nil ("underline"))
+       (diff-refine-added  nil nil ("bold" "reverse"))
+       (diff-refine-removed nil nil ("reverse"))
+       (diff-header        nil nil ("italic"))
+       (diff-file-header   nil nil ("bold"))
+       (diff-hunk-header   nil nil ("underline"))
+       (diff-function      nil nil ("italic"))
+
+       ;; Two texts side by side: the sign in the margin says which lines differ
+       (compare-removed    nil nil nil)
+       (compare-added      nil nil nil)
+       (compare-removed-word nil nil ("underline" "bold"))
+       (compare-added-word nil nil ("underline" "bold"))
+       (compare-filler     nil nil nil)
+
+       ;; A repository: titles, the branch, the one it follows, hashes
+       (git-section        nil nil ("bold"))
+       (git-branch         nil nil ("bold"))
+       (git-remote         nil nil ("italic"))
+       (git-hash           nil nil ("underline"))
+       (git-commit-long    nil nil ("underline"))
+
+       ;; The history of a repository: tags, and when and by whom a commit was made
+       (git-tag            nil nil ("bold" "underline"))
+       (git-date           nil nil ("italic"))
+       (git-author         nil nil nil)
+
+       ;; The heading over the lines a commit has written
+       (git-blame          nil nil ("italic" "underline"))
+
+       ;; A conflict: the lines around its two versions, the two, what was there before
+       (conflict-mark      nil nil ("bold" "underline"))
+       (conflict-upper     nil nil nil)
+       (conflict-lower     nil nil nil)
+       (conflict-base      nil nil ("italic"))
+       (conflict-upper-word nil nil ("bold" "reverse"))
+       (conflict-lower-word nil nil ("bold" "reverse"))))

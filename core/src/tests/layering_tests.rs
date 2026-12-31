@@ -26,6 +26,7 @@ mod tests {
     /// Every file under `text/`.
     const TEXT: &[(&str, &str)] = &[
         ("text/mod.rs", include_str!("../text/mod.rs")),
+        ("text/compare.rs", include_str!("../text/compare.rs")),
         ("text/fill.rs", include_str!("../text/fill.rs")),
         ("text/isearch.rs", include_str!("../text/isearch.rs")),
         ("text/kill_ring.rs", include_str!("../text/kill_ring.rs")),
@@ -50,6 +51,7 @@ mod tests {
     /// Every file under `host/`.
     const HOST: &[(&str, &str)] = &[
         ("host/mod.rs", include_str!("../host/mod.rs")),
+        ("host/attributes.rs", include_str!("../host/attributes.rs")),
         ("host/disk.rs", include_str!("../host/disk.rs")),
         ("host/ignore.rs", include_str!("../host/ignore.rs")),
         ("host/local.rs", include_str!("../host/local.rs")),
@@ -131,6 +133,7 @@ mod tests {
         ("agent/hello.rs", include_str!("../agent/hello.rs")),
         ("agent/ops.rs", include_str!("../agent/ops.rs")),
         ("agent/processes.rs", include_str!("../agent/processes.rs")),
+        ("agent/versions.rs", include_str!("../agent/versions.rs")),
         ("agent/watch.rs", include_str!("../agent/watch.rs")),
         ("agent/writer.rs", include_str!("../agent/writer.rs")),
     ];
@@ -213,6 +216,7 @@ mod tests {
             "buffer/gap_buffer.rs",
             include_str!("../buffer/gap_buffer.rs"),
         ),
+        ("buffer/io_status.rs", include_str!("../buffer/io_status.rs")),
         ("buffer/mark.rs", include_str!("../buffer/mark.rs")),
         ("buffer/markers.rs", include_str!("../buffer/markers.rs")),
         ("buffer/overlay.rs", include_str!("../buffer/overlay.rs")),
@@ -286,6 +290,7 @@ mod tests {
         ("ui/dialog.rs", include_str!("../ui/dialog.rs")),
         ("ui/echo_area.rs", include_str!("../ui/echo_area.rs")),
         ("ui/faces.rs", include_str!("../ui/faces.rs")),
+        ("ui/fill_column.rs", include_str!("../ui/fill_column.rs")),
         ("ui/findings.rs", include_str!("../ui/findings.rs")),
         ("ui/frame.rs", include_str!("../ui/frame.rs")),
         ("ui/front_end.rs", include_str!("../ui/front_end.rs")),
@@ -293,11 +298,16 @@ mod tests {
         ("ui/layout.rs", include_str!("../ui/layout.rs")),
         ("ui/menu.rs", include_str!("../ui/menu.rs")),
         ("ui/mode_line.rs", include_str!("../ui/mode_line.rs")),
+        (
+            "ui/scroll_groups.rs",
+            include_str!("../ui/scroll_groups.rs"),
+        ),
         ("ui/tab_bar.rs", include_str!("../ui/tab_bar.rs")),
         ("ui/terminal.rs", include_str!("../ui/terminal.rs")),
         ("ui/text_scale.rs", include_str!("../ui/text_scale.rs")),
         ("ui/window_font.rs", include_str!("../ui/window_font.rs")),
         ("ui/visibility.rs", include_str!("../ui/visibility.rs")),
+        ("ui/visual_lines.rs", include_str!("../ui/visual_lines.rs")),
         ("ui/width.rs", include_str!("../ui/width.rs")),
         ("ui/windows.rs", include_str!("../ui/windows.rs")),
     ];
@@ -522,7 +532,9 @@ mod tests {
                 .lines()
                 .filter(|line| {
                     let line = line.trim();
-                    (line.starts_with("mod ") || line.starts_with("pub mod "))
+                    ["mod ", "pub mod ", "pub(crate) mod "]
+                        .iter()
+                        .any(|start| line.starts_with(start))
                         && line.ends_with(';')
                         && line != "mod tests;"
                         && !sub_directories

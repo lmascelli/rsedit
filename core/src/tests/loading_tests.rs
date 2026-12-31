@@ -1188,6 +1188,75 @@ mod tests {
     }
 
     #[test]
+    fn the_default_init_loads_git_changes_with_the_first_file_in_a_repository() {
+        let sandbox = Sandbox::new("git-changes-first-file");
+        std::fs::create_dir_all(sandbox.0.join("repository/.git")).expect("a repository");
+        let outside = sandbox.file("outside.txt", "").join("outside.txt");
+        let inside = sandbox.file("repository/a.txt", "").join("a.txt");
+        let (ctx, env) = default_init_editor();
+        run(DEFAULT_INIT_LISP, &env, &ctx);
+        let waits = r#"(memq 'default-configuration--in-repository
+                             (car (hook-functions "find-file-hook")))"#;
+        let loaded = |file: &Path| {
+            let path = file.display().to_string();
+            run(&format!("(find-file {path:?})"), &env, &ctx);
+            // The file is shown first.
+            assert!(run("(featurep 'git-changes)", &env, &ctx).is_nil());
+            while ctx.tick(&env) {}
+            run("(featurep 'git-changes)", &env, &ctx).is_truthy()
+        };
+        assert!(!loaded(&outside));
+        assert!(run(waits, &env, &ctx).is_truthy());
+        assert!(loaded(&inside));
+        assert!(run(waits, &env, &ctx).is_nil(), "it is done once");
+    }
+
+    #[test]
+    fn the_default_init_loads_the_modules_of_git_whichever_comes_first() {
+        let modules = ["git", "git-diff", "git-commit", "git-branch", "git-log"];
+        for first in modules {
+            let (ctx, env) = default_init_editor();
+            run(DEFAULT_INIT_LISP, &env, &ctx);
+            let before = ctx.get_logs().len();
+            run(&format!("(require '{first})"), &env, &ctx);
+            for module in modules {
+                assert!(
+                    run(&format!("(featurep '{module})"), &env, &ctx).is_truthy(),
+                    "{module} after {first}"
+                );
+            }
+            let mut said = ctx.get_logs().split_off(before);
+            said.retain(|line| line.contains("[ERROR]"));
+            assert!(said.is_empty(), "{first}: {said:?}");
+        }
+    }
+
+    #[test]
+    fn the_default_init_loads_conflicts_with_the_first_file_that_has_one() {
+        let sandbox = Sandbox::new("conflicts-first-file");
+        let marked = "1\n<<<<<<< a\n2\n=======\n3\n>>>>>>> b\n";
+        std::fs::create_dir_all(sandbox.0.join("repository/.git")).expect("a repository");
+        let whole = sandbox.file("whole.txt", "1\n").join("whole.txt");
+        let outside = sandbox.file("outside.txt", marked).join("outside.txt");
+        let inside = sandbox.file("repository/a.txt", marked).join("a.txt");
+        let (ctx, env) = default_init_editor();
+        run(DEFAULT_INIT_LISP, &env, &ctx);
+        let on = |file: &Path| {
+            let path = file.display().to_string();
+            run(&format!("(find-file {path:?})"), &env, &ctx);
+            run("(featurep 'conflicts)", &env, &ctx).is_truthy()
+                && run("(minor-mode-p 'conflicts-mode)", &env, &ctx).is_truthy()
+        };
+        assert!(!on(&whole));
+        assert!(on(&outside));
+        // What is offered once it is settled is a matter of git.
+        let next = "(run-hook-with-args-until-success \"conflicts-settled-functions\")";
+        assert!(run(next, &env, &ctx).is_nil());
+        assert!(on(&inside));
+        assert!(run(next, &env, &ctx).is_truthy());
+    }
+
+    #[test]
     fn every_shipped_module_is_declared_by_the_default_init_and_kept_by_kind() {
         let mut required = default_modules();
         required.sort();

@@ -63,4 +63,47 @@
        (completion-match        "#18a3ff" nil       ("bold"))
        (completion-annotation   "#858585" nil       nil)
        (manpage-bold            "#dcdcaa" nil       ("bold"))
-       (manpage-underline       "#4ec9b0" nil       ("underline"))))
+       (manpage-underline       "#4ec9b0" nil       ("underline"))
+
+       ;; Diffs: lines added and removed, the words changed in them, the headers
+       (diff-added              "#73c991" nil       nil)
+       (diff-removed            "#f14c4c" nil       nil)
+       (diff-changed            "#cca700" nil       nil)
+       (diff-refine-added       "#1e1e1e" "#73c991" nil)
+       (diff-refine-removed     "#1e1e1e" "#f14c4c" nil)
+       (diff-header             "#929aa5" nil       nil)
+       (diff-file-header        "#d4d4d4" nil       ("bold"))
+       (diff-hunk-header        "#4ec9b0" nil       nil)
+       (diff-function           "#569cd6" nil       nil)
+
+       ;; Two texts side by side: a tint of the page under the lines that differ,
+       ;; a stronger one under their words
+       (compare-removed         nil       "#402525" nil)
+       (compare-added           nil       "#2c3930" nil)
+       (compare-removed-word    nil       "#6a2f2f" nil)
+       (compare-added-word      nil       "#3d5c47" nil)
+       (compare-filler          "#64686f" nil       nil)
+
+       ;; A repository: titles, the branch, the one it follows, hashes
+       (git-section             "#d4d4d4" nil       ("bold"))
+       (git-branch              "#4ec9b0" nil       ("bold"))
+       (git-remote              "#73c991" nil       nil)
+       (git-hash                "#cca700" nil       nil)
+       (git-commit-long         "#cca700" nil       ("underline"))
+
+       ;; The history of a repository: tags, and when and by whom a commit was made
+       (git-tag                 "#cca700" nil       ("bold"))
+       (git-date                "#929aa5" nil       nil)
+       (git-author              "#569cd6" nil       nil)
+
+       ;; The heading over the lines a commit has written
+       (git-blame               "#929aa5" "#27323b" nil)
+
+       ;; A conflict: the lines around its two versions, a tint of the page under each
+       ;; and a stronger one under their words, and what was there before them
+       (conflict-mark           "#d4d4d4" "#45484c" ("bold"))
+       (conflict-upper          nil       "#27323b" nil)
+       (conflict-lower          nil       "#3a3419" nil)
+       (conflict-base           nil       "#2c2d2e" nil)
+       (conflict-upper-word     nil       "#324b60" nil)
+       (conflict-lower-word     nil       "#5d4f13" nil)))

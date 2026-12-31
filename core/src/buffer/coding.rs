@@ -170,6 +170,16 @@ pub fn decode(bytes: &[u8]) -> (String, Coding, Eol) {
     (text, coding, eol)
 }
 
+/// Returns BYTES as text in CODING, their line ends as they are, with what is
+/// not UTF-8 replaced in the two UTF-8 codings: what a program prints, which
+/// comes in pieces and is refused for nothing.
+pub fn decode_lossy(bytes: &[u8], coding: Coding) -> String {
+    match coding {
+        Coding::Utf8 | Coding::Utf8WithSignature => String::from_utf8_lossy(bytes).into_owned(),
+        Coding::Windows1252 => bytes.iter().map(|&byte| from_windows_1252(byte)).collect(),
+    }
+}
+
 /// Returns BYTES as text in CODING, and how their lines end, as [`decode`]
 /// does; `None` when they are not in CODING, which only the two UTF-8
 /// codings can say. A signature is taken off when there is one.
@@ -263,7 +273,7 @@ fn from_windows_1252(byte: u8) -> char {
 }
 
 /// Returns the byte Windows-1252 gives C, if it has one.
-fn to_windows_1252(c: char) -> Option<u8> {
+pub(crate) fn to_windows_1252(c: char) -> Option<u8> {
     match u32::from(c) {
         // The same as Latin-1, and as Unicode's first 256 code points.
         code @ (0x00..=0x7F | 0xA0..=0xFF) => u8::try_from(code).ok(),

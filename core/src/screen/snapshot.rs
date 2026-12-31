@@ -626,15 +626,21 @@ fn read_face(r: &mut Reader) -> Result<Face, WireError> {
 fn write_cell(w: &mut Writer, cell: &GutterCell) {
     w.text(&cell.text);
     write_face(w, cell.face);
-    write_option(w, cell.sign.as_ref(), |w, sign| write_face(w, *sign));
+    for sign in &cell.signs {
+        write_option(w, sign.as_ref(), |w, sign| write_face(w, *sign));
+    }
 }
 
 fn read_cell(r: &mut Reader) -> Result<GutterCell, WireError> {
-    Ok(GutterCell {
+    let mut cell = GutterCell {
         text: r.text()?,
         face: read_face(r)?,
-        sign: read_option(r, read_face)?,
-    })
+        ..GutterCell::default()
+    };
+    for sign in &mut cell.signs {
+        *sign = read_option(r, read_face)?;
+    }
+    Ok(cell)
 }
 
 /// Writes a highlight but its row, which the caller writes or implies.

@@ -67,7 +67,10 @@ mod tests {
             .map(|row| GutterCell {
                 text: format!("{:>3}", row + 1),
                 face: Face::LINE_NUMBER,
-                sign: (row == 1).then_some(Face::FINDING_ERROR_SIGN),
+                signs: [
+                    (row == 1).then_some(Face::FINDING_ERROR_SIGN),
+                    (row == 2).then_some(Face::STRING),
+                ],
             })
             .collect();
         view.highlights.push(Highlight {

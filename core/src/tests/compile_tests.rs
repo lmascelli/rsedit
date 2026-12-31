@@ -1159,7 +1159,7 @@ mod tests {
         let red = ctx.with_buffer(&build, |buf| {
             buf.overlays.iter().any(|o| {
                 (o.start, o.end) == (warning, warning + 8)
-                    && o.style.is_some_and(|style| style.fg == Some(Color::Indexed(1)))
+                    && o.look.style.is_some_and(|style| style.fg == Some(Color::Indexed(1)))
             })
         });
         assert_eq!(red, Some(true), "{text:?}");

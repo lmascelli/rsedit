@@ -5,6 +5,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <processi-dialoganti>`.
 use super::*;
+use crate::buffer::coding::Coding;
 use crate::host::process::Process;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -38,6 +39,15 @@ pub(crate) enum Form {
     Lines,
     /// A message at a time, each framed by a `Content-Length` header.
     Messages,
+}
+
+/// How what a process prints becomes text, and what is written to it bytes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reading {
+    /// How its output is cut; its input is framed when that is messages.
+    pub(crate) form: Form,
+    /// The coding of its output and of its input.
+    pub(crate) coding: Coding,
 }
 
 /// How a process is, as `process-status` says it.
@@ -87,7 +97,7 @@ struct Inbox {
 /// Lisp runs.
 pub(crate) struct Exchange {
     process: Process,
-    form: Form,
+    reading: Reading,
     inbox: Mutex<Inbox>,
     /// Signalled when a delivery leaves the queue, for the readers waiting
     /// for room.
@@ -105,11 +115,11 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Exchange {
     /// Returns the exchange of PROCESS, running, whose input INPUT writes and
-    /// whose output is cut by FORM.
-    pub(crate) fn new(process: Process, input: SyncSender<Vec<u8>>, form: Form) -> Self {
+    /// whose output is read as READING says.
+    pub(crate) fn new(process: Process, input: SyncSender<Vec<u8>>, reading: Reading) -> Self {
         Self {
             process,
-            form,
+            reading,
             inbox: Mutex::new(Inbox::default()),
             room: Condvar::new(),
             input: Mutex::new(Some(input)),
@@ -123,9 +133,9 @@ impl Exchange {
         &self.process
     }
 
-    /// Returns how the process's output is cut.
-    pub(crate) fn form(&self) -> Form {
-        self.form
+    /// Returns how the process is read and written to.
+    pub(crate) fn reading(&self) -> Reading {
+        self.reading
     }
 
     /// Queues DELIVERY, waiting while the queue is full, and returns whether

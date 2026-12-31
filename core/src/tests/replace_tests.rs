@@ -63,7 +63,7 @@ mod tests {
         ctx.with_current_buffer(|buf| {
             buf.overlays
                 .iter()
-                .filter(|o| o.face == crate::ui::Face::REPLACE_MATCH)
+                .filter(|o| o.look.face == Some(crate::ui::Face::REPLACE_MATCH))
                 .map(|o| (o.start, o.end))
                 .collect()
         })

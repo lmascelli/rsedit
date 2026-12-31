@@ -1,11 +1,12 @@
-//! Overlays from Lisp: a face on a span of text, for what a mode's patterns
-//! cannot say, as a search's matches or a diagnostic. An overlay is, with
-//! virtual text, a position the buffer keeps and the two doors move; the
-//! table is [`crate::buffer::overlay`].
+//! Overlays from Lisp: a face on a span of text, or a sign in the margin
+//! beside it, for what a mode's patterns cannot say, as a search's matches or
+//! a diagnostic. An overlay is, with virtual text, a position the buffer keeps
+//! and the two doors move; the table is [`crate::buffer::overlay`].
 //!
 //! Design: `doc/architettura-editor.typ, <mark-overlay>`.
 use super::*;
-use crate::ui::Face;
+use crate::buffer::overlay::{Look, Sign};
+use crate::ui::{Face, width};
 use std::sync::Arc;
 
 /// The category an overlay made without one belongs to.
@@ -22,31 +23,76 @@ fn position<B: BufferTrait>(exp: &ELispExp<B>) -> Result<usize, EvalError<Editor
     }
 }
 
-pub const MAKE_OVERLAY_DOC: &str = "(make-overlay START END FACE &optional PRIORITY CATEGORY): \
-         Draw the text between START and END of the current buffer in FACE, and return a handle \
-         to the overlay, or nil when the span is empty. Of two that overlap, the one with the \
-         higher PRIORITY shows, 0 unless given. CATEGORY is a symbol naming whatever made it, \
-         `overlay' unless given, for `remove-overlays'.\n\n\
+/// Returns the face EXP names.
+fn face<B: BufferTrait>(exp: &ELispExp<B>) -> Result<Face, EvalError<EditorState<B>>> {
+    match exp {
+        ELispExp::Symbol(name) | ELispExp::String(name) => Ok(Face::intern(name)),
+        other => Err(EvalError::WrongArgumentType {
+            expected: "Symbol naming a face".into(),
+            got: other.clone(),
+        }),
+    }
+}
+
+/// Returns the sign EXP asks for, a string of one character one cell wide, or
+/// a list of one and a face; by itself in FACE, or in the face of the line
+/// numbers when the overlay has none.
+fn sign<B: BufferTrait>(
+    exp: &ELispExp<B>,
+    face: Option<Face>,
+) -> Result<Sign, EvalError<EditorState<B>>> {
+    let refused = || EvalError::WrongArgumentType {
+        expected: "a sign: a string of one character, one cell wide, or (STRING FACE)".into(),
+        got: exp.clone(),
+    };
+    let (text, face) = match exp {
+        ELispExp::String(text) => (text.clone(), face.unwrap_or(Face::LINE_NUMBER)),
+        ELispExp::Cons(_) | ELispExp::Form(_) => {
+            let items: Vec<ELispExp<B>> = exp.iter().collect();
+            let [ELispExp::String(text), named] = items.as_slice() else {
+                return Err(refused());
+            };
+            (text.clone(), self::face(named)?)
+        }
+        _ => return Err(refused()),
+    };
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(ch), None) if !ch.is_control() && width::char_cells(ch) == 1 => Ok(Sign { ch, face }),
+        _ => Err(refused()),
+    }
+}
+
+/// The keywords `make-overlay` takes.
+const MAKE_OVERLAY_KEYWORDS: [&str; 2] = [":extend", ":sign"];
+
+pub const MAKE_OVERLAY_DOC: &str = "(make-overlay START END FACE &optional PRIORITY CATEGORY \
+         &key :extend :sign): Draw the text between START and END of the current buffer in FACE, \
+         or as it is when nil, and return a handle to the overlay, or nil when the span is empty. \
+         Of two that overlap, the one with the higher PRIORITY shows, 0 unless given. CATEGORY is \
+         a symbol naming whatever made it, for `remove-overlays'. :extend t draws FACE to the \
+         window's edge on each line covered to its end. :sign is a character for the margin \
+         beside each line covered, as a string or (STRING FACE).\n\n\
          Example:\n\
-         (make-overlay (point) (+ (point) 10) 'error 5 'my-marks)";
+         (make-overlay (point) (+ (point) 10) 'error 5 'my-marks :sign \"!\")";
 
 primitive!(make_overlay, args, _env, ctx, {
-    if args.len() < 3 || args.len() > 5 {
-        return Err(EvalError::WrongNumberOfArguments {
-            expected: 3,
-            got: args.len(),
-        });
-    }
+    let (args, keywords) = args::with_keywords("make-overlay", args, 3, 5, &MAKE_OVERLAY_KEYWORDS)?;
     let start = position(&args[0])?;
     let end = position(&args[1])?;
-    let face = match &args[2] {
-        ELispExp::Symbol(name) | ELispExp::String(name) => Face::intern(name),
-        other => {
-            return Err(EvalError::WrongArgumentType {
-                expected: "Symbol naming a face".into(),
-                got: other.clone(),
-            });
-        }
+    let face = if args[2].is_nil() {
+        None
+    } else {
+        Some(self::face(&args[2])?)
+    };
+    let look = Look {
+        face,
+        style: None,
+        extend: keywords.get(":extend").is_some_and(|value| !value.is_nil()),
+        sign: match keywords.get(":sign") {
+            Some(exp) if !exp.is_nil() => Some(sign(exp, face)?),
+            _ => None,
+        },
     };
     let priority = match args.get(3) {
         None => 0,
@@ -76,7 +122,7 @@ primitive!(make_overlay, args, _env, ctx, {
     let made = ctx.with_current_buffer_mut(|buf| {
         let limit = buf.text.len();
         buf.overlays
-            .add(start.min(limit), end.min(limit), face, priority, category)
+            .add_look(start.min(limit), end.min(limit), look, priority, category)
     });
     Ok(match made {
         Some(id) => ELispExp::number(id as f64),
@@ -150,7 +196,7 @@ primitive!(overlays_at, args, _env, ctx, {
 });
 
 pub const OVERLAY_FACE_DOC: &str = "(overlay-face HANDLE): Return the face the overlay HANDLE \
-         names is drawn in, as a symbol, or nil when there is no such overlay.\n\n\
+         names is drawn in, as a symbol, or nil when it has none or there is no such overlay.\n\n\
          Example:\n\
          (mapcar 'overlay-face (overlays-at (point)))";
 
@@ -168,7 +214,8 @@ primitive!(overlay_face, args, _env, ctx, {
         buf.overlays
             .iter()
             .find(|overlay| overlay.id == id)
-            .map(|overlay| overlay.face.name())
+            .and_then(|overlay| overlay.look.face)
+            .map(|face| face.name())
     });
     Ok(match face {
         Some(name) => ELispExp::symbol(name.to_string()),

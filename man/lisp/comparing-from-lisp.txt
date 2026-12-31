@@ -1,0 +1,100 @@
+NAME
+    comparing-from-lisp - what differs between two texts, from Lisp
+
+SYNOPSIS
+    (compare-texts OLD NEW &optional UNIT &key :ignore-space :ignore-case)
+
+DESCRIPTION
+    `compare-texts' says what one text has in place of what another has:
+    the lines that changed between two versions of a file, or the words
+    that changed in a line. It runs no other program, and reads a buffer as
+    it is, saved or not.
+
+    OLD and NEW are each a string, the text itself, or a list that names a
+    buffer: ("notes.txt") for all of it, or for the part it is narrowed to,
+    and ("notes.txt" START END) for what is between two positions.
+
+WHAT COMES BACK
+    A list of blocks, in order, or nil when the two texts are the same.
+    Each block is a list of numbers:
+
+        OLD-START OLD-END     the part of OLD that is not in NEW
+        NEW-START NEW-END     the part of NEW that takes its place
+        OLD-LINE OLD-COUNT    the first line of the one, and how many
+        NEW-LINE NEW-COUNT    the same of the other
+
+    The first four are positions: in the buffer, for a text read from one,
+    and otherwise from 0 at the start of the string. The last four are
+    there when the texts are compared by lines, and count from 1.
+
+    A part may be empty. Lines that were only added have OLD-START equal to
+    OLD-END: it is where they went, and OLD-LINE the line they went before.
+    Between two blocks there is always something the texts have in common.
+
+LINES, WORDS OR CHARACTERS
+    UNIT says what is taken as one thing:
+
+        line     a line with its newline, the default. A last line with no
+                 newline differs from the same line with one.
+        word     a run of letters, digits and underscores, a run of blanks,
+                 or any other character by itself
+        char     a character
+
+    Words are for showing what changed inside the lines that did.
+
+BLANKS AND CASE
+    :ignore-space says which blanks make no difference, as the options of
+    diff do:
+
+        trailing     those at the end of a line, as diff -Z
+        change       those, and how many there are elsewhere, as diff -b
+        all          all of them, as diff -w
+
+    With :ignore-case t upper and lower case are the same. What makes no
+    difference is in no block, so replacing every block of OLD does not
+    then give NEW to the letter.
+
+WHERE A BLOCK IS PUT
+    A block that only adds lines can often be put in more than one place:
+    a function added after another can be said to begin with its own first
+    line, or with the brace that closes the one before it. The block goes
+    where a reader would put it, after a blank line and at the least
+    indentation, and otherwise as far down as it can.
+
+WHAT IT COSTS
+    Comparing costs what reading the two texts does, and then as much as
+    they differ: two versions of a file of ten thousand lines take a few
+    milliseconds. The answer is the smallest there is, but for two long
+    texts with thousands of lines changed in a row, where it may be a little
+    longer than it needs to be, rather than take minutes. C-g stops it.
+
+EXAMPLES
+    What was added after the first line, and where:
+
+        (compare-texts "a\nb\n" "a\nc\nd\nb\n")   ; ((2 2 2 6 2 0 2 2))
+
+    How many lines of a file you have changed since you saved it:
+
+        (defcommand my-count-changes () nil
+          "Say how many lines the buffer adds to its file, and takes away."
+          (let ((blocks (compare-texts
+                          (read-file-to-string (buffer-file-name))
+                          (list (buffer-name)))))
+            (message "%d added, %d removed"
+                     (apply '+ (mapcar (lambda (b) (nth 7 b)) blocks))
+                     (apply '+ (mapcar (lambda (b) (nth 5 b)) blocks)))))
+
+    The words that differ between two lines, whatever the blanks:
+
+        (compare-texts "let a  = 1;" "let b = 1;" 'word
+                       :ignore-space 'change)      ; ((4 5 4 5))
+
+    Go to the first place where two buffers differ:
+
+        (let ((blocks (compare-texts '("one") '("two"))))
+          (when blocks
+            (switch-to-buffer "two")
+            (goto-char (nth 2 (car blocks)))))
+
+SEE ALSO
+    diff, compare, text-from-lisp, buffers-from-lisp, files-from-lisp

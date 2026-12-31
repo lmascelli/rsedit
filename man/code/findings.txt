@@ -61,6 +61,8 @@ ON THE SCREEN
     finding-warning-sign, finding-info-sign or finding-hint-sign -- and the
     sign of the most severe when several start there. The columns go when
     the last finding does, and a window too narrow to spare them has none.
+    Where the buffer has signs of another kind too, as `overlays' says, each
+    kind has its column, the findings' first.
 
     %! in `mode-line-format' is the count of the findings, by severity,
     each after a space: " E2 W1", and nothing when there are none. The

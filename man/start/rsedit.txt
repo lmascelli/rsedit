@@ -115,6 +115,16 @@ MODULES
     risp-repl            M-x risp-repl, Lisp evaluated as you write it
     occur                M-s o, M-s g, and the lists M-g n walks
     compile              C-c c, and jumping to what it complained about
+    diff                 C-c =, what files have different, and patches
+    compare              C-c = F, two texts side by side, edited there
+    conflicts            C-c ^, which version stays where a merge left two
+    git                  C-x g, what has changed, staged a hunk at a time
+    git-diff             C-x v =, what is different from any commit
+    git-commit           C-x v c, commits, and their messages in a buffer
+    git-branch           C-x v b, branches, stashes, pulls and pushes
+    git-log              C-x v l, who changed a file, and what of a commit
+    git-blame            C-x v g, which commit each line of a file is from
+    git-changes          C-x v n, what is not committed, marked as you type
     project              C-x p, finding, searching and building in a project
     findings             what tools said about a file, drawn, and M-g f
     code-inspection      M-g i, current definition and help at point

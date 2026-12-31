@@ -11,12 +11,9 @@ use crate::buffer::{Buffer, BufferTrait};
 use crate::managers::Buffers;
 use crate::text::positions::{self, Unit};
 use crate::ui::Face;
+use crate::ui::gutter::LineSigns;
 use crate::ui::layout::BufferHighlight;
 use crate::ui::windows::{Rect, Window};
-
-/// How many columns the signs take at the left of a gutter: the sign, and a
-/// space before the numbers or the text.
-pub const SIGN_COLUMNS: usize = 2;
 
 /// One finding, as a frame draws it.
 #[derive(Clone, Debug, PartialEq)]
@@ -132,6 +129,7 @@ pub fn finding_highlights<B: BufferTrait>(
                     end: column + 1,
                     face: mark.face,
                     style: None,
+                    extend: false,
                 });
             }
             continue;
@@ -152,7 +150,7 @@ pub(crate) fn line_signs<B: BufferTrait>(
     buf: &Buffer<B>,
     found: &BufferFindings,
     (first, last): (usize, usize),
-) -> HashMap<usize, (char, Face)> {
+) -> LineSigns {
     let mut signs: HashMap<usize, (u8, char, Face)> = HashMap::new();
     for (start, _, mark) in spans(buf, &found.marks) {
         let (line, _) = buf.text.cursor_1d_to_2d(start);

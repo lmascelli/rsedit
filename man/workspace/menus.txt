@@ -98,6 +98,15 @@ THE MENUS OF THE MODES
         LSP             in a buffer with a language server: definitions,
                         references, code actions, the server restarted
         Dired           a directory: open, mark, copy, rename, delete
+        Diff            a patch or a comparison: a hunk put in, taken out
+        Compare         two texts side by side: a difference copied across
+        Conflicts       in a file a merge has left in conflict, which of the
+                        two versions stays
+        Git             in a file of a repository, what has changed in it,
+                        its history, the commit; in the status, what is
+                        staged, the branches, and what comes and goes
+        Blame           in a file that shows which commit each line is from,
+                        that commit, and the file as it was before it
         Buffer List     the list of buffers: switch, mark, save, kill
         Compile         a build's output: the places, run it again, stop
         Occur           a list of matches, from occur or grep

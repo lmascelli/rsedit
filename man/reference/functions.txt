@@ -1541,8 +1541,9 @@ WORKSPACE
             Close every window but the focused one, which then fills the
             frame.
         (quit-window)                                                      M-x
-            Close the window when it is a strip opened for its buffer, and go
-            back to the window it was opened from.
+            Close the window when it was opened for its buffer, a strip or one
+            beside another, or show again what it had when the buffer was
+            shown in it, and go back to the window it was opened from.
         (other-window &optional N)                                       C-x o
             Give the focus to the window N on from this one, 1 by default, the
             tiled windows left to right and top to bottom, then the floating
@@ -2414,6 +2415,9 @@ CODE
             starting one at the root when none is running.
         (project-dired)                                                C-x p d
             List the root of the current project, as `dired' does.
+        (project-git-status)                                           C-x p v
+            Show what has changed in the repository the current project is in,
+            as `git-status' does.
         (project-kill-buffers)                                         C-x p k
             Kill every buffer of the current project, after asking; the
             buffers with unsaved changes are asked about once more, all
@@ -2536,6 +2540,540 @@ CODE
             The severity of a place that no line before it, nor its own, says.
         compilation-window-height
             How tall the window showing a compilation's output is, in rows.
+
+    On the `diff' page:
+
+        (diff OLD NEW)                                                 C-c = f
+            Show what the file NEW has different from the file OLD.
+        (diff-buffers OLD NEW)                                         C-c = b
+            Show what the buffer NEW has different from the buffer OLD, as
+            they are, and let either be changed, a change at a time: see
+            `diff'.
+        (diff-buffer-with-file)                                        C-c = s
+            Show what this buffer has different from its file on disk: what
+            saving it would change.
+        (diff-directories OLD NEW)                                     C-c = d
+            List the files that are not the same under the directories OLD and
+            NEW.
+        (diff-hunk-next &optional N)                                       M-x
+            Go to the next hunk of the diff, or N hunks on.
+        (diff-hunk-prev &optional N)                                       M-x
+            Go to the header of this hunk, or of the one before when point is
+            on it.
+        (diff-file-next &optional N)                                       M-x
+            Go to the next file of the diff, or N files on.
+        (diff-file-prev &optional N)                                       M-x
+            Go to the header of this file, or of the one before when point is
+            on it.
+        (diff-goto-source &optional OTHER)                                 M-x
+            Go to the place in the file that this line of the diff is about,
+            in the window beside.
+        (diff-show-source &optional OTHER)                                 M-x
+            Show the place in the file that this line of the diff is about in
+            the window beside, as `diff-goto-source', and stay here.
+        (diff-apply-hunk &optional REVERSE)                                M-x
+            Put this hunk's change into the file it is about, wherever its
+            lines are now, and show the file, changed and not saved.
+        (diff-revert-hunk)                                                 M-x
+            Take this hunk's change out of the file it is about: what
+            `diff-apply-hunk' puts in, for the same hunks or lines.
+        (diff-apply-buffer &optional REVERSE)                              M-x
+            Put every change of the diff into the files it is about, or none
+            when one of its hunks is not where it should be.
+        (diff-test-hunk &optional REVERSE)                                 M-x
+            Say whether this hunk's change can be put into its file, and
+            where, or taken out of it with REVERSE, C-u, without changing
+            anything.
+        (diff-split-hunk)                                                  M-x
+            Split this hunk in two at point's line, which becomes the first of
+            the second, for each to be put in, taken out or killed by itself.
+        (diff-hunk-kill)                                                   M-x
+            Take this hunk out of the diff, not out of the file, and its
+            file's header too when it was the last.
+        (diff-file-kill)                                                   M-x
+            Take this file out of the diff, with all its hunks; the file
+            itself is not touched.
+        (diff-reverse-direction)                                           M-x
+            Turn the diff the other way round, from the new side to the old
+            one: what was added is taken away, and what was taken away is
+            added.
+        (diff-ignore-whitespace-hunk)                                      M-x
+            Compare the two sides of this hunk again, taking no account of
+            blanks: what is left is what changes besides them.
+        (diff-refine-hunk)                                                 M-x
+            Mark the words that changed inside the lines of this hunk.
+        (diff-recount-hunks)                                               M-x
+            Make the header of every hunk count the lines it has, and those
+            after it in the file start as many lines down as it grew, once a
+            diff has been edited by hand.
+        (diff-refresh)                                                     M-x
+            Make this comparison again: what its files and buffers have now.
+        (diff-more-context &optional N)                                    M-x
+            Show one more unchanged line around each change, or N more.
+        (diff-less-context &optional N)                                    M-x
+            Show one unchanged line fewer around each change, or N fewer.
+        (diff-cycle-space)                                                 M-x
+            Take no account of the blanks at the end of a line in this
+            comparison, then of how many blanks there are, then of any blank,
+            then of none again.
+        (diff-save-patch PATH)                                             M-x
+            Write the diff as it is shown to the file PATH, for diff-mode, git
+            apply or patch to read.
+        (diff-directories-goto)                                            M-x
+            Show what changed in the file on point's line, or the file itself
+            when only one of the directories has it.
+        (diff-directories-patch)                                           M-x
+            Show what changed in every file of the list, as one patch.
+        (diff-directories-refresh)                                         M-x
+            Compare the two directories of this list again.
+        (diff-directories-copy-to-new)                                     M-x
+            Copy the file on point's line, or those of the lines selected,
+            from the old directory to the new one, so that they are the same.
+        (diff-directories-copy-to-old)                                     M-x
+            Copy the file on point's line, or those of the lines selected,
+            from the new directory to the old one.
+        (diff-text OLD NEW OLD-NAME NEW-NAME)
+            Return the patch that makes the text of the buffer OLD that of
+            NEW, with OLD-NAME and NEW-NAME as the names in its header, or nil
+            when they are the same.
+        (diff-view NAME DIRECTORY REFRESH)
+            Make the buffer NAME a view of a diff, if it is not one already,
+            and call REFRESH in it, now and whenever the diff is asked for
+            again.
+        (diff-draw TEXT &optional SIDES)
+            Show TEXT, a diff, in the current buffer, a view of diffs, in
+            place of the one there, with point at the same hunk.
+        (diff-replacements START END TEXT)
+            Return what `replace-regions' takes to make the text from START to
+            END of the current buffer TEXT.
+        (diff-colour-lines MODE)
+            Give the major mode MODE the colours of the lines of a diff.
+        diff-context-lines
+            How many unchanged lines a comparison shows around each change.
+        diff-ignore-space
+            Which blanks make no difference to a comparison.
+        diff-refine
+            Whether the words that changed inside the lines are marked as soon
+            as a diff is shown.
+        diff-excluded-directories
+            The names of the directories `diff-directories' does not go into.
+        diff-directories-buffer-name
+            The name of the buffer `diff-directories' lists in.
+
+    On the `compare' page:
+
+        (compare-files OLD NEW)                                        C-c = F
+            Open the files OLD and NEW and show them side by side, as
+            `compare-buffers' does.
+        (compare-buffers OLD NEW &optional LINE)                       C-c = B
+            Show the buffers OLD and NEW side by side in a tab of their own,
+            with what is different marked in both.
+        (compare-buffer-with-file)                                     C-c = S
+            Show this buffer beside its file as it was last saved, as
+            `compare-buffers' does.
+        (compare-diff-file)                                                M-x
+            Show side by side the two versions of the file point is on, in a
+            comparison or in the list of two directories.
+        (compare-next &optional N)                                         M-x
+            Go to the next difference of the two texts side by side, or N on.
+        (compare-previous &optional N)                                     M-x
+            Go to the first line of this difference of the two texts side by
+            side, or of the one before when point is there, or N back.
+        (compare-copy-right)                                               M-x
+            Copy the difference point is at from the text on the left to the
+            one on the right, in place of what is there.
+        (compare-copy-left)                                                M-x
+            Copy the difference point is at from the text on the right to the
+            one on the left, in place of what is there.
+        (compare-cycle-space)                                              M-x
+            Take no account of the blanks at the end of a line in this
+            comparison, then of how many blanks there are, then of any blank,
+            then of none again.
+        (compare-quit)                                                     M-x
+            Close this comparison and its tab.
+        (compare-version NAME TEXT MODE DIRECTORY)
+            Make a read-only buffer that has TEXT, a version of a file that is
+            not a file itself, in the major mode MODE and with DIRECTORY as
+            its own, for `compare-buffers' to show beside another.
+        compare-line-numbers
+            Whether the lines of the two texts are numbered while they are
+            compared, each with the numbers it has in its own.
+        compare-filler
+            What the rows are filled with where a text has no lines beside
+            those of the other.
+
+    On the `git' page:
+
+        (git-status)                                                     C-x g
+            Show what has changed in the repository of the current buffer.
+        (git-next &optional N)                                             M-x
+            Go to the next file, hunk, commit or section, or N further on.
+        (git-previous &optional N)                                         M-x
+            Go to the file, hunk, commit or section before, or N before, and
+            from inside a hunk to its header.
+        (git-next-section &optional N)                                     M-x
+            Go to the next section, or N further on.
+        (git-previous-section &optional N)                                 M-x
+            Go to the section before, or N before, and from inside one to its
+            title.
+        (git-toggle)                                                       M-x
+            Open the file on this line into its hunks, or close it again, also
+            from inside them.
+        (git-toggle-all)                                                   M-x
+            Open every file of the section point is in, or close them when one
+            is open.
+        (git-visit)                                                        M-x
+            Go to what this line is about.
+        (git-visit-beside)                                                 M-x
+            Show the file this line is about in the window beside, at the
+            place of the hunk point is in, and stay here.
+        (git-stage)                                                        M-x
+            Stage what this line is about for the next commit.
+        (git-unstage)                                                      M-x
+            Take what this line is about out of the next commit, and leave the
+            files as they are.
+        (git-stage-all)                                                    M-x
+            Stage every change of the files git keeps, those deleted too: not
+            the files it does not track, nor those in conflict.
+        (git-unstage-all)                                                  M-x
+            Take everything staged out of the next commit, and leave the files
+            as they are.
+        (git-discard)                                                      M-x
+            Throw away the changes this line is about that are not staged.
+        (git-ignore &optional PRIVATELY)                                   M-x
+            Have git leave out the untracked file on this line, or every one
+            chosen, and list it no more.
+        (git-more-context &optional N)                                     M-x
+            Show one more unchanged line around each change here, or N more.
+        (git-less-context &optional N)                                     M-x
+            Show one unchanged line fewer around each change here, or N fewer.
+        (git-refresh)                                                      M-x
+            Ask git again for what this buffer shows.
+        (git-command)                                                      M-x
+            Ask for the arguments of git, run it at the top of the repository
+            and show what it says in a strip along the bottom.
+        (git-show-output)                                                  M-x
+            Show what git said of the commands run here, the last one at the
+            bottom, or close the strip that shows it.
+        (git-root &optional DIRECTORY)
+            Return the top directory of the repository DIRECTORY is in, the
+            working directory when it is not given, or nil when it is in none.
+        git-program
+            The program run for every command of git: a name looked for in
+            PATH, or a path.
+        git-recent-commits
+            How many commits `git-status' lists when there are none to push; 0
+            for none.
+
+    On the `git-diff' page:
+
+        (git-diff-file &optional ASK)                                  C-x v =
+            Show what this file has different from the last commit in the
+            window beside, with point at the change nearest to where you are.
+        (git-diff-head &optional ASK)                                  C-x v D
+            Show everything the files of the repository have different from
+            the last commit, staged or not.
+        (git-diff-unstaged)                                                M-x
+            Show everything that is not staged: what the files of the
+            repository have different from the index.
+        (git-diff-staged)                                                  M-x
+            Show everything that is staged: what the next commit is to change.
+        (git-diff-revision &optional REVISION)                             M-x
+            Show what the files have different from REVISION, a commit, a
+            branch or a tag, asked for when it is not given.
+        (git-diff-this)                                                    M-x
+            Show the differences of what this line of the status is about in a
+            buffer of their own.
+        (git-show &optional REVISION)                                      M-x
+            Show the commit REVISION, asked for when it is not given: who made
+            it, why, and what it changed, a merge from its first parent.
+        (git-diff-visit &optional OTHER)                                   M-x
+            Go to what this line is about.
+        (git-compare-file &optional ASK)                               C-x v e
+            Show this file side by side with what it was in the last commit,
+            as `compare-buffers' does.
+        (git-compare-this)                                                 M-x
+            Show side by side the two versions of the file this line of the
+            status is about.
+        (git-show-version)                                             C-x v ~
+            Ask for a commit and show this file as it was there, in the window
+            beside, at the line that is where you are here; q closes it.
+        (git-quit-version)                                                 M-x
+            Close this version of a file, or the comparison it is part of.
+
+    On the `git-commit' page:
+
+        (git-commit)                                                   C-x v c
+            Commit what is staged: open a buffer for the message, along the
+            bottom, and show over it what is to be committed.
+        (git-commit-amend)                                                 M-x
+            Make the last commit again, with what is staged now too and its
+            message opened to be changed, as `git-commit' does.
+        (git-commit-reword)                                                M-x
+            Change the message of the last commit, and nothing else of it:
+            what is staged stays staged.
+        (git-commit-extend)                                                M-x
+            Add what is staged to the last commit, whose message stays as it
+            is.
+        (git-commit-fixup &optional COMMIT)                                M-x
+            Commit what is staged as a correction of COMMIT, the one on this
+            line unless given.
+        (git-commit-finish &optional BARE)                                 M-x
+            Make the commit this buffer is the message of.
+        (git-commit-cancel)                                                M-x
+            Give up this commit: nothing changes, and the message is kept, for
+            `git-commit-previous' to bring back in the next one.
+        (git-commit-previous &optional N)                                  M-x
+            Put in place of this message the one before it, or the Nth.
+        (git-commit-next &optional N)                                      M-x
+            Put in place of this message the one after it, or the Nth, up to
+            the one that was being written.
+        git-commit-show-diff
+            Whether what is to be committed is shown while its message is
+            written.
+        git-commit-columns
+            How wide a message is: the lines of its body are broken there as
+            they are typed, and what its first line has past it is marked.
+        git-commit-arguments
+            What else every commit made here is given: a list of strings, such
+            as "--signoff" or "--gpg-sign".
+
+    On the `git-branch' page:
+
+        (git-switch)                                                   C-x v b
+            Go to another branch.
+        (git-branch-create &optional FROM)                                 M-x
+            Make a branch from the last commit and go to it: ask its name.
+        (git-branch-rename)                                                M-x
+            Change the name of the branch you are on.
+        (git-branch-delete)                                                M-x
+            Ask for a branch and delete it.
+        (git-branch-follow)                                                M-x
+            Ask for the branch this one is to follow: what `git-pull' brings
+            comes from it, and the status says what is new in each of the two.
+        (git-stash &optional UNTRACKED)                                C-x v z
+            Put aside every change that is not committed, staged or not, and
+            leave the files as the last commit has them.
+        (git-stash-pop)                                                    M-x
+            Bring back what the stash on this line put aside, or the last one,
+            and take it off the list.
+        (git-stash-apply)                                                  M-x
+            Bring back what the stash on this line put aside, or the last one,
+            and leave it on the list, to bring it back elsewhere too.
+        (git-stash-drop)                                                   M-x
+            Throw away the stash on this line, or the last one, after asking.
+        (git-fetch &optional ASK)                                          M-x
+            Read what the repository this branch is shared through has that is
+            new, without changing any branch or file here.
+        (git-fetch-all)                                                    M-x
+            Read what every repository known here has that is new, and forget
+            the branches that are not there any more.
+        (git-pull &optional HOW)                                       C-x v +
+            Bring here what the branch this one follows has that is new.
+        (git-pull-rebase)                                                  M-x
+            Do what `git-pull' does, and make the commits that are only here
+            again on top of the new ones, whatever the settings of git say.
+        (git-pull-merge)                                                   M-x
+            Do what `git-pull' does, with a commit that puts the two branches
+            together, whatever the settings of git say.
+        (git-push &optional ASK)                                       C-x v P
+            Send the commits of this branch to the one it follows in another
+            repository, or where the settings of git say.
+        (git-push-force)                                                   M-x
+            Do what `git-push' does, and put this branch in place of the one
+            that is there, whose commits that are not here are lost there.
+        (git-stop)                                                         M-x
+            Stop git, when it is talking to another repository: a fetch, a
+            pull or a push that gets no answer.
+        (git-merge &optional COMMIT)                                       M-x
+            Ask for a branch and put what it has into this one.
+        (git-merge-squash)                                                 M-x
+            Ask for a branch and stage all that it has changed, to commit it
+            here as one commit: this branch does not know where it comes from.
+        (git-rebase)                                                       M-x
+            Ask for a branch, or any other commit, and make the commits of
+            this one that it has not again on top of it.
+        (git-rebase-corrections)                                           M-x
+            Put each correction, a commit made with `git-commit-fixup', into
+            the commit it is of.
+        (git-stage-file)                                               C-x v S
+            Save this file, and stage all of it for the next commit: what has
+            changed in it, or a file git did not track.
+        (git-next-conflict)                                            C-x v ^
+            Go to the next file of this repository that is in conflict, after
+            the one here, at its first conflict.
+        (git-continue)                                                     M-x
+            Go on with the merge, the rebase, or whatever else a conflict has
+            stopped, now that it is settled.
+        (git-skip)                                                         M-x
+            Leave out the commit a rebase, or whatever else, has stopped at,
+            and go on with the next.
+        (git-abort)                                                        M-x
+            Give up the merge, the rebase, or whatever else a conflict has
+            stopped, after asking: everything is as it was before it.
+
+    On the `git-log' page:
+
+        (git-log &optional ASK)                                        C-x v L
+            List the commits of the branch you are on, the last first, with
+            how other branches came into it.
+        (git-log-all)                                                      M-x
+            List the commits of every branch, and how they part and come
+            together.
+        (git-log-revision &optional REVISION ONLY)                         M-x
+            List the commits of REVISION, a branch, a tag or any other commit,
+            asked for when it is not given: that one and those before it.
+        (git-log-file)                                                 C-x v l
+            List the commits that changed this file, in the window beside,
+            also when it had another name.
+        (git-reflog)                                                       M-x
+            List the commits the repository has been at, the last first.
+        (git-log-more)                                                     M-x
+            Show twice as many commits in this log.
+        (git-log-only)                                                     M-x
+            Ask which of its commits this log is to show.
+        (git-log-diff)                                                     M-x
+            Show what the files have different from the commit on this line.
+        (git-log-version)                                                  M-x
+            Show the file whose history this is as it was in the commit on
+            this line, in the window beside; q there closes it.
+        (git-log-compare)                                                  M-x
+            Show the file whose history this is side by side with what it was
+            in the commit on this line, as `git-compare-file' does.
+        (git-cherry-pick &optional REVISION)                               M-x
+            Make the commit on this line again on the branch you are on, with
+            what it changed and its message.
+        (git-revert &optional REVISION)                                    M-x
+            Undo what the commit on this line changed, with another commit
+            that says so.
+        (git-reset &optional REVISION)                                     M-x
+            Have the branch you are on end at the commit on this line, or at
+            REVISION, and leave out of it those after that.
+        (git-log-branch)                                                   M-x
+            Make a branch from the commit on this line and go to it: ask its
+            name.
+        (git-copy-hash &optional REFERENCE)                                M-x
+            Copy the hash of the commit on this line, all of it.
+        git-log-commits
+            How many commits a log shows at first: + there shows twice as
+            many.
+        git-log-graph
+            Whether a log shows where branches part and where they meet again.
+
+    On the `git-blame' page:
+
+        (git-blame)                                                    C-x v g
+            Say over each group of lines of this file which commit they are
+            from, when it was made, by whom and why.
+        (git-blame-refresh)                                                M-x
+            Ask git again who wrote the lines of this buffer.
+        (git-blame-quit)                                                   M-x
+            Take the headings away; or, where `git-blame-before' has opened
+            this version of the file, close it and go back to the one after.
+        (git-blame-next)                                                   M-x
+            Go to the next lines that are from another commit.
+        (git-blame-previous)                                               M-x
+            Go to where these lines begin, and from there to those before
+            them.
+        (git-blame-next-same)                                              M-x
+            Go to the next lines that are from the same commit as this one.
+        (git-blame-previous-same)                                          M-x
+            Go to the lines before these that are from the same commit as this
+            one.
+        (git-blame-show)                                                   M-x
+            Show the commit this line is from in the window beside, with point
+            on this line there.
+        (git-blame-show-beside)                                            M-x
+            Show the commit this line is from in the window beside, and stay
+            here.
+        (git-blame-before)                                                 M-x
+            Show the file as it was before the commit this line is from, where
+            this line would be, and who wrote it then.
+        (git-blame-copy-hash &optional REFERENCE)                          M-x
+            Copy the hash of the commit this line is from, all of it.
+        git-blame-options
+            What git blame is given besides the file, a list of strings.
+
+    On the `git-changes' page:
+
+        (git-changes-mode &optional ARG)                                   M-x
+            Mark in the margin of this buffer, as you type, which lines of its
+            file are not those of the last commit.
+        (global-git-changes-mode &optional ARG)                            M-x
+            Turn `git-changes-mode' on in every buffer that visits a file of a
+            repository, or off in all of them.
+        (git-changes-next &optional N)                                 C-x v n
+            Go to the next lines of this file that have changed since the last
+            commit, or N changes on, and say how many lines of it are new and
+            how many are gone.
+        (git-changes-previous &optional N)                             C-x v p
+            Go to where these lines that have changed begin, or to the change
+            before when point is there, or N back.
+        (git-changes-show &optional ALL)                               C-x v h
+            Show over the change point is at what was there before, on rows
+            that are not in the text, and mark the words that are new.
+        (git-changes-revert)                                           C-x v k
+            Put back what was there before the change point is at, in place of
+            what is there now; with a region, only in the lines of it.
+        (git-changes-stage)                                            C-x v s
+            Stage the change point is at for the next commit; with a region,
+            only the lines of it that have changed.
+        (git-changes-set-since &optional REVISION)                         M-x
+            Have the files of this repository compared with REVISION, a
+            commit, a branch or a tag, asked for when it is not given, rather
+            than with the last commit, until the editor is left or it is given
+            HEAD.
+        git-changes-since
+            What the margin compares the lines of a file with.
+        git-changes-signs
+            The signs in the margin beside new lines, beside changed ones, and
+            beside the line after some that are gone.
+        git-changes-repeat-keys
+            The keys that are commands by themselves after one of the commands
+            that go to a change or do something with one, until any other key
+            is pressed.
+
+    On the `conflicts' page:
+
+        (conflicts-mode &optional ARG)                                     M-x
+            Show the conflicts a merge has left in this buffer, each version
+            in a colour of its own, and have the keys that keep one of them or
+            both.
+        (conflicts-detect)
+            Turn `conflicts-mode' on in the current buffer when its text has a
+            conflict, saying so when it is the one on the screen, and return
+            how many it has.
+        (conflicts-next &optional N)                                       M-x
+            Go to the next conflict, or N on, and offer the keys that keep one
+            version of it, or both.
+        (conflicts-previous &optional N)                                   M-x
+            Go to where this conflict begins, or to the one before when point
+            is there, or N back.
+        (conflicts-first &optional QUIETLY)                                M-x
+            Go to the first conflict of the buffer, and offer the keys that
+            keep one version of it, or both.
+        (conflicts-keep-upper &optional ALL)                               M-x
+            Keep the upper version of the conflict point is at, which git
+            calls ours, and take the rest of it out.
+        (conflicts-keep-lower &optional ALL)                               M-x
+            Keep the lower version of the conflict point is at, which git
+            calls theirs, and take the rest of it out.
+        (conflicts-keep-both &optional ALL)                                M-x
+            Keep both versions of the conflict point is at, the upper one
+            first, without the lines around them.
+        (conflicts-keep-base &optional ALL)                                M-x
+            Keep neither version of the conflict point is at, but what was
+            there before the two, when the file has it.
+        (conflicts-keep-this)                                              M-x
+            Keep the version point is in, or the one named on its line: the
+            upper one, the lower one, or what was there before the two.
+        (conflicts-compare)                                                M-x
+            Show this text side by side as it is with the upper version of
+            every conflict and with the lower one, at the conflict point is
+            at.
+        conflicts-repeat-keys
+            The keys that are commands by themselves once a command has gone
+            to a conflict or settled one, until any other key is pressed.
 
     On the `findings' page:
 
@@ -3659,6 +4197,12 @@ LISP
             The function the replace commands call, with no arguments, to
             offer each match, or nil for their own question.
 
+    On the `comparing-from-lisp' page:
+
+        (compare-texts OLD NEW &optional UNIT &key :ignore-space :ignore-case)
+            Return the blocks by which NEW differs from OLD, in order, nil
+            when they are the same.
+
     On the `buffers-from-lisp' page:
 
         (current-buffer)
@@ -3764,6 +4308,13 @@ LISP
         (window-history &optional WINDOW)
             Return the names of the buffers WINDOW, the focused one by
             default, showed before the one it shows, the most recent first.
+        (set-window-scroll-group WINDOW GROUP)
+            Make WINDOW, the focused one when nil, scroll together with the
+            other windows of GROUP, a symbol, or alone when GROUP is nil, and
+            return t, or nil when there is no such tiled window.
+        (window-scroll-group &optional WINDOW)
+            Return the group WINDOW, the focused one by default, scrolls with,
+            as a symbol, or nil when it scrolls alone.
         (current-window-configuration)
             Capture the selected tab's tiled windows using live buffer
             identities.
@@ -3792,6 +4343,12 @@ LISP
         (display-buffer-in-strip BUFFER HEIGHT)
             Show BUFFER in a strip HEIGHT rows high along the bottom, or in
             the strip that shows it already, and return the window's id.
+        (display-buffer-beside BUFFER &optional SELECT)
+            Show BUFFER in the window beside this one, as
+            `select-window-beside' chooses it, or in the one that shows it
+            already, and return that window's id.
+        (select-window-beside)
+            Go to the window beside this one, and return its id.
 
     On the `files-from-lisp' page:
 
@@ -4325,9 +4882,10 @@ LISP
 
     On the `overlays' page:
 
-        (make-overlay START END FACE &optional PRIORITY CATEGORY)
+        (make-overlay START END FACE &optional PRIORITY CATEGORY &key ...)
             Draw the text between START and END of the current buffer in FACE,
-            and return a handle to the overlay, or nil when the span is empty.
+            or as it is when nil, and return a handle to the overlay, or nil
+            when the span is empty.
         (delete-overlay HANDLE)
             Remove the overlay HANDLE names from the current buffer.
         (remove-overlays &optional CATEGORY START END)
@@ -4338,7 +4896,7 @@ LISP
             current buffer, lowest priority first.
         (overlay-face HANDLE)
             Return the face the overlay HANDLE names is drawn in, as a symbol,
-            or nil when there is no such overlay.
+            or nil when it has none or there is no such overlay.
 
     On the `markers' page:
 
@@ -4357,7 +4915,7 @@ LISP
 
     On the `virtual-text' page:
 
-        (make-virtual-text POSITION TEXT &optional FACE PRIORITY CATEGORY)
+        (make-virtual-text POSITION TEXT &optional FACE PRIORITY ... &key ...)
             Show TEXT in front of the character at POSITION in the current
             buffer, without putting it in the buffer, and return a handle to
             it, or nil when TEXT is empty.
@@ -4369,18 +4927,18 @@ LISP
             buffer.
         (virtual-text-at POSITION)
             Return the virtual text shown at POSITION in the current buffer,
-            as a list of (TEXT FACE CATEGORY HANDLE) in the order it is drawn.
+            as a list of (TEXT FACE CATEGORY HANDLE ROWS) in the order it is
+            drawn.
 
     On the `processes' page:
 
         (process-start NAME PROGRAM ARGS FUNCTION &optional FORM &key ...)
-            Start PROGRAM with ARGS, a list of strings passed as they are with
-            no shell, in `working-directory' and on its machine, and return
-            NAME.
+            Start PROGRAM with ARGS, strings passed with no shell, in
+            `working-directory' and on its machine, and return NAME.
         (process-send NAME STRING)
-            Write STRING to the input of the process NAME, framed by a
-            Content-Length header when its output is read as messages, and
-            return t.
+            Write STRING to the input of the process NAME, in its coding,
+            framed by a Content-Length header when its output is read as
+            messages, and return t.
         (process-close-input NAME)
             Close the input of the process NAME once what is waiting to be
             written has been, so that it reads the end of its input.

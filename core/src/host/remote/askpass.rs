@@ -2,7 +2,8 @@
 //! host's key -- brought to the editor: ssh runs the editor's executable as
 //! its `SSH_ASKPASS`, which hands the question to the thread `askpass` --
 //! over a socket in the runtime directory on Unix, over a named pipe on
-//! Windows -- and prints the answer it is given.
+//! Windows -- and prints the answer it is given. git and sudo, run by
+//! `process-start`, ask the same way.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-askpass>`.
 #[cfg(any(unix, windows))]
@@ -20,8 +21,11 @@ use std::time::Duration;
 /// The variable that makes the executable the helper: the socket it asks on.
 pub const ASKPASS: &str = "RSEDIT_ASKPASS";
 
-/// The variable that says which machine asks, as `USER@HOST`.
+/// The variable that says who asks, as [`Asker::written`] writes it.
 pub(crate) const ASKPASS_FOR: &str = "RSEDIT_ASKPASS_FOR";
+
+/// What begins the name of a process in [`ASKPASS_FOR`]: no `USER@HOST` does.
+const PROCESS: &str = "process:";
 
 /// The name of the thread that takes the questions.
 #[cfg(any(unix, windows))]
@@ -37,11 +41,50 @@ const DISPLAY: &str = "rsedit-askpass:0";
 #[cfg(unix)]
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Who asks a question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Asker {
+    /// The ssh of the connection to a machine, `USER@HOST`.
+    Machine(String),
+    /// What `process-start` runs under this name, or a program it runs.
+    Process(String),
+}
+
+impl Asker {
+    /// Returns how the helper is told of the asker, and tells the editor.
+    pub(crate) fn written(&self) -> String {
+        match self {
+            Asker::Machine(machine) => machine.clone(),
+            Asker::Process(name) => format!("{PROCESS}{name}"),
+        }
+    }
+
+    /// Returns the asker WRITTEN is.
+    pub(crate) fn read(written: &str) -> Asker {
+        match written.strip_prefix(PROCESS) {
+            Some(name) => Asker::Process(name.to_string()),
+            None => Asker::Machine(written.to_string()),
+        }
+    }
+}
+
+/// How the messages name the asker.
+impl std::fmt::Display for Asker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Asker::Machine(machine) => write!(f, "ssh {machine}"),
+            Asker::Process(name) => f.write_str(name),
+        }
+    }
+}
+
 /// What a question asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// A password, a passphrase, a code: read where it is not shown.
     Secret,
+    /// The name git logs in under: read where it is shown.
+    Name,
     /// Whether to go on -- the key of a host not known yet, a confirmation:
     /// a yes, in clear, or a refusal.
     YesNo,
@@ -50,8 +93,9 @@ pub(crate) enum Kind {
 }
 
 /// Returns what QUESTION asks for, PROMPT being `SSH_ASKPASS_PROMPT`. OpenSSH
-/// sets it only for a confirmation and a notice, so the key of a host is
-/// known by its text, and anything else is a secret.
+/// sets it only for a confirmation and a notice, and git never, so the key of
+/// a host and the name git asks for are known by their text; anything else is
+/// a secret.
 pub(crate) fn classify(question: &str, prompt: &str) -> Kind {
     match prompt {
         "none" => Kind::Message,
@@ -61,14 +105,21 @@ pub(crate) fn classify(question: &str, prompt: &str) -> Kind {
         {
             Kind::YesNo
         }
+        _ if question.starts_with("Username") => Kind::Name,
         _ => Kind::Secret,
     }
 }
 
-/// Returns the key MACHINE's password is cached under, `ssh:USER@HOST`, when
-/// QUESTION asks for a password: never for a passphrase or a one-time code.
-pub(crate) fn cache_key(question: &str, machine: &str) -> Option<String> {
-    (question.ends_with("password: ") && !machine.is_empty()).then(|| password_key(machine))
+/// Returns the key ASKER's password is cached under, `ssh:USER@HOST`, when
+/// QUESTION is a machine's and asks for a password: never for a passphrase or
+/// a one-time code, nor for a process, which cannot be seen to refuse it.
+pub(crate) fn cache_key(question: &str, asker: &Asker) -> Option<String> {
+    match asker {
+        Asker::Machine(machine) if !machine.is_empty() && question.ends_with("password: ") => {
+            Some(password_key(machine))
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn password_key(machine: &str) -> String {
@@ -78,38 +129,36 @@ pub(crate) fn password_key(machine: &str) -> String {
 /// A question a helper has asked, and the way back to it. Dropped without an
 /// answer, it is refused.
 pub(crate) struct Question {
-    /// Which machine asks, `USER@HOST`.
-    pub(crate) machine: String,
+    pub(crate) asker: Asker,
     pub(crate) text: String,
     pub(crate) kind: Kind,
     reply: Option<Box<dyn Write + Send>>,
 }
 
 impl Question {
-    /// Returns the question MACHINE asks with TEXT, of KIND, answered on
-    /// REPLY.
+    /// Returns the question ASKER asks with TEXT, of KIND, answered on REPLY.
     pub(crate) fn new(
-        machine: &str,
+        asker: Asker,
         text: &str,
         kind: Kind,
         reply: Box<dyn Write + Send>,
     ) -> Question {
         Question {
-            machine: machine.to_string(),
+            asker,
             text: text.to_string(),
             kind,
             reply: Some(reply),
         }
     }
 
-    /// Hands ANSWER to the helper, which prints it for ssh; returns whether
-    /// it went.
+    /// Hands ANSWER to the helper, which prints it for the asker; returns
+    /// whether it went.
     pub(crate) fn answer(mut self, answer: &[u8]) -> bool {
         self.send(Some(answer))
     }
 
-    /// Refuses the question: the helper ends with 1, and ssh tries another
-    /// way in, or gives up.
+    /// Refuses the question: the helper ends with 1, and the asker tries
+    /// another way in, or gives up.
     pub(crate) fn refuse(mut self) {
         self.send(None);
     }
@@ -134,19 +183,19 @@ impl Drop for Question {
     }
 }
 
-/// Returns the variables ssh is given for its questions to come to SOCKET,
-/// as MACHINE's: this executable as `SSH_ASKPASS`, asked even with no
-/// display, and a `DISPLAY` when there is none.
-pub(crate) fn variables(socket: &Path, machine: &str) -> io::Result<Variables> {
-    let helper = std::env::current_exe()?;
+/// Returns the variables a program is given for its questions, and those of
+/// what it runs, to come to SOCKET as ASKER's: this executable as the askpass
+/// of ssh, asked even with no display, of git and of sudo, and a `DISPLAY`
+/// when there is none.
+pub(crate) fn variables(socket: &Path, asker: &Asker) -> io::Result<Variables> {
+    let helper = std::env::current_exe()?.to_string_lossy().into_owned();
     let mut variables: Variables = vec![
-        (
-            "SSH_ASKPASS".into(),
-            Some(helper.to_string_lossy().into_owned()),
-        ),
+        ("SSH_ASKPASS".into(), Some(helper.clone())),
         ("SSH_ASKPASS_REQUIRE".into(), Some("force".into())),
+        ("GIT_ASKPASS".into(), Some(helper.clone())),
+        ("SUDO_ASKPASS".into(), Some(helper)),
         (ASKPASS.into(), Some(socket.to_string_lossy().into_owned())),
-        (ASKPASS_FOR.into(), Some(machine.to_string())),
+        (ASKPASS_FOR.into(), Some(asker.written())),
     ];
     if std::env::var_os("DISPLAY").is_none_or(|display| display.is_empty()) {
         variables.push(("DISPLAY".into(), Some(DISPLAY.into())));
@@ -154,22 +203,23 @@ pub(crate) fn variables(socket: &Path, machine: &str) -> io::Result<Variables> {
     Ok(variables)
 }
 
-/// What the helper writes: MACHINE, PROMPT and QUESTION, each but the last
-/// followed by a NUL.
+/// What the helper writes: ASKER as it was told of it, PROMPT and QUESTION,
+/// each but the last followed by a NUL.
 #[cfg(any(unix, windows))]
-fn request(machine: &str, prompt: &str, question: &str) -> Vec<u8> {
-    [machine, "\0", prompt, "\0", question].concat().into_bytes()
+fn request(asker: &str, prompt: &str, question: &str) -> Vec<u8> {
+    [asker, "\0", prompt, "\0", question].concat().into_bytes()
 }
 
-/// Reads REQUEST back: the machine, the prompt and the question.
+/// Reads REQUEST back as the question it asks, answered on REPLY.
 #[cfg(any(unix, windows))]
-fn read_request(request: &[u8]) -> Option<(String, String, String)> {
+fn read_request(request: &[u8], reply: Box<dyn Write + Send>) -> Option<Question> {
     let text = String::from_utf8_lossy(request);
     let mut fields = text.splitn(3, '\0');
-    let machine = fields.next()?.to_string();
-    let prompt = fields.next()?.to_string();
-    let question = fields.next()?.to_string();
-    Some((machine, prompt, question))
+    let asker = Asker::read(fields.next()?);
+    let prompt = fields.next()?;
+    let question = fields.next()?;
+    let kind = classify(question, prompt);
+    Some(Question::new(asker, question, kind, reply))
 }
 
 /// The socket the helpers ask on, `askpass-PID` in the runtime directory.
@@ -236,25 +286,23 @@ fn listening(
         if stream.read_to_end(&mut asked).is_err() {
             continue;
         }
-        let Some((machine, prompt, text)) = read_request(&asked) else {
-            continue;
-        };
-        let kind = classify(&text, &prompt);
-        ask(Question::new(&machine, &text, kind, Box::new(stream)));
+        if let Some(question) = read_request(&asked, Box::new(stream)) {
+            ask(question);
+        }
     }
 }
 
-/// Asks QUESTION on SOCKET, as MACHINE's, PROMPT being `SSH_ASKPASS_PROMPT`:
+/// Asks QUESTION on SOCKET, as ASKER's, PROMPT being `SSH_ASKPASS_PROMPT`:
 /// the answer, or `None` when it was refused.
 #[cfg(unix)]
 pub(crate) fn ask(
     socket: &Path,
-    machine: &str,
+    asker: &str,
     prompt: &str,
     question: &str,
 ) -> io::Result<Option<Vec<u8>>> {
     let mut stream = std::os::unix::net::UnixStream::connect(socket)?;
-    stream.write_all(&request(machine, prompt, question))?;
+    stream.write_all(&request(asker, prompt, question))?;
     stream.shutdown(std::net::Shutdown::Write)?;
     let mut reply = Vec::new();
     stream.read_to_end(&mut reply)?;
@@ -266,12 +314,12 @@ pub(crate) fn ask(
     }
 }
 
-/// Runs the executable as ssh's `SSH_ASKPASS` when `RSEDIT_ASKPASS` names the
-/// socket to ask on: asks the question of its first argument there, prints
-/// the answer, and returns the status to exit with, 0, or 1 when the
-/// question was refused or could not be asked. `None` when the variable is
-/// not set: the executable is the editor. It reads nothing from its input,
-/// which is ssh's, and so the agent's.
+/// Runs the executable as the askpass of ssh, git or sudo when
+/// `RSEDIT_ASKPASS` names the socket to ask on: asks the question of its first
+/// argument there, prints the answer, and returns the status to exit with, 0,
+/// or 1 when the question was refused or could not be asked. `None` when the
+/// variable is not set: the executable is the editor. It reads nothing from
+/// its input, which is the asker's: for an ssh, the agent's.
 pub fn askpass_helper() -> Option<i32> {
     let socket = std::env::var_os(ASKPASS).filter(|socket| !socket.is_empty())?;
     Some(helping(&PathBuf::from(socket)))
@@ -284,8 +332,8 @@ fn helping(socket: &Path) -> i32 {
         .map(|question| question.to_string_lossy().into_owned())
         .unwrap_or_default();
     let prompt = std::env::var("SSH_ASKPASS_PROMPT").unwrap_or_default();
-    let machine = std::env::var(ASKPASS_FOR).unwrap_or_default();
-    match ask(socket, &machine, &prompt, &question) {
+    let asker = std::env::var(ASKPASS_FOR).unwrap_or_default();
+    match ask(socket, &asker, &prompt, &question) {
         Ok(Some(mut answer)) => {
             answer.push(b'\n');
             let mut out = io::stdout().lock();
@@ -376,14 +424,8 @@ fn listening(mut instance: std::fs::File, name: &Path, ask: &dyn Fn(Question), s
             // One message, the whole question: one longer is refused.
             if let Ok(read) = instance.read(&mut asked) {
                 asked.truncate(read);
-                if let Some((machine, prompt, text)) = read_request(&asked) {
-                    let kind = classify(&text, &prompt);
-                    ask(Question::new(
-                        &machine,
-                        &text,
-                        kind,
-                        Box::new(pipe::Reply(instance)),
-                    ));
+                if let Some(question) = read_request(&asked, Box::new(pipe::Reply(instance))) {
+                    ask(question);
                 }
             }
         }
@@ -394,19 +436,19 @@ fn listening(mut instance: std::fs::File, name: &Path, ask: &dyn Fn(Question), s
     }
 }
 
-/// Asks QUESTION on the pipe PIPE, as MACHINE's, PROMPT being
+/// Asks QUESTION on the pipe PIPE, as ASKER's, PROMPT being
 /// `SSH_ASKPASS_PROMPT`: the answer, or `None` when it was refused. The
 /// question is one message; the answer is read to the end of the pipe,
 /// which the editor closes once it has written it.
 #[cfg(windows)]
 pub(crate) fn ask(
     pipe: &Path,
-    machine: &str,
+    asker: &str,
     prompt: &str,
     question: &str,
 ) -> io::Result<Option<Vec<u8>>> {
     let mut stream = pipe::open(pipe)?;
-    stream.write_all(&request(machine, prompt, question))?;
+    stream.write_all(&request(asker, prompt, question))?;
     let mut reply = Vec::new();
     stream.read_to_end(&mut reply)?;
     if reply.first() == Some(&1) {

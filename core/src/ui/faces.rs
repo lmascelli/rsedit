@@ -456,6 +456,25 @@ impl Style {
         }
     }
 
+    /// Adds OVER, a style drawn on top: its colours and its underline where it
+    /// sets them, and its attributes, to those already there.
+    pub fn merge(&mut self, over: Style) {
+        self.fg = over.fg.or(self.fg);
+        self.bg = over.bg.or(self.bg);
+        if over.underline {
+            self.underline_style = over.underline_style;
+        }
+        self.underline_color = over.underline_color.or(self.underline_color);
+        self.bold |= over.bold;
+        self.italic |= over.italic;
+        self.underline |= over.underline;
+        self.reverse |= over.reverse;
+        self.dim |= over.dim;
+        self.strike |= over.strike;
+        self.blink |= over.blink;
+        self.hidden |= over.hidden;
+    }
+
     /// Returns whether this style changes nothing, so that a renderer can
     /// skip a run drawn in it.
     pub fn is_plain(&self) -> bool {

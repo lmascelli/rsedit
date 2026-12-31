@@ -74,6 +74,11 @@ MOVING AND RESTORING WINDOWS
     (winner-mode -1) disables it and clears its history. (winner-mode 1)
     enables it.
 
+    q closes a listing or a comparison: the window goes when it was opened
+    for it, and otherwise shows again what it had, and you are back where
+    you were when it opened. The buffer stays. M-x quit-window does it in
+    any window.
+
     Layout changes leave the text and its undo history alone. Dismiss
     prompts, pop-ups and completion strips before restoring a layout.
 
@@ -140,6 +145,8 @@ EXAMPLES
     Look at two files side by side:
 
         C-x 3 C-x o C-x C-f other.rs <ret>
+
+    C-c = F does it with what is different marked in both: see compare.
 
     Look at two places in one file, and drop the window when done:
 

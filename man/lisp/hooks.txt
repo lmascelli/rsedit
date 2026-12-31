@@ -296,6 +296,13 @@ THE GLOBAL HOOKS
                                 a producer has said again what it finds
                                 about FILE, nil when it forgot them all
 
+    Repositories (see git)
+
+        git-change-functions ROOT
+                                commands of git asked for in the editor
+                                have changed the repository at ROOT, and
+                                none of them is left to run
+
     Other machines and themes (see remote, themes)
 
         remote-connection-functions PREFIX STATE
@@ -318,6 +325,11 @@ THE GLOBAL HOOKS
                                 compile)
         shell-command-run-functions COMMAND
                                 M-! runs COMMAND; the same (see shell)
+        conflicts-settled-functions
+                                the last conflict of the buffer has been
+                                settled; a list of a key, a command and
+                                what to say of it, offered then (see
+                                conflicts)
         lsp-root-functions FILE
                                 the directory a language server for FILE
                                 runs in, or timeout to be asked again

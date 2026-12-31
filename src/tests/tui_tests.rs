@@ -511,6 +511,120 @@ fn syntax_keeps_the_current_line_background_and_explicit_backgrounds_override_it
     assert!(!region.contains("\u{1b}[48;2;40;41;42m"));
 }
 
+/// Returns the highlight of the columns from START to END of row 0 in FACE.
+fn on_row(face: Face, start: usize, end: usize) -> Highlight {
+    Highlight {
+        row: 0,
+        start_col: start,
+        end_col: end,
+        face,
+        style: None,
+    }
+}
+
+/// Returns a theme with a keyword in one colour, a region that is only a
+/// background, and a search's current match that is only underlined.
+fn layered_theme() -> Theme {
+    let mut theme = Theme::default();
+    theme.set(Face::KEYWORD, Style::fg(Color::rgb(80, 160, 240)));
+    theme.set(
+        Face::REGION,
+        Style {
+            bg: Some(Color::rgb(60, 70, 80)),
+            ..Style::plain()
+        },
+    );
+    theme.set(
+        Face::ISEARCH_CURRENT,
+        Style {
+            underline: true,
+            ..Style::plain()
+        },
+    );
+    theme
+}
+
+#[test]
+fn a_background_laid_over_coloured_text_leaves_the_text_its_colour() {
+    let rendered = frame_themed(
+        &["let value"],
+        vec![on_row(Face::KEYWORD, 0, 3), on_row(Face::REGION, 0, 9)],
+        layered_theme(),
+    );
+    let keyword = styled_run(&rendered, "\u{1b}[38;2;80;160;240m");
+    assert!(keyword.contains("\u{1b}[48;2;60;70;80m"), "{keyword:?}");
+    assert!(keyword.ends_with("let"), "{keyword:?}");
+    // The rest of the region has the background alone.
+    let rest = &rendered[rendered.find("let").expect("the keyword") + 3..];
+    let rest = &rest[rest.find("let").expect("drawn again") + 3..];
+    let rest = styled_run(rest, "\u{1b}[48;2;60;70;80m");
+    assert!(rest.ends_with(" value"), "{rest:?}");
+    assert!(!rest.contains("\u{1b}[38;"), "{rest:?}");
+}
+
+#[test]
+fn a_face_of_attributes_alone_adds_them_to_what_is_under_it() {
+    let rendered = frame_themed(
+        &["let value"],
+        vec![
+            on_row(Face::KEYWORD, 0, 3),
+            on_row(Face::REGION, 0, 3),
+            on_row(Face::ISEARCH_CURRENT, 0, 3),
+        ],
+        layered_theme(),
+    );
+    let run = styled_run(&rendered, "\u{1b}[4m");
+    for part in ["\u{1b}[38;2;80;160;240m", "\u{1b}[48;2;60;70;80m", "let"] {
+        assert!(run.contains(part), "{part:?} in {run:?}");
+    }
+}
+
+/// In reverse video a coloured text would become a block of each colour: a
+/// region with no colours of its own is one block, in the page's.
+#[test]
+fn a_face_in_reverse_video_is_one_block_whatever_the_text_is_coloured_in() {
+    let mut theme = layered_theme();
+    theme.set(
+        Face::REGION,
+        Style {
+            reverse: true,
+            ..Style::plain()
+        },
+    );
+    let rendered = frame_themed(
+        &["let value"],
+        vec![on_row(Face::KEYWORD, 0, 3), on_row(Face::REGION, 0, 9)],
+        theme,
+    );
+    let run = reversed(&rendered);
+    assert!(run.ends_with("let value"), "one run: {run:?}");
+    assert!(!run.contains("\u{1b}[38;"), "{run:?}");
+}
+
+#[test]
+fn a_background_laid_over_reverse_video_shows_as_it_is() {
+    let mut theme = Theme::default();
+    theme.set(
+        Face::SHOW_PAREN_MATCH,
+        Style {
+            bg: Some(Color::rgb(1, 2, 3)),
+            ..Style::plain()
+        },
+    );
+    let rendered = frame_themed(
+        &["(let)"],
+        vec![
+            on_row(Face::REGION, 0, 5),
+            on_row(Face::SHOW_PAREN_MATCH, 0, 1),
+        ],
+        theme,
+    );
+    let paren = styled_run(&rendered, "\u{1b}[48;2;1;2;3m");
+    assert!(paren.ends_with('('), "{paren:?}");
+    assert!(!paren.contains("\u{1b}[7m"), "{paren:?}");
+    assert!(reversed(&rendered).ends_with("let)"));
+}
+
 /// A wide character is two cells: the row is padded by cells, or every line
 /// with an ideogram ran past the window by one cell for each.
 #[test]
@@ -1731,7 +1845,7 @@ fn frame_with_gutter(mode_line: Option<&str>) -> String {
     let cell = |text: &str, face| GutterCell {
         text: text.into(),
         face,
-        sign: None,
+        signs: [None; 2],
     };
     let snapshot = FrameSnapshot {
         views: vec![rsedit_core::RenderableWindowView {
@@ -1769,12 +1883,12 @@ fn frame_with_gutter(mode_line: Option<&str>) -> String {
 }
 
 #[test]
-fn a_sign_in_the_gutter_is_drawn_over_its_cell_in_its_own_face() {
+fn each_sign_in_the_gutter_is_drawn_over_its_cell_in_its_own_face() {
     use rsedit_core::{Face, GutterCell};
     let snapshot = FrameSnapshot {
         views: vec![rsedit_core::RenderableWindowView {
             rect: Rect {
-                x: 4,
+                x: 5,
                 y: 0,
                 width: 16,
                 height: 1,
@@ -1782,11 +1896,11 @@ fn a_sign_in_the_gutter_is_drawn_over_its_cell_in_its_own_face() {
             buffer_name: "*scratch*".into(),
             lines: vec!["alpha".into()],
             gutter: vec![GutterCell {
-                text: "E 1 ".into(),
+                text: "E+ 1 ".into(),
                 face: Face::LINE_NUMBER,
-                sign: Some(Face::FINDING_ERROR_SIGN),
+                signs: [Some(Face::FINDING_ERROR_SIGN), Some(Face::STRING)],
             }],
-            gutter_width: 4,
+            gutter_width: 5,
             ..Default::default()
         }],
         theme: Arc::new(Theme::default()),
@@ -1798,8 +1912,9 @@ fn a_sign_in_the_gutter_is_drawn_over_its_cell_in_its_own_face() {
     render_to(&mut out, &snapshot, ColorDepth::TrueColor).expect("render");
     let rendered = String::from_utf8(out).expect("crossterm emits valid UTF-8");
     let printed = printed(&rendered);
-    assert!(printed.contains(&(0, 0, "E 1 ".into())), "{printed:?}");
+    assert!(printed.contains(&(0, 0, "E+ 1 ".into())), "{printed:?}");
     assert!(printed.contains(&(0, 0, "E".into())), "{printed:?}");
+    assert!(printed.contains(&(1, 0, "+".into())), "{printed:?}");
     // `finding-error-sign' is bold in the default theme, `line-number' not.
     let bold = styled_run(&rendered, "\u{1b}[1m");
     assert!(bold.ends_with('E'), "the sign is the bold one: {bold:?}");

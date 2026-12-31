@@ -69,4 +69,47 @@
 
        ;; `man' pages, which have no grammar -- only emphasis
        (manpage-bold        "#eceff4" nil       ("bold"))
-       (manpage-underline   "#81a1c1" nil       ("underline"))))
+       (manpage-underline   "#81a1c1" nil       ("underline"))
+
+       ;; Diffs: lines added and removed, the words changed in them, the headers
+       (diff-added           "#a3be8c" nil       nil)
+       (diff-removed         "#bf616a" nil       nil)
+       (diff-changed         "#ebcb8b" nil       nil)
+       (diff-refine-added    "#2e3440" "#a3be8c" nil)
+       (diff-refine-removed  "#2e3440" "#bf616a" nil)
+       (diff-header          "#959eaf" nil       nil)
+       (diff-file-header     "#d8dee9" nil       ("bold"))
+       (diff-hunk-header     "#88c0d0" nil       nil)
+       (diff-function        "#81a1c1" nil       nil)
+
+       ;; Two texts side by side: a tint of the page under the lines that differ,
+       ;; a stronger one under their words
+       (compare-removed      nil       "#453b47" nil)
+       (compare-added        nil       "#414a4c" nil)
+       (compare-removed-word nil       "#62444f" nil)
+       (compare-added-word   nil       "#57645b" nil)
+       (compare-filler       "#6c7483" nil       nil)
+
+       ;; A repository: titles, the branch, the one it follows, hashes
+       (git-section          "#d8dee9" nil       ("bold"))
+       (git-branch           "#88c0d0" nil       ("bold"))
+       (git-remote           "#a3be8c" nil       nil)
+       (git-hash             "#ebcb8b" nil       nil)
+       (git-commit-long      "#ebcb8b" nil       ("underline"))
+
+       ;; The history of a repository: tags, and when and by whom a commit was made
+       (git-tag              "#ebcb8b" nil       ("bold"))
+       (git-date             "#959eaf" nil       nil)
+       (git-author           "#81a1c1" nil       nil)
+
+       ;; The heading over the lines a commit has written
+       (git-blame            "#acb4c3" "#3b4555" nil)
+
+       ;; A conflict: the lines around its two versions, a tint of the page under each
+       ;; and a stronger one under their words, and what was there before them
+       (conflict-mark        "#d8dee9" "#515866" ("bold"))
+       (conflict-upper       nil       "#3b4555" nil)
+       (conflict-lower       nil       "#4c4c4c" nil)
+       (conflict-base        nil       "#3a414d" nil)
+       (conflict-upper-word  nil       "#4c5b6e" nil)
+       (conflict-lower-word  nil       "#676156" nil)))

@@ -15,6 +15,7 @@
 use crate::{
     BufferTrait, ELispExp, EditorState,
     buffer::Buffer,
+    buffer::coding::{Coding, to_windows_1252},
     feature::minibuffer::PROMPT_BUFFER,
     host::remote::askpass::Question,
     input::{KeyCode, KeyEvent, KeyModifiers},
@@ -156,18 +157,32 @@ impl Secret {
         text
     }
 
-    /// Returns the text in UTF-8, followed by SUFFIX, as bytes to write to a
-    /// process.
-    pub(crate) fn bytes_with(&self, suffix: &str) -> Vec<u8> {
+    /// Returns the text in CODING, followed by SUFFIX, as bytes to write to a
+    /// process; `None` when CODING has no byte for a character of theirs.
+    pub(crate) fn bytes_with(&self, suffix: &str, coding: Coding) -> Option<Vec<u8>> {
+        // The room for all of it at once: bytes that grew would leave a copy
+        // behind.
         let length: usize = self.chars.iter().map(|c| c.len_utf8()).sum::<usize>() + suffix.len();
         let mut bytes = Vec::with_capacity(length);
         let mut encoded = [0u8; 4];
-        for ch in &self.chars {
-            bytes.extend_from_slice(ch.encode_utf8(&mut encoded).as_bytes());
+        let mut fits = true;
+        for ch in self.chars.iter().copied().chain(suffix.chars()) {
+            match coding {
+                Coding::Utf8 | Coding::Utf8WithSignature => {
+                    bytes.extend_from_slice(ch.encode_utf8(&mut encoded).as_bytes());
+                }
+                Coding::Windows1252 => match to_windows_1252(ch) {
+                    Some(byte) => bytes.push(byte),
+                    None => fits = false,
+                },
+            }
         }
         wipe_bytes(&mut encoded);
-        bytes.extend_from_slice(suffix.as_bytes());
-        bytes
+        if !fits {
+            wipe_bytes(&mut bytes);
+            return None;
+        }
+        Some(bytes)
     }
 
     /// Returns a secret of its own with the same text.
@@ -274,7 +289,7 @@ pub(crate) enum Answer<B: BufferTrait> {
         newline: String,
         on_sent: ELispExp<B>,
     },
-    /// It is the answer to QUESTION, one ssh asked, written to its helper as
+    /// It is the answer to QUESTION, written to the helper that asked it, as
     /// it is in the secret; with a key, it goes into the cache under that
     /// key first.
     Reply {

@@ -419,7 +419,8 @@ impl Opening {
         let Some(socket) = self.settings.askpass.as_ref().filter(|_| !self.settings.batch) else {
             return Vec::new();
         };
-        askpass::variables(socket, &self.askpass_machine()).unwrap_or_else(|why| {
+        let asker = askpass::Asker::Machine(self.askpass_machine());
+        askpass::variables(socket, &asker).unwrap_or_else(|why| {
             (self.log)(&format!("ssh cannot ask through the editor: {why}"));
             Vec::new()
         })

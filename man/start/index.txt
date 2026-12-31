@@ -78,6 +78,17 @@ WHAT DO YOU WANT TO DO
         build a project, see the errors   C-x p c             project
         run a linter on this file         C-c c               compile
         go to the next error              M-g n               searching
+        compare two files                 C-c = f             diff
+        see them side by side             C-c = F             compare
+        see what changed, stage it        C-x g               git
+        see what I changed in this file   C-x v n             git-changes
+        see this file as it was           C-x v ~             git-diff
+        commit, or change the commit      C-x v c             git-commit
+        go to another branch              C-x v b             git-branch
+        send commits, get those of others C-x v P  C-x v +    git-branch
+        settle what a merge could not     C-x v ^             git-branch
+        see who changed this file, when   C-x v l             git-log
+        see who wrote each line, and why  C-x v g             git-blame
         go to a definition                M-g i               code-inspection
         run a shell command               M-!                 shell
         have a shell                      M-x eshell          eshell
@@ -143,6 +154,16 @@ CODE
         languages             those the editor knows, and what each one has
         project               finding, searching and building in all of it
         compile               running a build, and going to its errors
+        diff                  what two files have different, and patches
+        compare               two texts side by side, both yours to edit
+        git                   what a repository has changed, and staging it
+        git-diff              what is different from any commit, and commits
+        git-commit            commits, and their messages
+        git-branch            branches, stashes, pulls and pushes
+        git-log               the history of a repository, of a file, of lines
+        git-blame             which commit each line of a file is from
+        git-changes           what is new in a file, in its margin as you type
+        conflicts             which of two versions stays, after a merge
         findings              errors and warnings, in the text and in a list
         code-inspection       going to a definition, and to its documentation
         lsp                   language servers: errors as you type, renaming
@@ -180,6 +201,7 @@ LISP
         writing-commands      commands of your own, and what they ask for
         text-from-lisp        reading and changing the text of a buffer
         matching-from-lisp    searching with patterns, in buffers and strings
+        comparing-from-lisp   what differs between two texts
         buffers-from-lisp     making them, finding them, keeping values there
         windows-from-lisp     windows, their layouts, and floating ones
         files-from-lisp       reading, writing, listing, copying, deleting

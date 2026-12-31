@@ -51,7 +51,6 @@ indent-function
 info
 invalid-regexp
 open
-overlay
 prefix
 punctuation
 reindent

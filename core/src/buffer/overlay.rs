@@ -1,23 +1,55 @@
 //! Overlays: faces put on spans of text by something other than the mode's
 //! colouring -- a search marking its matches, a diagnostic, the emphasis of a
-//! manual page. Unlike the other positions the editor keeps, they move with
-//! the text at every edit: the two doors call the adjustments here.
+//! manual page -- and signs beside their lines. Unlike the other positions the
+//! editor keeps, they move with the text at every edit: the two doors call the
+//! adjustments here.
 //!
 //! Design: `doc/architettura-editor.typ, <mark-overlay>`.
 use crate::ui::{Face, Style};
 use std::sync::Arc;
 
-/// A span of text drawn in a face.
+/// What an overlay draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    /// The face of the text it covers; `None` leaves the text as it is, for
+    /// an overlay that is only a sign.
+    pub face: Option<Face>,
+    /// A style written in, drawn in place of the face's: the colours of a
+    /// terminal's cells, which the registry of faces would grow without end
+    /// to hold.
+    pub style: Option<Style>,
+    /// Whether the face goes on to the window's edge on every line covered to
+    /// its end, and not only as far as the text.
+    pub extend: bool,
+    /// What the margin shows beside every line it covers a character of.
+    pub sign: Option<Sign>,
+}
+
+impl Look {
+    /// Returns the look of text drawn in FACE, and nothing else.
+    pub fn face(face: Face) -> Self {
+        Self {
+            face: Some(face),
+            ..Self::default()
+        }
+    }
+}
+
+/// A sign in the margin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sign {
+    /// One cell wide.
+    pub ch: char,
+    pub face: Face,
+}
+
+/// A span of text drawn in a look of its own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overlay {
     /// Half-open character offsets into the buffer.
     pub start: usize,
     pub end: usize,
-    pub face: Face,
-    /// A style written in, drawn in place of the face's: the colours of a
-    /// terminal's cells, which the registry of faces would grow without end
-    /// to hold.
-    pub style: Option<Style>,
+    pub look: Look,
     /// Higher wins where two overlap; equal priorities are drawn oldest first,
     /// so the later one covers the earlier.
     pub priority: i32,
@@ -62,13 +94,20 @@ impl OverlayTable {
         self.overlays.len()
     }
 
+    /// Returns whether an overlay puts a sign in the margin.
+    pub fn has_signs(&self) -> bool {
+        self.overlays
+            .iter()
+            .any(|overlay| overlay.look.sign.is_some())
+    }
+
     /// Returns the overlays, sorted by start.
     pub fn iter(&self) -> impl Iterator<Item = &Overlay> {
         self.overlays.iter()
     }
 
-    /// Adds an overlay and returns its id, or `None` for an empty span, which
-    /// would draw nothing and never be noticed.
+    /// Adds an overlay drawn in FACE and returns its id, or `None` for an empty
+    /// span, which would draw nothing and never be noticed.
     pub fn add(
         &mut self,
         start: usize,
@@ -77,7 +116,7 @@ impl OverlayTable {
         priority: i32,
         category: Arc<str>,
     ) -> Option<usize> {
-        self.insert(start, end, face, None, priority, category)
+        self.add_look(start, end, Look::face(face), priority, category)
     }
 
     /// Adds an overlay drawn in STYLE, written in, as [`Self::add`] adds one
@@ -90,15 +129,20 @@ impl OverlayTable {
         priority: i32,
         category: Arc<str>,
     ) -> Option<usize> {
-        self.insert(start, end, Face::DEFAULT, Some(style), priority, category)
+        let look = Look {
+            style: Some(style),
+            ..Look::face(Face::DEFAULT)
+        };
+        self.add_look(start, end, look, priority, category)
     }
 
-    fn insert(
+    /// Adds an overlay that draws LOOK, as [`Self::add`] adds one that is only
+    /// a face.
+    pub fn add_look(
         &mut self,
         start: usize,
         end: usize,
-        face: Face,
-        style: Option<Style>,
+        look: Look,
         priority: i32,
         category: Arc<str>,
     ) -> Option<usize> {
@@ -111,8 +155,7 @@ impl OverlayTable {
         let overlay = Overlay {
             start,
             end,
-            face,
-            style,
+            look,
             priority,
             category,
             id,

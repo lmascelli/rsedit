@@ -43,9 +43,9 @@ DESCRIPTION
 
     The other themes are dracula, gruvbox-dark, gruvbox-light, monochrome,
     monokai, nord, soft-contrast-gray, solarized-dark, solarized-light,
-    spyglass-dusk, tango-dark, tomorrow-night and zenburn. monochrome uses
-    bold, italic, underline and reverse video alone, leaving the colours to
-    the terminal.
+    spyglass-dusk, studio-dark, studio-light, tango-dark, tomorrow-night and
+    zenburn. monochrome uses bold, italic, underline and reverse video alone,
+    leaving the colours to the terminal.
 
 THE LIST OF THEMES
     C-c t shows the themes installed, one to a line, with a * beside the one
@@ -97,6 +97,39 @@ THE FACES
                              of completions, and its No matches
         results-here         the entry M-g n is on, in its list
         results-target       the line that entry is about, in its file
+        diff-added  diff-removed  diff-changed
+                             the lines of a diff, a file that is not the
+                             same in a list of them (see diff), and the
+                             signs of what is not committed (see
+                             git-changes)
+        diff-refine-added  diff-refine-removed
+                             the words that changed inside those lines
+        diff-header  diff-file-header  diff-hunk-header  diff-function
+                             what git says of a file, its two names, where
+                             a hunk is, and what it is in
+        compare-removed  compare-added
+                             the lines that are different in the old and in
+                             the new of two texts side by side (see compare)
+        compare-removed-word  compare-added-word
+                             the words that changed inside those lines
+        compare-filler       a row where a text has no line beside the
+                             other's
+        conflict-upper  conflict-lower  conflict-base
+                             the versions a merge has left in a file, and
+                             what was there before them (see conflicts)
+        conflict-upper-word  conflict-lower-word
+                             the words that are different inside those lines
+        conflict-mark        the lines that part them
+        git-section  git-branch  git-remote  git-hash
+                             the titles in the status of a repository, its
+                             branch, the one it follows, and what names a
+                             commit or a stash (see git)
+        git-commit-long      what is too long in the message of a commit
+        git-tag  git-date  git-author
+                             in a list of commits, a tag, and when and by
+                             whom each was made (see git-log)
+        git-blame            the heading over the lines that are from one
+                             commit, its background too (see git-blame)
         manpage-bold         bold, in a page of the system's manual
         manpage-underline    underlining, in one
         dialog-button  dialog-button-selected
@@ -110,6 +143,11 @@ THE FACES
                              other labels; a theme that gives one no style
                              draws it as mode-line-inactive, mode-line and
                              mode-line-inactive (see tabs)
+
+    Where several faces are on the same text, each adds to those under it:
+    a region that is only a background leaves a keyword its colour. In the
+    terminal a face in reverse video is one block, in its own colours or
+    the page's, whatever the colours of the text in it.
 
     `list-faces' names every face there is. A face is made by being named,
     so a misspelt name is a new face that nothing draws -- and shows up

@@ -1,31 +1,74 @@
-//! Virtual text from Lisp: text a window shows at a position of the buffer
-//! without it being in the buffer, as an inlay hint or a preview. A category
-//! names who put each piece there, so that a producer replaces its own in one
-//! call. The table is [`crate::buffer::virtual_text`], the drawing
-//! [`crate::ui::layout`].
+//! Virtual text from Lisp: text a window shows at a position of the buffer,
+//! or on rows above or below its line, without it being in the buffer, as an
+//! inlay hint or a preview. A category names who put each piece there, so that
+//! a producer replaces its own in one call. The table is
+//! [`crate::buffer::virtual_text`], the drawing [`crate::ui::layout`].
 //!
 //! Design: `doc/architettura-editor.typ, <mark-overlay>`.
 use super::*;
-use crate::ui::Face;
+use crate::buffer::virtual_text::Side;
+use crate::ui::{Face, width};
 
 /// The category virtual text made without one belongs to.
 const DEFAULT_CATEGORY: &str = "virtual-text";
 
+/// The keywords `make-virtual-text` takes.
+const MAKE_VIRTUAL_TEXT_KEYWORDS: [&str; 2] = [":rows", ":fill"];
+
+/// Returns the side of the line the value of :rows names, or `None` for text
+/// in front of a character.
+fn side<B: BufferTrait>(
+    exp: Option<&ELispExp<B>>,
+) -> Result<Option<Side>, EvalError<EditorState<B>>> {
+    match args::optional_name(exp, "`above', `below' or nil")?.as_deref() {
+        None => Ok(None),
+        Some("above") => Ok(Some(Side::Above)),
+        Some("below") => Ok(Some(Side::Below)),
+        Some(_) => Err(EvalError::WrongArgumentType {
+            expected: "`above', `below' or nil".into(),
+            got: exp.cloned().unwrap_or_else(ELispExp::nil),
+        }),
+    }
+}
+
+/// Returns what the value of :fill asks a row to go on with: nothing, or a
+/// text of one line that takes a cell.
+fn fill<B: BufferTrait>(exp: Option<&ELispExp<B>>) -> Result<String, EvalError<EditorState<B>>> {
+    match exp {
+        None => Ok(String::new()),
+        Some(exp) if exp.is_nil() => Ok(String::new()),
+        Some(ELispExp::String(text))
+            if width::cells(text) > 0 && !text.chars().any(char::is_control) =>
+        {
+            Ok(text.to_string())
+        }
+        Some(other) => Err(EvalError::WrongArgumentType {
+            expected: "a String that takes a cell, in one line".into(),
+            got: other.clone(),
+        }),
+    }
+}
+
 pub const MAKE_VIRTUAL_TEXT_DOC: &str = "(make-virtual-text POSITION TEXT &optional FACE PRIORITY \
-         CATEGORY): Show TEXT in front of the character at POSITION in the current buffer, \
-         without putting it in the buffer, and return a handle to it, or nil when TEXT is empty. \
-         FACE is `comment' unless given. PRIORITY orders several at one position, highest first, \
-         0 unless given. CATEGORY is a symbol naming whatever made it, `virtual-text' unless \
-         given, for `clear-virtual-text'.\n\n\
+         CATEGORY &key :rows :fill): Show TEXT in front of the character at POSITION in the \
+         current buffer, without putting it in the buffer, and return a handle to it, or nil when \
+         TEXT is empty. FACE is `comment' unless given. PRIORITY orders several at one position, \
+         highest first, 0 unless given. CATEGORY is a symbol naming whatever made it, \
+         `virtual-text' unless given, for `clear-virtual-text'. With :rows above or below, TEXT \
+         is shown on rows of its own, one for each of its lines, on that side of the line \
+         POSITION is on, each going on with :fill, a string, to the window's edge.\n\n\
          Example:\n\
          (make-virtual-text (point) \": int\" nil 0 'my-hints)";
 
 primitive!(make_virtual_text, args, _env, ctx, {
-    if args.len() < 2 {
-        return Err(EvalError::WrongNumberOfArguments {
-            expected: 2,
-            got: args.len(),
-        });
+    let (args, keywords) =
+        args::with_keywords("make-virtual-text", args, 2, 5, &MAKE_VIRTUAL_TEXT_KEYWORDS)?;
+    let side = side(keywords.get(":rows"))?;
+    let fill = fill(keywords.get(":fill"))?;
+    if side.is_none() && !fill.is_empty() {
+        return Err(EvalError::RuntimeMessage(
+            "make-virtual-text: :fill is for text with :rows of its own".into(),
+        ));
     }
     let at = match &args[0] {
         ELispExp::Number(n) if n.is_finite() && *n >= 0.0 => *n as usize,
@@ -44,7 +87,8 @@ primitive!(make_virtual_text, args, _env, ctx, {
     };
     // Nothing, rather than an entry that draws nothing: a zero-width piece
     // would be a row the composer walked past for no reason, on every frame.
-    if text.is_empty() {
+    // On rows of its own, an empty text is an empty row.
+    if text.is_empty() && side.is_none() {
         return Ok(ELispExp::nil());
     }
     let face = match args.get(2) {
@@ -75,8 +119,15 @@ primitive!(make_virtual_text, args, _env, ctx, {
         // Clamped to the buffer, so a caller working from stale offsets puts
         // its text at the end rather than nowhere.
         let at = at.min(buf.text.len());
-        buf.virtual_text
-            .insert(at, text.as_str(), face, priority, &category)
+        match side {
+            None => buf
+                .virtual_text
+                .insert(at, text, face, priority, &category),
+            Some(side) => {
+                buf.virtual_text
+                    .insert_rows(at, text, (side, &fill), face, priority, &category)
+            }
+        }
     });
     Ok(ELispExp::number(id as f64))
 });
@@ -113,8 +164,9 @@ primitive!(delete_virtual_text, args, _env, ctx, {
 });
 
 pub const VIRTUAL_TEXT_AT_DOC: &str = "(virtual-text-at POSITION): Return the virtual text shown \
-         at POSITION in the current buffer, as a list of (TEXT FACE CATEGORY HANDLE) in the order \
-         it is drawn.\n\n\
+         at POSITION in the current buffer, as a list of (TEXT FACE CATEGORY HANDLE ROWS) in the \
+         order it is drawn. ROWS is above or below for text on rows of its own, which comes last, \
+         and nil for the rest.\n\n\
          Example:\n\
          (virtual-text-at (point))";
 
@@ -138,6 +190,11 @@ primitive!(virtual_text_at, args, _env, ctx, {
                         ELispExp::symbol(entry.face.name().to_string()),
                         ELispExp::symbol(entry.category.to_string()),
                         ELispExp::number(entry.id as f64),
+                        match entry.rows.as_ref().map(|rows| rows.side) {
+                            None => ELispExp::nil(),
+                            Some(Side::Above) => ELispExp::symbol("above".into()),
+                            Some(Side::Below) => ELispExp::symbol("below".into()),
+                        },
                     ])
                 })
                 .collect(),

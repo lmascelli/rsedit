@@ -177,7 +177,7 @@ lì e nella mappa di `lib.rs`.
   [`paths.rs`], [Le directory dell'editor, configurazione, dati, cache e stato, secondo le convenzioni di ogni sistema: `app_dir` (@directory); quella in cui l'editor scrive i propri dati, `shipped_data_dir`; e i nomi dei file, resi assoluti e smontati senza chiedere al disco (@nomi-file).],
   [`shipped_data.rs`], [I moduli, i temi e le pagine che l'eseguibile porta con sé, e la loro scrittura nella directory dei dati: `ensure_in`, `restore_data` (@dati-distribuiti).],
   [`buffer/`], [`Buffer`, `BufferTrait`, `GapBuffer`, `Utf8GapBuffer`, undo, mark, overlay, fold, testo virtuale, cache di colorazione (`syntax.rs`) e di scansione (`scan.rs`), le modifiche che le due seguono (`splice.rs`), timbro del file su disco (`disk.rs`), codifica del file (`coding.rs`, @codifiche).],
-  [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`).],
+  [`text/`], [Ciò che si può calcolare sul testo conoscendo solo `BufferTrait`: la ricerca (`search.rs`), le sessioni di ricerca incrementale e di sostituzione (`isearch.rs`, `replace.rs`), il kill ring, i rettangoli, le liste di posizioni (`results.rs`), il riempimento (`fill.rs`), il confronto di due testi (`compare.rs`).],
   [`host/`], [La macchina su cui sta un file, `Host`, e le sue operazioni (`mod.rs`); il disco di questa macchina per i file dell'utente (`local.rs`), con la visita dell'indice e il testo dei file da cercare, e l'avvio dei suoi processi, `spawn`; ciò che si fa a un processo avviato, `Process` (`process.rs`, @processi-figli); un pty e il programma che vi gira (`pty.rs`, con `pty/unix.rs` e `pty/windows.rs`, @term-pty); la sintassi dei file di esclusione (`ignore.rs`) (@smistamento); un'altra macchina attraverso il suo agente, in `remote/`: la connessione, i suoi thread e le richieste in volo (`connection.rs`), i canali dei processi (`channel.rs`) (@remoto-connessione), la memoria breve delle sue risposte (`cache.rs`, @remoto-file).],
   [`agent/`], [L'agente: `serve_agent` e lo smistamento delle cornici (`mod.rs`), il saluto (`hello.rs`), le operazioni sul disco e i loro quattro thread (`ops.rs`), i processi, i loro thread e le finestre dei loro canali (`processes.rs`), l'ambiente di login e `print_env` (`environment.rs`), la sorveglianza dei file (`watch.rs`), le tre code e lo scrittore (`writer.rs`) (@remoto-agente).],
   [`input.rs`], [`KeyEvent`, `KeyCode`, `MouseEvent`, `Keymap`, `TransientKeymap`, la lettura e la scrittura dei nomi dei tasti (`parse_key_sequence`, `describe_keys`), i legami scritti in Rust (`fill_default_keymaps`).],
@@ -190,7 +190,7 @@ lì e nella mappa di `lib.rs`.
   [`feature/`], [Le due funzionalità che non possono dipendere da un file Lisp: il minibuffer e la ricerca incrementale (@minibuffer).],
   [`wire/`], [Le cornici (`frame.rs`) e i campi scritti a mano, `Writer` e `Reader` (`fields.rs`); i tipi, le operazioni, il saluto e `Install` dell'agente, lo stato di un percorso, `Status` (`agent.rs`) (@remoto-protocollo).],
   [`work/`], [Il WorkManager: il nucleo dello scheduler, l'esecutore, il registro, i thread dedicati, il watchdog, gli argomenti e le opzioni (@sfondo).],
-  [`ui/`], [La descrizione dello schermo: l'albero delle finestre e le flottanti (`windows.rs`), il numero di una tab, `TabId`, e la barra delle tab (`tab_bar.rs`, @le-tab), la composizione di una finestra (`compose.rs`), la finestra di una domanda con i pulsanti (`dialog.rs`, @domande), le righe e le loro colonne (`layout.rs`), il margine dei numeri (`gutter.rs`), le segnalazioni sullo schermo (`findings.rs`), la riga di stato (`mode_line.rs`), facce e temi (`faces.rs`), `FrameSnapshot` (`frame.rs`), ciò che un front-end sa disegnare, `Capabilities` (`front_end.rs`, @capacita), quante celle del frame prende il testo di un buffer in scala (`text_scale.rs`, @zoom) (@frame).],
+  [`ui/`], [La descrizione dello schermo: l'albero delle finestre e le flottanti (`windows.rs`), il numero di una tab, `TabId`, e la barra delle tab (`tab_bar.rs`, @le-tab), la composizione di una finestra (`compose.rs`), la finestra di una domanda con i pulsanti (`dialog.rs`, @domande), le righe e le loro colonne (`layout.rs`), la strada da una riga all'altra (`visual_lines.rs`, @righe-visive), le finestre che scorrono insieme (`scroll_groups.rs`, @scorrimento-insieme), il margine dei numeri (`gutter.rs`), le segnalazioni sullo schermo (`findings.rs`), la riga di stato (`mode_line.rs`), facce e temi (`faces.rs`), `FrameSnapshot` (`frame.rs`), ciò che un front-end sa disegnare, `Capabilities` (`front_end.rs`, @capacita), quante celle del frame prende il testo di un buffer in scala (`text_scale.rs`, @zoom) (@frame).],
   [`screen/`], [La fotografia sul filo, intera o per righe, con il tema solo quando cambia (`snapshot.rs`); gli eventi del front-end, `Input` (`events.rs`); i tipi dei messaggi e il saluto dello schermo (`mod.rs`) (@remoto-protocollo).],
   [`tests/`], [Circa cento file di test dell'editor, più `perf/` (@test).],
   [`../lisp/`], [I moduli Lisp distribuiti con l'editor, in tre cartelle: `base/`, `features/`, `languages/` (@moduli-lisp).],
@@ -3094,7 +3094,7 @@ Il mark è una posizione con un flag `active`. La regione esiste solo se il mark
 ogni modifica la disattiva, come in Emacs. Il flag `rectangle` dice che la
 regione si disegna come un rettangolo; il rettangolo tra due posizioni lo
 calcola `Rectangle::between_offsets`, in `text/rectangle.rs` (@testo). Gli
-#emph[overlay] sono intervalli con una faccia e una categoria (le
+#emph[overlay] sono intervalli con un aspetto e una categoria (le
 corrispondenze di una ricerca, una diagnostica, l'enfasi di una pagina di
 manuale); sono, con il testo virtuale e i marcatori, le sole posizioni
 conservate che seguono le modifiche: le porte li adattano con
@@ -3102,6 +3102,24 @@ conservate che seguono le modifiche: le porte li adattano con
 e un overlay che si riduce a lunghezza zero viene cancellato. Un produttore li
 rifà togliendo la sua categoria, tutta (`remove_category`) o nel solo tratto
 che cambia (`remove_overlapping`).
+
+L'aspetto è un `Look`: la faccia, o nessuna per un overlay che lascia il testo
+com'è; uno stile scritto dentro, al posto della faccia, per i colori delle
+celle di un terminale; `extend`, che porta la faccia fino al bordo della
+finestra sulle righe coperte fino alla fine (@righe); e un `Sign`, il segno
+che il margine mostra accanto a ogni riga di cui l'overlay copre un carattere
+(@margine). Sono le chiavi `:extend` e `:sign` di `make-overlay`.
+
++ *Il segno è dell'overlay, non della riga.* Così segue il testo con le regole
+  che l'overlay ha già, e se ne va con la sua categoria: un modulo che segna
+  un tratto di righe fa un overlay per tratto, non uno per riga, e una riga
+  scritta in mezzo al tratto ha il segno da sola. Scartato: una tabella di
+  segni per numero di riga, che ogni inserimento dovrebbe spostare e ogni
+  produttore svuotare per conto suo.
++ *Estendere è dell'overlay, non della faccia.* In Emacs `:extend` è un
+  attributo della faccia; qui la stessa faccia serve a una parola e a una riga
+  intera, e a deciderlo è chi disegna, che sa se sta segnando righe. Un tema
+  non deve saperlo.
 I #emph[marcatori] (`buffer/markers.rs`) sono posizioni sole, senza faccia, per
 id: quelli delle liste di risultati (@risultati) e quelli che il Lisp fa con
 `make-marker`. Ciascuno ha un verso, `advances`: un inserimento proprio nella
@@ -3117,7 +3135,14 @@ suo buffer.
 Il #emph[testo virtuale] è ancorato a un punto, non a un intervallo, ed è per
 questo una tabella a parte: il layout delle righe lo inserisce nel testo
 mostrato (`ui/layout.rs`), e un clic su di esso viene riportato alla posizione
-vera del buffer. Le primitive sono in `primitives/overlays.rs`,
+vera del buffer. Con `:rows` non sta tra i caratteri di una riga ma su righe
+sue, sopra o sotto quella del punto a cui è ancorato. `Rows` ne dice il lato
+(`Side`), quante sono, una per linea del testo, e con che cosa ognuna continua
+fino al bordo della finestra (`fill`). La tabella le tiene in una seconda
+lista, con le stesse categorie e le stesse regole di aggiustamento, perché le
+domande sono due: chi compone una riga chiede che cosa vi si inserisce
+(`between`), chi scorre una finestra quante righe stanno accanto a una linea
+(`rows_between`, @righe). Le primitive sono in `primitives/overlays.rs`,
 `primitives/virtual_text.rs` e `primitives/markers.rs`.
 
 == La restrizione <restrizione>
@@ -3674,6 +3699,14 @@ Decisioni:
   scriverebbe nel file. È una posizione che si sposta con il testo e non
   sparisce mai. La tabella non sa a che cosa serve: suggerimenti, anteprime e
   il resto sono categorie scelte da chi li produce.
++ *Una riga che il testo non ha è testo virtuale.* Le righe tolte da un file,
+  il vuoto accanto a quelle che ha solo l'altro, un titolo sopra una parte si
+  devono vedere, e il punto non vi deve entrare. Per ciò che le ancora, le
+  colora e le toglie sono testo virtuale come un suggerimento; cambia dove si
+  disegnano, e lo dice una chiave. Scartato: un testo virtuale con un a capo in
+  mezzo alla riga, che la spezzerebbe in due, con il punto su due righe dello
+  schermo per una linea sola. Scartata anche una tabella di vuoti per numero di
+  riga, che ogni inserimento dovrebbe spostare.
 + *Due cache, perché due lessici.* La grammatica decide che aspetto ha il
   testo, e il suo stato è la pila delle regioni aperte; la tabella sintattica
   decide che cosa significa --- dove sono stringhe, commenti e liste --- e il
@@ -3768,7 +3801,7 @@ Decisioni:
   basta a riconoscere il file, e il nome, l'ultima risorsa, si legge intero.
 
 // ===========================================================================
-= Il testo: ricerca, sostituzione, kill ring, rettangoli, liste di risultati e riempimento <testo>
+= Il testo: ricerca, sostituzione, kill ring, rettangoli, liste di risultati, riempimento e confronto <testo>
 // ===========================================================================
 
 La directory `core/src/text/` raccoglie ciò che si può calcolare su un testo
@@ -3790,6 +3823,7 @@ mark, undo, lock o finestre.
   [`results.rs`], [`Entry` e `Results`: una lista di posti e un cursore che la percorre.], [`primitives/occur.rs`, `primitives/results.rs`, `primitives/scan.rs`, `editor/results.rs`],
   [`fill.rs`], [Il riempimento: `Measure`, `lay_out`, `comment_prefix`, `break_at` (@riempimento).], [`primitives/fill.rs`],
   [`positions.rs`], [Riga e colonna di una posizione, con la colonna in caratteri, in unità UTF-16 o in byte UTF-8: `Unit`, `line_column`, `position` (@posizioni-unita).], [`primitives/movement.rs`],
+  [`compare.rs`], [Che cosa ha un testo al posto di ciò che ha un altro, per righe, parole o caratteri: `compare`, `Options`, `Block` (@confronto).], [`primitives/compare.rs`],
 )
 
 Le sessioni (`Isearch`, `Replace`) tengono lo #emph[stato] di una ricerca o di
@@ -4550,6 +4584,126 @@ Le decisioni:
 + *Uno spazio solo tra le parole.* Due spazi dopo un punto diventano uno:
   riconoscere la fine di una frase chiederebbe regole per lingua.
 
+== Il confronto di due testi <confronto>
+
+`compare.rs` dice che cosa ha un testo al posto di ciò che ha un altro. Riceve
+due `&str` e un `Options` --- l'unità (`Line`, `Word`, `Char`), quali spazi
+contano (`Blanks`), se le maiuscole contano --- e restituisce i `Block`, in
+ordine: per ciascuno la parte del testo vecchio e quella del nuovo che ne
+prende il posto, ognuna con le sue posizioni in caratteri e con le unità che
+occupa. Sostituire nel vecchio ogni parte con l'altra dà il nuovo.
+
+#canvas(height: 4.3cm)[
+  #node(1.7cm, 0.8cm, 3.1cm, 1.1cm, [*vecchio*, *nuovo* \ due `&str`], fill: paper)
+  #node(5.9cm, 0.8cm, 3.6cm, 1.1cm, [*`Units`* \ un numero per unità, \ uguale se è la stessa])
+  #node(10.3cm, 0.8cm, 3.4cm, 1.1cm, [*`kept`* \ fuori le unità che \ l'altro non ha])
+  #node(14.4cm, 0.8cm, 3.0cm, 1.1cm, [*`Search::middle`* \ un punto a metà \ del cammino])
+  #node(14.4cm, 3.6cm, 3.0cm, 1.1cm, [*due riquadri* \ prima e dopo \ il punto])
+  #node(9.6cm, 3.6cm, 3.6cm, 1.1cm, [*`pairs`* \ le unità segnate \ diventano blocchi])
+  #node(4.8cm, 3.6cm, 3.6cm, 1.1cm, [*`settled`* \ ogni blocco dove \ si legge meglio])
+  #carrow((3.3cm, 0.8cm), (4.05cm, 0.8cm))
+  #carrow((7.75cm, 0.8cm), (8.55cm, 0.8cm))
+  #carrow((12.05cm, 0.8cm), (12.85cm, 0.8cm))
+  #carrow((13.9cm, 1.4cm), (13.9cm, 3.0cm))
+  #carrow((14.9cm, 3.0cm), (14.9cm, 1.4cm), label: [finché ne resta], dx: 30pt)
+  #carrow((12.85cm, 3.6cm), (11.45cm, 3.6cm), label: [vuoti], dy: -7pt)
+  #carrow((7.75cm, 3.6cm), (6.65cm, 3.6cm))
+  #carrow((2.95cm, 3.6cm), (1.9cm, 3.6cm))
+  #note(1.0cm, 3.5cm)[`Block`]
+]
+
++ *Le unità.* `Units::of` taglia ogni testo in unità e dà a ciascuna un numero
+  (`Names`), lo stesso per due unità uguali: da lì in poi si confrontano
+  numeri. Gli spazi e le maiuscole che non contano spariscono qui, dal nome
+  con cui l'unità è cercata, e la ricerca non ne sa niente. Una riga è con il
+  suo a capo: un'ultima riga che non l'ha differisce dalla stessa con l'a capo,
+  come per `diff`.
++ *Ciò che non può essere in comune.* Un'unità che l'altro testo non ha non sta
+  in nessuna sottosequenza comune: `kept` la segna cambiata e la toglie. La
+  risposta è la stessa, e la ricerca è più corta: di due versioni di un file
+  resta spesso poco.
++ *La ricerca.* È l'algoritmo di Myers in spazio lineare: due ricerche si
+  vengono incontro, dall'inizio e dalla fine del riquadro, una modifica alla
+  volta, tenendo per ogni diagonale $x - y$ il punto più lontano. Dove si
+  incontrano passa un cammino minimo: il riquadro si taglia lì, e i due pezzi
+  si cercano allo stesso modo, da una pila e non per ricorsione. Le unità
+  uguali all'inizio e alla fine di un riquadro si tolgono prima.
++ *I blocchi.* Le unità segnate, a coppie con quelle non segnate, danno i
+  blocchi; `settled` sposta quelli che si possono spostare.
+
+Un blocco che solo aggiunge, o solo toglie, si può spostare di un'unità quando
+quella che lascia da una parte è uguale a quella che prende dall'altra: la
+modifica è la stessa. Quando così arriva a toccare un altro blocco, i due
+diventano uno. Altrimenti, per le righe, `roughness` dà un voto ai due punti in
+cui il blocco spezza il testo: bene prima di una riga poco rientrata e dopo una
+vuota, male tra ciò che apre un blocco e il suo contenuto, o prima della
+parentesi che lo chiude. Vince il voto più basso e, a parità, il posto più in
+basso, dove lo mette `diff`.
+
+#ref-table(
+  columns: (1fr, 1fr),
+  header: ([Dove può stare], [Dove va]),
+  [
+```
+  fn a() {
+      x();
++ }
++
++ fn b() {
++     y();
+  }
+```
+  ],
+  [
+```
+  fn a() {
+      x();
+  }
+
++ fn b() {
++     y();
++ }
+```
+  ],
+)
+
+La ricerca non ha un limite di tempo ma di modifiche: oltre `LEAST_EDITS`, 512
+da ogni parte (o la radice della somma delle unità, se è di più), il riquadro
+si taglia dove si è arrivati più lontano, che con le stesse modifiche è dove ci
+sono più unità in comune. La risposta resta giusta e può non essere la più
+corta. Senza il limite, due testi lunghi con poco in comune costano il quadrato
+delle modifiche; con il limite, 100.000 righe a caso contro altre 100.000
+prendono 0,4 s. Due versioni di un file vero non ci arrivano: 14.170 righe di
+questo manuale contro 17.461 prendono 6 ms, quasi tutti per dare i numeri alle
+righe.
+
+`compare` riceve una funzione che le dice i passi fatti: `compare-texts` ne fa
+carburante, un'unità ogni 32, oltre a un'unità ogni sedici caratteri letti e
+otto per blocco risposto. È anche il punto in cui `C-g` la ferma
+(@interruzione). La primitiva prende ogni testo come stringa o come una parte
+di un buffer, che copia sotto il lock di quel buffer: due buffer non si
+tengono mai insieme (@ordine-lock).
+
+Le decisioni:
+
++ *Il confronto è dell'editor, non di `diff`.* Un programma leggerebbe i file:
+  un buffer non salvato, la parte di un buffer, il testo che sta in un commit
+  gli andrebbero dati in file temporanei. E non c'è su ogni sistema: Windows
+  non ha `diff`. Scartato: scriverlo in Lisp, dove lo stesso confronto costa più
+  di cento volte tanto (57 ms contro 0,3 per 820 righe contro 1.138).
++ *I numeri, non il testo di una patch.* La primitiva dice dove stanno i
+  blocchi, in posizioni e in righe: chi scrive una patch, chi mette un segno
+  accanto a una riga e chi allinea due finestre partono dagli stessi numeri. Il
+  formato di una patch è di chi la mostra, in Lisp.
++ *La ricerca è scritta qui.* Un crate darebbe solo quella: il taglio in unità
+  con gli spazi che non contano, le posizioni in caratteri e i passi da contare,
+  per il carburante e per `C-g`, resterebbero da scrivere attorno. La ricerca è
+  di un centinaio di righe, e i test la confrontano con la tabella della
+  sottosequenza comune più lunga su migliaia di testi a caso.
++ *Un limite alle modifiche, non al tempo.* Un limite di tempo darebbe
+  risposte diverse a due esecuzioni, e nessun test potrebbe dire quale è
+  giusta.
+
 == Le decisioni <decisioni-testo>
 
 + *`text/` è una directory, con una regola d'ammissione.* Un file sta qui se
@@ -4977,7 +5131,7 @@ ognuna `Permit` o `Revoke`.
   [Le richieste automatiche], [`apply_minor_rules` passa oltre un rifiuto senza messaggi, in `initialize_buffer` e in `change_major_mode`. `define-globalized-minor-mode` chiede `minor-mode-refusal` prima di TURN-ON, nei buffer aperti (`NOME--apply`) e in quelli nuovi (`NOME--enter-buffer`); lo spegnimento globale resta in tutti i buffer.],
   [I comandi], [Il comando di `define-minor-mode`, se il ruolo rifiuta, scrive il motivo nell'area dell'eco e salta il corpo; spegnere non è mai rifiutato.],
   [Permessi e revoche], [`EditorState::set_minor_policy` cambia il registro e poi, senza lock, spegne con `minor_mode_off`, e quindi con il suo hook, il modo dove è acceso e non è più ammesso. Un permesso non accende nulla: vale dalla richiesta successiva.],
-  [Le regole distribuite], [`minor-mode--distributed-policy MODE POLICY ROLE` (`allow`, `deny`, `inherit`) scrive l'origine `Distributed`; i moduli la chiamano accanto al modo, prima della macro globale. Oggi sono tre permessi: `show-paren-mode` in `prompt` (`parens.lisp`), `visual-line-mode` in `document-view` (`visual-line.lisp`) e `vim-mode` in `view` (`vim.lisp`). Gli altri modi distribuiti non hanno regole e valgono quindi solo dove vale `editing`; `lsp-mode` tiene in più i suoi controlli sul file e sul server.],
+  [Le regole distribuite], [`minor-mode--distributed-policy MODE POLICY ROLE` (`allow`, `deny`, `inherit`) scrive l'origine `Distributed`; i moduli la chiamano accanto al modo, prima della macro globale. Oggi sono cinque permessi: `show-paren-mode` in `prompt` (`parens.lisp`), `visual-line-mode` in `document-view` (`visual-line.lisp`), e in `view` `compare-mode` (`compare.lisp`), `git-diff-mode` (`git-diff.lisp`) e `vim-mode` (`vim.lisp`). Gli altri modi distribuiti non hanno regole e valgono quindi solo dove vale `editing`; `lsp-mode` tiene in più i suoi controlli sul file e sul server.],
 )
 
 Le decisioni:
@@ -6391,6 +6545,18 @@ cosa vede chi lo usa.
   solo di quel processo, `NOME=VALORE`, o ne toglie una, `NOME`. Su un'altra
   macchina va sopra l'ambiente di login di là, e `apply_environment` resta
   qui.
+- *La codifica.* `Reading` tiene insieme la forma e la codifica (@codifiche):
+  ciò che si legge si decodifica con `decode_lossy`, ciò che si scrive con
+  `encode`, prima della cornice, la cui lunghezza è in byte. In
+  `windows-1252`, che dà un carattere a ogni byte, niente si perde né si
+  sostituisce: è ciò che serve a chi ridà a un programma i byte che ne ha
+  letto, come una patch di un file che non è UTF-8. Un carattere che la
+  codifica non ha è un errore di `process-send`, e non si scrive nulla. Lo
+  stderr si legge sempre in UTF-8: è scritto per chi lo legge.
+- *Le domande.* Con `:askpass t` il programma ha le variabili di
+  `askpass_variables`, tra quelle dell'editor e quelle di `:environment`: ssh,
+  git e sudo, lui o chi lui avvia, chiedono al prompt (@remoto-askpass). Su
+  un'altra macchina non fa nulla: là l'eseguibile dell'editor non c'è.
 - *La cornice.* `Frames` legge un'intestazione di campi fino alla riga
   vuota, righe chiuse da `\r\n` o da `\n`, ne prende `Content-Length` senza
   badare alle maiuscole e lascia passare gli altri campi; poi aspetta il corpo
@@ -6922,6 +7088,95 @@ finestra. `close_buffer` lo fa in tre passi:
 Con una finestra sola il buffer di prima della finestra è quasi sempre il più
 recente dell'editor; con più finestre ognuna torna al suo.
 
+=== Le finestre che scorrono insieme <scorrimento-insieme>
+
+`set-window-scroll-group` mette una finestra affiancata in un gruppo, che ha
+un nome. Ciò che le finestre di un gruppo hanno in comune è il posto: la riga
+in cima e la prima colonna a sinistra. La riga si conta dall'inizio del buffer,
+con quelle di testo virtuale (@righe): due versioni di un file, dove ciascuna
+ha righe vuote accanto a ciò che ha solo l'altra, sono alte uguale, e lo stesso
+numero di righe in cima mette le stesse linee una accanto all'altra.
+
+#estratto("ui/windows.rs")[
+```rust
+pub struct ScrollGroup {
+    pub name: String,
+    pub buffer: String,                   // quello mostrato quando è entrata
+    pub settled: Option<(usize, usize)>,  // dove il gruppo l'ha lasciata
+}
+```
+]
+
+Allinea il frame, non chi scorre. `compute_tiled_views` lascia che ogni
+finestra trovi il suo posto da sola (`settle`), poi chiama
+`scroll_groups::align`, poi disegna (@composizione). In ogni gruppo una
+finestra guida le altre: quella di cui la vista segue il punto, cioè quella che
+si modifica, o, se il gruppo non la contiene, la prima che non sta dove
+`settled` dice che era. Le altre vanno al suo posto (`scroll_to`), o alla loro
+ultima riga se sono più corte, e tengono il proprio punto tra le righe che
+mostrano: altrimenti `C-x o` riporterebbe il gruppo dove il punto era rimasto.
+
+#figure(
+  canvas(height: 5.3cm)[
+    #group(0.1cm, 0.35cm, 4.9cm, 4.7cm, [1. `settle`, ognuna da sola])
+    #node(2.55cm, 1.35cm, 4.3cm, 1.0cm, [`main.rs`, con il focus\ segue il punto: riga 40])
+    #node(2.55cm, 2.85cm, 4.3cm, 1.0cm, [`main.rs (HEAD)`\ dove era: riga 12])
+    #node(2.55cm, 4.3cm, 4.3cm, 0.8cm, [`notes.txt`, senza gruppo])
+
+    #group(5.9cm, 0.35cm, 4.6cm, 4.7cm, [2. `scroll_groups::align`])
+    #node(8.2cm, 1.35cm, 4.0cm, 1.0cm, [guida: `place` dà\ (40, colonna 0)], fill: paper)
+    #node(8.2cm, 2.85cm, 4.0cm, 1.0cm, [`scroll_to` (40, 0),\ il punto resta in vista], fill: paper)
+
+    #group(11.4cm, 0.35cm, 4.7cm, 4.7cm, [3. `draw`])
+    #node(13.75cm, 1.35cm, 4.1cm, 1.0cm, [`RenderableWindowView`])
+    #node(13.75cm, 2.85cm, 4.1cm, 1.0cm, [`RenderableWindowView`])
+    #node(13.75cm, 4.3cm, 4.1cm, 0.8cm, [`RenderableWindowView`])
+
+    #carrow((4.7cm, 1.35cm), (6.2cm, 1.35cm))
+    #carrow((4.7cm, 2.85cm), (6.2cm, 2.85cm))
+    #carrow((8.2cm, 1.85cm), (8.2cm, 2.35cm))
+    #carrow((10.2cm, 1.35cm), (11.7cm, 1.35cm))
+    #carrow((10.2cm, 2.85cm), (11.7cm, 2.85cm))
+    #carrow((4.7cm, 4.3cm), (11.7cm, 4.3cm))
+  ],
+  kind: image,
+  caption: [
+    Un frame con due finestre in un gruppo e una fuori. Nessuna si disegna
+    prima che tutte abbiano il loro posto: nessun frame mostra il gruppo a metà
+    strada.
+  ],
+)
+
+Il frame non muove mai il punto di un buffer, e non può quindi spostare la
+finestra che si modifica: il punto ne uscirebbe, e il frame dopo la
+riporterebbe indietro. Perciò `scroll_window_by`, che scorre una finestra
+qualunque --- la rotella, `scroll-other-window` ---, porta con sé quella che si
+modifica se è dello stesso gruppo (`scroll_edited_with`), e il punto con lei
+quando la sua riga non si vede più, come la rotella sopra la finestra stessa.
+
+Il posto nel gruppo vale per il buffer che la finestra mostrava quando vi è
+entrata, e segue le sue rinomine: `active_group` risponde `None` finché ne
+mostra un altro. La copia fatta da una divisione non è nel gruppo.
+
++ *Un numero di righe, non una corrispondenza tra linee.* Quali linee stanno
+  accanto lo decide chi mette le righe vuote, e il nucleo non deve chiederglielo
+  mentre disegna, quando il Lisp non si può valutare. Scartato: una tabella di
+  corrispondenze data dal modulo, che ogni modifica renderebbe falsa fino al
+  confronto dopo; le righe vuote seguono invece il testo da sole.
++ *Allinea il frame, non un comando né un hook.* La vista si muove anche senza
+  comandi: la composizione stessa segue il punto dopo un salto, una ricerca, un
+  undo. Un hook dopo il comando vedrebbe lo scorrimento di un frame prima, e le
+  due finestre si inseguirebbero.
++ *Una linea mandata a capo conta per una.* Due finestre larghe diversamente la
+  spezzano in punti diversi: contando le righe dello schermo la stessa linea
+  avrebbe numeri diversi nelle due. In cima resta la stessa linea, e una pagina
+  che contiene linee spezzate può sfasarsi più in basso.
++ *Il gruppo è della finestra finché mostra quel buffer.* Chi apre un altro file
+  in una delle due non deve trovarlo trascinato dalla prima, né ricordarsi di
+  scioglierle; tornando al buffer le due sono di nuovo insieme. Scartato: legare
+  i buffer e non le finestre, che trascinerebbe anche una terza finestra aperta
+  sullo stesso file per leggerne un'altra parte.
+
 == Le tab <le-tab>
 
 Una tab è una disposizione di finestre con un nome e dei dati. L'editor ne ha
@@ -7431,13 +7686,15 @@ segnalazione (@segnalazioni-schermo), e quindi non allarga mai l'area.
 
 == La composizione di una finestra <composizione>
 
-`compute_tiled_views` (`ui/compose.rs`) percorre l'albero delle finestre: una
-divisione taglia il suo rettangolo con `split_rects` e registra la linea tra i
-due figli, una foglia si compone in un `RenderableWindowView`. Le impostazioni
+`compute_tiled_views` (`ui/compose.rs`) compone le finestre in quattro giri.
+`lay_out` percorre l'albero: una divisione taglia il suo rettangolo con
+`split_rects` e registra la linea tra i due figli, una foglia prende il suo.
+`settle` porta ogni finestra fino alle righe che mostra. `scroll_groups::align`
+mette allo stesso posto quelle che scorrono insieme (@scorrimento-insieme).
+`draw` fa di ciascuna un `RenderableWindowView`. Le impostazioni
 lette dal Lisp prima dei lock --- il formato della riga di stato e il margine
 --- viaggiano insieme, in un `ComposeSettings`, con le evidenziazioni del
-momento (@evidenziazioni). Per ogni foglia, in
-quest'ordine:
+momento (@evidenziazioni). Per ogni finestra `settle`, in quest'ordine:
 
 + registra sulla finestra il rettangolo intero, riga di stato compresa: è ciò
   contro cui si prova un clic;
@@ -7451,8 +7708,8 @@ quest'ordine:
   (@term-disegno);
 + legge il punto e il numero di righe del buffer sotto un'acquisizione sola del
   suo lock;
-+ calcola il margine (@margine), con le colonne dei segni se il buffer ha
-  segnalazioni (@segnalazioni-schermo), nelle celle della finestra, e lo toglie
++ calcola il margine (@margine), con una colonna per ogni genere di segni che
+  il buffer ha, nelle celle della finestra, e lo toglie
   dal rettangolo, a sinistra, con tutte le colonne del frame in cui arriva
   (`frame_cells`); il resto del rettangolo, contato nelle celle della
   finestra, è la griglia del testo: da qui in poi scorrimento, cursore,
@@ -7462,22 +7719,25 @@ quest'ordine:
   finestra ha cambiato forma, e ricompone le righe se lo scorrimento verticale
   è cambiato; le righe servono prima dello scorrimento perché ciò che deve
   restare visibile è la colonna del cursore sullo schermo, che il testo
-  virtuale può spostare;
+  virtuale può spostare.
+
+E poi `draw`, su righe che non cambiano più:
+
 + raccoglie le evidenziazioni in colonne del buffer con `window_highlights`,
   nell'ordine #emph[sintassi → spazi a fine riga → segnalazioni →
   corrispondenze → overlay → regione → parentesi], e le porta sullo schermo
   con `place`; aggiunge per
   ultime le facce del testo virtuale, perché le ultime vincono;
-+ dopo lo scorrimento, che decide quali righe si numerano, calcola le celle del
-  margine.
++ calcola le celle del margine, una per riga, e la cella del cursore.
 
 Segue il punto la finestra con il focus. Durante una ricerca incrementale
 lo segue anche la finestra di origine, senza spostare le altre viste. Il cursore
 lo disegna solo la finestra con il focus. I colori della sintassi vengono dalla
 cache della colorazione (`syntax_highlights`), che la composizione legge e non
 riempie mai. Gli overlay si chiedono alla loro tabella per le sole righe
-visibili (`overlay_highlights`), e uno che porta uno stile scritto dentro lo
-passa all'evidenziazione, come i colori di `term-copy`; la regione (`region_highlights`) è un
+visibili (`overlay_highlights`); uno che porta uno stile scritto dentro lo
+passa all'evidenziazione, come i colori di `term-copy`, e uno che si estende
+anche questo; la regione (`region_highlights`) è un
 intervallo per riga, o le stesse colonne su ogni riga per un rettangolo. Un
 buffer che non c'è più dà una finestra vuota, non un errore (`compose_layout`).
 Le finestre flottanti ricevono le stesse evidenziazioni, nello stesso ordine,
@@ -7519,11 +7779,11 @@ prompt e lavora sul `Layout` già pronto: ogni `Row` con quel numero di riga
 produce un `Highlight` nella faccia `hl-line`, da zero alla larghezza del
 rettangolo del testo. Con il wrap ne produce uno per ogni continuazione
 visibile; comprende lo spazio dopo il testo, ma non margine, bordo o riga di
-stato. Foglie e flottanti lo aggiungono prima delle altre facce, senza creare
-overlay né modificare testo o versione. La GUI fonde gli stili cella per
-cella; la TUI ridisegna i tratti e conserva il fondo `hl-line` per una faccia
-successiva senza fondo proprio e senza inversione. Un fondo esplicito o la
-regione in video inverso prevalgono.
+stato, né le righe di testo virtuale accanto alla linea. Foglie e flottanti lo aggiungono prima delle altre facce, senza creare
+overlay né modificare testo o versione. I due front-end fondono gli stili
+cella per cella (`Style::merge`, @tui): una faccia successiva senza fondo
+proprio conserva il fondo `hl-line`, e un fondo esplicito o la regione in
+video inverso prevalgono.
 
 La riga si espande in coordinate di schermo perché il suo spazio vuoto non
 ha colonne nel buffer: così non serve un valore sentinella per la fine riga,
@@ -7678,7 +7938,7 @@ modifiche comprese.
   columns: (3.0cm, 1fr),
   header: ([Forma], [Come]),
   [Intervallo], [`finding_highlights`, in `window_highlights` dopo gli spazi a fine riga e prima delle corrispondenze, per foglie e flottanti: `span_highlights` sulle righe visibili, nella faccia `finding-error`, `finding-warning`, `finding-info` o `finding-hint`. Le segnalazioni sono in ordine di gravità crescente, così la più grave, disegnata per ultima, vince su quelle che copre. Una senza intervallo prende una cella, quella dopo la riga se cade alla sua fine.],
-  [Segno], [`line_signs` dà a ogni linea visibile su cui comincia una segnalazione il segno della più grave, `E`, `W`, `I` o `H`, nella faccia `finding-…-sign`; `sign_cells` lo mette nelle colonne dei segni (@margine). Le colonne ci sono finché il buffer ha segnalazioni, non nelle flottanti e non nel minibuffer.],
+  [Segno], [`line_signs` dà a ogni linea visibile su cui comincia una segnalazione il segno della più grave, `E`, `W`, `I` o `H`, nella faccia `finding-…-sign`; `with_signs` lo mette nella prima colonna dei segni (@margine). La colonna c'è finché il buffer ha segnalazioni, non nelle flottanti e non nel minibuffer.],
   [Conteggio], [`%!` (@riga-di-stato): le gravità che ci sono, ciascuna con la sua lettera e dopo uno spazio, ` E2 W1`, contate in `finding_marks`; nulla senza segnalazioni.],
   [Messaggio], [`finding_message_at`, per il buffer della finestra affiancata con il focus: fra le segnalazioni su cui sta il punto, dal loro inizio al carattere prima della fine, la più grave, la prima data se più d'una lo sono, e quante altre ci sono. `snapshot` la mette nell'area messaggi solo se questa è vuota.],
 )
@@ -7713,12 +7973,11 @@ Le decisioni:
   marcatori, che le modifiche spostano, si leggono con il buffer che si
   compone. Il costo è una copia, a ogni fotogramma, delle segnalazioni dei
   file mostrati, che si paga anche quando non si vedono tutte.
-+ *Le colonne dei segni solo finché ci sono segnalazioni.* Due colonne
++ *La colonna dei segni solo finché ci sono segnalazioni.* Due colonne
   sempre, in ogni file, si pagherebbero anche dove nessun produttore ha mai
-  parlato; il prezzo di toglierle è che il testo si sposta di due colonne
-  quando arriva la prima segnalazione e quando se ne va l'ultima, come con
-  `signcolumn=auto` di vim. Scartato: la frangia di Emacs, che in un
-  terminale non c'è.
+  parlato; il prezzo di toglierle è che il testo si sposta quando arriva la
+  prima segnalazione e quando se ne va l'ultima, come con `signcolumn=auto` di
+  vim. Scartato: la frangia di Emacs, che in un terminale non c'è.
 + *Una lettera per segno.* Una cella larga uno, che ogni terminale disegna e
   che si legge anche senza colori, come nel tema `monochrome`.
 + *Il messaggio al punto non scrive nell'area messaggi.* Scritto con
@@ -7777,6 +8036,15 @@ una selezione che continua sulla linea dopo mostra selezionato l'a capo. Lo
 scorrimento orizzontale segue il punto in modo che tutte le celle del suo
 carattere si vedano.
 
+Il testo virtuale con `:rows` (@mark-overlay) fa righe che non mostrano testo
+del buffer. `Row::beside` ne compone una da una linea del testo e la continua
+con il suo riempimento fino al bordo della finestra; è sempre una riga sola,
+tagliata al bordo dove le linee vanno a capo, e scorre di lato con le altre dove
+non vi vanno. `Row::line` è la linea accanto a cui sta. `is_virtual` la
+distingue: nessuna posizione vi cade (`row_of_position` e `place` la saltano),
+il margine non la numera, e una colonna dello schermo vi vale quella della linea
+accanto, dove finisce un clic.
+
 `place` è il solo punto in cui un'evidenziazione in colonne del buffer
 (`BufferHighlight`) diventa una in colonne dello schermo (`Highlight`): la
 mappa attraverso la riga, la sposta dello scorrimento orizzontale e la taglia
@@ -7786,6 +8054,14 @@ caratteri di controllo arrivano così come sono fino al renderer, che li
 disegna come figure larghe una cella (␛, ␇…) invece di mandarli al terminale;
 la GUI li salta. Un tab che arriva al renderer fuori dal testo, in un
 messaggio o nel nome di un buffer, è `␉`.
+
+Un'evidenziazione di un overlay che si estende (`BufferHighlight::extend`)
+arriva al bordo della finestra sulle righe di cui copre la fine
+(`Row::ended_by`): l'a capo, sull'ultima riga di una linea, e l'ultima cella
+mostrata su una che continua sotto, o che una restrizione taglia.
+`overlay_highlights` conta come coperto l'a capo che l'ultima linea del testo
+non ha, quando l'overlay la copre fino alla fine: una riga aggiunta in fondo a
+un file senza a capo finale si colora come le altre.
 
 === Le righe lunghe <righe-lunghe>
 
@@ -7867,15 +8143,24 @@ agli stessi confini.
 
 `ui/visual_lines.rs` dà a una riga l'indirizzo `VisualPoint { line, row }` e
 permette di avanzare, arretrare e comporre una finestra da quell'indirizzo.
-Compone le linee visibili o attraversate da un movimento, senza scandire
-l'intero buffer a ogni frame. Una cache locale conserva al massimo l'ultima
-linea composta durante l'operazione.
+`row` conta le righe della linea dall'alto: quelle di testo virtuale sopra di
+lei, le sue, quelle di testo virtuale sotto. Compone le linee visibili o
+attraversate da un movimento, senza scandire l'intero buffer a ogni frame. Una
+cache locale conserva al massimo l'ultima linea composta durante l'operazione.
 
-`Window::scroll_y` resta una linea del file. `Window::wrap` aggiunge la
-continuazione in cima e il layout appena disegnato, con larghezza,
-tabulazione e versione del testo. Due finestre sullo stesso buffer hanno
-quindi larghezze e posizioni indipendenti. La composizione toglie prima il
-margine, azzera lo scorrimento orizzontale e segue il punto in righe visive;
+Ci si muove su due serie di righe. `VisualLines::new` dà quelle del testo
+mandato a capo, su cui va il punto; `VisualLines::of` quelle che una finestra
+disegna e scorre, con il testo virtuale e, dove il buffer non va a capo, con
+ogni linea intera. Una finestra passa di qui quando le sue righe non sono una
+per linea (`rows_are_not_lines`): un buffer che va a capo, o che ha righe di
+testo virtuale. Per tutti gli altri scorrere resta un conto sui numeri di linea.
+
+`Window::scroll_y` resta una linea del file. `Window::rows` (`WindowRows`)
+aggiunge quale delle sue righe è in cima e il layout appena disegnato, con
+larghezza, tabulazione e versione del testo. Due finestre sullo stesso buffer
+hanno quindi larghezze e posizioni indipendenti. La composizione toglie prima il
+margine e segue il punto in righe visive (`reconcile_rows`), senza scorrimento
+orizzontale dove le linee vanno a capo;
 il margine numera soltanto la prima continuazione. Il mouse legge le righe
 registrate sulla finestra per risalire alla linea e alla colonna originali.
 
@@ -7922,18 +8207,29 @@ quante colonne prende: le cifre del numero più grande, almeno
 prima del testo; zero se al testo resterebbero meno di
 `MIN_TEXT_WIDTH_FOR_GUTTER` (8) colonne. `gutter_cells` ne dà una cella per
 riga dello schermo, larga esattamente quanto il margine, vuota oltre la fine
-del buffer, con la faccia `line-number`, o `line-number-current` sulla riga del
+del buffer e accanto a una riga di testo virtuale, con la faccia `line-number`, o `line-number-current` sulla riga del
 punto. Un numero troppo largo per il margine perde le cifre di sinistra. Il
 tipo e la larghezza si leggono in un `GutterSpec` prima che la composizione
 prenda un lock; se il margine c'è lo decide ogni finestra, dal suo buffer.
 
-Davanti ai numeri, o da sole se i numeri sono spenti, stanno le
-`SIGN_COLUMNS` (2) colonne dei segni delle segnalazioni, finché il buffer ne
-ha e se al testo restano almeno `MIN_TEXT_WIDTH_FOR_GUTTER` colonne
-(@segnalazioni-schermo). `sign_cells` le mette in testa a ogni cella: il segno
-e uno spazio sulla riga della prima continuazione di una linea, due spazi
-altrove; `GutterCell::sign` dice la faccia del primo carattere, che i
-front-end ridisegnano sopra la cella.
+Davanti ai numeri, o da soli se i numeri sono spenti, stanno i segni, in una
+colonna per ogni genere che il buffer ha e uno spazio (`sign_columns`), se al
+testo restano almeno `MIN_TEXT_WIDTH_FOR_GUTTER` colonne. I generi sono
+`SIGN_KINDS` (2): prima quelli delle segnalazioni (@segnalazioni-schermo), poi
+quelli degli overlay (@mark-overlay). `window_signs` li raccoglie per le righe
+visibili, ciascuno in un `LineSigns`, da `line_signs` e da `overlay_signs`, e
+`with_signs` li mette in testa a ogni cella, sulla riga della prima
+continuazione di una linea, con spazi altrove. `GutterCell::signs` dice le
+facce dei primi caratteri, che i front-end disegnano sopra la cella.
+
++ *Una colonna per genere.* Una riga cambiata può avere anche un errore, e i
+  due segni dicono cose diverse: in una colonna sola uno dei due nasconderebbe
+  l'altro. Il prezzo è una colonna in più dove ci sono entrambi.
++ *La colonna degli overlay si può tenere.* C'è finché un overlay ha un segno,
+  come quella delle segnalazioni; ma un modulo che segna ciò che si scrive la
+  farebbe comparire alla prima riga cambiata, spostando il testo sotto le dita.
+  La proprietà `sign-column` del buffer (`SIGN_COLUMN`) la tiene anche vuota:
+  la chiede il buffer, come `show-paren-under-cursor` (@evidenziazioni).
 
 == La riga di stato <riga-di-stato>
 
@@ -7998,8 +8294,8 @@ disegna in quest'ordine: nasconde il cursore, mette in vigore i colori della pag
 pulisce lo schermo; disegna i separatori (prima delle finestre, perché una flottante
 deve poterli coprire); per ogni vista disegna bordo e titolo, ogni riga del
 rettangolo riempita fino alla larghezza, contata in celle (così una flottante è opaca), il
-margine cella per cella, le evidenziazioni sopra il testo, la riga di stato
-sotto il rettangolo; poi l'area messaggi nelle sue righe in fondo
+margine cella per cella, le evidenziazioni sopra il testo (`draw_highlights`),
+la riga di stato sotto il rettangolo; poi l'area messaggi nelle sue righe in fondo
 (`echo_area`, da `echo_top()`), l'input in sospeso allineato a destra
 nell'ultima, il cursore #emph[per ultimo] e infine,
 se c'è, la sequenza OSC 52 per gli appunti.
@@ -8013,6 +8309,24 @@ terminale cancella nel colore di sfondo corrente; dove la pagina ha uno
 sfondo, le righe dell'area messaggi si scrivono intere, le sole che nessuna
 finestra copre.
 Con una faccia `default` senza colori non si emette nulla in più.
+
+Le evidenziazioni si fondono come nella finestra grafica: per ogni riga che ne
+ha, `draw_highlights` tiene lo stile di ogni cella e vi posa sopra, nel loro
+ordine, quello di ciascuna (`lay_over`, poi `Style::merge`: i colori che ha, e
+gli attributi di entrambi); poi ridisegna i tratti di celle uguali, ciascuno
+una volta sola. Così un fondo posato sul testo --- la regione, una riga
+cambiata, la riga del punto --- lascia a ogni parola il suo colore.
+
++ *Il video inverso è un blocco solo.* Una faccia in inverso senza colori, la
+  regione di chi non ha scelto un tema, posata su parole di molti colori ne
+  farebbe altrettanti rettangoli: nel terminale lascia cadere i colori che
+  copre, e mostra i propri o quelli della pagina. Un fondo posato sopra un
+  tratto in inverso ne toglie l'inverso, o i suoi colori apparirebbero
+  scambiati.
++ *Due fondi vicini restano distinti.* A 16 o 256 colori il fondo di una faccia
+  può cadere sulla stessa voce della pagina o della cella che copre: per la
+  regione e la corrispondenza offerta `lay_over` aggiunge allora l'inverso, per
+  la riga del punto e le altre corrispondenze la sottolineatura.
 
 I colori sono risolti dal front-end secondo la profondità del terminale:
 24 bit con `COLORTERM` che contiene `truecolor` o `24bit`. Su Windows anche
@@ -8096,8 +8410,8 @@ Fine, PagSu, PagGiù e i tasti da F1 a F12 arrivano al core con il loro nome
 (`special_key`), come dal terminale, e fanno ciò che le mappe dicono.
 
 Il disegno usa una griglia di celle come il terminale, un carattere per cella;
-gli stili delle evidenziazioni si fondono con quelli del testo sotto, dove la
-TUI ridisegna sopra. Il testo che un metodo di input sta componendo si disegna
+gli stili delle evidenziazioni si fondono con quelli del testo sotto, come
+nella TUI (`Style::merge`). Il testo che un metodo di input sta componendo si disegna
 al cursore, e il rettangolo del cursore passa a egui, che vi apre la finestra
 del metodo di input. Il cursore ha la forma che la vista chiede; senza una
 richiesta, un riquadro nel modo normale di vim e una barra altrimenti.
@@ -8643,10 +8957,11 @@ egui, come dice @gui.
   appunti di sistema li raggiunge solo il front-end, che ha un terminale o una
   finestra: il testo si prende una volta, con la fotografia, e il front-end lo
   consegna.
-+ *Righe, non linee.* Una `Row` ricorda la linea che mostra, ma non c'è un
-  genere di riga che nessuno crea: una decorazione su una riga sua, o una linea
-  spezzata su più righe, saranno un produttore nuovo di righe, non un caso in
-  più di questa.
++ *Righe, non linee.* Una `Row` ricorda la linea che mostra, o quella accanto a
+  cui sta. Le continuazioni di una linea spezzata e le righe di testo virtuale
+  sono righe come le altre, fatte da `VisualLines`: chi le disegna, chi le
+  scorre e chi vi clicca non le distingue, e una domanda sola, `is_virtual`,
+  dice quale non ha testo del buffer.
 + *Nessuna mappa per le righe semplici.* Il caso comune è una riga senza
   testo virtuale, senza tab e senza caratteri larghi: la colonna è la cella, e
   la riga non tiene nulla (`columns: None`); per una riga ASCII lo dice un
@@ -8845,7 +9160,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`tabs`], [15], [Schede, dati temporanei e viste in attesa (@le-tab).],
   [`session`], [7], [Valori per nome, salvataggio e file di stato privati (@memoria).],
   [`file_io`], [10], [Operazioni asincrone sui file, anche senza selezionare il buffer.],
-  [`windows`], [27], [Dividere, chiudere, scegliere, scorrere finestre; `recenter`, `display-buffer-at-bottom`, finestre flottanti.],
+  [`windows`], [29], [Dividere, chiudere, scegliere, scorrere finestre, anche insieme (@scorrimento-insieme); `recenter`, `display-buffer-at-bottom`, finestre flottanti.],
   [`killing`], [14], [Le kill, `kill-ring-save`, `yank`, `yank-pop`, `kill-new` e il resto del kill ring.],
   [`loading`], [9], [`require`, `provide`, ciò che è caricato e da dove, `eval-after-load`, i plugin (@moduli-lisp).],
   [`verbs`], [14], [Maiuscole, spazi, righe vuote, unione e duplicazione di righe, trasposizioni, `zap-to-char`.],
@@ -8921,6 +9236,7 @@ riferisce dopo (@ordine-lock).
   [`macros.rs`], [Registrare e riprodurre i tasti, e il contatore (@macro).],
   [`match_data.rs`], [`string-match` e i dati della corrispondenza.],
   [`scan.rs`], [`scan-buffer`.],
+  [`compare.rs`], [`compare-texts`, il confronto di due testi (@confronto).],
   [`around_point.rs`], [Ciò che il Lisp di Emacs legge e percorre intorno al punto (@intorno-punto).],
 )
 
@@ -11928,7 +12244,9 @@ ssh chiede la password, la passphrase di una chiave, un codice monouso, e la
 prima volta se fidarsi della chiave di un host. Senza terminale le chiede al
 programma di `SSH_ASKPASS`, con la domanda nel primo argomento, e legge la
 risposta dal suo stdout; quel programma è l'eseguibile dell'editor, e la
-domanda arriva al prompt (`host/remote/askpass.rs`).
+domanda arriva al prompt (`host/remote/askpass.rs`). git e sudo fanno lo
+stesso con `GIT_ASKPASS` e `SUDO_ASKPASS`, e i processi avviati con `:askpass`
+(@processi-dialoganti) passano per la stessa strada.
 
 #canvas(height: 6.4cm)[
   #lane(1.5cm, 0cm, 6.3cm, [`ssh`], w: 2.0cm)
@@ -11948,11 +12266,14 @@ domanda arriva al prompt (`host/remote/askpass.rs`).
 
 - *L'helper.* `main` chiama `askpass_helper` prima di ogni altra cosa: con
   `RSEDIT_ASKPASS`, il percorso del socket, l'eseguibile si connette, scrive
-  la macchina (`RSEDIT_ASKPASS_FOR`, `UTENTE@HOST` come `ssh -G` la nomina),
-  `SSH_ASKPASS_PROMPT` e la domanda, separate da un byte nullo, chiude la
+  chi chiede (`RSEDIT_ASKPASS_FOR`), `SSH_ASKPASS_PROMPT` e la domanda,
+  separate da un byte nullo, chiude la
   scrittura e legge fino alla fine: `1` e la risposta, che stampa con un a
   capo, uscendo con 0; `0`, o niente, ed esce con 1, e ssh prova un altro
   metodo o si arrende. Non legge lo stdin, che è la pipe del protocollo.
+- *Chi chiede* è un `Asker`: la macchina di una connessione, `UTENTE@HOST`
+  come `ssh -G` la nomina, o un processo di `process-start`, scritto
+  `process:NOME`. Serve ai messaggi e alla cache.
 - *Il socket* è un `UnixListener`, `askpass-PID`, nella directory di
   esecuzione (@directory), dell'utente soltanto. `Bridge::start` lo apre al
   posto di uno lasciato da un processo dello stesso numero, e avvia il
@@ -11961,8 +12282,9 @@ domanda arriva al prompt (`host/remote/askpass.rs`).
   per svegliare `accept`, e il thread, uscendo, lo toglie. `host/` non
   conosce l'editor: come per la connessione, `EditorState::connection` gli
   passa come avviare il thread e che cosa fare di una domanda, e lo avvia
-  alla prima connessione che non è in `remote-batch`; il percorso sta nel
-  compartimento delle connessioni, e va nelle `Settings`.
+  alla prima connessione che non è in `remote-batch`, o al primo processo con
+  `:askpass`; il percorso sta nel compartimento delle connessioni, e va nelle
+  `Settings` di una e nell'ambiente dell'altro (`askpass_variables`).
 - *Su Windows* non c'è directory di esecuzione, e il socket è una named pipe,
   `\\.\pipe\rsedit-askpass-PID-NONCE`, fatta con le chiamate del sistema
   scritte a mano, come altrove nell'editor (il modulo `pipe` di
@@ -11987,28 +12309,33 @@ domanda arriva al prompt (`host/remote/askpass.rs`).
   `none` per un avviso. `classify` guarda quindi il testo: una domanda che
   finisce con `(yes/no/[fingerprint])?`, o che comincia con
   `Please type 'yes', 'no' or the fingerprint`, o una `confirm`, è un sì o
-  no (`Kind::YesNo`); `none` è un messaggio; il resto è un segreto.
-- *La domanda.* `Question` tiene la macchina, il testo, il genere e la via
+  no (`Kind::YesNo`); `none` è un messaggio; una che comincia con `Username`,
+  come git chiede con che nome entrare, è un nome (`Kind::Name`); il resto è
+  un segreto. git non traduce le sue due domande.
+- *La domanda.* `Question` tiene chi chiede, il testo, il genere e la via
   di ritorno; lasciata senza risposta, rifiuta. Il thread `askpass` deve
-  una callback, `ssh_question`, una funzione nativa che tiene la domanda.
+  una callback, `asked`, una funzione nativa che tiene la domanda.
   Sul thread dei comandi un segreto apre `read-passwd` con una `Request`
   la cui risposta è `Answer::Reply`: i byte del `Secret` vanno al socket, e
   chiudere il prompt rifiuta. Un sì o no è `yes-or-no`, con la domanda
-  intera, impronta compresa: sì risponde `yes`, no rifiuta. Un messaggio va
-  nell'area dell'eco, con una risposta vuota.
+  intera, impronta compresa: sì risponde `yes`, no rifiuta. Un nome si batte
+  a un prompt comune, con una storia sua. Un messaggio va nell'area dell'eco,
+  con una risposta vuota.
 - *Un prompt già aperto.* Se c'è un prompt, o una domanda a un tasto, un
-  messaggio dice quale macchina chiede, e un thread `askpass-wait-N` guarda
+  messaggio dice chi chiede, e un thread `askpass-wait-N` guarda
   ogni 100 ms finché si chiude, poi deve di nuovo la callback. `sshd` dà
   120 s per entrare (`LoginGraceTime`).
 - *La cache.* La `PasswordCache`, con la chiave `ssh:UTENTE@HOST` e
   `password-cache-expiry`: solo le domande che finiscono con `password: `,
-  mai passphrase o codici. Una domanda la cui risposta è in cache non apre
-  il prompt.
-- *ssh.* Le opzioni di ogni connessione hanno `ForwardX11=no`; l'apertura dà
-  a ssh `SSH_ASKPASS`, l'eseguibile, `SSH_ASKPASS_REQUIRE=force`,
+  mai passphrase o codici, né ciò che chiede un processo. Una domanda la cui
+  risposta è in cache non apre il prompt. Quando ssh dice sullo stderr che la
+  macchina ha rifiutato l'accesso, `forget_refused_password` toglie la voce.
+- *Le variabili* (`variables`) sono `SSH_ASKPASS`, `GIT_ASKPASS` e
+  `SUDO_ASKPASS`, l'eseguibile, `SSH_ASKPASS_REQUIRE=force`,
   `RSEDIT_ASKPASS`, `RSEDIT_ASKPASS_FOR`, e un `DISPLAY` che non nomina
   niente se manca: un OpenSSH prima della 8.4 usa il programma solo con un
-  `DISPLAY`. `remote-batch` dà `BatchMode=yes` e nessuna di queste.
+  `DISPLAY`. Le opzioni di ogni connessione hanno `ForwardX11=no`;
+  `remote-batch` dà `BatchMode=yes` e nessuna di queste variabili.
 
 `askpass_tests` apre il socket in una directory `0700` del test e fa le
 domande come l'helper: la risposta data dal test torna, un rifiuto e una
@@ -12018,10 +12345,12 @@ password e non per passphrase e codici. Con un editor vero, e una via di
 ritorno in memoria: una password scritta al prompt torna e resta in cache, e
 la seconda domanda della stessa macchina non apre il prompt; passphrase e
 codici tornano e la cache resta vuota; chiudere il prompt rifiuta; la chiave
-di un host passa da `yes-or-no`, e un avviso dall'area dell'eco; con un
-altro prompt aperto la domanda aspetta che si chiuda.
+di un host passa da `yes-or-no`, e un avviso dall'area dell'eco; il nome che
+git chiede si batte in chiaro; con un altro prompt aperto la domanda aspetta
+che si chiuda. Un programma avviato con `:askpass` stampa le variabili che ha
+ricevuto, e il test chiede su quel socket come farebbe l'helper.
 
-Una decisione:
+Due decisioni:
 
 + *askpass, non un terminale.* ssh fa le sue domande a un terminale, o al
   programma di `SSH_ASKPASS`; l'editor non dà a ssh un terminale, e le
@@ -12036,6 +12365,13 @@ Una decisione:
   argomento; `BatchMode` e basta, con cui chi usa una password non potrebbe
   connettersi; il programma askpass del sistema, una finestra che non c'è in
   un terminale né su una macchina senza grafica.
++ *Ciò che si dà a un processo non si tiene.* Di una connessione l'editor
+  legge sullo stderr che la password è stata rifiutata, e la dimentica; di un
+  processo vede solo com'è finito, e una `git push` finisce male anche con la
+  password giusta. Una password sbagliata tenuta anche per pochi secondi
+  risponderebbe da sola al secondo tentativo. git, ssh e sudo hanno ciascuno il
+  suo modo di ricordare. Scartato: tenerla solo dopo un'uscita con 0, che non
+  serve a chi ripete una push rifiutata, il caso in cui servirebbe.
 
 == I file <remoto-file>
 
@@ -14043,6 +14379,16 @@ e aggiunge il nome del modulo in fondo all'elenco.
   [`base`], [`minibuffer`], [`M-:`.],
   [`languages`], [`rust-mode`, `risp-mode`, `cc-mode`, `python-mode`, `toml-mode`, `bash-mode`, `cmake-mode`], [I modi dei linguaggi.],
   [`features`], [`dired`], [Una directory in un buffer (`C-x d`).],
+  [`features`], [`diff`], [`C-c =`: confronti di file, buffer e cartelle, e patch applicate un cambio alla volta (@mod-diff).],
+  [`features`], [`compare`], [`C-c =` con una maiuscola: due testi affiancati, modificabili e riconfrontati a ogni modifica (@mod-compare).],
+  [`features`], [`conflicts`], [`C-c ^`: quale di due versioni resta, dove un merge le ha lasciate tutte e due (@mod-conflicts).],
+  [`features`], [`git`], [`C-x g`: lo stato di un repository, con file, hunk e righe messi e tolti dall'indice (@mod-git).],
+  [`features`], [`git-diff`], [`C-x v`: differenze da qualunque commit e tra due, un commit mostrato, un file com'era (@mod-git-diff).],
+  [`features`], [`git-commit`], [`C-x v c`: i commit, con il messaggio scritto in un buffer, e l'ultimo rifatto (@mod-git-commit).],
+  [`features`], [`git-branch`], [`C-x v b`: rami, stash, ciò che viene da un altro repository e ci va, merge e rebase (@mod-git-branch).],
+  [`features`], [`git-log`], [`C-x v l`: la storia di un repository, di un file o di alcune righe, e ciò che si fa con un commit (@mod-git-log).],
+  [`features`], [`git-blame`], [`C-x v g`: di quale commit è ogni riga di un file, e il file com'era prima (@mod-git-blame).],
+  [`features`], [`git-changes`], [`C-x v n`: nel margine di un file, mentre si scrive, ciò che non è nell'ultimo commit; una modifica rimessa com'era, o preparata da sola (@mod-git-changes).],
   [`features`], [`completion`], [La striscia dei completamenti (`*completion-read-function*`).],
   [`features`], [`preview`], [Anteprima di `string-rectangle`.],
   [`features`], [`clipboard`], [Copia le uccisioni negli appunti di sistema.],
@@ -14661,6 +15007,92 @@ minori si attivano per buffer, anche separatamente.
   della visualizzazione. `current-message` legge lo stesso messaggio
   visibile nel frame per dare precedenza a quello di un comando.
 
+=== `compare` <mod-compare>
+
+Due testi uno accanto all'altro, che sono i buffer veri: si scrive nell'uno o
+nell'altro, si annulla, si salva. Il modulo tiene la lista delle differenze,
+la rifà a ogni modifica e la disegna con ciò che il nucleo dà a tutti: overlay
+con un segno nel margine e testo virtuale su righe sue (@mark-overlay),
+finestre che scorrono insieme (@scorrimento-insieme), il segnale di
+`track-changes`.
+
+#figure(
+  canvas(height: 6.2cm)[
+    #group(0.2cm, 0.2cm, 7.6cm, 5.8cm, [una tab, `compare`])
+    #node(2.2cm, 1.5cm, 3.2cm, 1.1cm, [finestra\ buffer vecchio], fill: paper)
+    #node(5.8cm, 1.5cm, 3.2cm, 1.1cm, [finestra\ buffer nuovo], fill: paper)
+    #carrow((3.8cm, 1.3cm), (4.2cm, 1.3cm))
+    #carrow((4.2cm, 1.7cm), (3.8cm, 1.7cm))
+    #note(0.6cm, 2.6cm)[stessa riga in cima, il punto sulla riga accanto]
+    #node(4.0cm, 4.6cm, 6.4cm, 1.0cm, [`compare--state`, tenuto con la tab\ buffer, finestre, blocchi, spazi ignorati])
+    #carrow((7.4cm, 1.5cm), (9.6cm, 1.5cm))
+    #note(8.0cm, 0.85cm)[modifica]
+    #node(12.2cm, 1.5cm, 5.0cm, 0.9cm, [`compare--changed`\ subito, o alla prima pausa])
+    #carrow((12.2cm, 1.95cm), (12.2cm, 2.6cm))
+    #node(12.2cm, 3.05cm, 5.0cm, 0.9cm, [`compare-texts`\ i blocchi diversi])
+    #carrow((12.2cm, 3.5cm), (12.2cm, 4.15cm))
+    #node(12.2cm, 4.6cm, 5.0cm, 0.9cm, [`compare--draw-side`\ facce, segni, riempitivo])
+    #carrow((9.7cm, 4.6cm), (7.2cm, 4.6cm))
+    #carrow((9.7cm, 4.3cm), (6.8cm, 2.1cm), dash: "dashed")
+  ],
+  kind: image,
+  caption: [
+    Una modifica in uno dei due buffer rifà il confronto e i segni in entrambi.
+    Copiare una differenza dall'altra parte è una modifica come le altre.
+  ],
+)
+
+`compare-version` fa di un testo che non è in un buffer --- il file com'è
+stato salvato, com'era prima di una patch --- un buffer di sola lettura che se
+ne va con il confronto. È la porta per i moduli che hanno una versione da
+mettere accanto a un file.
+
++ *I buffer, non due copie.* Annullare, salvare, il modo e i suoi tasti, le
+  ricerche: è tutto quello di sempre, e un'altra finestra sullo stesso file ne
+  vede le modifiche. Scartato: due copie da riportare nei file alla fine, come
+  fanno i programmi fuori dall'editor.
++ *Una tab, non la disposizione di prima rimessa.* Due testi affiancati
+  vogliono tutta la larghezza. Una configurazione salvata e rimessa dà alle
+  finestre numeri nuovi, e ciò che altri ricordano di loro --- da dove una fu
+  aperta, quale è una striscia --- non vale più; l'altra tab resta invece
+  com'è, e il confronto può restare aperto mentre si lavora altrove. Finisce
+  con la tab, con una delle sue finestre o con uno dei due buffer.
++ *I segni ci sono mentre la tab è sullo schermo.* Overlay, testo virtuale e
+  modi sono del buffer, e si vedrebbero in ogni sua finestra:
+  `after-select-tab-hook` li toglie e li rimette. Così uno stesso buffer può
+  stare in due confronti, e altrove si vede com'era.
++ *Si riconfronta tutto.* Un confronto intero, con i segni, di due file da
+  40 000 righe e 2000 differenze costa 50 ms. Correggere i soli blocchi vicini
+  alla modifica costerebbe meno, ma un blocco può unirsi al vicino o dividersi,
+  e il risultato dovrebbe essere lo stesso del confronto intero. Quando l'ultimo
+  è durato più di 30 ms il prossimo aspetta una pausa di 0,3 s; chi ha bisogno
+  dei blocchi, per spostarsi o copiare, lo fa fare subito.
++ *Il punto va sulla riga accanto a ogni comando.* E non quando si cambia
+  finestra: `window-selection-change-functions` viene dopo un clic, che ha già
+  messo il punto dov'è, e non lo distingue da `C-x o`. Ogni finestra ha un
+  punto suo: lo si sposta andandoci e tornando, senza che gli hook, che
+  guardano a comando finito, vedano un cambio. Il posto dato si ricorda: chi va
+  e torna senza muoversi ritrova la sua riga, anche se accanto non ce n'era
+  una.
++ *Il riempitivo è solo sullo schermo.* È testo virtuale: non si salva, non si
+  trova cercando, non ha numero di riga. Le righe a capo automatico si
+  spengono e i fold si aprono, perché una riga di un testo tenga una riga sola,
+  e alla fine tornano com'erano.
++ *Le righe si copiano intere, ognuna al posto di quella accanto.* È ciò che
+  si vede: la terza riga di una differenza ha di fianco la terza dell'altra.
+  Un'ultima riga senza newline ne riceve uno quando dopo la copia ne ha altre
+  sotto.
++ *Le parole sono quelle di `diff`.* `diff--words` le trova per tutti e due i
+  moduli, riga per riga e senza gli spazi ai capi; nelle prime 400 differenze
+  subito, nelle altre quando il punto ci arriva (@mod-diff).
++ *Da una diff si passa con un tasto della configurazione.* `compare` usa
+  `diff`, che non deve conoscerlo: `e` e `C-c C-e` li assegna
+  `default-configuration`.
++ *Senza un tema il colore è del testo, non dello sfondo.* I sedici colori del
+  terminale non hanno uno sfondo su cui si legga ogni testo: un commento grigio
+  su grigio sparisce. Un tema tinge invece lo sfondo, e lascia al codice i suoi
+  colori. In `monochrome` le righe diverse le dice il segno nel margine.
+
 === `compile` <mod-compile>
 
 `C-c c` esegue un comando e ne mostra l'uscita in una striscia; `M-g n` e
@@ -14831,6 +15263,83 @@ i candidati nel prompt.
 + *Si chiude prima della risposta.* Chi la riceve può aprire un'altra striscia;
   ogni uscita chiude finestra, stato e keymap insieme.
 
+=== `conflicts` <mod-conflicts>
+
+Quale di due versioni resta, dove un merge le ha lasciate tutte e due. I segni
+che le dividono si leggono nel testo del buffer, ogni versione ha il suo colore,
+e un tasto ne tiene una. È un modo minore, `conflicts-mode`, che si accende nel
+file che ha un conflitto e si spegne quando lo si salva senza (@modi-minori).
+
+#figure(
+  canvas(height: 5.8cm)[
+    #node(2.4cm, 0.9cm, 4.0cm, 0.9cm, [un file aperto o riletto,\ il buffer cambia], fill: paper)
+    #node(8.0cm, 0.9cm, 4.2cm, 0.9cm, [`conflicts--read`\ i segni, e ciò che dividono])
+    #node(13.7cm, 0.9cm, 3.8cm, 0.9cm, [`conflicts--draw`\ facce, parole diverse])
+    #carrow((4.4cm, 0.9cm), (5.9cm, 0.9cm))
+    #carrow((10.1cm, 0.9cm), (11.8cm, 0.9cm))
+    #node(2.4cm, 2.9cm, 4.0cm, 0.9cm, [`M-n`\ e poi una lettera], fill: paper)
+    #node(8.0cm, 2.9cm, 4.2cm, 0.9cm, [`conflicts--keep`\ `replace-regions`])
+    #node(13.7cm, 2.9cm, 3.8cm, 0.9cm, [`C-c ^ e`\ `compare-buffers`])
+    #carrow((4.4cm, 2.9cm), (5.9cm, 2.9cm))
+    #carrow((8.0cm, 2.45cm), (8.0cm, 1.35cm))
+    #carrow((9.6cm, 1.35cm), (12.8cm, 2.45cm))
+    #node(2.4cm, 5.1cm, 4.0cm, 0.9cm, [`conflicts--say`\ le lettere che servono])
+    #node(8.1cm, 5.1cm, 4.9cm, 0.9cm, [`conflicts-settled-functions`\ se non ne resta nessuno])
+    #node(13.7cm, 5.1cm, 3.8cm, 0.9cm, [`git-stage-file`\ e il file dopo])
+    #carrow((6.4cm, 3.35cm), (3.4cm, 4.65cm))
+    #carrow((4.4cm, 5.1cm), (5.65cm, 5.1cm))
+    #carrow((10.55cm, 5.1cm), (11.8cm, 5.1cm), dash: "dashed")
+  ],
+  kind: image,
+  caption: [
+    Tenere una versione è una modifica come le altre, che si rilegge e si
+    annulla. Il tratteggio è ciò che il modulo non conosce: chi risponde lo
+    decide la configurazione.
+  ],
+)
+
++ *Dove sono, non di chi sono.* Per `git` la versione di sopra è _ours_ e quella
+  di sotto _theirs_, ma in un rebase sopra c'è ciò che hanno fatto gli altri, e
+  chi cerca la propria terrebbe quella sbagliata. Sopra e sotto si vedono, e il
+  messaggio dice anche come le chiamano i segni: `u HEAD`, `l wide`. Le lettere
+  sono quelle di `smerge`, in Emacs. Scartato: `o` e `t`; là `o` è _other_, cioè
+  quella di sotto.
++ *Né l'una né l'altra vuol dire ciò che c'era prima.* `b` lo rimette quando sta
+  tra i segni, con `merge.conflictStyle` a `diff3` o a `zdiff3`; allora le
+  parole evidenziate in ogni versione sono quelle che ha cambiato lei. Scartato:
+  prenderlo dall'indice, che ha il file intero e non dice quali righe siano.
++ *Ogni lettera dell'offerta è un comando*, anche quelle che lì non servono e che
+  il messaggio non nomina: battuta una volta di troppo dice che non c'è niente da
+  fare, e non finisce nel testo. Dopo una scelta `u` la annulla, perché lì non c'è
+  più una versione di sopra.
++ *Dopo una scelta si resta dove si è.* Ciò che è rimasto si rilegge, e spesso si
+  ritocca. Al prossimo va `n`.
++ *L'offerta torna con il conflitto.* Chi annulla una scelta, o chiude le due
+  versioni affiancate, sta per sceglierne un'altra: senza offerta la lettera
+  finirebbe sulla riga del segno, che non sarebbe più un segno.
++ *Un segno rimasto è un conflitto.* Chi mette insieme due versioni a mano può
+  dimenticarne uno: `M-n` ci va, `a` lo toglie, e quando si legge che non ne resta
+  nessuno è vero. Una riga di soli `=` non conta, perché in molti testi sottolinea
+  un titolo.
++ *I segni di un conflitto sono lunghi uguali.* Ciò che c'era prima può averne uno
+  dentro, quando viene anche lui da un merge, e `git` ne allunga i segni: quelli
+  di un'altra lunghezza sono testo.
++ *Si rilegge tutto a ogni modifica*, come fa `compare` (@mod-compare): mille
+  conflitti in 1,4 MB si leggono in 25 ms, e si ridisegnano solo se il testo di
+  uno è cambiato. Oltre `compare--slow` si aspetta una pausa.
++ *Niente va nell'indice da solo.* Emacs vi mette il file quando lo si salva senza
+  conflitti, e ciò che si ritocca dopo resta fuori dal commit senza che nessuno lo
+  dica. Qui lo si offre, con `s`. Dopo un salvataggio, quando una lettera può
+  essere testo, un messaggio nomina invece il tasto che vale sempre.
++ *Che cosa viene dopo lo sa un altro.* Gli stessi segni li lascia anche chi non è
+  `git`. `conflicts-settled-functions` chiede che cosa si può fare, e in un
+  repository risponde `default-configuration`, con `git-stage-file`
+  (@mod-git-branch). Lo stato carica il modulo quando va a un conflitto.
++ *Affiancate si leggono, e si sceglie nel file.* `C-c ^ e` fa due testi interi,
+  con tutte le versioni di sopra e con tutte quelle di sotto (`compare-version`).
+  Scartato: scegliere lì, e riportare nel file ciò che si è copiato; e una terza
+  finestra con il risultato, che è il file.
+
 === `default-configuration` <mod-default-configuration>
 
 L'`init.lisp` predefinito (`DEFAULT_INIT_LISP`, in `editor/boot.rs`) carica
@@ -14851,6 +15360,114 @@ l'ordine di `default-configuration-modules`. Alla fine il modulo imposta
 + *Il bootstrap passa da `require`.* Finché la feature `use-package` manca,
   `default-configuration--load` usa `require` per i moduli. Lo stesso percorso
   funziona se l'utente salta `use-package` o se `lisp-path` è vuoto nei test.
++ *I moduli di `git` vengono con lui.* Danno altri tasti allo stato di un
+  repository, e sono in `default-configuration--with-git`: si caricano quando
+  `git` c'è. Se è uno di loro ad averlo chiesto, dopo di lui, perché uno può
+  volerne un altro, e `require` rifiuta un ciclo.
+
+=== `diff` <mod-diff>
+
+Due modi per lo stesso testo, più uno per le cartelle. `diff-mode` è quello di
+una patch aperta da un file, che si può modificare; `diff-view-mode` quello di
+un confronto scritto qui, di sola lettura e con i tasti semplici delle viste;
+`diff-directories-mode` elenca i file diversi sotto due cartelle. I comandi
+che cambiano qualcosa sono gli stessi nei primi due: leggono la diff dal
+buffer, cercano i lati, preparano le sostituzioni per ogni file, e le fanno
+solo se ci sono tutte.
+
+#figure(
+  canvas(height: 6.0cm)[
+    #group(0.2cm, 0.2cm, 4.6cm, 5.4cm, [da dove viene il testo])
+    #node(2.5cm, 1.3cm, 3.9cm, 0.8cm, [un file `.diff`, `.patch`])
+    #node(2.5cm, 2.6cm, 3.9cm, 0.8cm, [`diff-text`, due buffer])
+    #node(2.5cm, 3.9cm, 3.9cm, 0.8cm, [un altro modulo])
+    #node(7.6cm, 1.3cm, 3.4cm, 0.9cm, [`diff-mode`], fill: paper)
+    #node(7.6cm, 3.2cm, 3.4cm, 0.9cm, [`diff-view-mode`\ `diff-draw`], fill: paper)
+    #carrow((4.45cm, 1.3cm), (5.9cm, 1.3cm))
+    #carrow((4.45cm, 2.6cm), (5.9cm, 3.0cm))
+    #carrow((4.45cm, 3.9cm), (5.9cm, 3.4cm))
+    #node(12.3cm, 1.3cm, 4.2cm, 0.9cm, [`diff--contents`\ file e hunk dal testo])
+    #node(12.3cm, 2.75cm, 4.2cm, 0.9cm, [`diff--target`\ di che cosa è un lato])
+    #node(12.3cm, 4.2cm, 4.2cm, 0.9cm, [`diff--plan`\ dove, e che cosa cambia])
+    #carrow((9.3cm, 1.3cm), (10.2cm, 1.3cm))
+    #carrow((9.3cm, 3.0cm), (10.2cm, 1.6cm))
+    #carrow((12.3cm, 1.75cm), (12.3cm, 2.3cm))
+    #carrow((12.3cm, 3.2cm), (12.3cm, 3.75cm))
+    #carrow((12.3cm, 4.65cm), (12.3cm, 5.25cm))
+    #note(9.6cm, 5.35cm)[`replace-regions` nei buffer dei file, o niente]
+    #carrow((10.2cm, 4.4cm), (7.6cm, 3.65cm), dash: "dashed")
+    #note(6.1cm, 4.35cm)[la vista si rifà]
+  ],
+  kind: image,
+  caption: [
+    Un solo cammino per le patch ricevute e per i confronti. Un modulo che ha
+    già una diff la dà a `diff-draw`, e con essa di che cosa sono i due lati:
+    i tasti, i colori e la ricerca degli hunk sono quelli di qui.
+  ],
+)
+
+`diff-draw` prende anche i lati: una lista da nome a bersaglio, dove un
+bersaglio è un file, un buffer, un file com'è su disco mentre il suo buffer è
+l'altro lato, o niente, con la ragione da dire a chi prova a cambiarlo.
+
++ *Il testo è l'unico stato.* Hunk e file si rileggono dal buffer
+  (`diff--contents`, tenuta finché `buffer-modified-tick` non cambia), e non
+  si tiene una struttura accanto: una patch scritta a mano, tagliata a metà o
+  modificata vale per ciò che contiene. È il testo a dire quante righe ha un
+  hunk, non la sua intestazione, che serve solo a distinguere una riga tolta
+  `-- nome` dal nome di un file.
++ *Il motore non è il programma `diff`.* Un confronto scritto qui usa
+  `compare-texts` (@confronto): su Windows quel programma non c'è, un buffer
+  non salvato andrebbe scritto da qualche parte, e su un'altra macchina
+  andrebbe cercato. L'uscita è comunque quella del programma, perché sia letta
+  da `patch` e da `git apply`: per questo un nome che `git` non scriverebbe
+  così ha dietro un tab, dove gli altri programmi mettono la data.
++ *Un cambio va nel buffer, non nel file.* Il file si apre se non lo è, si
+  modifica con `replace-regions` e non si salva: il cambio si vede, si annulla
+  con un undo solo, e lo salva chi lo ha chiesto. `diff-replacements`
+  confronta le righe di prima e quelle di dopo e tocca solo le diverse, così
+  punto, mark e overlay sulle altre restano dove sono.
++ *Tutti o nessuno.* Più hunk insieme si cercano tutti, in tutti i file, prima
+  di cambiare il primo carattere. Una patch entrata a metà non si sa più né
+  finire né togliere; `patch` lascia un `.rej`, che qui sarebbe un altro file
+  da cercare.
++ *Dove sono le righe.* `diff--locate` guarda dove l'intestazione dice, poi il
+  posto più vicino sopra e sotto, poi senza una e senza due righe invariate a
+  ogni capo, e infine, al solo posto detto, senza guardare gli spazi: la
+  ricerca tollerante si paga soltanto quando quella esatta fallisce, e ciò che
+  si è preso si dice (`fuzz 1`, `2 lines down`). Senza spazi si guarda un
+  posto solo perché righe quasi vuote sono uguali dappertutto. Le righe
+  invariate restano sempre com'erano nel file, mai come le scrive la patch.
++ *Il contrario si propone.* Un hunk che non si trova può essere già nel file:
+  si cerca allora l'altro lato, e se c'è si chiede se toglierlo. `patch` fa la
+  stessa domanda. Solo per un hunk alla volta: per molti la risposta sarebbe
+  sì per alcuni e no per altri.
++ *Una regione sceglie delle righe.* Una riga aggiunta che non è scelta non
+  entra, una tolta che non è scelta diventa una riga invariata
+  (`diff--only`), e viceversa quando si toglie un cambio.
++ *I nomi di una patch si cercano.* Sotto la cartella della patch e alla radice
+  del progetto, senza il prefisso di `git`, poi com'è scritto, poi togliendo
+  una cartella alla volta: è `-p` di `patch`, provato invece che chiesto. La
+  cartella trovata, o data in risposta, vale per i file dopo.
++ *Le parole cambiate quando si arriva.* `diff--refine` marca le parole con
+  `compare-texts` per parola, dentro le coppie di righe tolte e aggiunte. Lo
+  si fa subito per i primi 400 hunk e per gli altri quando il punto ci arriva:
+  una patch di diecimila hunk si apre senza aspettare.
++ *Un confronto si rifà, non si corregge.* Dopo ogni cambio la vista chiama la
+  funzione che l'ha fatta, `diff-refresh`, e ritrova il punto dal file e dalla
+  riga: contare a mano di quanto scendono gli hunk dopo sbaglierebbe appena il
+  file cambia per altre vie. Le righe invariate intorno e gli spazi ignorati
+  sono della vista, perché cambiarli per una non li cambi per tutte.
++ *Le cartelle con un lavoro di sfondo.* I file con la stessa lunghezza si
+  confrontano leggendoli, uno per passo di `background-call`: le date non
+  dicono se due file sono uguali. La lista si disegna alla fine, e ha una riga
+  per file: chi vuole tutto insieme lo chiede con `D`, che dà una patch.
++ *`diff-mode` non ha i tasti semplici.* Una patch è un testo che si corregge.
+  Scartato: aprirla di sola lettura e cambiare modo per scrivere, come Emacs
+  con `view-mode`: i comandi con `C-c` e con Meta bastano, e nessuno perde una
+  lettera digitata per sbaglio.
++ *Una faccia per segno, e il segno resta.* I colori ripetono il carattere
+  all'inizio della riga, e in `monochrome` sono solo attributi.
 
 === `dired` <mod-dired>
 
@@ -15354,6 +15971,590 @@ Il meccanismo è in Rust (@fold); qui si sceglie che cosa piegare.
   ancora uguale. Un hash del testo direbbe di più, ma non c'è da Lisp, e un
   fold sbagliato nasconde righe che non dovrebbe: meglio non rifarlo. Per
   questo il modulo si carica all'avvio (`:demand t`) e non al primo tasto.
+
+=== `git` <mod-git>
+
+Lo stato di un repository e ciò che lo cambia. Il modulo avvia `git`, ne legge
+le risposte quando arrivano, le tiene in una tabella e scrive da quella il
+buffer. I comandi mandano altri `git`, e alla fine lo stato si rilegge: non si
+corregge mai a mano quello che si crede sia cambiato.
+
+#figure(
+  canvas(height: 7.0cm)[
+    #node(2.9cm, 0.9cm, 3.8cm, 0.9cm, [`git--refresh`\ una vista alla volta], fill: paper)
+    #carrow((2.9cm, 1.35cm), (2.9cm, 2.1cm))
+    #node(2.9cm, 2.55cm, 3.8cm, 0.9cm, [`git--read-state`\ `status`, `log`, `stash`])
+    #carrow((2.9cm, 3.0cm), (2.9cm, 3.75cm))
+    #node(2.9cm, 4.2cm, 3.8cm, 0.9cm, [`git--read-diffs`\ i file aperti])
+    #carrow((4.8cm, 4.2cm), (5.9cm, 3.3cm))
+    #node(7.9cm, 2.9cm, 4.0cm, 0.9cm, [`git-state`\ ciò che `git` ha detto])
+    #carrow((7.9cm, 3.35cm), (7.9cm, 4.1cm))
+    #node(7.9cm, 4.55cm, 4.0cm, 0.9cm, [`git--draw`\ righe, e di che cosa sono])
+    #carrow((9.9cm, 4.55cm), (11.1cm, 4.55cm))
+    #node(13.3cm, 4.55cm, 4.4cm, 0.9cm, [`git--chosen`\ ciò su cui è il tasto], fill: paper)
+    #carrow((13.3cm, 4.1cm), (13.3cm, 3.35cm))
+    #node(13.3cm, 2.9cm, 4.4cm, 0.9cm, [`git--patch`\ i soli cambi scelti])
+    #carrow((13.3cm, 2.45cm), (13.3cm, 1.35cm))
+    #node(13.3cm, 0.9cm, 4.4cm, 0.9cm, [`git--queue`\ una coda per repository])
+    #carrow((11.1cm, 0.9cm), (4.8cm, 0.9cm), dash: "dashed")
+    #note(5.6cm, 0.35cm)[`git-change-functions`, a coda vuota]
+    #node(13.3cm, 6.3cm, 4.4cm, 0.9cm, [`git--take-out`\ nel buffer del file])
+    #carrow((13.3cm, 5.0cm), (13.3cm, 5.85cm))
+    #place(line(start: (11.1cm, 6.3cm), end: (0.4cm, 6.3cm), stroke: (paint: ink, thickness: 0.7pt, dash: "dashed")))
+    #place(line(start: (0.4cm, 6.3cm), end: (0.4cm, 0.9cm), stroke: (paint: ink, thickness: 0.7pt, dash: "dashed")))
+    #carrow((0.4cm, 0.9cm), (1.0cm, 0.9cm), dash: "dashed")
+    #note(4.6cm, 5.75cm)[`after-save-hook`]
+  ],
+  kind: image,
+  caption: [
+    Un tasto sceglie dalle righe scritte, non dal testo. Mettere e togliere
+    dall'indice passa per `git`; buttare via passa per il buffer del file. In
+    tutti e due i casi la vista si rifà da capo.
+  ],
+)
+
+Una _vista_ è un buffer con la radice del suo repository, `git-root`, e una
+funzione, `git-read`, che chiede a `git` ciò che mostra e risponde con una
+funzione che lo scrive. `git--refresh` la chiama, una volta alla volta: un
+cambio che arriva mentre legge la fa rileggere dopo. Le viste in una finestra
+si rileggono subito, le altre portano `git-stale` finché una finestra non le
+mostra: `window-buffer-change-functions` e `after-select-tab-hook` lo dicono.
+Ciò che è fatto altrove non lo dice nessuno: `git--outdated` rilegge tutto
+quando il fuoco torna all'editor, quando finisce un comando di shell, e quando
+da un terminale aperto qui si va altrove. Chi mostra qualcosa di `git` senza
+essere una vista si fa chiamare con `git--on-outdated` (@mod-git-changes).
+
+#ref-table(
+  columns: (3.6cm, 1fr),
+  header: ([Limite], [Che cosa ne resta fuori]),
+  [`git--most-text`], [500 000 caratteri letti da un comando: chi stampa di più è fermato, e la risposta è `long`. `git--read-diffs` chiede di nuovo, senza i file già avuti, ciò che è rimasto fuori; un file che da solo è troppo lungo lo dice.],
+  [`git--most-files`], [4000 file elencati; la riga `Listed:` lo dice.],
+  [`git--most-lines`], [8000 righe di differenze in tutto lo stato.],
+  [`git--most-open`], [200 file aperti insieme da `git-toggle-all`.],
+)
+
+Leggere una stringa costa un'unità di carburante per byte, e una risposta di
+`git` ha quello di un comando solo: i limiti tengono la lettura e la scrittura
+sotto la metà, e un limite detto è meglio di una vista che non arriva mai.
+
++ *Il programma `git`, non una libreria.* Ha la configurazione di chi lo usa,
+  i suoi hook, le sue chiavi e i suoi filtri, e lavora sulla macchina dove sono
+  i file, anche un'altra (@processi-dialoganti). Scartato: una libreria nel
+  nucleo, che rifarebbe tutto questo a metà e non passerebbe da `ssh`.
++ *Chi legge parte subito, chi cambia aspetta.* `git` blocca l'indice mentre lo
+  scrive, e due comandi insieme si rifiutano a vicenda. `git--queue` li mette in
+  fila per repository, nell'ordine dei tasti; chi legge ha
+  `GIT_OPTIONAL_LOCKS=0`, e non prende il blocco per rinfrescare le date. In
+  fila è un lavoro, non un comando: ciò che deve prima leggere come stanno le
+  cose, e poi cambiarle, lo fa quando tocca a lui, e nessuno passa in mezzo.
++ *Un tasto battuto prima della risposta vale.* Il comando ricorda la chiave di
+  ciò su cui era il punto --- sezione, percorso, riga di partenza dell'hunk
+  sul lato che l'indice non cambia --- e lo ritrova quando la vista è di nuovo
+  come `git` l'ha lasciata (`git--when-ready`, `git--found-again`). Il punto
+  passa subito al prossimo, così `s s s` ne mette tre nell'indice.
++ *Una patch con i soli cambi scelti.* `git--patch` scrive l'hunk senza le righe
+  non scelte, come `diff--only` (@mod-diff), e `git apply --cached` la mette
+  nell'indice: i file non si toccano. I nomi sono scritti byte per byte in
+  ottale, così nessuna codifica li cambia. Una riga senza newline che ne riceve
+  altre sotto è tolta e rimessa con il suo.
++ *Almeno una riga invariata.* Senza nessuna intorno `git apply` non sa dove va
+  una riga aggiunta: anche con `diff-context-lines` a 0 lo stato ne tiene una.
++ *I byte che ci sono.* Una diff si legge in UTF-8, e se non lo è di nuovo in
+  windows-1252, che ha un carattere per ogni byte. Ogni file si mostra nella
+  codifica che lo legge, e la sua patch torna a `git` in quella.
++ *Buttare via è una modifica del buffer.* Un hunk si toglie con
+  `replace-regions` nel buffer del file, che poi si salva: un undo lo riporta.
+  Scartato: `git apply --reverse` sul file, che non lascia niente da annullare
+  e trova un buffer non salvato diverso da ciò che ha letto. Un file intero
+  passa per `git restore`, e per questo chiede.
++ *Ciò che `git` non ha non si perde per sbaglio.* Un file annunciato con
+  `git add -N` ha nell'indice solo il nome, e `git restore` lo svuoterebbe: `k`
+  lo cancella, e chiede un sì intero come per uno non tracciato. Un file che
+  torna prende il posto di ciò che trova, anche di una cartella piena:
+  `git--in-the-way` guarda prima che cosa c'è, e `k` si ferma e lo dice.
+  Scartato: chiedere di più. Chi rivuole un file non pensa alla cartella che
+  adesso è al suo posto.
++ *Due nomi solo dove è cambiato il nome.* Un file rinominato nell'indice e
+  cambiato dopo ha due nomi nella metà in stage e uno nell'altra. `git add` e
+  `git restore` rifiutano tutto se un nome non c'è, e quello di prima l'indice
+  non lo ha più: `git--paths` vuole la sezione, e li dà tutti e due solo dove
+  servono. Ciò che è cancellato esce dall'indice con `git rm --cached`: se ora
+  c'è una cartella con quel nome, `git add` ci metterebbe ciò che contiene.
++ *Di un file in conflitto `k` chiede quale versione resta*, tutta intera.
+  Un'immagine non ha segni da leggere, e nemmeno un file che un lato ha
+  cancellato: `git checkout` con `--ours` o `--theirs` scrive la versione scelta,
+  o `git rm` toglie il file, e il conflitto è finito. Con `--merge` si rifà, nello
+  stile che `merge.conflictStyle` ha adesso. Di un submodule `git checkout` non
+  scrive niente, e non lo dice: la sua versione è un commit, che va nell'indice
+  con `git update-index`. Dove ci sono i segni si sceglie nel file
+  (@mod-conflicts).
++ *Si riscrivono le righe diverse.* `git--draw` prepara tutto il testo e
+  `diff-replacements` ne cambia solo ciò che non è più uguale: finestre,
+  scorrimento e punto restano fermi. Il punto torna sulla stessa riga del file,
+  cercata sul lato che l'indice non cambia, o su ciò che veniva dopo.
++ *Le impostazioni non cambiano ciò che si legge.* Colori, prefissi, nomi tra
+  virgolette e programmi esterni li sceglie chi usa `git`: opzioni e ambiente
+  li rimettono a ciò che il modulo sa leggere (`git--options`,
+  `git--environment`, `git--diff-options`). I messaggi restano nella lingua di
+  chi legge, e `git--failure` riconosce la riga dell'errore.
++ *Di un'altra macchina si chiede di nuovo.* L'editor tiene per un momento ciò
+  che gli è stato detto dei file di là (`remote-cache-ttl`), e `git` li cambia
+  senza che lo sappia. `git--forget` lo fa dimenticare dopo ogni comando che
+  cambia qualcosa, e prima di guardare che cosa è a metà.
++ *Senza terminale.* `GIT_EDITOR=:` e `GIT_TERMINAL_PROMPT=0`: un comando che
+  vorrebbe chiedere fallisce e lo dice, invece di aspettare per sempre una
+  risposta che nessuno può dare.
++ *Dove porta una riga lo dice chi sa mostrarla.* Il modulo va ai file. Per un
+  commit, uno stash o un file che non c'è più chiama ciò che un altro ha
+  registrato con `git--on-visit`: chi li mostra conosce lo stato, e lo stato non
+  conosce lui. Lo stesso per ciò che `k` butta via (`git--on-discard`), e per i
+  tasti scritti accanto a un merge o a un rebase a metà (`git--doing-keys`).
++ *Alla lettera solo i percorsi che il modulo scrive.* Un file può chiamarsi
+  `*.txt`, e `--literal-pathspecs` fa sì che `git` cerchi quello. L'opzione passa
+  però anche ai programmi che `git` avvia: un hook che cerca `*.py` non
+  troverebbe niente, e `stash --include-untracked`, che alla fine ripulisce
+  `:/`, lascerebbe i file dove sono. La hanno solo i comandi con dei percorsi,
+  dopo `--`.
++ *Ciò che `git` ha detto resta.* Ogni comando chiesto da qui è in
+  `*NOME-git-output*`, com'è stato dato, con ciò che ha risposto: l'area di eco
+  ne mostra una riga, la striscia in basso il resto.
+
+=== `git-diff` <mod-git-diff>
+
+Che cosa è diverso tra due stati di un repository, e com'era un file. La vista
+è quella del modulo `diff` (@mod-diff): il testo lo scrive `git`, e i comandi
+che si muovono, evidenziano le parole e applicano un hunk sono i suoi. Ogni
+riga ha però anche l'oggetto di cui parla, come nello stato (@mod-git), e su
+quello lavorano `s`, `u` e `k`: sono gli stessi comandi, non altri uguali. Il
+modo è `diff-view-mode`, con i tasti di `git` in un modo minore sopra.
+
+#figure(
+  canvas(height: 5.7cm)[
+    #node(2.1cm, 2.5cm, 3.6cm, 0.9cm, [`HEAD`\ l'ultimo commit], fill: paper)
+    #node(8.1cm, 2.5cm, 3.6cm, 0.9cm, [indice\ un terzo testo])
+    #node(14.1cm, 2.5cm, 3.6cm, 0.9cm, [i file\ come sono ora], fill: paper)
+    #carrow((3.9cm, 2.5cm), (6.3cm, 2.5cm))
+    #note(4.8cm, 2.0cm)[`d s`]
+    #carrow((9.9cm, 2.5cm), (12.3cm, 2.5cm))
+    #note(10.8cm, 2.0cm)[`d u`]
+    #place(line(start: (2.1cm, 2.05cm), end: (2.1cm, 0.8cm), stroke: (paint: ink, thickness: 0.7pt)))
+    #place(line(start: (2.1cm, 0.8cm), end: (14.1cm, 0.8cm), stroke: (paint: ink, thickness: 0.7pt)))
+    #carrow((14.1cm, 0.8cm), (14.1cm, 2.05cm))
+    #note(6.1cm, 0.3cm)[`d h`, `C-x v =`: le differenze che si vedono]
+    #node(5.1cm, 4.7cm, 5.4cm, 0.9cm, [`u`: i cambi già nell'indice\ alle righe di `HEAD` dell'hunk])
+    #node(11.1cm, 4.7cm, 5.4cm, 0.9cm, [`s`: i cambi non ancora nell'indice\ alle righe del file dell'hunk])
+    #carrow((5.1cm, 4.25cm), (5.1cm, 2.7cm), dash: "dashed")
+    #carrow((11.1cm, 4.25cm), (11.1cm, 2.7cm), dash: "dashed")
+  ],
+  kind: image,
+  caption: [
+    Contro `HEAD` si vedono i due estremi, e l'indice sta in mezzo con un testo
+    suo. Ognuna delle due diff dell'indice ha però un lato in comune con quella
+    che si vede: lì le righe hanno gli stessi numeri.
+  ],
+)
+
+Ciò che una vista mostra è il suo _tipo_, una lista di proprietà; la sezione dei
+suoi cambi dice che cosa se ne può fare.
+
+#ref-table(
+  columns: (2.2cm, 1fr, 2.6cm),
+  header: ([Sezione], [Che cosa si confronta], [Tasti]),
+  [`unstaged`], [L'indice e i file.], [`s` `k`],
+  [`staged`], [L'ultimo commit e l'indice.], [`u`],
+  [`head`], [L'ultimo commit e i file.], [`s` `u` `k`],
+  [`since`], [Un altro commit e i file.], [`k`],
+  [`commit`], [Due commit, o ciò che uno ha cambiato: con uno stash anche i file che non erano tracciati.], [`a` `v`],
+  [`conflicts`], [Le tre versioni di un file in conflitto, in una diff combinata.], [`s` `k`],
+)
+
+Una _versione_ è il testo che un file ha in un commit o nell'indice: per `git` un
+blob, che ha un nome suo, il suo hash. Le intestazioni di una diff lo dicono,
+`index 5c62ef2..90a137f`, e `git-diff--sides` ne fa i due lati che `diff` cerca
+quando si va a una riga o si affiancano i due testi: si legge un blob solo
+quando qualcuno lo vuole vedere, con `git cat-file --filters`, che dà il testo
+come sarebbe nel file. Il buffer ha la versione in `git-version`, e chi chiede
+lo stesso blob, con qualunque nome, ritrova quello.
+
++ *Una vista, non un altro modo.* Le righe di una diff si leggono e si applicano
+  in un modo solo. Scartato: un modo per le differenze di `git` con i suoi
+  comandi, che avrebbe rifatto `diff-mode`, e uno per i commit.
++ *Nell'indice ciò che si vede, dove si vede.* Un hunk contro `HEAD` non dice
+  dove va nell'indice, che può avere altre righe. `git apply` lo cercherebbe
+  intorno, e tra righe uguali può sbagliare posto. `git-diff--put` legge invece
+  la diff dell'indice dal lato in comune e ne prende i cambi che cadono sulle
+  righe dell'hunk: per `s` quello del file, per `u` quello di `HEAD`. È esatto,
+  e se non ce ne sono risponde che è già lì. Legge quando tocca a lui, in coda.
++ *Buttare via toglie da tutti e due.* Contro `HEAD`, un cambio tolto dal file e
+  rimasto nell'indice sarebbe ancora nel prossimo commit: `k` lo toglie da lì
+  prima.
++ *I file in conflitto li dice lo stato.* Contro `HEAD` hanno una diff come le
+  altre, con i segni tra le righe aggiunte: `s` li metterebbe nell'indice così,
+  e `u` e `k` butterebbero via il conflitto. `git-diff--read` chiede insieme
+  `git status`, e quei file hanno la voce che hanno là. Degli altri la diff dice
+  abbastanza: chi non ha il lato vecchio è nuovo, chi non ha il nuovo è
+  cancellato, e chi è in due pezzi, tolto e rifatto, ha cambiato tipo
+  (`git-diff--entries`).
++ *Per una versione cambia il file.* `a` e `v` su un commit lavorano sul file
+  com'è ora: di ciò che è stato si può leggere, non cambiare. Così si porta qui
+  un cambio di un altro ramo, o si toglie quello di un vecchio commit.
++ *Il testo non si tocca.* Una vista di `git` ha `diff-fixed`: i suoi oggetti
+  conoscono le righe per numero, e un hunk tolto a mano li sposterebbe. Chi ne
+  vuole una patch la scrive in un file, e lì la cambia.
++ *Gli spazi contano finché non si chiede altro.* `diff-ignore-space` vale per
+  gli altri confronti: qui si parte da ciò che c'è davvero, perché ciò che si
+  vede è ciò che si mette nell'indice. Con `w` si nascondono, e allora nessun
+  hunk si mette più.
++ *Niente da mostrare, nessun buffer.* Si legge prima, e la finestra si prende
+  quando si sa che c'è qualcosa: "nessuna differenza" è una riga nell'area di
+  eco. Una vista che si svuota mentre la si usa resta, e lo dice.
++ *Un commit si chiede in un modo solo.* `git--read-revision` completa rami e tag,
+  anche dopo i punti di `A..B`, e prende tutto ciò che `git` capisce. Ciò che
+  comincia con `-` non è un commit: sarebbe un'opzione.
++ *Il lavoro è in più tempi.* Leggere mezzo milione di caratteri, scriverli e
+  dare i posti a `next-error` costa ognuno mezza dose di carburante:
+  `git--later` li fa uno dopo l'altro, ognuno con la sua. Il limite di 20 000
+  righe (`git-diff--most-lines`) è per le diff di righe corte, che costano per
+  riga e non per carattere.
+
+=== `git-commit` <mod-git-commit>
+
+I commit. Il messaggio si scrive in un buffer in `git-commit-mode`, in una
+striscia in basso, sotto una vista di `git-diff` (@mod-git-diff) con ciò che si
+registra; `git` lo legge dallo standard input. `c a` e `c w` aprono lo stesso
+buffer con il messaggio dell'ultimo commit, `c e` e `c f` non ne hanno bisogno.
+
+#figure(
+  canvas(height: 6.3cm)[
+    #node(2.4cm, 0.8cm, 4.2cm, 0.9cm, [`c c`, `c a`, `c w`\ si chiede com'è il repository], fill: paper)
+    #node(8.1cm, 0.8cm, 4.6cm, 0.9cm, [`*NOME-git-to-commit*`\ che cosa si registra])
+    #node(8.1cm, 2.7cm, 4.6cm, 0.9cm, [`*NOME-git-commit*`\ il messaggio])
+    #node(13.9cm, 2.7cm, 3.6cm, 0.9cm, [`git commit`\ `--file=-`], fill: paper)
+    #node(13.9cm, 0.8cm, 3.6cm, 0.9cm, [fatto: si chiudono\ le due finestre])
+    #node(8.1cm, 5.4cm, 4.6cm, 0.9cm, [`git-commit-messages`\ tra i valori della sessione])
+    #carrow((4.5cm, 0.8cm), (5.8cm, 0.8cm))
+    #carrow((2.4cm, 1.25cm), (5.8cm, 2.6cm))
+    #carrow((10.4cm, 2.55cm), (12.1cm, 2.55cm))
+    #note(10.55cm, 2.05cm)[`C-c C-c`]
+    #carrow((13.9cm, 2.25cm), (13.9cm, 1.25cm))
+    #carrow((12.1cm, 2.95cm), (10.4cm, 2.95cm), dash: "dashed")
+    #note(10.55cm, 3.15cm)[rifiutato]
+    #carrow((7.3cm, 3.15cm), (7.3cm, 4.95cm))
+    #note(2.9cm, 3.85cm)[`C-c C-c`, `C-c C-k`,\ il buffer ucciso, la fine]
+    #carrow((8.9cm, 4.95cm), (8.9cm, 3.15cm), dash: "dashed")
+    #note(9.1cm, 3.9cm)[`M-p`]
+  ],
+  kind: image,
+  caption: [
+    Un messaggio è tenuto comunque finisca il suo commit, e il prossimo lo può
+    riprendere.
+  ],
+)
+
++ *Il messaggio va a `git`, non è `git` ad aprire l'editor.* Scartato: dare come
+  `GIT_EDITOR` un cliente di questo editor. `git` terrebbe chiuso l'indice
+  mentre si scrive, e nessun hunk si potrebbe più aggiungere o togliere; su
+  un'altra macchina l'editor non c'è; e un hook che rifiuta farebbe perdere il
+  testo. Chi lancia `git` da un terminale ha lo stesso modo sul suo
+  `COMMIT_EDITMSG`, e lì `C-c C-c` salva.
++ *Ciò che si registra è una vista come le altre.* Sopra il messaggio `u` toglie
+  ancora un hunk dall'indice. Ha un buffer suo, e chi stava già guardando i cambi
+  nell'indice ritrova quella vista com'era.
++ *Tutto, se nell'indice non c'è nulla, ma alla fine.* Lo si chiede prima, e lo
+  si fa con `--all` insieme al commit. Scartato: mettere tutto nell'indice prima
+  di scrivere, perché chi rinuncia lo troverebbe cambiato.
++ *Nessun messaggio si perde.* Quelli scritti qui stanno tra i valori della
+  sessione, con il loro repository, e `M-p` li dà prima di quelli dei commit.
+  `before-session-save-hook` tiene anche quello a metà.
++ *Un commit che è già altrove non si cambia senza chiedere.* Lo si cerca in ogni
+  ramo di un altro repository, non solo in quello seguito: chi l'ha preso può
+  averci lavorato sopra.
++ *Le righe con `#` non contano*, come quando `git` apre un editor: le hanno i
+  modelli e il testo di un merge. Sono colorate come commenti perché si veda.
++ *Il soggetto si segna, il resto si spezza.* Una riga sola non si può spezzare
+  da sé: ciò che ha oltre `git-commit-columns` è sottolineato, e così una seconda
+  riga non vuota, che per `git` ne farebbe parte.
++ *Il buffer di un commit nuovo si apre prima che `git` abbia risposto.* Ciò che
+  si batte subito dopo `c c` è il messaggio: altrimenti finirebbe allo stato,
+  dove ogni lettera è un comando. Se lo stato sa già che c'è qualcosa da
+  chiedere prima, o un file in conflitto, si apre dopo.
+
+=== `git-branch` <mod-git-branch>
+
+I rami, gli stash, ciò che viene da un altro repository e ci va, e due rami
+messi insieme. I comandi sono in tre famiglie: quelli che cambiano solo i nomi
+passano per `git--do` (@mod-git); quelli che scrivono i file per
+`git-branch--do`, che guarda dopo se è rimasto un conflitto; quelli che parlano
+con un altro repository per `git-branch--far`, che non aspetta nessuno e non fa
+aspettare nessuno. `F F` è il solo che passa per due.
+
+#figure(
+  canvas(height: 5.8cm)[
+    #node(2.4cm, 0.9cm, 4.0cm, 0.9cm, [`F F`\ salvati i file che servono], fill: paper)
+    #node(8.0cm, 0.9cm, 4.2cm, 0.9cm, [`git fetch`\ fuori dalla coda])
+    #node(13.7cm, 0.9cm, 3.8cm, 0.9cm, [un altro repository], fill: paper)
+    #carrow((4.4cm, 0.9cm), (5.9cm, 0.9cm))
+    #carrow((10.1cm, 0.7cm), (11.8cm, 0.7cm))
+    #carrow((11.8cm, 1.1cm), (10.1cm, 1.1cm))
+    #node(8.0cm, 2.9cm, 4.2cm, 0.9cm, [`git-branch--ask`\ quanti commit di qua e di là])
+    #carrow((8.0cm, 1.35cm), (8.0cm, 2.45cm))
+    #node(13.7cm, 2.9cm, 3.8cm, 0.9cm, [`git merge`, `git rebase`\ in coda])
+    #carrow((10.1cm, 2.9cm), (11.8cm, 2.9cm))
+    #node(13.7cm, 5.1cm, 3.8cm, 0.9cm, [`git-branch--conflicts`\ quali file, se ce ne sono])
+    #carrow((14.6cm, 3.35cm), (14.6cm, 4.65cm))
+    #node(8.0cm, 5.1cm, 4.2cm, 0.9cm, [lo stato\ sul primo in conflitto])
+    #carrow((11.8cm, 5.1cm), (10.1cm, 5.1cm))
+    #node(2.4cm, 5.1cm, 4.0cm, 0.9cm, [`s` su ognuno\ poi `m c` o `r c`], fill: paper)
+    #carrow((5.9cm, 5.1cm), (4.4cm, 5.1cm))
+    #place(line(start: (2.4cm, 4.65cm), end: (2.4cm, 4.0cm), stroke: (paint: ink, thickness: 0.7pt)))
+    #place(line(start: (2.4cm, 4.0cm), end: (12.8cm, 4.0cm), stroke: (paint: ink, thickness: 0.7pt)))
+    #carrow((12.8cm, 4.0cm), (12.8cm, 3.35cm))
+  ],
+  kind: image,
+  caption: [
+    Un pull. Chi aspetta la rete non tiene in coda nessuno; chi scrive i file sì,
+    e com'è il ramo lo si legge tra i due, quando tocca a lui.
+  ],
+)
+
++ *La rete è fuori dalla coda.* Un `fetch` può durare minuti, e non tocca né i
+  file né l'indice: in coda, un `s` aspetterebbe la rete. Scartato: `git pull`,
+  che fa le due cose insieme. Un `push` non scrive nemmeno i rami di qui.
++ *Se c'è un conflitto lo dicono i file.* Il codice d'uscita non basta, perché
+  `git stash pop` risponde 1 in casi diversi, e le parole sono nella lingua di
+  chi usa `git`. Dopo ogni comando che scrive i file si chiede l'elenco di
+  quelli in conflitto (`git diff --diff-filter=U`), che è lo stesso per tutti.
++ *Un conflitto si vede.* Se nessuna finestra mostra lo stato, una striscia in
+  basso lo apre sul primo file in conflitto, e il fuoco resta dov'era. Un
+  messaggio solo si perderebbe: i file che `git` ha scritto si rileggono poco
+  dopo, e ognuno lo dice nell'area di eco.
++ *Si chiede quando qualcosa si perde, e si dice quanto.* Un ramo si cancella
+  senza domande se ogni suo commit è in un altro. Altrimenti `git rev-list` li
+  conta, e serve un _yes_ intero. Così quando si lascia un commit che nessun
+  ramo ha, e per un `push` al posto di ciò che c'è. Rifare dei commit già
+  altrove chiede solo `y`: qui non si perde niente.
++ *Al posto di ciò che si è mostrato.* `P f` conta i commit che si perdono, e dà a
+  `--force-with-lease` l'hash di quell'elenco. Scartato: `--force`; e
+  `--force-with-lease` da solo, che si fida dell'ultimo `fetch`: uno fatto
+  mentre la domanda è lì farebbe passare anche ciò che nessuno ha visto. I
+  commit rifatti qui, che `--cherry-pick` riconosce dai cambi, non contano tra
+  quelli persi.
++ *Dove va un push è scritto per intero.* `git-branch--goes` legge le
+  impostazioni di `git`, e il comando ha sempre il repository e i due nomi:
+  ciò che si dice è ciò che si fa. Fa eccezione un repository con dei refspec
+  suoi, `remote.NOME.push`, dove decide `git`.
++ *La domanda si apre subito, i nomi arrivano dopo.* Ciò che si batte dopo `b b`
+  è una risposta, non altri comandi dello stato. Una data prima dei nomi li
+  aspetta, perché cambia con loro: un ramo di qui, uno di un altro repository,
+  un commit, uno nuovo.
++ *Da un file in conflitto al prossimo senza passare dallo stato.*
+  `git-stage-file` salva il file, lo mette nell'indice e offre `n` per il prossimo
+  o, dopo l'ultimo, `c` per andare avanti; chiede prima se ha ancora dei segni, o
+  se `git` lo ignora. L'offerta viene quando `git` ha risposto, e solo se intanto
+  non si è battuto altro (`git-branch--ask-to-offer`): una lettera scritta per il
+  testo diventerebbe un ordine.
++ *Un tasto solo per andare avanti.* Merge, rebase, cherry-pick e revert si
+  continuano, si saltano e si annullano con comandi dello stesso nome, e
+  `git--doing` sa quale è a metà: `m c` e `r c` sono lo stesso comando.
++ *Si rifà solo ciò che serve.* `r f` cerca il commit più vecchio che ha una
+  correzione, e parte da lì. Scartato: partire dal ramo seguito, che può non
+  esserci e rifarebbe anche i commit che non cambiano.
+
+=== `git-log` <mod-git-log>
+
+La storia: del ramo, di tutti i rami, di un file, di alcune sue righe, e i posti
+dove il repository è stato. È una vista di `git` (@mod-git), che ha un item per
+ogni commit: ciò che si fa con uno è dei moduli sotto, e qui c'è solo che cosa
+chiedere loro.
+
+#figure(
+  canvas(height: 5.8cm)[
+    #node(2.4cm, 0.9cm, 4.0cm, 0.9cm, [`git-log--open`\ il buffer, subito], fill: paper)
+    #node(8.0cm, 0.9cm, 4.2cm, 0.9cm, [`git show-ref --head`\ dove sono i rami])
+    #node(13.7cm, 0.9cm, 3.8cm, 0.9cm, [`git log`\ i commit, e il grafo])
+    #carrow((4.4cm, 0.9cm), (5.9cm, 0.9cm))
+    #carrow((10.1cm, 0.9cm), (11.8cm, 0.9cm))
+    #node(2.4cm, 2.9cm, 4.0cm, 0.9cm, [il repository è cambiato,\ o si batte `g`], fill: paper)
+    #carrow((4.4cm, 2.6cm), (5.9cm, 1.2cm))
+    #node(8.0cm, 2.9cm, 4.2cm, 0.9cm, [`git-log--draw`\ scrive il buffer])
+    #node(13.7cm, 2.9cm, 3.8cm, 0.9cm, [`git-log--parse`\ una riga, un commit])
+    #carrow((13.7cm, 1.35cm), (13.7cm, 2.45cm))
+    #carrow((11.8cm, 2.9cm), (10.1cm, 2.9cm), dash: "dashed")
+    #node(2.4cm, 5.1cm, 4.0cm, 0.9cm, [`v` `e`: il file com'era\ `git-diff--find-version`])
+    #node(8.0cm, 5.1cm, 4.2cm, 0.9cm, [`RET` `d d`: che cosa cambia\ `git-diff--open`])
+    #node(13.7cm, 5.1cm, 3.8cm, 0.9cm, [`A` `V` `X`: farne qualcosa\ `git-branch--do`])
+    #carrow((6.4cm, 3.35cm), (3.4cm, 4.65cm))
+    #carrow((8.0cm, 3.35cm), (8.0cm, 4.65cm))
+    #carrow((9.6cm, 3.35cm), (12.8cm, 4.65cm))
+  ],
+  kind: image,
+  caption: [
+    Una storia. Se i rami sono dov'erano non si legge altro. Il tratteggio è
+    `git--later`: chi legge e chi scrive hanno ciascuno la sua dose di calcolo.
+  ],
+)
+
++ *Prima i rami, poi i commit.* Un commit non cambia mai: finché i rami sono dove
+  erano, la storia è quella che c'è già. `git show-ref` lo dice in pochi
+  millisecondi, mentre `git log --graph` legge la storia intera. Scartato:
+  rileggere a ogni cambiamento, che lo farebbe a ogni `s` nello stato.
++ *Il grafo lo disegna `git`.* Le linee arrivano già fatte, una riga ciascuna, e
+  un carattere che in un commit non c'è divide il disegno dal resto. Scartato:
+  disegnarle in Lisp dai genitori, che costa di più e le farebbe diverse da
+  quelle che si conoscono. In cambio `git` legge tutto prima di rispondere, e
+  `git-log-graph` lo evita a chi ha storie molto lunghe.
++ *Senza grafo dove ne manca qualcuno.* Tra alcuni commit soltanto le linee
+  unirebbero ciò che non si segue. La storia di un file e quella filtrata non lo
+  hanno.
++ *Un limite, e lo si dice.* Leggere e scrivere 3200 commit prende fino a metà di
+  una dose per volta, e chi la finisce si ferma senza una parola. Oltre c'è `/`,
+  che cerca in tutta la storia. Scartato: leggere a pezzi con `--skip`, che
+  comincerebbe un altro grafo a ogni pezzo.
++ *Un testo è un testo.* Ciò che si batte a `/` si cerca com'è, senza
+  espressioni regolari; se comincia con `-` va a `git log` tale e quale.
+  Scartato: un comando per ogni filtro, con altri nomi per ciò che `git` ha già.
++ *Il nome di allora.* `--follow` segue un file attraverso le rinomine e dice ogni
+  nome; `-L`, per la storia di alcune righe, le segue e non lo dice.
+  `git-log--named` lo chiede solo quando serve, per mostrare il file com'era.
++ *Un merge scelto con i suoi commit si lascia fuori.* `A` su una regione che li
+  ha tutti porterebbe due volte gli stessi cambi, e il secondo sarebbe un
+  conflitto.
++ *`X` chiede che ne è dei cambi, non quale opzione.* Le risposte sono `--soft`,
+  `--mixed` e `--keep`. Scartato: `--hard`, che toglie dai file anche ciò che non è
+  in nessun commit. Dopo si dice dove finiva il ramo, e che `l r` lo elenca.
+
+=== `git-blame` <mod-git-blame>
+
+Di quale commit è ogni riga di un file: un titolo sopra ogni gruppo di righe,
+che è testo virtuale (@mark-overlay) e non tocca quello del buffer. È un modo
+minore, `git-blame-mode`, che si accende nel buffer del file o in quello di una
+sua versione (@mod-git-diff).
+
+#figure(
+  canvas(height: 5.8cm)[
+    #node(2.4cm, 0.9cm, 4.0cm, 0.9cm, [`git-blame--begin`\ sola lettura, il modo], fill: paper)
+    #node(8.0cm, 0.9cm, 4.2cm, 0.9cm, [`log -1` `ls-files --eol`\ da quale commit])
+    #node(13.7cm, 0.9cm, 3.8cm, 0.9cm, [`git blame`\ `--incremental`])
+    #carrow((4.4cm, 0.9cm), (5.9cm, 0.9cm))
+    #carrow((10.1cm, 0.9cm), (11.8cm, 0.9cm))
+    #node(2.4cm, 2.9cm, 4.0cm, 0.9cm, [`HEAD` è un altro,\ il file è riletto, `g`], fill: paper)
+    #carrow((2.4cm, 2.45cm), (2.4cm, 1.35cm))
+    #node(8.0cm, 2.9cm, 4.2cm, 0.9cm, [`git-blame--draw`\ un titolo per gruppo])
+    #node(13.7cm, 2.9cm, 3.8cm, 0.9cm, [`git-blame--take`\ i gruppi, per riga])
+    #carrow((13.7cm, 1.35cm), (13.7cm, 2.45cm))
+    #carrow((11.8cm, 2.9cm), (10.1cm, 2.9cm), dash: "dashed")
+    #node(2.4cm, 5.1cm, 4.0cm, 0.9cm, [`n` `p` `N` `P`\ da un gruppo all'altro])
+    #node(8.0cm, 5.1cm, 4.2cm, 0.9cm, [`RET`: il commit, alla riga\ `git-diff--show-commit`])
+    #node(13.7cm, 5.1cm, 3.8cm, 0.9cm, [`b`: il file prima\ `git-diff--find-version`])
+    #carrow((6.4cm, 3.35cm), (3.4cm, 4.65cm))
+    #carrow((8.0cm, 3.35cm), (8.0cm, 4.65cm))
+    #carrow((9.6cm, 3.35cm), (12.8cm, 4.65cm))
+  ],
+  kind: image,
+  caption: [
+    I titoli di un file. Il tratteggio è `git--later`; `b` apre un altro buffer, e
+    ricomincia da capo in quello.
+  ],
+)
+
++ *Un titolo sopra, non un margine.* Hash, giorno, autore e soggetto hanno una
+  riga per loro, e il soggetto, che è ciò che si cerca, ci sta. Scartato: una
+  colonna a sinistra, che toglie al testo metà della finestra e taglia il
+  soggetto lo stesso.
++ *Solo se lo si chiede.* `git blame` legge la storia finché non ha trovato ogni
+  riga, e per migliaia di commit sono secondi. Scartato: dire di chi è la riga
+  del punto mentre ci si muove, che lo farebbe a ogni file aperto.
++ *Il testo non si cambia, e le lettere sono comandi*, come in ogni vista. Il
+  modo rimette ciò che c'era: la sola lettura, e `vim-mode`, che vuole le stesse
+  lettere. Chi con `C-x C-q` rende il buffer modificabile toglie i titoli.
++ *Il testo è quello che c'è qui.* Un buffer non salvato va a `git` sullo standard
+  input, con la firma e i fine riga che il file ha nel repository: senza, ogni
+  riga di un file con `CRLF` sarebbe nuova. Scartato: salvare prima, che cambia un
+  file per leggerne la storia; lo si chiede solo per `windows-1252`, perché testo e
+  nomi passano in una codifica sola.
++ *Una versione è del suo commit finché lo è.* `app.rs (HEAD~3)` resta aperto
+  mentre `HEAD` va avanti: prima si chiede se quel commit ha ancora quel testo, e
+  se non lo ha lo si dà a `git` com'è.
++ *`--incremental`.* Per ogni gruppo dice la riga che era là, il commit prima e il
+  nome che il file aveva: `b` passa una rinomina senza chiedere altro. Scartato:
+  `--porcelain`, che ripete il testo intero; e scrivere i titoli via via che
+  arrivano, che sposterebbe il testo sotto gli occhi.
++ *Duemila gruppi per volta.* Un file di 8000 righe e 4000 commit ne ha 7600, in
+  quasi due milioni di caratteri: leggerli e scriverli in una volta sola
+  finirebbe la dose di un comando, e l'editor non risponderebbe.
+
+=== `git-changes` <mod-git-changes>
+
+Che cosa ha un file di diverso dall'ultimo commit, detto mentre si scrive: un
+segno nel margine (@mark-overlay) accanto alle righe nuove, a quelle cambiate e
+dove ne mancano; e i comandi per andarci, vedere che cosa c'era, rimetterlo, o
+preparare per il commit una modifica sola. È un modo minore globale, acceso nei
+file di un repository (@modi-minori).
+
+#figure(
+  canvas(height: 5.8cm)[
+    #node(2.4cm, 0.9cm, 4.0cm, 0.9cm, [un commit, il fuoco,\ un file mostrato], fill: paper)
+    #node(8.0cm, 0.9cm, 4.2cm, 0.9cm, [`cat-file --batch-check`\ l'hash di ogni file])
+    #node(13.7cm, 0.9cm, 3.8cm, 0.9cm, [`cat-file --filters`\ il testo, se è un altro])
+    #carrow((4.4cm, 0.9cm), (5.9cm, 0.9cm))
+    #carrow((10.1cm, 0.9cm), (11.8cm, 0.9cm))
+    #node(2.4cm, 2.9cm, 4.0cm, 0.9cm, [il buffer cambia\ `track-changes-begin`], fill: paper)
+    #node(8.0cm, 2.9cm, 4.2cm, 0.9cm, [`compare-texts`\ i blocchi diversi])
+    #node(13.7cm, 2.9cm, 3.8cm, 0.9cm, [`git-changes--draw`\ segni, testo di prima])
+    #carrow((4.4cm, 2.9cm), (5.9cm, 2.9cm))
+    #carrow((10.1cm, 2.9cm), (11.8cm, 2.9cm))
+    #carrow((12.6cm, 1.35cm), (9.4cm, 2.45cm))
+    #node(2.4cm, 5.1cm, 4.0cm, 0.9cm, [`n` `p` `h`\ andarci, vedere])
+    #node(8.0cm, 5.1cm, 4.2cm, 0.9cm, [`C-x v k`: com'era\ `replace-regions`])
+    #node(13.7cm, 5.1cm, 3.8cm, 0.9cm, [`C-x v s`: nell'indice\ `git-diff--put`])
+    #carrow((6.4cm, 3.35cm), (3.4cm, 4.65cm))
+    #carrow((8.0cm, 3.35cm), (8.0cm, 4.65cm))
+    #carrow((9.6cm, 3.35cm), (12.8cm, 4.65cm))
+  ],
+  kind: image,
+  caption: [
+    Ciò che ha `git` si chiede quando può essere un altro, ciò che c'è qui si
+    guarda a ogni tasto. I comandi leggono gli stessi blocchi da cui vengono i
+    segni.
+  ],
+)
+
++ *Contro l'ultimo commit, non contro l'indice.* La domanda di chi scrive è che
+  cosa ha cambiato, e ciò che è preparato è cambiato finché non è in un commit.
+  Chi vuole i segni solo su ciò che non lo è mette `git-changes-since` a `""`.
+  Scartato: due colonne, una per l'indice, che tolgono posto a ogni file per dire
+  quello che `C-x g` dice meglio.
++ *Il confronto si fa qui.* `git` dà il testo una volta sola, e `compare-texts` vi
+  confronta il buffer a ogni tasto, salvato o no: un millesimo e mezzo di secondo
+  per 5000 righe, meno di sette per 25 000. Oltre `compare--slow` si aspetta una
+  pausa, come nella vista affiancata (@mod-compare). Scartato: `git diff` a ogni
+  salvataggio, che fino al prossimo lascia i segni sulle righe sbagliate.
++ *Prima l'hash, poi il testo.* Un commit, il fuoco che torna o un terminale
+  lasciato possono aver cambiato ogni file, e quasi sempre non ne hanno cambiato
+  nessuno. Un comando solo dà l'hash di tutti quelli in una finestra, e un testo
+  si legge se il suo è un altro; i file che nessuna finestra mostra aspettano di
+  essere mostrati.
++ *La colonna c'è da subito*, anche vuota (`sign-column`): alla prima modifica il
+  testo non si sposta di due posti.
++ *Il testo di prima è sopra quello nuovo*, su righe virtuali, e intanto si
+  scrive. Di ogni modifica aperta si tiene una riga del testo di `git`, che non
+  cambia: un `undo`, o il file riletto, sposta tutto il resto. Scartato: una
+  finestra a parte, che copre il file per tre righe; per vederlo intero ci sono le
+  viste affiancate (`C-x v e`).
++ *I tasti che continuano non cambiano niente.* Dopo `C-x v n` bastano `n`, `p` e
+  `h`, mentre `C-x v k` e `C-x v s` si scrivono per intero: arrivati a una
+  modifica di solito si scrive, e la prima lettera sarebbe un ordine. Sono offerti
+  subito, prima che `git` abbia risposto: un tasto battuto intanto finirebbe nel
+  testo.
++ *Una modifica va nell'indice dalla diff dell'indice*, come da una vista
+  (@mod-git-diff): può averne già una parte, o altro lì intorno. `git` legge il
+  file, che va salvato prima, e il posto è tenuto da marcatori, perché ciò che
+  mette in ordine il testo quando si salva può spostare le righe. Scartato: dare
+  all'indice il testo del buffer, che metterebbe in un commit ciò che nel file non
+  c'è.
++ *Caricato con il primo file di un repository*, un attimo dopo averlo mostrato.
+  `git` e i suoi moduli costano venti millesimi di secondo, che chi apre un file
+  altrove non deve pagare.
 
 === `hl-line` <mod-hl-line>
 
@@ -16058,7 +17259,7 @@ lega a `C-x p` i comandi che lavorano lì: `project-find-file`,
 `project-findings`, `project-compile`, `project-shell-command`,
 `project-switch`, e quelli sui buffer del progetto:
 `project-switch-to-buffer`, `project-eshell`, `project-dired`,
-`project-kill-buffers`. È tutto in
+`project-git-status`, `project-kill-buffers`. È tutto in
 Lisp, sopra tre mattoni del nucleo che non sanno nulla di progetti: la
 risalita ai marcatori (@risalita), la directory per una chiamata
 (@directory-di-lavoro) e i valori tenuti nella sessione (@memoria); il quarto,

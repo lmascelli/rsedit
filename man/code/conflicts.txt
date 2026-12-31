@@ -1,0 +1,201 @@
+NAME
+    conflicts - say which of two versions stays, where a merge has left both
+
+SYNOPSIS
+    (conflicts-mode &optional ARG)
+    (conflicts-detect)
+
+    (conflicts-next &optional N)
+    (conflicts-previous &optional N)
+    (conflicts-first &optional QUIETLY)
+
+    (conflicts-keep-upper &optional ALL)
+    (conflicts-keep-lower &optional ALL)
+    (conflicts-keep-both &optional ALL)
+    (conflicts-keep-base &optional ALL)
+    (conflicts-keep-this)
+    (conflicts-compare)
+
+    conflicts-repeat-keys
+
+DESCRIPTION
+    Where two branches have changed the same lines, nothing can tell which
+    of the two is right. What puts them together leaves both in the file,
+    one above the other, between lines of its own:
+
+        <<<<<<< HEAD
+        fn add(a: i64, b: i64) -> i64 {
+        =======
+        fn add(a: f64, b: f64) -> f64 {
+        >>>>>>> wide
+
+    That is a conflict, and the names beside the marks say where each
+    version is from. In a file that has some each version has a colour of
+    its own, with the words that differ marked, and
+
+        M-n             goes to the next conflict
+        M-p             to the one before
+
+    and says what can be done there with a key alone:
+
+        Conflict 1 of 3  (u HEAD, l wide, a both, n next, p previous)
+
+    u keeps the upper version, l the lower one, and a both, the upper one
+    first; the rest of the conflict goes, marks and all. Then n goes to the
+    next, and u takes back what was just kept, to choose again:
+
+        Kept wide: 2 conflicts left  (n next, p previous, u undo)
+
+    So a file is settled as M-n l n u n a. Any other key ends that, and does
+    what it always does: when neither version is right, keep the nearer one,
+    or both, and write what it should be.
+
+ONCE NONE IS LEFT
+    In a file of a git repository the last one brings you to what is next:
+
+        Kept wide: no conflicts are left  (s stages it, u undo)
+
+    s saves the file and stages it, which tells git that it is settled. n
+    then goes to the next file in conflict and, with none left, c goes on
+    with the merge, or whatever else had stopped. To read the file over
+    first, just go on: C-x C-s saves it, C-x v S does what s did when you
+    are ready, and C-x v ^ goes to the next file in conflict (see
+    git-branch).
+
+    Some files have no conflict in their text: a picture, or one that only
+    one side has deleted. The status of the repository lists them all, and k
+    on one asks which version stays, the whole of it (see git).
+
+WHICH IS YOURS
+    When you merge another branch into yours
+
+        upper           is yours, that of the branch you are on
+        lower           is what comes in
+
+    In a rebase it is the other way round. Your commits are made again, one
+    at a time, on top of what others have done:
+
+        upper           is what they have, and your commits made again
+        lower           is yours, the commit that is being made again
+
+    The names say it: HEAD is what is there, the other is what comes to it,
+    as a branch, or a commit with its subject. With a stash brought back,
+    and a commit applied with a cherry-pick, that is the lower one too. Git
+    calls the upper one ours and the lower one theirs, always.
+
+WHAT WAS THERE BEFORE THEM
+    Two versions are easier to put together when you see what each has
+    changed. Git leaves what was there before between them if you ask it to,
+    with ! in the status of a repository:
+
+        git config --global merge.conflictStyle diff3
+
+    A conflict then has three parts,
+
+        <<<<<<< HEAD
+        let a = 10;
+        ||||||| 74892e3
+        let a = 1;
+        =======
+        let a = 1.5;
+        >>>>>>> wide
+
+    the words marked in each version are those it has changed, and b keeps
+    neither of the two, but what was there before. To have it in a file that
+    is in conflict already, k on it in the status, and then b.
+
+WITH A KEY OF THEIR OWN
+    Wherever point is, in a conflict:
+
+        C-c ^ u         keep the upper version
+        C-c ^ l         keep the lower one
+        C-c ^ a         keep both
+        C-c ^ b         keep neither, but what was there before
+        C-c ^ <ret>     keep the version point is in
+        C-c ^ e         show the two side by side
+
+    With C-u the first four settle every conflict of the file, and with a
+    region those it touches. C-/ takes that back in one step.
+
+    C-c ^ e shows the whole text twice, as it would be with the upper
+    versions and with the lower ones (see compare). C-c = q comes back to
+    the conflict, with the keys that choose.
+
+    A conflict can be put right by hand too: leave what is to be, and take
+    the marks out. One that was forgotten counts as a conflict still, and a
+    takes it out.
+
+ON AND OFF
+    conflicts-mode is on in a file from the moment it is opened with a
+    conflict, or a merge leaves one in it, until it is saved with none. M-x
+    conflicts-mode turns it off before, and on in any other text that has
+    the marks.
+
+    conflicts-repeat-keys has the keys that work by themselves. For others,
+    in init.lisp:
+
+        (setq conflicts-repeat-keys
+              '(("1" . conflicts-keep-upper) ("2" . conflicts-keep-lower)
+                ("3" . conflicts-keep-both) ("0" . conflicts-keep-base)
+                ("n" . conflicts-next) ("p" . conflicts-previous)))
+
+    and nil has none: every letter goes in the text, always.
+
+    The colours are the faces conflict-upper, conflict-lower, conflict-base
+    and conflict-mark, and those of the words conflict-upper-word and
+    conflict-lower-word (see themes). With diff-refine nil no words are
+    marked (see diff).
+
+LIMITS
+    A mark is a line that begins with seven <, |, = or > or more, and then
+    has a blank and a name, or nothing. The four of a conflict are as long
+    as one another. A line of = alone is no conflict: many texts underline
+    their titles so.
+
+    In a long file, what you change by hand is looked at again at the first
+    pause in your typing. After the first 400 conflicts of a file the words
+    are not marked.
+
+FROM LISP
+    `conflicts-detect' turns the mode on in a buffer that has a conflict,
+    and returns how many there are:
+
+        (defcommand my-count-conflicts () nil
+          "Say how many conflicts this buffer has."
+          (message "%d to settle" (conflicts-detect)))
+
+    `conflicts-settled-functions' are asked what can be done once a buffer
+    has no conflict left, until one returns a key, a command, and what to
+    say of it. To build at once, where there is no repository:
+
+        (defun my-after-conflicts ()
+          '("c" compile "builds it"))
+        (with-eval-after-load 'conflicts
+          (add-hook nil "conflicts-settled-functions"
+                    'my-after-conflicts))
+
+EXAMPLES
+    A key for a file that is made again anyway, as Cargo.lock: what comes in
+    everywhere, saved and staged.
+
+        (defcommand my-take-lower () nil
+          "Keep the lower version of every conflict, and stage the file."
+          (conflicts-keep-lower t)
+          (git-stage-file))
+        (with-eval-after-load 'conflicts
+          (define-key 'conflicts-mode "<f7>" 'my-take-lower))
+
+KEYS IN CONFLICTS MODE
+    M-n                     conflicts-next
+    M-p                     conflicts-previous
+    C-c ^ n                 conflicts-next
+    C-c ^ p                 conflicts-previous
+    C-c ^ u                 conflicts-keep-upper
+    C-c ^ l                 conflicts-keep-lower
+    C-c ^ a                 conflicts-keep-both
+    C-c ^ b                 conflicts-keep-base
+    C-c ^ <ret>             conflicts-keep-this
+    C-c ^ e                 conflicts-compare
+
+SEE ALSO
+    git, git-branch, git-changes, compare, diff, modes

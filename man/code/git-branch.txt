@@ -1,0 +1,252 @@
+NAME
+    git-branch - branches, stashes, and what comes from and goes to other
+    repositories
+
+SYNOPSIS
+    (git-switch)
+    (git-branch-create &optional FROM)
+    (git-branch-rename)
+    (git-branch-delete)
+    (git-branch-follow)
+
+    (git-stash &optional UNTRACKED)
+    (git-stash-pop)
+    (git-stash-apply)
+    (git-stash-drop)
+
+    (git-fetch &optional ASK)
+    (git-fetch-all)
+    (git-pull &optional HOW)
+    (git-pull-rebase)
+    (git-pull-merge)
+    (git-push &optional ASK)
+    (git-push-force)
+    (git-stop)
+
+    (git-merge &optional COMMIT)
+    (git-merge-squash)
+    (git-rebase)
+    (git-rebase-corrections)
+
+    (git-stage-file)
+    (git-next-conflict)
+    (git-continue)
+    (git-skip)
+    (git-abort)
+
+DESCRIPTION
+    A branch is a line of commits with a name. A piece of work done on one
+    of its own leaves the main one as it is until it is ready, and what
+    others do meanwhile comes in when you ask for it. In the status of a
+    repository (C-x g, see git) a day of work is then
+
+        b c             make a branch, and go to it
+        c c             commit, as many times as it takes (see git-commit)
+        F F             pull: bring here what others have done
+        P P             push: send yours to them
+
+    The first letter says what the key is about, and the second what it
+    does. In every buffer, without going to the status, there are
+
+        C-x v b         go to another branch
+        C-x v z         put aside what has changed
+        C-x v +         pull
+        C-x v P         push
+        C-x v S         save this file, and stage all of it
+        C-x v ^         go to the next file in conflict
+
+BRANCHES
+        b b             go to another branch
+        b c             make one from the last commit, and go to it; with
+                        C-u from any other commit
+        b m             change the name of this one
+        b k             delete one
+        b u             say which branch this one follows
+
+    b b completes the names of the branches of this repository, and of
+    those of the others it knows, as origin/topic; Return at once is the
+    one you were on before. One of another repository is made here, to
+    follow it. For a name there is none of you are asked whether to make
+    it, and for a tag or any other commit whether to go there, on no
+    branch: what you commit there is kept by no name until b c gives it one.
+
+    What has changed and is not committed comes along. When it is in the way
+    git says of which files, and nothing happens: commit it, or put it
+    aside with z z.
+
+    b k says how many commits would be lost, those that no other branch has,
+    and asks first; when there are none the branch just goes. origin/topic
+    is deleted there, for all who use it.
+
+PUTTING CHANGES ASIDE
+        z z             put aside every change not committed, under a few
+                        words of yours; with C-u, files git does not track
+                        too
+        z p             bring back the last one put aside, or that on this
+                        line, and take it off the list
+        z a             bring it back, and leave it on the list
+        z k             throw it away, after asking; k on its line does too
+
+    The status lists them as stashes, the last first, and Return on one
+    shows what it has. What was staged is staged again. When a file has
+    changed so much meanwhile that git cannot put the two together it is
+    left in conflict, and the stash stays on the list.
+
+OTHER REPOSITORIES
+        f f             fetch: read what is new there, and change nothing
+        f a             fetch from every repository known here, and forget
+                        the branches that are not there any more
+        F F             pull: fetch, and put what is new into this branch
+        P P             push: send what is only here
+        C-c C-k         stop the one that gets no answer
+
+    A branch follows one of another repository: the second line of the
+    status says which, and how many commits there are to push and to pull.
+    One that follows none is asked for one by F F, and by P P goes there
+    with the name it has and follows it from then on. When no other
+    repository is known, P P asks for the address of one.
+
+    When both have commits the other has not, F F asks how to put them
+    together:
+
+        rebase          yours are made again on top of theirs, and the
+                        history stays one line; F r does it without asking
+        merge           a commit of its own puts the two together; F m
+
+    Set pull.rebase in the settings of git, and F F does as it says.
+    What is not committed is not in the way, unless it is in the same files.
+
+    P P sends nothing when there are commits there that are not here: pull
+    them first. After a rebase, or a commit made again, they are your own of
+    before, and P f puts the new ones in their place. It says how many would
+    be lost, asks, and sends nothing if others arrive meanwhile.
+
+    A password is asked for in the minibuffer, every time unless git is told
+    to keep it (see SETTINGS OF GIT). In a repository on another machine it
+    cannot be: git fails, and says what it would have asked. Nothing waits
+    for the network: go on working, and what a pull brings is put into the
+    branch when it comes.
+
+PUTTING TWO BRANCHES TOGETHER
+        m m             merge: put what another branch has into this one;
+                        with C-u there is a commit that says so even when
+                        this one had nothing of its own
+        m s             stage all that another branch has changed, to commit
+                        it as one
+        r r             rebase: make the commits of this branch again on top
+                        of another
+        r f             put each correction, a commit made with c f, into
+                        the commit it is of (see git-commit)
+
+    r r and r f make other commits, that take the place of those of now.
+    When some are in another repository already, where others may have built
+    on them, you are asked first. What is not committed is put aside
+    meanwhile, and comes back.
+
+    In the history, where you see what each branch has (see git-log), m m,
+    m s and r r propose the commit on this line.
+
+AFTER A CONFLICT
+    Where both branches have changed the same lines git stops, and leaves
+    both versions in the file. The status says so, along the bottom when it
+    was not on the screen, with point on the first of them:
+
+        Head:      no branch  5829c02 Count to four
+        Rebasing:  topic onto 6c79836c7, 1 of 2  (r c goes on, ...)
+
+        Conflicts (1)
+        both modified   src/main.rs
+
+    Return goes to the file, at the first conflict, and there u keeps the
+    upper version, l the lower one, a both, and n goes to the next (see
+    conflicts). With none left s stages the file, which says to git that it
+    is settled, n goes to the next file in conflict and, after the last, c
+    goes on.
+
+    These keys end with the first other one. At any time there are
+
+        C-x v S         save this file, and stage all of it
+        C-x v ^         go to the next file in conflict
+
+    and in the status s, k, that asks which version of a file stays, the
+    whole of it (see git), and
+
+        m c   r c       go on
+        r s             leave this commit out, and go on with the next
+        m a   r a       give it all up: everything is as it was before
+
+    Return on the line that says Rebasing or Merging asks which. The two
+    keys that go on do the same, and so do those that give up, also when a
+    cherry-pick or a revert begun elsewhere has stopped.
+
+SETTINGS OF GIT
+    These commands do as the settings of git say, those you have already:
+
+        pull.rebase, branch.NAME.rebase, pull.ff
+                        how a pull puts two branches together
+        push.default, remote.pushDefault, branch.NAME.pushRemote
+                        where a push goes, when that is not the branch this
+                        one follows: to a copy of your own, for one
+        credential.helper
+                        what keeps the passwords: cache does, in memory, for
+                        a quarter of an hour
+
+    ! in the status sets one:
+
+        git config pull.rebase true
+
+EXAMPLES
+    A key that begins a branch from what the others have now, instead of
+    from the last commit here:
+
+        (defcommand my-new-work () nil
+          "Ask for a name, and make a branch from the main one of others."
+          (git-branch-create "origin/main"))
+        (with-eval-after-load 'git-branch
+          (define-key 'git-status-mode "b n" 'my-new-work))
+
+    Always pull by making your commits again on top, whatever the settings
+    of git say:
+
+        (define-key nil "C-x v +" 'git-pull-rebase)
+        (with-eval-after-load 'git-branch
+          (define-key 'git-status-mode "F F" 'git-pull-rebase))
+
+KEYS
+    C-x v b                 git-switch
+    C-x v z                 git-stash
+    C-x v +                 git-pull
+    C-x v P                 git-push
+    C-x v S                 git-stage-file
+    C-x v ^                 git-next-conflict
+
+KEYS IN GIT STATUS MODE
+    b b                     git-switch
+    b c                     git-branch-create
+    b m                     git-branch-rename
+    b k                     git-branch-delete
+    b u                     git-branch-follow
+    z z                     git-stash
+    z p                     git-stash-pop
+    z a                     git-stash-apply
+    z k                     git-stash-drop
+    f f                     git-fetch
+    f a                     git-fetch-all
+    F F                     git-pull
+    F r                     git-pull-rebase
+    F m                     git-pull-merge
+    P P                     git-push
+    P f                     git-push-force
+    C-c C-k                 git-stop
+    m m                     git-merge
+    m s                     git-merge-squash
+    r r                     git-rebase
+    r f                     git-rebase-corrections
+    m c                     git-continue
+    r c                     git-continue
+    r s                     git-skip
+    m a                     git-abort
+    r a                     git-abort
+
+SEE ALSO
+    git, git-commit, git-diff, git-log, conflicts, minibuffer

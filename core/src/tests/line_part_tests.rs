@@ -86,6 +86,7 @@ mod tests {
                 end: start + 5,
                 face: Face::KEYWORD,
                 style: None,
+                extend: false,
             })
             .collect();
         highlights.push(BufferHighlight {
@@ -94,6 +95,7 @@ mod tests {
             end: length + 1,
             face: Face::REGION,
             style: None,
+            extend: true,
         });
         highlights
     }

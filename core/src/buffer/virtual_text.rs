@@ -1,7 +1,7 @@
 //! Virtual text: text shown in a window at a position in the buffer without
-//! being in it -- an inlay hint, a preview of what a command would insert.
-//! Anchored at a point rather than over a span, so it moves with the text and
-//! is never collapsed away.
+//! being in it -- an inlay hint, a preview of what a command would insert, or
+//! whole rows above or below a line. Anchored at a point rather than over a
+//! span, so it moves with the text and is never collapsed away.
 //!
 //! Design: `doc/architettura-editor.typ, <mark-overlay>`.
 use crate::ui::Face;
@@ -26,6 +26,34 @@ pub struct VirtualText {
     pub category: Arc<str>,
     /// Stable for the life of the entry, so Lisp can hold one.
     pub id: usize,
+    /// Set on text drawn on rows of its own, beside the line `at` is on, and
+    /// `None` on text drawn in front of a character.
+    pub rows: Option<Rows>,
+}
+
+/// Which side of its line virtual text is drawn on, on rows of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Above,
+    Below,
+}
+
+/// How virtual text is drawn on rows of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rows {
+    pub side: Side,
+    /// How many it takes: a row for each line of the text.
+    pub count: usize,
+    /// What a row goes on with from the end of its text to the window's
+    /// edge, over and over; empty for a row that stops there.
+    pub fill: Arc<str>,
+}
+
+impl VirtualText {
+    /// Returns what the order of drawing is told from.
+    fn order(&self) -> (usize, i32, usize) {
+        (self.at, -self.priority, self.id)
+    }
 }
 
 /// A buffer's virtual text, kept in the order it is drawn: by offset, then by
@@ -33,12 +61,16 @@ pub struct VirtualText {
 /// a sort -- for every visible line of every window, at every frame.
 #[derive(Clone, Debug, Default)]
 pub struct VirtualTextTable {
+    /// What is drawn in front of a character.
     entries: Vec<VirtualText>,
+    /// What is drawn on rows of its own, apart: composing a line does not
+    /// walk it, and a buffer without any is told at once.
+    rows: Vec<VirtualText>,
     next_id: usize,
 }
 
 impl VirtualTextTable {
-    /// Adds TEXT at AT, and returns its id.
+    /// Adds TEXT in front of the character at AT, and returns its id.
     pub fn insert(
         &mut self,
         at: usize,
@@ -46,6 +78,38 @@ impl VirtualTextTable {
         face: Face,
         priority: i32,
         category: &str,
+    ) -> usize {
+        self.add(at, text, face, priority, category, None)
+    }
+
+    /// Adds TEXT on rows of its own, one for each of its lines, on SIDE of the
+    /// line AT is on, each going on with FILL to the window's edge, and
+    /// returns its id.
+    pub fn insert_rows(
+        &mut self,
+        at: usize,
+        text: &str,
+        (side, fill): (Side, &str),
+        face: Face,
+        priority: i32,
+        category: &str,
+    ) -> usize {
+        let rows = Rows {
+            side,
+            count: text.matches('\n').count() + 1,
+            fill: Arc::from(fill),
+        };
+        self.add(at, text, face, priority, category, Some(rows))
+    }
+
+    fn add(
+        &mut self,
+        at: usize,
+        text: &str,
+        face: Face,
+        priority: i32,
+        category: &str,
+        rows: Option<Rows>,
     ) -> usize {
         let id = self.next_id;
         self.next_id += 1;
@@ -56,57 +120,72 @@ impl VirtualTextTable {
             priority,
             category: Arc::from(category),
             id,
+            rows,
         };
-        let position = self.entries.partition_point(|other| {
-            (other.at, -other.priority, other.id) < (entry.at, -entry.priority, entry.id)
-        });
-        self.entries.insert(position, entry);
+        let list = if entry.rows.is_some() {
+            &mut self.rows
+        } else {
+            &mut self.entries
+        };
+        let position = list.partition_point(|other| other.order() < entry.order());
+        list.insert(position, entry);
         id
     }
 
-    /// Returns everything at AT, in the order it is drawn.
+    /// Returns everything at AT, in the order it is drawn, what has rows of
+    /// its own last.
     pub fn at(&self, at: usize) -> impl Iterator<Item = &VirtualText> {
-        let first = self.entries.partition_point(|entry| entry.at < at);
-        self.entries[first..]
-            .iter()
-            .take_while(move |entry| entry.at == at)
+        self.between(at, at + 1).chain(self.rows_between(at, at + 1))
     }
 
-    /// Returns everything from FROM up to but not including TO, in drawing
-    /// order: what a row is composed from, in one walk.
+    /// Returns what is drawn in front of the characters from FROM up to but
+    /// not including TO, in drawing order: what a row is composed from, in
+    /// one walk.
     pub fn between(&self, from: usize, to: usize) -> impl Iterator<Item = &VirtualText> {
-        let first = self.entries.partition_point(|entry| entry.at < from);
-        self.entries[first..]
-            .iter()
-            .take_while(move |entry| entry.at < to)
+        within(&self.entries, from, to)
+    }
+
+    /// Returns what has rows of its own and is anchored from FROM up to but
+    /// not including TO, in drawing order.
+    pub fn rows_between(&self, from: usize, to: usize) -> impl Iterator<Item = &VirtualText> {
+        within(&self.rows, from, to)
+    }
+
+    /// Returns whether there are rows of virtual text: whether a window that
+    /// shows the buffer has rows that are no line of it.
+    pub fn has_rows(&self) -> bool {
+        !self.rows.is_empty()
     }
 
     /// Removes the entry with ID. True when there was one.
     pub fn remove(&mut self, id: usize) -> bool {
-        let before = self.entries.len();
-        self.entries.retain(|entry| entry.id != id);
-        self.entries.len() != before
+        self.retain(|entry| entry.id != id) > 0
     }
 
     /// Removes everything in CATEGORY, or everything when it is `None`, and
     /// returns how many went.
     pub fn clear(&mut self, category: Option<&str>) -> usize {
-        let before = self.entries.len();
-        match category {
-            None => self.entries.clear(),
-            Some(category) => self.entries.retain(|entry| &*entry.category != category),
-        }
-        before - self.entries.len()
+        self.retain(|entry| category.is_some_and(|category| &*entry.category != category))
     }
 
-    /// Returns whether there is no virtual text.
+    /// Removes what KEEP refuses, and returns how many went.
+    fn retain(&mut self, keep: impl Fn(&VirtualText) -> bool) -> usize {
+        let before = self.len();
+        self.entries.retain(&keep);
+        self.rows.retain(&keep);
+        before - self.len()
+    }
+
+    /// Returns whether no text is drawn in front of a character: whether
+    /// every line is drawn as it is, but for what is above and below it.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// Returns how many entries there are.
+    /// Returns how many entries there are, those with rows of their own
+    /// included.
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entries.len() + self.rows.len()
     }
 
     /// Moves everything at or after AT along by N characters.
@@ -117,7 +196,7 @@ impl VirtualTextTable {
         if n == 0 {
             return;
         }
-        for entry in &mut self.entries {
+        for entry in self.entries.iter_mut().chain(&mut self.rows) {
             if entry.at >= at {
                 entry.at += n;
             }
@@ -135,18 +214,26 @@ impl VirtualTextTable {
             return;
         }
         let shift = to - from;
-        for entry in &mut self.entries {
-            entry.at = if entry.at <= from {
-                entry.at
-            } else if entry.at >= to {
-                entry.at - shift
-            } else {
-                from
-            };
+        for list in [&mut self.entries, &mut self.rows] {
+            for entry in list.iter_mut() {
+                entry.at = if entry.at <= from {
+                    entry.at
+                } else if entry.at >= to {
+                    entry.at - shift
+                } else {
+                    from
+                };
+            }
+            // The move can put two entries in the same place, and the order
+            // has to stay the one composing relies on.
+            list.sort_by_key(VirtualText::order);
         }
-        // The move can put two entries in the same place, and the order has to
-        // stay the one composing relies on.
-        self.entries
-            .sort_by_key(|entry| (entry.at, -entry.priority, entry.id));
     }
+}
+
+/// Returns the entries of LIST, in order of offset, from FROM up to but not
+/// including TO.
+fn within(list: &[VirtualText], from: usize, to: usize) -> impl Iterator<Item = &VirtualText> {
+    let first = list.partition_point(|entry| entry.at < from);
+    list[first..].iter().take_while(move |entry| entry.at < to)
 }

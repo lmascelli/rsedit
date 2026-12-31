@@ -1,0 +1,147 @@
+NAME
+    git-commit - commits, and their messages written in a buffer
+
+SYNOPSIS
+    (git-commit)
+    (git-commit-amend)
+    (git-commit-reword)
+    (git-commit-extend)
+    (git-commit-fixup &optional COMMIT)
+
+    (git-commit-finish &optional BARE)
+    (git-commit-cancel)
+    (git-commit-previous &optional N)
+    (git-commit-next &optional N)
+
+    git-commit-show-diff
+    git-commit-columns
+    git-commit-arguments
+
+DESCRIPTION
+    C-x v c makes a commit of what is staged, and c c does in the status of
+    a repository (C-x g, see git) and in the views of git-diff. A buffer
+    opens along the bottom for the message, and above it is what is to be
+    committed, to read while you write:
+
+        diff --git a/src/lines.rs b/src/lines.rs
+        @@ -9,5 +9,5 @@ fn lines(text: &str) {
+        -    let mut count = 1;
+        +    let mut count = 0;
+        ------------------------------------------------------------
+        A commit of what is staged on main
+        Count the lines from zero
+
+        The last line of a text without a newline was counted twice.
+
+        C-c C-c         make the commit
+        C-c C-k         give it up: nothing changes
+        M-p  M-n        an earlier message in place of this one, and back
+
+    Both windows close when it is made, and you are where you were.
+
+    When nothing is staged you are asked whether to commit every change of
+    the files git tracks, those not saved yet too. A new file is never among
+    them: git takes one only once it has been staged, with s in the status.
+
+THE MESSAGE
+    The first line is the subject: it says what the commit does, and is what
+    a list of commits shows. An empty line comes after it, and then as much
+    text as it takes to say why.
+
+    Lines are broken at column 72 as you type them, all but the first. What
+    the first has past that column is underlined, and so is a second line
+    that is not empty, which git would take as more of the subject. M-q
+    fills a paragraph again (see filling).
+
+    Lines that start with # are left out. A merge begins with the message
+    git has made for it, and any other commit with the text of your template
+    when git has one, in its setting commit.template.
+
+    No message is lost. One given up, or one whose commit git refused, is
+    the first that M-p brings back in the next commit, even when the editor
+    was closed in between. After those written here come the messages of the
+    last commits, to begin from one of them.
+
+WHEN GIT REFUSES IT
+    What git says is shown along the bottom, and its last line in the echo
+    area; the message is still there. A repository may have hooks, programs
+    that look at each commit and can refuse it: put right what they say,
+    stage it, and C-c C-c again. C-u C-c C-c does not ask them.
+
+    A commit that is signed asks for its password in the minibuffer, when it
+    is signed with an SSH key. With one of GnuPG the program that asks must
+    have a window of its own, since git has no terminal here.
+
+THE LAST COMMIT
+    In the status and in the views of git-diff:
+
+        c a             make it again, with what is staged now too, and its
+                        message to change: above it is all it will have
+        c w             change its message, and leave what is staged alone
+        c e             add to it what is staged, at once
+
+    It is another commit, that takes the place of the last one. When the
+    last one is in a branch of another repository already, as after a push,
+    others may have built on it: you are asked first.
+
+CORRECTING AN OLDER ONE
+    c f on a commit of the status makes a commit of what is staged that is a
+    correction of that one, called
+
+        fixup! Count the lines from zero
+
+    Go on working, and before the commits go anywhere r f puts each
+    correction into the commit it is of (see git-branch).
+
+A MESSAGE GIT ASKS FOR
+    When git runs in a terminal and this editor is the one it opens (see
+    rsedit), its file has the same colours, and its lines are broken at the
+    same column. There C-c C-c saves it: leave with C-x C-c, and git goes
+    on. Empty the file and save it, and the commit is given up.
+
+EXAMPLES
+    Only the message, without what is to be committed above it, and with
+    lines of any width:
+
+        (setq git-commit-show-diff nil)
+        (setq git-commit-columns nil)
+
+    Sign every commit made here, and say who is responsible for it:
+
+        (setq git-commit-arguments '("--gpg-sign" "--signoff"))
+
+    A key that writes the name of the branch, for subjects that begin with
+    it, as in "login: ask only once":
+
+        (defcommand my-insert-branch () nil
+          "Insert the name of the branch and a colon."
+          (insert (string-trim (shell-command-to-string
+                                "git branch --show-current"))
+                  ": "))
+        (with-eval-after-load 'git-commit
+          (define-key 'git-commit-mode "C-c b" 'my-insert-branch))
+
+KEYS
+    C-x v c                 git-commit
+
+KEYS IN GIT STATUS MODE
+    c c                     git-commit
+    c a                     git-commit-amend
+    c w                     git-commit-reword
+    c e                     git-commit-extend
+    c f                     git-commit-fixup
+
+KEYS IN GIT DIFF MODE
+    c c                     git-commit
+    c a                     git-commit-amend
+    c w                     git-commit-reword
+    c e                     git-commit-extend
+
+KEYS IN GIT COMMIT MODE
+    C-c C-c                 git-commit-finish
+    C-c C-k                 git-commit-cancel
+    M-p                     git-commit-previous
+    M-n                     git-commit-next
+
+SEE ALSO
+    git, git-changes, git-diff, git-branch, git-log, filling

@@ -16,7 +16,7 @@ use crossterm::{
 };
 use rsedit_core::width::{cells, cut, fit};
 use rsedit_core::{
-    CursorShape, Face, FrameSnapshot, Highlight, Rect, RenderableWindowView, Style, TabBar, Theme,
+    CursorShape, Face, FrameSnapshot, Rect, RenderableWindowView, Style, TabBar, Theme,
     UnderlineStyle,
 };
 use std::io::{Write, stdout};
@@ -364,7 +364,7 @@ pub(crate) fn draw_frame<W: Write>(
         }
 
         // The gutter, left of the rectangle, cell by cell: point's line has a
-        // face of its own, and a sign in front of it one more.
+        // face of its own, and each sign in front of it one more.
         for (offset_y, cell) in view.gutter.iter().enumerate() {
             let style = frame.theme.style(cell.face);
             apply_style(out, &style, depth)?;
@@ -373,18 +373,18 @@ pub(crate) fn draw_frame<W: Write>(
             let y = view.rect.y + offset_y as isize;
             draw_clipped_row(out, x, y, &text, clip)?;
             reset(out, &base, depth)?;
-            if let (Some(face), Some(sign)) = (cell.sign, text.chars().next()) {
-                apply_style(out, &frame.theme.style(face), depth)?;
-                draw_clipped_row(out, x, y, &sign.to_string(), clip)?;
-                reset(out, &base, depth)?;
+            for (column, (face, sign)) in cell.signs.iter().zip(text.chars()).enumerate() {
+                if let Some(face) = face {
+                    apply_style(out, &frame.theme.style(*face), depth)?;
+                    draw_clipped_row(out, x + column as isize, y, &sign.to_string(), clip)?;
+                    reset(out, &base, depth)?;
+                }
             }
         }
 
         // The highlights, drawn again over the rows: a plain row is one
         // `Print`.
-        for highlight in &view.highlights {
-            draw_highlight(out, view, highlight, &frame.theme, &base, depth, clip)?;
-        }
+        draw_highlights(out, view, &frame.theme, &base, depth, clip)?;
 
         // The status line, on the row below the rectangle.
         if let Some(mode_line) = &view.mode_line {
@@ -492,38 +492,85 @@ pub(crate) fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// Draws again the run of VIEW's row HIGHLIGHT covers, in its face, reading
-/// the text from the view's own rows so that the two agree.
-fn draw_highlight<W: Write>(
+/// Draws again the cells of VIEW's rows its highlights cover, reading the text
+/// from the view's own rows so that the two agree: each cell once, in the
+/// styles of all the highlights on it, laid one over the other in the order
+/// they come. THEME says what their faces look like, BASE is the page's style.
+fn draw_highlights<W: Write>(
     out: &mut W,
     view: &RenderableWindowView,
-    highlight: &Highlight,
     theme: &Theme,
     base: &Style,
     depth: ColorDepth,
     clip: Clip,
 ) -> std::io::Result<()> {
-    let Some(line) = view.lines.get(highlight.row) else {
-        return Ok(());
-    };
-    // A face bound to nothing looks as the row already does.
-    let mut style = highlight
-        .style
-        .unwrap_or_else(|| theme.style(highlight.face));
-    let on_current_line = || {
-        view.highlights.iter().any(|base| {
-            base.face == Face::HL_LINE
-                && base.row == highlight.row
-                && base.start_col <= highlight.start_col
-                && base.end_col >= highlight.end_col
-        })
-    };
-    if style.bg.is_none() && !style.reverse && on_current_line() {
-        style.bg = theme.style(Face::HL_LINE).bg;
-    } else if let Some(bg) = style.bg
-        && !style.reverse
+    // The styles of each row's cells, as far as a highlight has reached.
+    let mut rows: Vec<Vec<Style>> = vec![Vec::new(); view.lines.len()];
+    for highlight in &view.highlights {
+        let Some(styles) = rows.get_mut(highlight.row) else {
+            continue;
+        };
+        // A face bound to nothing looks as the row already does.
+        let over = highlight
+            .style
+            .unwrap_or_else(|| theme.style(highlight.face));
+        let end = highlight.end_col.min(view.rect.width);
+        if over.is_plain() || highlight.start_col >= end {
+            continue;
+        }
+        if styles.len() < end {
+            styles.resize(end, Style::plain());
+        }
+        // Cells next to each other are mostly alike: worked out once for all.
+        let mut last = None;
+        for style in &mut styles[highlight.start_col..end] {
+            *style = match last {
+                Some((under, laid)) if under == *style => laid,
+                _ => {
+                    let laid = lay_over(*style, over, highlight.face, base, depth);
+                    last = Some((*style, laid));
+                    laid
+                }
+            };
+        }
+    }
+
+    for (row, (styles, line)) in rows.iter().zip(&view.lines).enumerate() {
+        let mut start = 0;
+        for run in styles.chunk_by(|a, b| a == b) {
+            let from = start;
+            start += run.len();
+            if run[0].is_plain() {
+                continue;
+            }
+            // By cells and not by characters, and with spaces past the end of
+            // the line, for a region that runs past it.
+            apply_style(out, &run[0], depth)?;
+            draw_clipped_row(
+                out,
+                view.rect.x + from as isize,
+                view.rect.y + row as isize,
+                &fit(&cut(line, from, run.len()), run.len()),
+                clip,
+            )?;
+            reset(out, base, depth)?;
+        }
+    }
+    Ok(())
+}
+
+/// Returns how a cell drawn in UNDER looks once OVER, the style of FACE, is
+/// laid on it: OVER's colours where it has them and UNDER's otherwise, and the
+/// attributes of both.
+///
+/// A face in reverse video shows one block, in its own colours or the page's,
+/// whatever the text in it is coloured in; and one with a background of its
+/// own shows it, on a cell that was in reverse too.
+fn lay_over(under: Style, mut over: Style, face: Face, base: &Style, depth: ColorDepth) -> Style {
+    if let Some(bg) = over.bg
+        && !over.reverse
         && matches!(
-            highlight.face,
+            face,
             Face::REGION | Face::HL_LINE | Face::LAZY_HIGHLIGHT | Face::REPLACE_MATCH
         )
     {
@@ -531,63 +578,22 @@ fn draw_highlight<W: Write>(
         let merges = |other| bg != other && resolve(bg, depth) == resolve(other, depth);
         if Colored::ansi_color_disabled_memoized()
             || (depth != ColorDepth::TrueColor
-                && (base.bg.is_some_and(merges)
-                    || (theme.style(Face::HL_LINE).bg.is_some_and(merges) && on_current_line())))
+                && [base.bg, under.bg].into_iter().flatten().any(merges))
         {
-            style.reverse = matches!(highlight.face, Face::REGION | Face::REPLACE_MATCH);
-            style.underline |= !style.reverse;
-            style.bold |= matches!(highlight.face, Face::LAZY_HIGHLIGHT | Face::REPLACE_MATCH);
+            over.reverse = matches!(face, Face::REGION | Face::REPLACE_MATCH);
+            over.underline |= !over.reverse;
+            over.bold |= matches!(face, Face::LAZY_HIGHLIGHT | Face::REPLACE_MATCH);
         }
     }
-    if style.is_plain() {
-        return Ok(());
+    let mut laid = under;
+    if over.reverse {
+        laid.fg = None;
+        laid.bg = None;
+    } else if over.bg.is_some() {
+        laid.reverse = false;
     }
-
-    // The cells of the line under it, by cells and not by characters, and
-    // spaces past the end of the line, for a region that runs past it.
-    let span = highlight.end_col.saturating_sub(highlight.start_col);
-    let mut text = cut(line, highlight.start_col, span);
-    let drawn = cells(&text);
-    text.push_str(&" ".repeat(span.saturating_sub(drawn)));
-    if text.is_empty() {
-        return Ok(());
-    }
-
-    apply_style(out, &style, depth)?;
-    draw_clipped_row(
-        out,
-        view.rect.x + highlight.start_col as isize,
-        view.rect.y + highlight.row as isize,
-        &text,
-        clip,
-    )?;
-    reset(out, base, depth)?;
-    // The terminal repaints the region over the overlays. Keep the letters
-    // of a fuzzy match legible inside the selected completion as in the GUI.
-    if highlight.face == Face::REGION {
-        for hit in view.highlights.iter().filter(|hit| {
-            hit.face == Face::COMPLETION_MATCH
-                && hit.row == highlight.row
-                && hit.start_col >= highlight.start_col
-                && hit.end_col <= highlight.end_col
-        }) {
-            apply_style(out, &theme.style(hit.face), depth)?;
-            apply_style(out, &style, depth)?;
-            draw_clipped_row(
-                out,
-                view.rect.x + hit.start_col as isize,
-                view.rect.y + hit.row as isize,
-                &cut(
-                    line,
-                    hit.start_col,
-                    hit.end_col.saturating_sub(hit.start_col),
-                ),
-                clip,
-            )?;
-            reset(out, base, depth)?;
-        }
-    }
-    Ok(())
+    laid.merge(over);
+    laid
 }
 
 /// Returns the colours of the page in THEME: those of the face `default`,

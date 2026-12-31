@@ -1,13 +1,15 @@
 //! The connections' half of the facade: a connection recorded for the prefix
 //! of a machine's names, or opened for it, which `host_of` then answers them
-//! with; and the thread `askpass`, started with the first, that brings ssh's
-//! questions to the prompt.
+//! with; and the thread `askpass`, started with the first or with a program
+//! that asks too, that brings the questions of ssh, git and sudo to the
+//! prompt.
 //!
 //! Design: `doc/architettura-editor.typ, <smistamento>`.
 
 use super::*;
 #[cfg(any(unix, windows))]
-use crate::host::remote::askpass::{self, Bridge, Question};
+use crate::host::remote::askpass::{self, Asker, Bridge, Question};
+use crate::host::local::Variables;
 use crate::host::remote::bootstrap::{self, Settings};
 use crate::host::remote::connection::{Body, Connection};
 #[cfg(any(unix, windows))]
@@ -75,7 +77,27 @@ impl<B: BufferTrait> EditorState<B> {
         Ok(connection)
     }
 
-    /// Returns the socket ssh's questions are asked on -- on Windows, the
+    /// Returns the variables that bring the questions of a program, and of
+    /// what it runs, to the prompt, as those of the process NAME: none, said
+    /// in the log, when they cannot come.
+    pub(crate) fn askpass_variables(&self, name: &str) -> Variables {
+        #[cfg(any(unix, windows))]
+        if let Some(socket) = self.connections_mut(|connections| self.askpass(connections)) {
+            match askpass::variables(&socket, &Asker::Process(name.to_string())) {
+                Ok(variables) => return variables,
+                Err(why) => self.log_diagnostic(&format!(
+                    "[ASKPASS] {name} cannot ask through the editor: {why}"
+                )),
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
+        self.log_diagnostic(&format!(
+            "[ASKPASS] {name} cannot ask through the editor on this system"
+        ));
+        Variables::new()
+    }
+
+    /// Returns the socket the questions are asked on -- on Windows, the
     /// named pipe -- starting the thread `askpass` the first time: each
     /// question becomes a callback owed, which asks it at the prompt. `None`,
     /// said in the log, when the runtime directory cannot be had or the
@@ -91,7 +113,7 @@ impl<B: BufferTrait> EditorState<B> {
         let (state, owing) = (self.clone(), Arc::clone(&thread));
         let ask = move |question: Question| {
             if let Some(&id) = owing.get() {
-                let ask = crate::primitives::password::ssh_question(question);
+                let ask = crate::primitives::password::asked(question);
                 state.owe_callback(askpass::THREAD, id, ask, Vec::new());
                 state.changed_in_background();
             }
@@ -125,7 +147,7 @@ impl<B: BufferTrait> EditorState<B> {
             Err(why) => {
                 Log::append(
                     &self.log,
-                    &format!("[REMOTE] ssh cannot ask through the editor: {why}"),
+                    &format!("[ASKPASS] nothing can ask through the editor: {why}"),
                 );
                 None
             }

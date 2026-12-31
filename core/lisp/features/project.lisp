@@ -68,7 +68,8 @@ buffer whose name starts with *NAME-, as *NAME-notes*.")
     ("c" project-compile "compile")
     ("!" project-shell-command "shell command")
     ("l" project-findings "findings")
-    ("k" project-kill-buffers "kill buffers"))
+    ("k" project-kill-buffers "kill buffers")
+    ("v" project-git-status "git status"))
   "What C-x p p does in the project chosen: a list of (KEY COMMAND LABEL),
 offered all together in the echo area, KEY running COMMAND as if the project
 were the current one, or a command to run there without asking, as
@@ -770,6 +771,12 @@ cd in it elsewhere."
   (let ((root (project--current)))
     (if root (dired root))))
 
+(defcommand project-git-status () nil
+  "Show what has changed in the repository the current project is in, as
+`git-status' does."
+  (let ((root (project--current)))
+    (if root (with-directory root 'git-status))))
+
 (defun project--kill (buffers)
   "Kill BUFFERS, asked about already, saying how many."
   (let ((count 0))
@@ -1341,6 +1348,7 @@ Example:
 (define-key nil "C-x p b" 'project-switch-to-buffer)
 (define-key nil "C-x p e" 'project-eshell)
 (define-key nil "C-x p d" 'project-dired)
+(define-key nil "C-x p v" 'project-git-status)
 (define-key nil "C-x p k" 'project-kill-buffers)
 
 (log "project loaded")

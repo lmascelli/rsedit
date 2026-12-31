@@ -400,6 +400,67 @@ mod tests {
         }
     }
 
+    /// Fails unless every shipped theme names each of FACES: one left out
+    /// keeps the colours the editor ships, which belong to no theme's page.
+    fn assert_every_shipped_theme_names(faces: &[&str]) {
+        let (ctx, env) = editor_with_modules();
+        let themes: Vec<String> = run("(available-themes)", &env, &ctx)
+            .iter()
+            .map(|name| match name {
+                LispExp::String(name) => name.to_string(),
+                other => panic!("a theme's name, not {other:?}"),
+            })
+            .collect();
+        assert!(themes.len() > 1, "{themes:?}");
+        for theme in &themes {
+            for face in faces {
+                let named = run(&format!("(assq '{face} (theme--faces {theme:?}))"), &env, &ctx);
+                assert!(!named.is_nil(), "{theme} does not name {face}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_shipped_theme_names_the_faces_of_the_diffs() {
+        assert_every_shipped_theme_names(&[
+            "diff-added",
+            "diff-removed",
+            "diff-changed",
+            "diff-refine-added",
+            "diff-refine-removed",
+            "diff-header",
+            "diff-file-header",
+            "diff-hunk-header",
+            "diff-function",
+        ]);
+    }
+
+    #[test]
+    fn every_shipped_theme_names_the_faces_of_two_texts_side_by_side() {
+        assert_every_shipped_theme_names(&[
+            "compare-removed",
+            "compare-added",
+            "compare-removed-word",
+            "compare-added-word",
+            "compare-filler",
+        ]);
+    }
+
+    #[test]
+    fn every_shipped_theme_names_the_faces_of_a_repository() {
+        assert_every_shipped_theme_names(&[
+            "git-section",
+            "git-branch",
+            "git-remote",
+            "git-hash",
+            "git-commit-long",
+            "git-tag",
+            "git-date",
+            "git-author",
+            "git-blame",
+        ]);
+    }
+
     /// A candidate's description in the strip of completions is a face of
     /// every shipped theme: left out, it would keep the grey the editor ships,
     /// which belongs to no theme's page.

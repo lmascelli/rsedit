@@ -296,12 +296,12 @@ mod tests {
         let shown = view(&frame, &buffer_of(&file, &ctx));
         assert_eq!(shown.gutter_width, 2, "the sign and a space");
         assert_eq!(shown.gutter[0].text, "  ");
-        assert_eq!(shown.gutter[0].sign, None);
+        assert_eq!(shown.gutter[0].signs, [None, None]);
         // The more severe of the two on the line.
         assert_eq!(shown.gutter[1].text, "E ");
-        assert_eq!(shown.gutter[1].sign, Some(Face::FINDING_ERROR_SIGN));
+        assert_eq!(shown.gutter[1].signs, [Some(Face::FINDING_ERROR_SIGN), None]);
         // Where the span goes on, but does not start, no sign.
-        assert_eq!(shown.gutter[2].sign, None);
+        assert_eq!(shown.gutter[2].signs, [None, None]);
     }
 
     #[test]
@@ -331,7 +331,7 @@ mod tests {
             shown.gutter[0].text,
             format!("I {:>w$} ", 1, w = numbered - 1)
         );
-        assert_eq!(shown.gutter[0].sign, Some(Face::FINDING_INFO_SIGN));
+        assert_eq!(shown.gutter[0].signs, [Some(Face::FINDING_INFO_SIGN), None]);
         assert_eq!(shown.gutter[0].face, Face::LINE_NUMBER_CURRENT);
         assert!(shown.gutter[1].text.starts_with("  "));
     }
@@ -360,7 +360,7 @@ mod tests {
         );
         let frame = ctx.snapshot(&env, 40, H);
         let shown = view(&frame, &buffer_of(&file, &ctx));
-        let signs: Vec<Option<Face>> = shown.gutter.iter().map(|cell| cell.sign).collect();
+        let signs: Vec<Option<Face>> = shown.gutter.iter().map(|cell| cell.signs[0]).collect();
         // The long line takes the first rows; the short one follows them.
         let short = shown
             .lines

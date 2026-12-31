@@ -6,6 +6,7 @@
 //! number.
 //!
 //! Design: `doc/architettura-editor.typ, <compartimenti>`.
+use crate::ui::layout::Row;
 use crate::ui::{
     Division, FloatingWindow, LayoutNode, Orientation, Prompt, Rect, Side, SplitPath, TabId,
     Visibility, Window, WindowId,
@@ -300,11 +301,14 @@ impl<'a> Shown<'a> {
 /// the gutter, where a click means the start of the line, and to the left of
 /// the window. One function for the click and the drag, which must agree.
 fn text_position(win: &Window, index: usize, column: usize) -> (usize, usize) {
-    if let Some(wrap) = &win.wrap {
-        if let Some(row) = wrap.layout.row(index) {
-            return (row.line, row.line_screen(column));
+    if let Some(rows) = &win.rows {
+        // A window that wraps is never scrolled sideways.
+        if let Some(row) = rows.layout.row(index) {
+            return (row.line, row.line_screen(win.scroll_x + column));
         }
-        if let Some(row) = wrap.layout.rows().last() {
+        // Below the last row, the end of the last line shown.
+        let text = |row: &&Row| !row.is_virtual();
+        if let Some(row) = rows.layout.rows().iter().rfind(text) {
             return (row.line, row.line_screen(row.to_screen(row.last_column())));
         }
     }

@@ -6,19 +6,19 @@ use crate::buffer::{BufferTrait, mark::region_bounds};
 use crate::managers::Buffers;
 use crate::text::rectangle::Rectangle;
 use crate::text::search::Pattern;
-use crate::ui::findings::{self, FindingMarks, SIGN_COLUMNS};
+use crate::ui::findings::{self, FindingMarks};
 use crate::ui::gutter::{
-    self, GutterCell, GutterSpec, LineNumbers, MIN_TEXT_WIDTH_FOR_GUTTER, gutter_cells,
-    gutter_columns,
+    self, GutterCell, GutterSpec, LineNumbers, LineSigns, MIN_TEXT_WIDTH_FOR_GUTTER, gutter_cells,
+    gutter_columns, sign_columns,
 };
 use crate::ui::layout::{self, BufferHighlight, Layout, Sideways, TabWidths};
 use crate::ui::mode_line::{ModeLineView, expand_mode_line};
 use crate::ui::text_scale::{frame_cells, scaled_cells, text_scale};
+use crate::ui::scroll_groups;
 use crate::ui::visibility::{DrawnLines, Visibility};
-use crate::ui::visual_lines::{self, VisualLines, VisualPoint};
+use crate::ui::visual_lines::{self, VisualLines};
 use crate::ui::width::{cells, cut};
-use crate::ui::windows::WrappedWindow;
-use crate::ui::windows::{Focus, LayoutNode, Rect, Window, WindowId, split_rects};
+use crate::ui::windows::{Focus, LayoutNode, Rect, Window, WindowId, WindowRows, split_rects};
 use crate::ui::{Face, Style};
 
 /// How many matches one window draws at most: a screenful of a pattern that
@@ -209,8 +209,9 @@ impl LayoutNode {
     /// layout order, and the rules between them into OUT_SEPARATORS; FOCUS
     /// says which window has the keyboard, SETTINGS what Lisp asks for.
     ///
-    /// Each window's scroll follows point when point has moved, and what the
-    /// window was composed into is recorded on it: see [`Window`].
+    /// Each window's scroll follows point when point has moved, those that
+    /// scroll together are then brought to the same row, and what each window
+    /// was composed into is recorded on it: see [`Window`].
     pub fn compute_tiled_views<B: BufferTrait>(
         &mut self,
         rect: Rect,
@@ -220,380 +221,37 @@ impl LayoutNode {
         out_views: &mut Vec<RenderableWindowView>,
         out_separators: &mut Vec<Rect>,
     ) {
+        let mut windows = Vec::new();
+        self.lay_out(rect, &mut windows, out_separators);
+        let mut settled: Vec<Settled<'_>> = windows
+            .into_iter()
+            .map(|(win, rect)| settle(win, rect, focus, buffers, settings))
+            .collect();
+        let texts = settled
+            .iter_mut()
+            .filter_map(|window| match window {
+                Settled::Text(text) => Some(text),
+                Settled::Terminal(_) => None,
+            })
+            .collect();
+        scroll_groups::align(texts, buffers, settings.tabs);
+        out_views.extend(settled.into_iter().map(|window| match window {
+            Settled::Text(text) => text.draw(buffers, settings),
+            Settled::Terminal(view) => view,
+        }));
+    }
+
+    /// Shares RECT among the windows of this tree: each goes into OUT with
+    /// its rectangle, in layout order, and the rules between them into
+    /// OUT_SEPARATORS.
+    fn lay_out<'a>(
+        &'a mut self,
+        rect: Rect,
+        out: &mut Vec<(&'a mut Window, Rect)>,
+        out_separators: &mut Vec<Rect>,
+    ) {
         match self {
-            LayoutNode::Leaf(win) => {
-                let is_focused = win.id == focus.id;
-                // A prompt's gutter is its question: no signs there.
-                let findings = settings
-                    .findings
-                    .and_then(|marks| marks.of(&win.buffer_name))
-                    .filter(|_| !win.is_prompt());
-                // A window that changed shape follows point again, or a resize
-                // could leave the cursor off its bottom.
-                let resized = win.rect != rect;
-                // The whole window, status line included: what a click is
-                // tested against.
-                win.rect = rect;
-
-                // The status line takes the bottom row, before anything reads
-                // the rectangle; a window of one row keeps it for text. What it
-                // says waits for the view to settle: `%p` describes the view.
-                let has_mode_line = win.show_mode_line
-                    && rect.height >= 2
-                    && buffers.handle(&win.buffer_name).is_some();
-                let rect = if has_mode_line {
-                    Rect {
-                        height: rect.height - 1,
-                        ..rect
-                    }
-                } else {
-                    rect
-                };
-
-                // How large a cell of its text is, in the frame's, and so how
-                // many rows of text fit: a screenful.
-                let scale = window_scale(win, buffers, settings);
-                win.scale = scale;
-                win.text_frame_rows = rect.height;
-                win.text_height = scaled_cells(rect.height, scale);
-
-                // A terminal's window draws its grid, not its buffer's text.
-                if let Some(view) = super::terminal::terminal_view(
-                    win,
-                    rect,
-                    scale,
-                    is_focused,
-                    has_mode_line,
-                    buffers,
-                    settings,
-                ) {
-                    out_views.push(view);
-                    return;
-                }
-
-                let mut cursor_rel_pos = None;
-
-                // A prompt moves point in its originating view (e.g. C-s).
-                // Other views of that buffer keep their own markers and scroll.
-                let follows_points = is_focused || win.id == focus.origin;
-
-                // Point, the line count and whether the lines are numbered,
-                // read under one acquisition of the buffer's lock: the gutter
-                // and the scroll both need them.
-                let (point_and_size, numbered, visibility) = buffers
-                    .handle(&win.buffer_name)
-                    .map(|buf| {
-                        let buf = buf
-                            .read()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let (line, col) = buf.text.cursor_pos();
-                        (
-                            Some((line, col, buf.text.cursor_pos_1d(), buf.text.line_count())),
-                            buf.minor_mode_enabled(gutter::MODE),
-                            // The lines the window may draw: those of the
-                            // part the buffer is narrowed to.
-                            Visibility::of(&buf),
-                        )
-                    })
-                    .unwrap_or((None, false, Visibility::whole(1)));
-                // Ignore a superseded preview if another command has already
-                // moved point in the shared buffer before this frame.
-                let preview = win.preview_point.take().is_some_and(|at| {
-                    point_and_size.is_some_and(|(_, _, offset, _)| offset == at)
-                });
-                let follows_points = follows_points || preview;
-                if preview {
-                    win.followed = None;
-                }
-                // No buffer is numbered as an empty one.
-                let (point_line, line_count) = point_and_size
-                    .map(|(line, _, _, count)| (line, count))
-                    .unwrap_or((0, 0));
-                // The numbers Lisp asks for, where the buffer has its mode on.
-                let gutter_spec = if numbered {
-                    settings.gutter
-                } else {
-                    GutterSpec {
-                        numbers: LineNumbers::Off,
-                        ..settings.gutter
-                    }
-                };
-
-                // The gutter comes out of the rectangle, as the status line
-                // did: the scroll, the cursor and the highlights know only
-                // the text's columns.
-                // The minibuffer's gutter is its question, in place of the
-                // line numbers: the answer starts after it, and a click is
-                // counted from there as from the numbers.
-                // Counted in the window's own cells, as large as the text's:
-                // the gutter is drawn at the text's scale.
-                let columns = scaled_cells(rect.width, scale);
-                let numbers_width = match &win.prompt {
-                    Some(prompt) => prompt_columns(&prompt.text, columns),
-                    None => gutter_columns(gutter_spec, line_count, columns),
-                };
-                // The signs in front of the numbers, while the buffer has
-                // findings, and if the text keeps room enough.
-                let signs_width = if findings.is_some()
-                    && columns >= numbers_width + SIGN_COLUMNS + MIN_TEXT_WIDTH_FOR_GUTTER
-                {
-                    SIGN_COLUMNS
-                } else {
-                    0
-                };
-                let gutter_width = signs_width + numbers_width;
-                // And taken out of the frame's columns, all those it reaches
-                // into: the text starts on a column of the frame.
-                let gutter_frame_width = frame_cells(gutter_width, scale).min(rect.width);
-
-                win.gutter_width = gutter_frame_width;
-                let rect = Rect {
-                    x: rect.x + gutter_frame_width as isize,
-                    width: rect.width - gutter_frame_width,
-                    ..rect
-                };
-                // The text's own cells, which everything below counts in: the
-                // scroll, the rows, the cursor, the highlights and the gutter's
-                // rows. The rectangle in the frame is still where they go.
-                let grid = Rect {
-                    width: scaled_cells(rect.width, scale),
-                    height: scaled_cells(rect.height, scale),
-                    ..rect
-                };
-
-                // Composed before the scroll follows point, since what must be
-                // visible is the cursor's screen column, which the row knows;
-                // composed again if the scroll moves.
-                let wrapping = buffers.handle(&win.buffer_name).is_some_and(|buf| {
-                    buf.read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .minor_mode_enabled(visual_lines::MODE)
-                });
-                let unwrapped = !wrapping && win.wrap.take().is_some();
-                // A view left on a line no longer drawn -- above the part the
-                // buffer has just been narrowed to -- starts at the nearest
-                // one that is.
-                if !wrapping && !visibility.is_whole() {
-                    win.scroll_y = visibility.nearest(win.scroll_y);
-                }
-                let mut layout = if wrapping {
-                    reconcile_wrapped(win, &grid, buffers, settings, follows_points, resized)
-                } else {
-                    compose_layout(win, &grid, buffers, settings.tabs)
-                };
-                if wrapping {
-                    if is_focused && let Some((line, column, _, _)) = point_and_size {
-                        cursor_rel_pos = layout
-                            .row_of_position(line, column)
-                            .map(|(index, row)| (row.to_screen(column), index));
-                    }
-                } else if let Some((c_line, c_col, c_offset, _)) = point_and_size
-                    && follows_points
-                {
-                    // The view follows point only when point has moved, so
-                    // that the wheel can scroll away from it, as in Emacs.
-                    let point_moved = win.followed != Some(c_offset) || unwrapped;
-                    win.followed = Some(c_offset);
-
-                    if point_moved || resized {
-                        let scrolled_from = win.scroll_y;
-                        let scrolled_x_from = win.scroll_x;
-                        // A window that only changed shape scrolls just
-                        // enough: centring would move the text under a
-                        // cursor that has not moved.
-                        let conservatively = if point_moved {
-                            settings.scroll_conservatively
-                        } else {
-                            usize::MAX
-                        };
-                        win.scroll_y = if visibility.is_whole() {
-                            follow_point(win.scroll_y, c_line, grid.height, conservatively)
-                        } else {
-                            // Counted in the lines drawn, as the scroll
-                            // commands count: the rows between two lines are
-                            // the lines drawn between them.
-                            visibility.line_at(follow_point(
-                                visibility.rank(win.scroll_y),
-                                visibility.rank(c_line),
-                                grid.height,
-                                conservatively,
-                            ))
-                        };
-
-                        // Other lines, so other rows: composed again.
-                        if win.scroll_y != scrolled_from {
-                            layout = compose_layout(win, &grid, buffers, settings.tabs);
-                        }
-
-                        // The cells of point's character, which virtual text,
-                        // a Tab or a wide character make differ from its
-                        // column: all of them are to be seen.
-                        let c_row = layout.row_of_line(c_line).map(|(_, row)| row);
-                        let (c_screen, c_cells) = c_row
-                            .map(|row| (row.to_screen(c_col), row.cells_at(c_col)))
-                            .unwrap_or((c_col, 1));
-                        // Nor under the `$` of a view scrolled sideways, in
-                        // its first cell, or of a line going on past it, in
-                        // its last.
-                        if c_screen < win.scroll_x + usize::from(win.scroll_x > 0) {
-                            win.scroll_x = c_screen.saturating_sub(1);
-                        } else if c_screen + c_cells > win.scroll_x + grid.width {
-                            win.scroll_x = (c_screen + c_cells).saturating_sub(grid.width);
-                        }
-                        if c_screen + c_cells == win.scroll_x + grid.width
-                            && c_row.is_some_and(|row| row.truncated(win.scroll_x, grid.width).1)
-                        {
-                            win.scroll_x += 1;
-                        }
-                        // A long line was composed around the view it had.
-                        if win.scroll_x != scrolled_x_from && layout.has_parts() {
-                            layout = compose_layout(win, &grid, buffers, settings.tabs);
-                        }
-                    }
-
-                    if is_focused {
-                        let c_screen = layout
-                            .row_of_line(c_line)
-                            .map(|(_, row)| row.to_screen(c_col))
-                            .unwrap_or(c_col);
-                        let c_row = if visibility.is_whole() {
-                            c_line.saturating_sub(win.scroll_y)
-                        } else {
-                            visibility
-                                .rank(c_line)
-                                .saturating_sub(visibility.rank(win.scroll_y))
-                        };
-                        cursor_rel_pos = Some((c_screen.saturating_sub(win.scroll_x), c_row));
-                    }
-                }
-
-                // The lines of the rows, for a click, where they skip some.
-                win.row_lines = if !wrapping && visibility.hides_lines() {
-                    layout.rows().iter().map(|row| row.line).collect()
-                } else {
-                    Vec::new()
-                };
-
-                // What the window gives back when it is focused again, and
-                // what its status line says, once the view has settled.
-                let window_point = keep_window_point(win, &layout, buffers, follows_points);
-                let point_line = window_point.map_or(point_line, |(line, _)| line);
-                let mut mode_line_spans = Vec::new();
-                let mode_line = buffers
-                    .handle(&win.buffer_name)
-                    .filter(|_| has_mode_line)
-                    .zip(window_point)
-                    .map(|(buffer, point)| {
-                        let view = ModeLineView {
-                            point,
-                            top: win.scroll_y,
-                            bottom: layout.rows().last().map_or(win.scroll_y, |row| row.line),
-                        };
-                        expand_mode_line(
-                            settings.mode_line_format,
-                            &buffer
-                                .read()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner),
-                            view,
-                            findings.map_or("", |found| found.count.as_str()),
-                            settings.mode_line_directory,
-                            rect.width + gutter_frame_width,
-                            &mut mode_line_spans,
-                        )
-                    });
-
-                let mut lines = layout.visible_text(win.scroll_x, grid.width);
-                // Later entries are drawn over earlier ones: see
-                // `window_highlights`.
-                let in_buffer =
-                    window_highlights(win, &grid, buffers, settings, is_focused, &layout);
-                // In buffer columns until here; `place` maps, scrolls and cuts
-                // them.
-                let mut highlights =
-                    hl_line_highlights(win, &layout, buffers, is_focused, grid.width);
-                highlights.extend(layout::place(&layout, in_buffer, win.scroll_x, grid.width));
-                // The virtual text's own faces last, over the colouring around
-                // it.
-                highlights.extend(layout.virtual_highlights(win.scroll_x, grid.width));
-                highlights.extend(layout.truncation_highlights(win.scroll_x, grid.width));
-                if !win.is_prompt()
-                    && let Some(guide) = settings.fill_guide
-                {
-                    guide.draw(
-                        &win.buffer_name,
-                        &grid,
-                        win.scroll_x,
-                        &mut lines,
-                        &mut highlights,
-                    );
-                }
-
-                // After the scroll, which decides the lines numbered. Row by
-                // row where a row is not the line after the one above: a
-                // wrapped line's continuations, and the rows of a narrowed
-                // buffer, which end at its last line.
-                let by_row = wrapping || !visibility.is_whole();
-                let gutter_cells = match &win.prompt {
-                    Some(prompt) => {
-                        prompt_cells(&prompt.text, gutter_width, win.scroll_y, grid.height)
-                    }
-                    None if by_row && numbers_width > 0 => (0..grid.height)
-                        .map(|index| {
-                            if let Some(row) = layout.row(index)
-                                && row.continuation == 0
-                            {
-                                gutter_cells(
-                                    gutter_spec,
-                                    numbers_width,
-                                    row.line,
-                                    1,
-                                    line_count,
-                                    point_line,
-                                )
-                                .remove(0)
-                            } else {
-                                GutterCell {
-                                    text: " ".repeat(numbers_width),
-                                    face: Face::LINE_NUMBER,
-                                    sign: None,
-                                }
-                            }
-                        })
-                        .collect(),
-                    None => gutter_cells(
-                        gutter_spec,
-                        numbers_width,
-                        win.scroll_y,
-                        grid.height,
-                        line_count,
-                        point_line,
-                    ),
-                };
-                let gutter_cells = match findings {
-                    Some(found) if signs_width > 0 => {
-                        sign_cells(win, &layout, buffers, found, gutter_cells, grid.height)
-                    }
-                    _ => gutter_cells,
-                };
-
-                out_views.push(RenderableWindowView {
-                    rect,
-                    buffer_name: win.buffer_name.clone(),
-                    title: win.prompt.as_ref().map(|prompt| prompt.text.clone()),
-                    is_focused,
-                    cursor_rel_pos,
-                    lines,
-                    highlights,
-                    mode_line,
-                    mode_line_spans,
-                    has_border: false,
-                    gutter: gutter_cells,
-                    gutter_width: gutter_frame_width,
-                    cursor_shape: None,
-                    scale,
-                });
-            }
-
+            LayoutNode::Leaf(win) => out.push((win, rect)),
             LayoutNode::Split {
                 orientation,
                 division,
@@ -606,25 +264,479 @@ impl LayoutNode {
                 if let Some(rule) = rule {
                     out_separators.push(rule);
                 }
-                left.compute_tiled_views(
-                    first,
-                    focus,
-                    buffers,
-                    settings,
-                    out_views,
-                    out_separators,
-                );
-                right.compute_tiled_views(
-                    second,
-                    focus,
-                    buffers,
-                    settings,
-                    out_views,
-                    out_separators,
-                );
+                left.lay_out(first, out, out_separators);
+                right.lay_out(second, out, out_separators);
             }
         }
     }
+}
+
+/// A window whose view has settled, and that is left to be drawn: where every
+/// window is, is known before any is drawn, since those that scroll together
+/// go where one of them is.
+enum Settled<'a> {
+    /// A terminal's, which draws its grid and has nothing to settle.
+    Terminal(RenderableWindowView),
+    Text(TextWindow<'a>),
+}
+
+/// A window of text whose view has settled.
+pub(super) struct TextWindow<'a> {
+    pub win: &'a mut Window,
+    is_focused: bool,
+    /// Whether point is the buffer's own, which the view follows: in the
+    /// window with the keyboard, in the one a prompt was opened from, and in
+    /// a preview's.
+    pub follows_point: bool,
+    has_mode_line: bool,
+    /// Where its text goes in the frame, once the status line and the gutter
+    /// have had their part, and the same rectangle in the window's own cells,
+    /// which the scroll, the rows, the cursor and the highlights count in.
+    rect: Rect,
+    pub grid: Rect,
+    /// The columns of the gutter in the window's own cells, those of the
+    /// numbers, or of a prompt's question, and those of the signs in front of
+    /// them, and how many of the frame's they are.
+    numbers: GutterSpec,
+    numbers_width: usize,
+    signs_width: usize,
+    gutter_frame_width: usize,
+    /// Whether one of the columns of signs is the overlays'.
+    signed: bool,
+    /// Point's line and column, and how many lines there are; `None` when the
+    /// buffer has gone.
+    point: Option<(usize, usize)>,
+    line_count: usize,
+    visibility: Visibility,
+    pub layout: Layout,
+}
+
+/// Settles the view of WIN, drawn in RECT: shares out the rectangle, and
+/// scrolls the window after point when point has moved.
+fn settle<'a, B: BufferTrait>(
+    win: &'a mut Window,
+    rect: Rect,
+    focus: Focus,
+    buffers: &Buffers<B>,
+    settings: ComposeSettings<'_>,
+) -> Settled<'a> {
+    let is_focused = win.id == focus.id;
+    // A window that changed shape follows point again, or a resize could leave
+    // the cursor off its bottom.
+    let resized = win.rect != rect;
+    // The whole window, status line included: what a click is tested against.
+    win.rect = rect;
+
+    // The status line takes the bottom row, before anything reads the
+    // rectangle; a window of one row keeps it for text. What it says waits for
+    // the view to settle: `%p` describes the view.
+    let has_mode_line =
+        win.show_mode_line && rect.height >= 2 && buffers.handle(&win.buffer_name).is_some();
+    let rect = if has_mode_line {
+        Rect {
+            height: rect.height - 1,
+            ..rect
+        }
+    } else {
+        rect
+    };
+
+    // How large a cell of its text is, in the frame's, and so how many rows of
+    // text fit: a screenful.
+    let scale = window_scale(win, buffers, settings);
+    win.scale = scale;
+    win.text_frame_rows = rect.height;
+    win.text_height = scaled_cells(rect.height, scale);
+
+    // A terminal's window draws its grid, not its buffer's text.
+    if let Some(view) = super::terminal::terminal_view(
+        win,
+        rect,
+        scale,
+        is_focused,
+        has_mode_line,
+        buffers,
+        settings,
+    ) {
+        return Settled::Terminal(view);
+    }
+
+    // A prompt moves point in its originating view (e.g. C-s). Other views of
+    // that buffer keep their own markers and scroll.
+    let follows_point = is_focused || win.id == focus.origin;
+
+    // Point, the line count and what the gutter shows, read under one
+    // acquisition of the buffer's lock: the gutter and the scroll both need
+    // them.
+    let (point_and_size, numbered, signed, visibility, by_rows) = buffers
+        .handle(&win.buffer_name)
+        .map(|buf| {
+            let buf = buf
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (line, col) = buf.text.cursor_pos();
+            (
+                Some((line, col, buf.text.cursor_pos_1d(), buf.text.line_count())),
+                buf.minor_mode_enabled(gutter::MODE),
+                !win.is_prompt() && gutter::has_overlay_signs(&buf),
+                // The lines the window may draw: those of the part the buffer
+                // is narrowed to.
+                Visibility::of(&buf),
+                visual_lines::rows_are_not_lines(&buf),
+            )
+        })
+        .unwrap_or((None, false, false, Visibility::whole(1), false));
+    // Ignore a superseded preview if another command has already moved point
+    // in the shared buffer before this frame.
+    let preview = win
+        .preview_point
+        .take()
+        .is_some_and(|at| point_and_size.is_some_and(|(_, _, offset, _)| offset == at));
+    let follows_point = follows_point || preview;
+    if preview {
+        win.followed = None;
+    }
+    // No buffer is numbered as an empty one.
+    let line_count = point_and_size.map_or(0, |(_, _, _, count)| count);
+    // The numbers Lisp asks for, where the buffer has its mode on.
+    let numbers = if numbered {
+        settings.gutter
+    } else {
+        GutterSpec {
+            numbers: LineNumbers::Off,
+            ..settings.gutter
+        }
+    };
+
+    // The gutter comes out of the rectangle, as the status line did: the
+    // scroll, the cursor and the highlights know only the text's columns. The
+    // minibuffer's gutter is its question, in place of the line numbers: the
+    // answer starts after it, and a click is counted from there as from the
+    // numbers. Counted in the window's own cells, as large as the text's: the
+    // gutter is drawn at the text's scale.
+    let columns = scaled_cells(rect.width, scale);
+    let numbers_width = match &win.prompt {
+        Some(prompt) => prompt_columns(&prompt.text, columns),
+        None => gutter_columns(numbers, line_count, columns),
+    };
+    // The signs in front of the numbers, a column for each kind the buffer
+    // has, if the text keeps room enough.
+    let kinds = usize::from(findings_of(win, settings).is_some()) + usize::from(signed);
+    let signs_width = Some(sign_columns(kinds))
+        .filter(|signs| columns >= numbers_width + signs + MIN_TEXT_WIDTH_FOR_GUTTER)
+        .unwrap_or(0);
+    // And taken out of the frame's columns, all those it reaches into: the
+    // text starts on a column of the frame.
+    let gutter_frame_width = frame_cells(signs_width + numbers_width, scale).min(rect.width);
+
+    win.gutter_width = gutter_frame_width;
+    let rect = Rect {
+        x: rect.x + gutter_frame_width as isize,
+        width: rect.width - gutter_frame_width,
+        ..rect
+    };
+    // The text's own cells, which everything below counts in: the scroll, the
+    // rows, the cursor, the highlights and the gutter's rows. The rectangle in
+    // the frame is still where they go.
+    let grid = Rect {
+        width: scaled_cells(rect.width, scale),
+        height: scaled_cells(rect.height, scale),
+        ..rect
+    };
+
+    let layout = if by_rows {
+        reconcile_rows(win, &grid, buffers, settings, follows_point, resized)
+    } else {
+        let point = point_and_size.filter(|_| follows_point);
+        let point = point.map(|(line, column, offset, _)| (line, column, offset));
+        reconcile_lines(win, &grid, buffers, settings, &visibility, point, resized)
+    };
+    Settled::Text(TextWindow {
+        win,
+        is_focused,
+        follows_point,
+        has_mode_line,
+        rect,
+        grid,
+        numbers,
+        numbers_width,
+        signs_width,
+        gutter_frame_width,
+        signed,
+        point: point_and_size.map(|(line, column, _, _)| (line, column)),
+        line_count,
+        visibility,
+        layout,
+    })
+}
+
+/// Returns the findings about WIN's buffer that SETTINGS ask to be drawn: a
+/// prompt's gutter is its question, and has no signs.
+fn findings_of<'a>(
+    win: &Window,
+    settings: ComposeSettings<'a>,
+) -> Option<&'a findings::BufferFindings> {
+    settings
+        .findings
+        .and_then(|marks| marks.of(&win.buffer_name))
+        .filter(|_| !win.is_prompt())
+}
+
+impl TextWindow<'_> {
+    /// Draws the window, and records on it what the mouse and the commands
+    /// read until the next frame.
+    fn draw<B: BufferTrait>(
+        self,
+        buffers: &Buffers<B>,
+        settings: ComposeSettings<'_>,
+    ) -> RenderableWindowView {
+        let Self {
+            win,
+            is_focused,
+            follows_point,
+            has_mode_line,
+            rect,
+            grid,
+            numbers,
+            numbers_width,
+            signs_width,
+            gutter_frame_width,
+            signed,
+            point,
+            line_count,
+            visibility,
+            layout,
+        } = self;
+        let findings = findings_of(win, settings);
+        let by_rows = win.rows.is_some();
+
+        let cursor_rel_pos = point.filter(|_| is_focused).and_then(|(line, column)| {
+            if by_rows {
+                return layout
+                    .row_of_position(line, column)
+                    .map(|(index, row)| (row.to_screen(column), index));
+            }
+            let screen = layout
+                .row_of_line(line)
+                .map_or(column, |(_, row)| row.to_screen(column));
+            let row = if visibility.is_whole() {
+                line.saturating_sub(win.scroll_y)
+            } else {
+                visibility
+                    .rank(line)
+                    .saturating_sub(visibility.rank(win.scroll_y))
+            };
+            Some((screen, row))
+        });
+        let cursor_rel_pos =
+            cursor_rel_pos.map(|(screen, row)| (screen.saturating_sub(win.scroll_x), row));
+
+        // The lines of the rows, for a click, where they skip some.
+        win.row_lines = if !by_rows && visibility.hides_lines() {
+            layout.rows().iter().map(|row| row.line).collect()
+        } else {
+            Vec::new()
+        };
+
+        // What the window gives back when it is focused again, and what its
+        // status line says, once the view has settled.
+        let window_point = keep_window_point(win, &layout, buffers, follows_point);
+        let point_line = window_point.or(point).map_or(0, |(line, _)| line);
+        let mut mode_line_spans = Vec::new();
+        let mode_line = buffers
+            .handle(&win.buffer_name)
+            .filter(|_| has_mode_line)
+            .zip(window_point)
+            .map(|(buffer, point)| {
+                let view = ModeLineView {
+                    point,
+                    top: win.scroll_y,
+                    bottom: layout.rows().last().map_or(win.scroll_y, |row| row.line),
+                };
+                expand_mode_line(
+                    settings.mode_line_format,
+                    &buffer
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    view,
+                    findings.map_or("", |found| found.count.as_str()),
+                    settings.mode_line_directory,
+                    rect.width + gutter_frame_width,
+                    &mut mode_line_spans,
+                )
+            });
+
+        let mut lines = layout.visible_text(win.scroll_x, grid.width);
+        // Later entries are drawn over earlier ones: see `window_highlights`.
+        let in_buffer = window_highlights(win, &grid, buffers, settings, is_focused, &layout);
+        // In buffer columns until here; `place` maps, scrolls and cuts them.
+        let mut highlights = hl_line_highlights(win, &layout, buffers, is_focused, grid.width);
+        highlights.extend(layout::place(&layout, in_buffer, win.scroll_x, grid.width));
+        // The virtual text's own faces last, over the colouring around it.
+        highlights.extend(layout.virtual_highlights(win.scroll_x, grid.width));
+        highlights.extend(layout.truncation_highlights(win.scroll_x, grid.width));
+        if !win.is_prompt()
+            && let Some(guide) = settings.fill_guide
+        {
+            guide.draw(
+                &win.buffer_name,
+                &grid,
+                win.scroll_x,
+                &mut lines,
+                &mut highlights,
+            );
+        }
+
+        // After the scroll, which decides the lines numbered. Row by row where
+        // a row is not the line after the one above: a wrapped line's
+        // continuations, a row of virtual text, and the rows of a narrowed
+        // buffer, which end at its last line.
+        let gutter_width = signs_width + numbers_width;
+        let gutter_cells = match &win.prompt {
+            Some(prompt) => prompt_cells(&prompt.text, gutter_width, win.scroll_y, grid.height),
+            None if (by_rows || !visibility.is_whole()) && numbers_width > 0 => (0..grid.height)
+                .map(|index| {
+                    if let Some(row) = layout.row(index)
+                        && row.starts_line()
+                    {
+                        gutter_cells(numbers, numbers_width, row.line, 1, line_count, point_line)
+                            .remove(0)
+                    } else {
+                        GutterCell {
+                            text: " ".repeat(numbers_width),
+                            face: Face::LINE_NUMBER,
+                            ..GutterCell::default()
+                        }
+                    }
+                })
+                .collect(),
+            None => gutter_cells(
+                numbers,
+                numbers_width,
+                win.scroll_y,
+                grid.height,
+                line_count,
+                point_line,
+            ),
+        };
+        let gutter_cells = if signs_width > 0 {
+            let signs = window_signs(win, buffers, findings, signed, grid.height);
+            gutter::with_signs(&layout, &signs, gutter_cells, grid.height)
+        } else {
+            gutter_cells
+        };
+
+        RenderableWindowView {
+            rect,
+            buffer_name: win.buffer_name.clone(),
+            title: win.prompt.as_ref().map(|prompt| prompt.text.clone()),
+            is_focused,
+            cursor_rel_pos,
+            lines,
+            highlights,
+            mode_line,
+            mode_line_spans,
+            has_border: false,
+            gutter: gutter_cells,
+            gutter_width: gutter_frame_width,
+            cursor_shape: None,
+            scale: win.scale,
+        }
+    }
+}
+
+/// Settles the view of WIN, each of whose rows is a line VISIBILITY draws, and
+/// returns its rows. POINT is the line, the column and the offset of the
+/// point the view follows, if it follows one.
+fn reconcile_lines<B: BufferTrait>(
+    win: &mut Window,
+    grid: &Rect,
+    buffers: &Buffers<B>,
+    settings: ComposeSettings<'_>,
+    visibility: &Visibility,
+    point: Option<(usize, usize, usize)>,
+    resized: bool,
+) -> Layout {
+    let had_rows = win.rows.take().is_some();
+    // A view left on a line no longer drawn -- above the part the buffer has
+    // just been narrowed to -- starts at the nearest one that is.
+    if !visibility.is_whole() {
+        win.scroll_y = visibility.nearest(win.scroll_y);
+    }
+    // Composed before the scroll follows point, since what must be visible is
+    // the cursor's screen column, which the row knows; composed again if the
+    // scroll moves.
+    let mut layout = compose_layout(win, grid, buffers, settings.tabs);
+    let Some((line, column, offset)) = point else {
+        return layout;
+    };
+    // The view follows point only when point has moved, so that the wheel can
+    // scroll away from it, as in Emacs.
+    let point_moved = win.followed != Some(offset) || had_rows;
+    win.followed = Some(offset);
+    if !point_moved && !resized {
+        return layout;
+    }
+    let scrolled_from = win.scroll_y;
+    // A window that only changed shape scrolls just enough: centring would
+    // move the text under a cursor that has not moved.
+    let conservatively = if point_moved {
+        settings.scroll_conservatively
+    } else {
+        usize::MAX
+    };
+    win.scroll_y = if visibility.is_whole() {
+        follow_point(win.scroll_y, line, grid.height, conservatively)
+    } else {
+        // Counted in the lines drawn, as the scroll commands count: the rows
+        // between two lines are the lines drawn between them.
+        visibility.line_at(follow_point(
+            visibility.rank(win.scroll_y),
+            visibility.rank(line),
+            grid.height,
+            conservatively,
+        ))
+    };
+    // Other lines, so other rows: composed again.
+    if win.scroll_y != scrolled_from {
+        layout = compose_layout(win, grid, buffers, settings.tabs);
+    }
+    // A long line was composed around the view it had.
+    if follow_sideways(win, &layout, (line, column), grid.width) && layout.has_parts() {
+        layout = compose_layout(win, grid, buffers, settings.tabs);
+    }
+    layout
+}
+
+/// Scrolls WIN, WIDTH cells wide, sideways just enough to show the character
+/// at (LINE, COLUMN), point's, on its row of LAYOUT, and returns whether it
+/// had to.
+fn follow_sideways(
+    win: &mut Window,
+    layout: &Layout,
+    (line, column): (usize, usize),
+    width: usize,
+) -> bool {
+    let scrolled_from = win.scroll_x;
+    // The cells of point's character, which virtual text, a Tab or a wide
+    // character make differ from its column: all of them are to be seen.
+    let row = layout.row_of_line(line).map(|(_, row)| row);
+    let (screen, cells) = row.map_or((column, 1), |row| {
+        (row.to_screen(column), row.cells_at(column))
+    });
+    // Nor under the `$` of a view scrolled sideways, in its first cell, or of
+    // a line going on past it, in its last.
+    if screen < win.scroll_x + usize::from(win.scroll_x > 0) {
+        win.scroll_x = screen.saturating_sub(1);
+    } else if screen + cells > win.scroll_x + width {
+        win.scroll_x = (screen + cells).saturating_sub(width);
+    }
+    if screen + cells == win.scroll_x + width
+        && row.is_some_and(|row| row.truncated(win.scroll_x, width).1)
+    {
+        win.scroll_x += 1;
+    }
+    win.scroll_x != scrolled_from
 }
 
 /// Returns how large a cell of WIN's text is, in the frame's: as large as its
@@ -698,9 +810,10 @@ fn keep_window_point<B: BufferTrait>(
     Some(place)
 }
 
-/// Reconciles a wrapped viewport in visual rows. `scroll_y` remains a logical
-/// line; the continuation at its top belongs to this particular window.
-fn reconcile_wrapped<B: BufferTrait>(
+/// Settles the view of WIN, whose rows are not its lines one each, in visual
+/// rows, and returns them. `scroll_y` remains a logical line; which of its
+/// rows is at the top belongs to this particular window.
+fn reconcile_rows<B: BufferTrait>(
     win: &mut Window,
     rect: &Rect,
     buffers: &Buffers<B>,
@@ -715,21 +828,21 @@ fn reconcile_wrapped<B: BufferTrait>(
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let tab_width = settings.tabs.of(&buf.current_mode);
-    let visual = VisualLines::new(&buf.text, &buf.virtual_text, rect.width, tab_width)
-        .within(Visibility::of(&buf));
+    let wraps = buf.minor_mode_enabled(visual_lines::MODE);
+    if wraps {
+        win.scroll_x = 0;
+    }
+    let visual = VisualLines::of(win, &buf, rect.width, tab_width);
     let (line, column) = buf.text.cursor_pos();
     let offset = buf.text.cursor_pos_1d();
     let (point, _) = visual.position(line, column);
-    let mut top = visual.normalize(VisualPoint {
-        line: win.scroll_y,
-        row: win.wrap.as_ref().map_or(0, |wrap| wrap.row),
-    });
+    let mut top = visual.normalize(win.top());
     let moved = win.followed != Some(offset);
-    let reflowed = win.wrap.as_ref().is_none_or(|old| {
+    let reflowed = win.rows.as_ref().is_none_or(|old| {
         old.width != rect.width || old.tab_width != tab_width || old.version != buf.version
     });
     let mut layout = visual.compose(top, rect.height);
-    let lost_point = win.wrap.as_ref().is_some_and(|old| {
+    let lost_point = win.rows.as_ref().is_some_and(|old| {
         old.layout.row_of_position(line, column).is_some()
             && layout.row_of_position(line, column).is_none()
     });
@@ -758,10 +871,17 @@ fn reconcile_wrapped<B: BufferTrait>(
             };
             layout = visual.compose(top, rect.height);
         }
+        // What fills a row of virtual text to the window's edge, and a long
+        // line, were composed for where the view was.
+        if !wraps
+            && (moved || resized)
+            && follow_sideways(win, &layout, (line, column), rect.width)
+        {
+            layout = VisualLines::of(win, &buf, rect.width, tab_width).compose(top, rect.height);
+        }
     }
     win.scroll_y = top.line;
-    win.scroll_x = 0;
-    win.wrap = Some(WrappedWindow {
+    win.rows = Some(WindowRows {
         row: top.row,
         layout: layout.clone(),
         width: rect.width,
@@ -771,52 +891,27 @@ fn reconcile_wrapped<B: BufferTrait>(
     layout
 }
 
-/// Returns the gutter of WIN, ROWS rows of it, with the signs of FOUND in
-/// front of NUMBERS, the cells of the line numbers, which may be none: the
-/// sign of a line on the row of its first continuation, blanks elsewhere.
-fn sign_cells<B: BufferTrait>(
+/// Returns the signs of each kind the gutter of WIN has a column for, on the
+/// lines it shows in ROWS rows: those of FOUND, the findings about its
+/// buffer, and those of the overlays, when SIGNED.
+fn window_signs<B: BufferTrait>(
     win: &Window,
-    layout: &Layout,
     buffers: &Buffers<B>,
-    found: &findings::BufferFindings,
-    numbers: Vec<GutterCell>,
+    found: Option<&findings::BufferFindings>,
+    signed: bool,
     rows: usize,
-) -> Vec<GutterCell> {
-    let signs = buffers
-        .handle(&win.buffer_name)
-        .map(|buf| {
-            let buf = buf
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let drawn = DrawnLines::of(&buf, win.scroll_y, rows);
-            findings::line_signs(&buf, found, (drawn.first, drawn.end))
-        })
-        .unwrap_or_default();
-    let mut numbers = numbers.into_iter();
-    (0..rows)
-        .map(|index| {
-            let number = numbers.next().unwrap_or(GutterCell {
-                text: String::new(),
-                face: Face::LINE_NUMBER,
-                sign: None,
-            });
-            let sign = layout
-                .row(index)
-                .filter(|row| row.continuation == 0)
-                .and_then(|row| signs.get(&row.line));
-            match sign {
-                Some(&(sign, face)) => GutterCell {
-                    text: format!("{sign}{}{}", " ".repeat(SIGN_COLUMNS - 1), number.text),
-                    sign: Some(face),
-                    ..number
-                },
-                None => GutterCell {
-                    text: format!("{}{}", " ".repeat(SIGN_COLUMNS), number.text),
-                    ..number
-                },
-            }
-        })
-        .collect()
+) -> Vec<LineSigns> {
+    let Some(buf) = buffers.handle(&win.buffer_name) else {
+        // The columns stay, and are blank.
+        return vec![LineSigns::new(); usize::from(found.is_some()) + usize::from(signed)];
+    };
+    let buf = buf
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let drawn = DrawnLines::of(&buf, win.scroll_y, rows);
+    let findings = found.map(|found| findings::line_signs(&buf, found, (drawn.first, drawn.end)));
+    let overlays = signed.then(|| gutter::overlay_signs(&buf, &drawn));
+    findings.into_iter().chain(overlays).collect()
 }
 
 /// The columns a minibuffer window keeps for the answer however long the
@@ -879,7 +974,7 @@ fn prompt_cells(prompt: &str, width: usize, first_line: usize, rows: usize) -> V
             GutterCell {
                 text,
                 face: Face::MINIBUFFER_PROMPT,
-                sign: None,
+                ..GutterCell::default()
             }
         })
         .collect()
@@ -995,7 +1090,7 @@ pub(crate) fn hl_line_highlights<B: BufferTrait>(
         .rows()
         .iter()
         .enumerate()
-        .filter(|(_, row)| row.line == line)
+        .filter(|(_, row)| row.shows(line))
         .map(|(row, _)| Highlight {
             row,
             start_col: 0,
@@ -1054,6 +1149,7 @@ pub fn trailing_highlights<B: BufferTrait>(
             end: length,
             face: Face::TRAILING_WHITESPACE,
             style: None,
+            extend: false,
         });
     }
     highlights
@@ -1088,6 +1184,7 @@ pub(crate) fn span_highlights<B: BufferTrait>(
             end: to,
             face,
             style: None,
+            extend: false,
         });
     }
     highlights
@@ -1178,13 +1275,15 @@ pub fn spot_highlights<B: BufferTrait>(
             end: column + 1,
             face,
             style: None,
+            extend: false,
         })
         .collect()
 }
 
-/// Returns the overlays of WIN's buffer on the lines WIN shows in RECT, in
-/// buffer columns, a span for each line: the table is asked once for what
-/// overlaps the lines on screen.
+/// Returns the faces of the overlays of WIN's buffer on the lines WIN shows in
+/// RECT, in buffer columns, a span for each line: the table is asked once for
+/// what overlaps the lines on screen. The last line of the text, which has no
+/// newline, counts as covered whole when it is covered to its end.
 pub fn overlay_highlights<B: BufferTrait>(
     win: &Window,
     rect: &Rect,
@@ -1209,22 +1308,26 @@ pub fn overlay_highlights<B: BufferTrait>(
     }
     let visible_from = buf.text.cursor_2d_to_1d(first_line, 0);
     let visible_to = buf.text.len();
+    let last_line = buf.text.line_count().saturating_sub(1);
 
     let mut highlights = Vec::new();
     for overlay in buf.overlays.overlapping(visible_from, visible_to) {
-        highlights.extend(
-            span_highlights(
-                &buf.text,
-                (overlay.start, overlay.end),
-                &drawn,
-                overlay.face,
-            )
-            .into_iter()
-            .map(|highlight| BufferHighlight {
-                style: overlay.style,
-                ..highlight
-            }),
-        );
+        let look = overlay.look;
+        let Some(face) = look.face else { continue };
+        for mut highlight in
+            span_highlights(&buf.text, (overlay.start, overlay.end), &drawn, face)
+        {
+            highlight.style = look.style;
+            highlight.extend = look.extend;
+            if look.extend
+                && highlight.line == last_line
+                && highlight.start < highlight.end
+                && highlight.end == line_width(&buf.text, last_line)
+            {
+                highlight.end += 1;
+            }
+            highlights.push(highlight);
+        }
     }
     highlights
 }
@@ -1293,6 +1396,7 @@ pub fn region_highlights<B: BufferTrait>(
             end: to,
             face: Face::REGION,
             style: None,
+            extend: false,
         });
     }
     highlights
@@ -1318,22 +1422,9 @@ pub fn compose_layout<B: BufferTrait>(
     let buf = buf
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let visibility = Visibility::of(&buf);
-    if buf.minor_mode_enabled(visual_lines::MODE) {
-        return VisualLines::new(
-            &buf.text,
-            &buf.virtual_text,
-            rect.width,
-            tabs.of(&buf.current_mode),
-        )
-        .within(visibility)
-        .compose(
-            VisualPoint {
-                line: win.scroll_y,
-                row: win.wrap.as_ref().map_or(0, |wrap| wrap.row),
-            },
-            rect.height,
-        );
+    let tab_width = tabs.of(&buf.current_mode);
+    if visual_lines::rows_are_not_lines(&buf) {
+        return VisualLines::of(win, &buf, rect.width, tab_width).compose(win.top(), rect.height);
     }
     // A long line is composed around the view and point alone.
     let sideways = Sideways {
@@ -1344,10 +1435,10 @@ pub fn compose_layout<B: BufferTrait>(
     Layout::compose_shown_within(
         &buf.text,
         &buf.virtual_text,
-        &visibility,
+        &Visibility::of(&buf),
         win.scroll_y,
         rect.height,
-        tabs.of(&buf.current_mode),
+        tab_width,
         Some(&sideways),
     )
 }
@@ -1387,6 +1478,7 @@ pub fn syntax_highlights<B: BufferTrait>(
                 end: span.end,
                 face: span.face,
                 style: None,
+                extend: false,
             });
         }
     }

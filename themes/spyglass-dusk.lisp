@@ -103,4 +103,47 @@
        (spyglass-logo-5        "#7cc4e6" nil       ("bold"))
        (spyglass-logo-6        "#7fd8d4" nil       ("bold"))
        (spyglass-dashboard-key "#191a2c" "#f28fad" ("bold"))
-       (spyglass-dashboard-heading "#c49bf5" nil   ("bold"))))
+       (spyglass-dashboard-heading "#c49bf5" nil   ("bold"))
+
+       ;; Diffs: lines added and removed, the words changed in them, the headers
+       (diff-added           "#9fd99a" nil       nil)
+       (diff-removed         "#f2787f" nil       nil)
+       (diff-changed         "#f2c879" nil       nil)
+       (diff-refine-added    "#191a2c" "#9fd99a" nil)
+       (diff-refine-removed  "#191a2c" "#f2787f" nil)
+       (diff-header          "#7d81a6" nil       nil)
+       (diff-file-header     "#d6d8ef" nil       ("bold"))
+       (diff-hunk-header     "#7fd8d4" nil       nil)
+       (diff-function        "#7ab0f8" nil       nil)
+
+       ;; Two texts side by side: a tint of the page under the lines that differ,
+       ;; a stronger one under their words
+       (compare-removed      nil       "#3c2939" nil)
+       (compare-added        nil       "#2e393e" nil)
+       (compare-removed-word nil       "#673c4a" nil)
+       (compare-added-word   nil       "#495f54" nil)
+       (compare-filler       "#555875" nil       nil)
+
+       ;; A repository: titles, the branch, the one it follows, hashes
+       (git-section          "#d6d8ef" nil       ("bold"))
+       (git-branch           "#7fd8d4" nil       ("bold"))
+       (git-remote           "#9fd99a" nil       nil)
+       (git-hash             "#f2c879" nil       nil)
+       (git-commit-long      "#f2c879" nil       ("underline"))
+
+       ;; The history of a repository: tags, and when and by whom a commit was made
+       (git-tag              "#f2c879" nil       ("bold"))
+       (git-date             "#7d81a6" nil       nil)
+       (git-author           "#7ab0f8" nil       nil)
+
+       ;; The heading over the lines a commit has written
+       (git-blame            "#989bbc" "#29324d" nil)
+
+       ;; A conflict: the lines around its two versions, a tint of the page under each
+       ;; and a stronger one under their words, and what was there before them
+       (conflict-mark        "#d6d8ef" "#3b3d55" ("bold"))
+       (conflict-upper       nil       "#29324d" nil)
+       (conflict-lower       nil       "#3c3638" nil)
+       (conflict-base        nil       "#25263b" nil)
+       (conflict-upper-word  nil       "#3c5075" nil)
+       (conflict-lower-word  nil       "#675948" nil)))

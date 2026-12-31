@@ -606,6 +606,71 @@ mod tests {
         }
 
         #[test]
+        fn a_coding_of_one_byte_a_character_reads_every_byte_and_writes_it_back() {
+            let (ctx, env) = editor();
+            // What was read is written to a program that prints its bytes.
+            run(
+                r#"(process-start 'p "/bin/sh"
+                                 '("-c" "printf 'caf\\351 \\200\\303\\n'; echo perché >&2")
+                                 'record 'chunks :coding 'windows-1252)"#,
+                &env,
+                &ctx,
+            );
+            settle(&env, &ctx);
+            assert_eq!(
+                run("(apply 'concat (reverse outputs))", &env, &ctx),
+                LispExp::string("caf\u{e9} \u{20ac}\u{c3}\n".to_string())
+            );
+            assert_eq!(
+                run("errors", &env, &ctx),
+                strings(&["perch\u{e9}"]),
+                "what it says is UTF-8 all the same"
+            );
+            run(
+                r#"(let ((read (apply 'concat (reverse outputs))))
+                     (setq outputs nil ended nil)
+                     (process-start 'q "od" '("-An" "-tx1") 'record nil :coding "windows-1252")
+                     (process-send 'q read)
+                     (process-close-input 'q))"#,
+                &env,
+                &ctx,
+            );
+            settle(&env, &ctx);
+            assert_eq!(
+                run("outputs", &env, &ctx),
+                strings(&[" 63 61 66 e9 20 80 c3 0a"])
+            );
+        }
+
+        #[test]
+        fn a_character_the_coding_has_not_is_refused_and_nothing_is_written() {
+            let (ctx, env) = editor();
+            run(
+                r#"(process-start 'p "cat" nil 'record nil :coding 'windows-1252)"#,
+                &env,
+                &ctx,
+            );
+            let refused = eval_str("(process-send 'p \"one \u{3b1}\n\")", &env, &ctx);
+            let why = format!("{:?}", refused.expect_err("it has no byte for an alpha"));
+            assert!(why.contains("windows-1252"), "{why}");
+            run(r#"(process-send 'p "two\n") (process-close-input 'p)"#, &env, &ctx);
+            settle(&env, &ctx);
+            assert_eq!(run("outputs", &env, &ctx), strings(&["two"]));
+        }
+
+        #[test]
+        fn a_program_that_may_not_ask_is_told_nothing_of_the_prompt() {
+            let (ctx, env) = editor();
+            run(
+                r#"(process-start 'p "/bin/sh" '("-c" "echo \"${RSEDIT_ASKPASS:-none}\"") 'record)"#,
+                &env,
+                &ctx,
+            );
+            settle(&env, &ctx);
+            assert_eq!(run("outputs", &env, &ctx), strings(&["none"]));
+        }
+
+        #[test]
         fn an_unknown_keyword_or_value_is_refused_before_anything_starts() {
             let (ctx, env) = editor();
             for call in [
@@ -613,6 +678,8 @@ mod tests {
                 r#"(process-start 'p "cat" nil 'record nil :errors 'elsewhere)"#,
                 r#"(process-start 'p "cat" nil 'record nil :environment '(1))"#,
                 r#"(process-start 'p "cat" nil 'record nil :environment '("=x"))"#,
+                r#"(process-start 'p "cat" nil 'record nil :coding 'morse)"#,
+                r#"(process-start 'p "cat" nil 'record nil :coding 'utf-8-with-signature)"#,
             ] {
                 assert!(eval_str(call, &env, &ctx).is_err(), "{call} was taken");
             }

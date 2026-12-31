@@ -1,0 +1,143 @@
+NAME
+    compare - two texts side by side, both of them yours to edit
+
+SYNOPSIS
+    (compare-files OLD NEW)
+    (compare-buffers OLD NEW &optional LINE)
+    (compare-buffer-with-file)
+    (compare-diff-file)
+
+    (compare-next &optional N)
+    (compare-previous &optional N)
+    (compare-copy-right)
+    (compare-copy-left)
+    (compare-cycle-space)
+    (compare-quit)
+
+    (compare-version NAME TEXT MODE DIRECTORY)
+
+    compare-line-numbers
+    compare-filler
+
+DESCRIPTION
+    C-c = and a capital letter shows two texts side by side, in a tab of
+    their own:
+
+        C-c = F         two files
+        C-c = B         two buffers, as they are, saved or not
+        C-c = S         this buffer beside its file, as last saved
+
+    The small letters, f, b and s, show the same two as a patch: see diff.
+    From there, and from the list of two directories, e shows side by side
+    the file point is on, at the same place; in a patch you were sent the
+    key is C-c C-e, and beside the file stands what the patch would make of
+    it, or what it was before when the patch is in already.
+
+READING IT
+    The old text is on the left and the new one on the right:
+
+        ~ 11     let a = 1;          | ~ 11     let a = 2;
+             ╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱  | ~ 12     log(a);
+          12     run(a);             |   13     run(a);
+        - 13     // done             |      ╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱
+          14 }                       |   14 }
+
+    A line that is different is coloured, and has a sign in the margin: ~
+    when the other text has something else in its place, - when only the old
+    text has it, and + when only the new one does. Where a text has no line
+    beside one of the other's there is a row of filler, so that what is the
+    same in both is always on the same row; the numbers are those of each
+    text. Inside lines that changed, the words that did are marked too,
+    unless there are few others.
+
+    The two windows scroll together, and point in one is always beside point
+    in the other: C-x o changes side and stays on the row.
+
+        M-n  M-p        go to the next difference, and to the one before
+
+WORKING ON IT
+    The two texts are not copies: they are the buffers themselves. Type in
+    them, undo, search, save with C-x C-s; whatever you change is compared
+    again at once, and marks and filler follow.
+
+        C-c >           copy this difference from the left to the right
+        C-c <           copy it from the right to the left
+
+    The lines on one side take the place of those on the other, whichever
+    side you are on: with C-c > the old version of a change comes back in
+    the new text, and with C-c < the old text gets the change. Where one
+    side has no lines, those of the other are taken away. C-x u in the text
+    that was changed undoes a copy in one step.
+
+    With a region, every difference it touches is copied; of one it has only
+    some lines of, those lines go, each in place of the one beside it. So
+    C-x h and C-c > make the text on the right the same as the one on the
+    left.
+
+    A version that is no file of yours, as the one last saved, is only
+    read: the echo area says so when you copy to it, and names no key that
+    copies when both sides are. Saving a buffer that is beside its file
+    brings the other side up to date, and so does reading the file again.
+
+BLANKS
+    C-c = w goes round what blanks make no difference in: none, those at the
+    end of a line, how many there are, any. `diff-ignore-space' is what a
+    comparison starts with, there and in diff.
+
+LEAVING IT
+    C-c = q closes the comparison and its tab: you are back where you were,
+    with your windows as they were. The texts stay open, with what you
+    changed in them, saved or not. Closing the tab, one of its two windows
+    or one of the two buffers ends the comparison too.
+
+    You can leave it open meanwhile, and go to another tab: see tabs. The
+    marks are on the texts only while the comparison is on the screen, and
+    so are the line numbers, if a text did not have them before; lines that
+    were wrapped, or folded away, are so again when it is not.
+
+OPTIONS
+    compare-line-numbers    whether lines are numbered; t
+    compare-filler          what the rows of filler are made of; "╱"
+    diff-refine             whether the words that changed are marked; t
+    diff-ignore-space       the blanks that make no difference; nil
+
+    The colours are the faces compare-removed, compare-added,
+    compare-removed-word, compare-added-word and compare-filler; the signs
+    have those of a diff, diff-removed, diff-added and diff-changed.
+
+FROM LISP
+    `compare-buffers' takes two names of buffers and, as LINE, where to
+    start in the new one; it returns the tab, or nil when there was nothing
+    to show. To put beside a buffer a text that is in none, make a version
+    of it first: `compare-version' returns the name of a read-only buffer,
+    which goes when the comparison ends.
+
+        (compare-buffers (compare-version "notes (two spaces)"
+                                          "one  two\n" 'text-mode "~/")
+                         "notes")
+
+EXAMPLES
+    In init.lisp, a plainer look:
+
+        (setq compare-line-numbers nil
+              compare-filler "-")
+
+    A key that shows what is not saved yet in the buffer you are in:
+
+        (define-key nil "<f7>" 'compare-buffer-with-file)
+
+KEYS
+    C-c = F                 compare-files
+    C-c = B                 compare-buffers
+    C-c = S                 compare-buffer-with-file
+
+KEYS IN COMPARE MODE
+    M-n                     compare-next
+    M-p                     compare-previous
+    C-c >                   compare-copy-right
+    C-c <                   compare-copy-left
+    C-c = w                 compare-cycle-space
+    C-c = q                 compare-quit
+
+SEE ALSO
+    diff, git-diff, conflicts, tabs, windows, comparing-from-lisp

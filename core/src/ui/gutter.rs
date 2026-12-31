@@ -1,9 +1,13 @@
 //! The gutter: the line numbers left of a window's text, how many columns
-//! they take, and what each row of them says; the signs of the findings go
-//! in front of them (`ui/findings.rs`).
+//! they take, and what each row of them says; and in front of them the signs,
+//! a column for the findings' (`ui/findings.rs`) and one for the overlays'.
 //!
 //! Design: `doc/architettura-editor.typ, <margine>`.
+use crate::buffer::{Buffer, BufferTrait};
 use crate::ui::Face;
+use crate::ui::layout::Layout;
+use crate::ui::visibility::DrawnLines;
+use std::collections::HashMap;
 
 /// One row of a window's gutter.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -15,10 +19,23 @@ pub struct GutterCell {
     /// crate::ui::RenderableWindowView::gutter_width
     pub text: String,
     pub face: Face,
-    /// The face of the sign that starts `text`, its first character, when it
-    /// starts with one: a finding's, drawn over the line it is on.
-    pub sign: Option<Face>,
+    /// The faces of the signs `text` starts with, one for each of its first
+    /// characters; `None` where the character is no sign.
+    pub signs: [Option<Face>; SIGN_KINDS],
 }
+
+/// How many kinds of signs there are, a column each: the findings', then the
+/// overlays'.
+pub const SIGN_KINDS: usize = 2;
+
+/// The signs of one kind, by the line they are beside: a character one cell
+/// wide, and its face.
+pub type LineSigns = HashMap<usize, (char, Face)>;
+
+/// The buffer property, as `buffer-put` keeps it, that keeps the column of
+/// the overlays' signs while no overlay has one, so that the text does not
+/// move when the first comes.
+pub(crate) const SIGN_COLUMN: &str = "lisp:sign-column";
 
 /// The name of the minor mode that gives the windows showing a buffer their
 /// gutter of line numbers.
@@ -82,6 +99,84 @@ pub fn gutter_columns(spec: GutterSpec, line_count: usize, width: usize) -> usiz
     wanted
 }
 
+/// Returns how many columns the signs of KINDS kinds take: one each, and a
+/// space before the numbers or the text; none when there is no kind.
+pub fn sign_columns(kinds: usize) -> usize {
+    if kinds == 0 { 0 } else { kinds + 1 }
+}
+
+/// Returns whether the windows showing BUF keep a column for the signs of its
+/// overlays: while one has a sign, and always where the buffer has
+/// [`SIGN_COLUMN`].
+pub(crate) fn has_overlay_signs<B: BufferTrait>(buf: &Buffer<B>) -> bool {
+    buf.data.contains_key(SIGN_COLUMN) || buf.overlays.has_signs()
+}
+
+/// Returns the signs of the overlays of BUF on the lines DRAWN: an overlay's
+/// is beside every line it covers a character of, and of several on a line
+/// the one drawn last shows.
+pub(crate) fn overlay_signs<B: BufferTrait>(buf: &Buffer<B>, drawn: &DrawnLines) -> LineSigns {
+    let mut signs = LineSigns::new();
+    if drawn.first >= drawn.end {
+        return signs;
+    }
+    let from = buf.text.cursor_2d_to_1d(drawn.first, 0);
+    let to = if drawn.end < buf.text.line_count() {
+        buf.text.cursor_2d_to_1d(drawn.end, 0)
+    } else {
+        buf.text.len()
+    };
+    for overlay in buf.overlays.overlapping(from, to) {
+        let Some(sign) = overlay.look.sign else {
+            continue;
+        };
+        let (first, _) = buf.text.cursor_1d_to_2d(overlay.start);
+        let (last, _) = buf.text.cursor_1d_to_2d(overlay.end - 1);
+        for line in first.max(drawn.first)..=last.min(drawn.end - 1) {
+            signs.insert(line, (sign.ch, sign.face));
+        }
+    }
+    signs
+}
+
+/// Returns the gutter of ROWS rows of LAYOUT with the signs of KINDS in front
+/// of NUMBERS, the cells of the line numbers, which may be none: each kind in
+/// its column, in order, on the row its line starts on, and blanks elsewhere.
+pub(crate) fn with_signs(
+    layout: &Layout,
+    kinds: &[LineSigns],
+    numbers: Vec<GutterCell>,
+    rows: usize,
+) -> Vec<GutterCell> {
+    let mut numbers = numbers.into_iter();
+    (0..rows)
+        .map(|index| {
+            let mut cell = numbers.next().unwrap_or(GutterCell {
+                face: Face::LINE_NUMBER,
+                ..GutterCell::default()
+            });
+            let line = layout
+                .row(index)
+                .filter(|row| row.starts_line())
+                .map(|row| row.line);
+            let mut text = String::new();
+            for (kind, signs) in kinds.iter().enumerate() {
+                match line.and_then(|line| signs.get(&line)) {
+                    Some(&(sign, face)) => {
+                        text.push(sign);
+                        cell.signs[kind] = Some(face);
+                    }
+                    None => text.push(' '),
+                }
+            }
+            text.push(' ');
+            text.push_str(&cell.text);
+            cell.text = text;
+            cell
+        })
+        .collect()
+}
+
 /// Returns the gutter, WIDTH columns wide, of ROWS rows of a window showing
 /// LINE_COUNT lines from FIRST_LINE, with point on POINT_LINE: a cell for
 /// every row, blank past the end of the buffer, so that cells and rows pair
@@ -104,7 +199,7 @@ pub fn gutter_cells(
                 return GutterCell {
                     text: " ".repeat(width),
                     face: Face::LINE_NUMBER,
-                    sign: None,
+                    signs: [None; SIGN_KINDS],
                 };
             }
             let current = line == point_line;
@@ -126,7 +221,7 @@ pub fn gutter_cells(
                 } else {
                     Face::LINE_NUMBER
                 },
-                sign: None,
+                signs: [None; SIGN_KINDS],
             }
         })
         .collect()

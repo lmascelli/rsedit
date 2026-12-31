@@ -6,7 +6,10 @@
 //!
 //! Design: `doc/architettura-editor.typ, <processi-dialoganti>`.
 use super::*;
-use crate::editor::processes::{Delivery, Exchange, Form, INPUT_QUEUE, Status, status_value};
+use crate::buffer::coding::{Coding, Eol, decode_lossy, encode};
+use crate::editor::processes::{
+    Delivery, Exchange, Form, INPUT_QUEUE, Reading, Status, status_value,
+};
 use crate::host::Host;
 use crate::host::local::{self, Leads, Spec, Variables};
 use crate::host::process::{
@@ -28,18 +31,22 @@ pub(crate) const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 /// The longest header of a message, its blank line included.
 pub(crate) const MAX_HEADER: usize = 8 * 1024;
 
-/// Returns BYTES as text, with what is not UTF-8 replaced.
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
-}
-
 /// Cuts what is read into lines, each without its `\n` or `\r\n`.
 #[derive(Default)]
 pub(crate) struct Lines {
+    coding: Coding,
     pending: Vec<u8>,
 }
 
 impl Lines {
+    /// Returns the cutter of a stream in CODING.
+    pub(crate) fn new(coding: Coding) -> Self {
+        Self {
+            coding,
+            pending: Vec::new(),
+        }
+    }
+
     /// Takes BYTES, and returns the lines they end.
     pub(crate) fn push(&mut self, bytes: &[u8]) -> Vec<String> {
         self.pending.extend_from_slice(bytes);
@@ -47,7 +54,8 @@ impl Lines {
         let mut start = 0;
         while let Some(end) = self.pending[start..].iter().position(|&b| b == b'\n') {
             let line = &self.pending[start..start + end];
-            lines.push(text(line.strip_suffix(b"\r").unwrap_or(line)));
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            lines.push(decode_lossy(line, self.coding));
             start += end + 1;
         }
         self.pending.drain(..start);
@@ -56,7 +64,7 @@ impl Lines {
             if cut == 0 {
                 cut = MAX_LINE;
             }
-            lines.push(text(&self.pending[..cut]));
+            lines.push(decode_lossy(&self.pending[..cut], self.coding));
             self.pending.drain(..cut);
         }
         lines
@@ -64,7 +72,8 @@ impl Lines {
 
     /// Returns the last line, when the output ended without ending it.
     pub(crate) fn finish(&mut self) -> Option<String> {
-        (!self.pending.is_empty()).then(|| text(&std::mem::take(&mut self.pending)))
+        (!self.pending.is_empty())
+            .then(|| decode_lossy(&std::mem::take(&mut self.pending), self.coding))
     }
 }
 
@@ -73,12 +82,21 @@ impl Lines {
 /// fields of the header are let by; lines may end in `\r\n` or `\n`.
 #[derive(Default)]
 pub(crate) struct Frames {
+    coding: Coding,
     pending: Vec<u8>,
     /// The length of the body being read, once its header has been.
     body: Option<usize>,
 }
 
 impl Frames {
+    /// Returns the cutter of a stream whose bodies are in CODING.
+    pub(crate) fn new(coding: Coding) -> Self {
+        Self {
+            coding,
+            ..Self::default()
+        }
+    }
+
     /// Takes BYTES, and returns the bodies they complete; or what is wrong
     /// with a header, after which nothing more can be read.
     pub(crate) fn push(&mut self, bytes: &[u8]) -> Result<Vec<String>, String> {
@@ -91,7 +109,7 @@ impl Frames {
                     if self.pending.len() - at < length {
                         break;
                     }
-                    bodies.push(text(&self.pending[at..at + length]));
+                    bodies.push(decode_lossy(&self.pending[at..at + length], self.coding));
                     at += length;
                     self.body = None;
                 }
@@ -128,7 +146,7 @@ fn header(bytes: &[u8]) -> Result<Option<(usize, usize)>, String> {
             };
         };
         let raw = &bytes[at..at + end];
-        let line = text(raw.strip_suffix(b"\r").unwrap_or(raw));
+        let line = String::from_utf8_lossy(raw.strip_suffix(b"\r").unwrap_or(raw));
         at += end + 1;
         if at > MAX_HEADER {
             return Err(format!("a header longer than {MAX_HEADER} bytes"));
@@ -156,10 +174,11 @@ fn header(bytes: &[u8]) -> Result<Option<(usize, usize)>, String> {
     }
 }
 
-/// Returns TEXT with the header that frames it as a message.
-pub(crate) fn framed(text: &str) -> Vec<u8> {
-    let mut bytes = format!("Content-Length: {}\r\n\r\n", text.len()).into_bytes();
-    bytes.extend_from_slice(text.as_bytes());
+/// Returns BODY with the header that frames it as a message.
+pub(crate) fn framed(body: impl AsRef<[u8]>) -> Vec<u8> {
+    let body = body.as_ref();
+    let mut bytes = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
+    bytes.extend_from_slice(body);
     bytes
 }
 
@@ -178,19 +197,24 @@ struct Options {
     /// Its standard error goes into the pipe of its output, in the order it
     /// was written, rather than a pipe of its own.
     merged: bool,
+    /// Its questions, and those of what it runs, come to the prompt: on this
+    /// machine, where the program that carries them is.
+    askpass: bool,
     /// Variables given to it over the editor's environment.
     environment: Variables,
 }
 
-/// Starts PROGRAM with ARGUMENTS, as they are and with no shell between, on
-/// the machine of DIRECTORY and in it, with pipes for its input, output and
-/// errors -- one for both of the two last when OPTIONS merges them -- in a
-/// session and a group of its own. Here it has the environment of CTX and
-/// that of OPTIONS over it; on another machine, the login environment there
-/// and that of OPTIONS over it: what `setenv` changed is the editor's own.
-/// Returns it, or what to say when it could not be started.
+/// Starts PROGRAM with ARGUMENTS as the process NAME, as they are and with no
+/// shell between, on the machine of DIRECTORY and in it, with pipes for its
+/// input, output and errors -- one for both of the two last when OPTIONS
+/// merges them -- in a session and a group of its own. Here it has the
+/// environment of CTX and that of OPTIONS over it; on another machine, the
+/// login environment there and that of OPTIONS over it: what `setenv` changed
+/// is the editor's own. Returns it, or what to say when it could not be
+/// started.
 fn start<B: BufferTrait>(
     ctx: &EditorState<B>,
+    name: &str,
     program: &str,
     arguments: &[String],
     directory: &str,
@@ -219,6 +243,9 @@ fn start<B: BufferTrait>(
         return Ok((process, pipes));
     }
     let mut variables = ctx.apply_environment();
+    if options.askpass {
+        variables.append(&mut ctx.askpass_variables(name));
+    }
     variables.append(&mut spec.variables);
     spec.variables = variables;
     let (mut child, merged) =
@@ -261,18 +288,18 @@ fn hand<B: BufferTrait>(
     queued
 }
 
-/// Reads the output into deliveries cut by FORM until it ends, is stopped or
-/// cannot be read.
+/// Reads the output into deliveries, as the EXCHANGE says to read it, until
+/// it ends, is stopped or cannot be read.
 fn read_output<B: BufferTrait>(
     state: &EditorState<B>,
     exchange: &Exchange,
     stop: &Stop,
     mut output: impl Read,
-    form: Form,
 ) {
+    let Reading { form, coding } = exchange.reading();
     let mut batch = vec![0; BATCH];
-    let mut lines = Lines::default();
-    let mut frames = Frames::default();
+    let mut lines = Lines::new(coding);
+    let mut frames = Frames::new(coding);
     // In pieces: the start of a character whose end has not arrived.
     let mut pending = Vec::new();
     let fault = |why: String| {
@@ -291,8 +318,13 @@ fn read_output<B: BufferTrait>(
         let pieces = match form {
             Form::Chunks => {
                 pending.extend_from_slice(read);
-                let cut = pending.len() - incomplete_tail(&pending);
-                let piece = text(&pending[..cut]);
+                let cut = match coding {
+                    Coding::Utf8 | Coding::Utf8WithSignature => {
+                        pending.len() - incomplete_tail(&pending)
+                    }
+                    Coding::Windows1252 => pending.len(),
+                };
+                let piece = decode_lossy(&pending[..cut], coding);
                 pending.drain(..cut);
                 if piece.is_empty() {
                     vec![]
@@ -316,7 +348,7 @@ fn read_output<B: BufferTrait>(
         return;
     }
     let last = match form {
-        Form::Chunks => (!pending.is_empty()).then(|| text(&pending)),
+        Form::Chunks => (!pending.is_empty()).then(|| decode_lossy(&pending, coding)),
         Form::Lines => lines.finish(),
         Form::Messages => {
             if !frames.is_empty() {
@@ -336,7 +368,7 @@ fn read_output<B: BufferTrait>(
 }
 
 /// Reads the errors a line at a time until they end or the process is
-/// stopped.
+/// stopped: in UTF-8 whatever the output is in, being said to a reader.
 fn read_errors<B: BufferTrait>(
     state: &EditorState<B>,
     exchange: &Exchange,
@@ -386,7 +418,6 @@ fn converse<B: BufferTrait>(
     exchange: Arc<Exchange>,
     pipes: Pipes,
     queued: Receiver<Vec<u8>>,
-    form: Form,
 ) {
     stop.on_cancel({
         let exchange = exchange.clone();
@@ -421,7 +452,7 @@ fn converse<B: BufferTrait>(
             exchange.mark_stopped();
             stop_process(exchange.process());
         }
-        read_output(state, exchange, stop, output, form);
+        read_output(state, exchange, stop, output);
         if let Some(Ok(reading)) = reading {
             let _ = reading.join();
         }
@@ -484,19 +515,38 @@ fn form<B: BufferTrait>(form: Option<&ELispExp<B>>) -> Result<Form, EvalError<Ed
 }
 
 pub const PROCESS_START_DOC: &str = "(process-start NAME PROGRAM ARGS FUNCTION &optional FORM \
-         &key :errors :environment :query): Start PROGRAM with ARGS, a list of strings passed as they \
-         are with no shell, in `working-directory' and on its machine, and return NAME. Between commands FUNCTION \
-         is called with NAME, a kind and a value: output and what it printed, cut as FORM says \
+         &key :errors :environment :coding :askpass :query): Start PROGRAM with ARGS, strings passed \
+         with no shell, in `working-directory' and on its machine, and return NAME. FUNCTION is \
+         called with NAME, a kind and a value: output and what it printed, cut as FORM says \
          -- lines, chunks or messages --; error and a line of its standard error; last, exit and \
-         how it ended. :errors merged sends the standard error with the output, in order. \
-         :environment is a list of \"NAME=VALUE\", or \"NAME\" to unset one. :query nil \
-         keeps leaving the editor from asking about it. A NAME in use is an error; nil, saying \
+         how it ended. :errors merged sends the errors with the output. :environment is a list of \
+         \"NAME=VALUE\", or \"NAME\" to unset one. :coding is that of its output and input, utf-8 or \
+         windows-1252. With :askpass, git, ssh and sudo ask their questions at the prompt. :query \
+         nil keeps leaving the editor from asking about it. A NAME in use is an error; nil, saying \
          why, when PROGRAM cannot be started.\n\n\
          Example:\n\
          (process-start 'echo \"cat\" nil (lambda (name kind value) (message \"%s\" value)))";
 
 /// The keywords `process-start` takes.
-const PROCESS_START_KEYWORDS: &[&str] = &[":errors", ":environment", ":query"];
+const PROCESS_START_KEYWORDS: &[&str] =
+    &[":errors", ":environment", ":coding", ":askpass", ":query"];
+
+/// Returns the coding CODING, the value of `:coding`, names: UTF-8 when it is
+/// absent or nil. A signature begins a file, not what a program says.
+fn coding<B: BufferTrait>(
+    coding: Option<&ELispExp<B>>,
+) -> Result<Coding, EvalError<EditorState<B>>> {
+    let Some(name) = args::optional_name(coding, "Name of a coding")? else {
+        return Ok(Coding::Utf8);
+    };
+    match Coding::named(&name) {
+        Some(coding @ (Coding::Utf8 | Coding::Windows1252)) => Ok(coding),
+        Some(Coding::Utf8WithSignature) | None => Err(EvalError::WrongArgumentType {
+            expected: "utf-8 or windows-1252".into(),
+            got: coding.cloned().unwrap_or_else(ELispExp::nil),
+        }),
+    }
+}
 
 /// Returns whether ERRORS, the value of `:errors`, merges the standard error
 /// into the output: `merged`, or `separate`, the default, and nil.
@@ -558,9 +608,15 @@ primitive!(process_start, args, _env, ctx, {
             got: function,
         });
     }
-    let form = form(args.get(4))?;
+    let reading = Reading {
+        form: form(args.get(4))?,
+        coding: coding(keywords.get(":coding"))?,
+    };
     let options = Options {
         merged: merged(keywords.get(":errors"))?,
+        askpass: keywords
+            .get(":askpass")
+            .is_some_and(|askpass| askpass.is_truthy()),
         environment: environment(keywords.get(":environment"))?,
     };
     if !ctx.dialogue_name_free(&name) {
@@ -569,7 +625,7 @@ primitive!(process_start, args, _env, ctx, {
         )));
     }
     let directory = ctx.default_directory();
-    let (process, pipes) = match start(ctx, program, &arguments, &directory, &options) {
+    let (process, pipes) = match start(ctx, &name, program, &arguments, &directory, &options) {
         Ok(started) => started,
         Err(why) => {
             ctx.set_echo_message(&why);
@@ -578,12 +634,12 @@ primitive!(process_start, args, _env, ctx, {
     };
     ctx.remember_child_process(&process);
     let (input, queued) = std::sync::mpsc::sync_channel(INPUT_QUEUE);
-    let exchange = Arc::new(Exchange::new(process.clone(), input, form));
+    let exchange = Arc::new(Exchange::new(process.clone(), input, reading));
     let query = keywords.get(":query").is_none_or(|query| query.is_truthy());
     let dialogue = ctx.add_dialogue(&name, exchange.clone(), function, query);
     let thread_name = name.clone();
     let worker = ctx.spawn_work(&name, move |state, stop, _| {
-        converse(state, stop, &thread_name, exchange, pipes, queued, form)
+        converse(state, stop, &thread_name, exchange, pipes, queued)
     });
     match worker {
         Some(id) => {
@@ -600,9 +656,10 @@ primitive!(process_start, args, _env, ctx, {
 });
 
 pub const PROCESS_SEND_DOC: &str = "(process-send NAME STRING): Write STRING to the input of the \
-         process NAME, framed by a Content-Length header when its output is read as messages, and \
-         return t. Return nil, writing nothing, when there is no such process, its input is \
-         closed, or so much is already waiting to be written that this would have to wait too.\n\n\
+         process NAME, in its coding, framed by a Content-Length header when its output is read as \
+         messages, and return t. Return nil, writing nothing, when there is no such process, its \
+         input is closed, or so much is already waiting to be written that this would have to wait \
+         too. A character its coding has not is an error.\n\n\
          Example:\n\
          (process-send 'echo \"hello\\n\")";
 
@@ -618,9 +675,16 @@ primitive!(process_send, args, _env, ctx, {
     let Some(dialogue) = ctx.dialogue(&name) else {
         return Ok(ELispExp::nil());
     };
-    let bytes = match dialogue.exchange.form() {
-        Form::Messages => framed(string),
-        Form::Chunks | Form::Lines => string.as_bytes().to_vec(),
+    let Reading { form, coding } = dialogue.exchange.reading();
+    let body = encode(string, coding, Eol::Lf).map_err(|character| {
+        EvalError::RuntimeMessage(format!(
+            "process-send: {} has no {character:?}, and {name} reads nothing else",
+            coding.name()
+        ))
+    })?;
+    let bytes = match form {
+        Form::Messages => framed(body),
+        Form::Chunks | Form::Lines => body,
     };
     Ok(ELispExp::boolean(dialogue.exchange.send(bytes)))
 });

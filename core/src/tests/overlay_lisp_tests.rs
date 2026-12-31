@@ -7,7 +7,7 @@
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
-    use crate::ui::{Face, Highlight};
+    use crate::ui::{Face, Highlight, RenderableWindowView};
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::sync::Arc;
 
@@ -31,15 +31,50 @@ mod tests {
         (ctx, env)
     }
 
-    /// The highlights the focused window would be drawn with.
-    fn highlights(ctx: &Ctx, env: &Arc<Env<Ctx>>) -> Vec<Highlight> {
-        ctx.snapshot(env, 80, 24)
+    /// An editor whose current buffer breaks its long lines to the window.
+    fn wrapping_editor() -> (Ctx, Arc<Env<Ctx>>) {
+        let (ctx, env) = editor();
+        for source in [
+            include_str!("../../lisp/base/commands.lisp"),
+            include_str!("../../lisp/base/debug.lisp"),
+            include_str!("../../lisp/features/visual-line.lisp"),
+        ] {
+            run(source, &env, &ctx);
+        }
+        run("(minor-mode-on 'visual-line-mode)", &env, &ctx);
+        (ctx, env)
+    }
+
+    /// The focused window, WIDTH columns wide, as it would be drawn.
+    fn focused(ctx: &Ctx, env: &Arc<Env<Ctx>>, width: usize) -> RenderableWindowView {
+        ctx.snapshot(env, width, 24)
             .views
-            .iter()
+            .into_iter()
             .find(|view| view.is_focused)
             .expect("a focused window")
-            .highlights
-            .clone()
+    }
+
+    /// The highlights the focused window would be drawn with.
+    fn highlights(ctx: &Ctx, env: &Arc<Env<Ctx>>) -> Vec<Highlight> {
+        focused(ctx, env, 80).highlights
+    }
+
+    /// Where VIEW is drawn in the face error: (row, start, end).
+    fn errors(view: &RenderableWindowView) -> Vec<(usize, usize, usize)> {
+        view.highlights
+            .iter()
+            .filter(|h| h.face == Face::intern("error"))
+            .map(|h| (h.row, h.start_col, h.end_col))
+            .collect()
+    }
+
+    /// What the gutter of VIEW says on its first ROWS rows.
+    fn gutter(view: &RenderableWindowView, rows: usize) -> Vec<&str> {
+        view.gutter
+            .iter()
+            .take(rows)
+            .map(|cell| cell.text.as_str())
+            .collect()
     }
 
     // ----------------------------------------------------------------
@@ -314,5 +349,210 @@ mod tests {
         let (ctx, env) = editor();
         run(r#"(insert "hello world")"#, &env, &ctx);
         assert!(highlights(&ctx, &env).is_empty());
+    }
+
+    // ----------------------------------------------------------------
+    // The face to the window's edge
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn an_extended_face_goes_to_the_edge_on_the_lines_covered_to_their_end() {
+        let (ctx, env) = editor();
+        run(r#"(insert "alpha\nbeta\n\ngamma\n")"#, &env, &ctx);
+        // From the middle of the first line to the middle of the last.
+        run("(make-overlay 2 14 'error nil nil :extend t)", &env, &ctx);
+        assert_eq!(
+            errors(&focused(&ctx, &env, 80)),
+            vec![(0, 2, 80), (1, 0, 80), (2, 0, 80), (3, 0, 2)],
+            "the empty line whole, and the last, not covered to its end, as far as it is"
+        );
+    }
+
+    #[test]
+    fn an_extended_face_that_stops_before_the_newline_stops_with_the_text() {
+        let (ctx, env) = editor();
+        run(r#"(insert "alpha\nbeta\n")"#, &env, &ctx);
+        run("(make-overlay 0 5 'error nil nil :extend t)", &env, &ctx);
+        assert_eq!(errors(&focused(&ctx, &env, 80)), vec![(0, 0, 5)]);
+        run("(remove-overlays)", &env, &ctx);
+        // With it, the line whole, and nothing of the next.
+        run("(make-overlay 0 6 'error nil nil :extend t)", &env, &ctx);
+        assert_eq!(errors(&focused(&ctx, &env, 80)), vec![(0, 0, 80)]);
+    }
+
+    #[test]
+    fn the_last_line_is_covered_whole_though_it_has_no_newline() {
+        let (ctx, env) = editor();
+        run(r#"(insert "alpha\nbeta")"#, &env, &ctx);
+        run("(make-overlay 6 10 'error nil nil :extend t)", &env, &ctx);
+        assert_eq!(errors(&focused(&ctx, &env, 80)), vec![(1, 0, 80)]);
+    }
+
+    #[test]
+    fn every_row_of_a_wrapped_line_is_extended() {
+        let (ctx, env) = wrapping_editor();
+        run(
+            r#"(insert "one two three four five six\nseven\n")"#,
+            &env,
+            &ctx,
+        );
+        run("(make-overlay 0 28 'error nil nil :extend t)", &env, &ctx);
+        let view = focused(&ctx, &env, 12);
+        let rows = view
+            .lines
+            .iter()
+            .position(|line| line.starts_with("seven"))
+            .expect("the second line is shown");
+        assert!(rows > 1, "the first line wraps: {:?}", view.lines);
+        assert_eq!(
+            errors(&view),
+            (0..rows).map(|row| (row, 0, 12)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_line_scrolled_sideways_is_extended_to_the_edge_it_shows() {
+        let (ctx, env) = editor();
+        let long = "x".repeat(100);
+        run(&format!(r#"(insert "short\n{long}\n")"#), &env, &ctx);
+        run("(make-overlay 0 6 'error nil nil :extend t)", &env, &ctx);
+        // Point at the end of the long line, which scrolls the view past the
+        // end of the short one.
+        run("(goto-char 106)", &env, &ctx);
+        let view = focused(&ctx, &env, 20);
+        assert!(!view.lines[0].contains("short"), "{:?}", view.lines);
+        assert_eq!(errors(&view), vec![(0, 0, 20)]);
+    }
+
+    // ----------------------------------------------------------------
+    // The signs in the margin
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn a_sign_is_in_the_margin_beside_every_line_covered() {
+        let (ctx, env) = editor();
+        run(r#"(insert "alpha\nbeta\ngamma\ndelta\n")"#, &env, &ctx);
+        run(
+            r#"(make-overlay 6 17 'error nil nil :sign "+")"#,
+            &env,
+            &ctx,
+        );
+        let view = focused(&ctx, &env, 80);
+        assert_eq!(view.gutter_width, 2, "the sign and a space");
+        assert_eq!(gutter(&view, 4), ["  ", "+ ", "+ ", "  "]);
+        // In the overlay's own face, unless it says another.
+        assert_eq!(view.gutter[1].signs, [Some(Face::intern("error")), None]);
+        assert_eq!(view.gutter[0].signs, [None, None]);
+    }
+
+    #[test]
+    fn a_sign_can_have_a_face_of_its_own_and_the_text_none() {
+        let (ctx, env) = editor();
+        run(r#"(insert "alpha\nbeta\n")"#, &env, &ctx);
+        let handle = run(
+            r#"(make-overlay 0 1 nil nil nil :sign '("|" keyword))"#,
+            &env,
+            &ctx,
+        );
+        let view = focused(&ctx, &env, 80);
+        assert_eq!(view.gutter[0].text, "| ");
+        assert_eq!(view.gutter[0].signs[0], Some(Face::KEYWORD));
+        assert!(view.highlights.is_empty(), "{:?}", view.highlights);
+        let LispExp::Number(handle) = handle else {
+            panic!("a handle comes back");
+        };
+        assert!(run(&format!("(overlay-face {handle})"), &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn of_two_signs_on_a_line_the_higher_priority_shows() {
+        let (ctx, env) = editor();
+        run(r#"(insert "alpha\nbeta\n")"#, &env, &ctx);
+        run(
+            r#"(make-overlay 0 5 nil 5 'a :sign "a") (make-overlay 0 5 nil 1 'b :sign "b")"#,
+            &env,
+            &ctx,
+        );
+        assert_eq!(gutter(&focused(&ctx, &env, 80), 1), ["a "]);
+    }
+
+    #[test]
+    fn the_column_goes_with_the_last_sign_unless_the_buffer_keeps_it() {
+        let (ctx, env) = editor();
+        run(r#"(insert "alpha\n")"#, &env, &ctx);
+        assert_eq!(focused(&ctx, &env, 80).gutter_width, 0);
+        run(r#"(make-overlay 0 5 nil nil 'mine :sign "a")"#, &env, &ctx);
+        assert_eq!(focused(&ctx, &env, 80).gutter_width, 2);
+        run("(remove-overlays 'mine)", &env, &ctx);
+        assert_eq!(focused(&ctx, &env, 80).gutter_width, 0);
+        run("(buffer-put 'sign-column t)", &env, &ctx);
+        let view = focused(&ctx, &env, 80);
+        assert_eq!((view.gutter_width, gutter(&view, 1)), (2, vec!["  "]));
+        run("(buffer-put 'sign-column nil)", &env, &ctx);
+        assert_eq!(focused(&ctx, &env, 80).gutter_width, 0);
+    }
+
+    #[test]
+    fn a_sign_is_on_the_first_row_of_a_wrapped_line() {
+        let (ctx, env) = wrapping_editor();
+        run(
+            r#"(insert "one two three four five six\nseven\n")"#,
+            &env,
+            &ctx,
+        );
+        run(r#"(make-overlay 0 28 nil nil nil :sign "+")"#, &env, &ctx);
+        let view = focused(&ctx, &env, 14);
+        assert_eq!(gutter(&view, 2), ["+ ", "  "], "{:?}", view.lines);
+    }
+
+    #[test]
+    fn a_window_showing_a_later_part_of_an_overlay_has_its_signs() {
+        let (ctx, env) = editor();
+        let text = "line\\n".repeat(200);
+        run(&format!(r#"(insert "{text}")"#), &env, &ctx);
+        run(r#"(make-overlay 0 1000 nil nil nil :sign "+")"#, &env, &ctx);
+        run("(goto-char (point-max))", &env, &ctx);
+        let view = focused(&ctx, &env, 80);
+        assert_eq!(view.gutter[0].text, "+ ");
+        // The line after the last newline, which the overlay does not cover.
+        let last = view.cursor_rel_pos.expect("the cursor is drawn").1;
+        assert_eq!(view.gutter[last - 1].text, "+ ");
+        assert_eq!(view.gutter[last].text, "  ");
+    }
+
+    #[test]
+    fn a_sign_that_is_not_one_cell_is_refused() {
+        let (ctx, env) = editor();
+        run(r#"(insert "alpha\n")"#, &env, &ctx);
+        for sign in ["\"\"", "\"ab\"", "\"\u{65e5}\"", "\"\\n\"", "7", "'(\"a\")"] {
+            let made = eval_str(
+                &format!("(make-overlay 0 5 'error nil nil :sign {sign})"),
+                &env,
+                &ctx,
+            );
+            assert!(made.is_err(), "{sign} is no sign");
+        }
+        assert!(eval_str("(make-overlay 0 5 'error :colour t)", &env, &ctx).is_err());
+        assert_eq!(run("(remove-overlays)", &env, &ctx), LispExp::number(0.0));
+    }
+
+    #[test]
+    fn a_floating_window_has_no_signs() {
+        let (ctx, env) = editor();
+        run(
+            r#"(make-floating-window "f" 2 2 20 5)
+               (with-current-buffer "f" (lambda ()
+                 (insert "alpha\n") (make-overlay 0 5 'error nil nil :sign "+")))"#,
+            &env,
+            &ctx,
+        );
+        let frame = ctx.snapshot(&env, 80, 24);
+        let float = frame
+            .views
+            .iter()
+            .find(|view| view.buffer_name == "f")
+            .expect("the float is drawn");
+        assert_eq!(float.gutter_width, 0);
+        assert_eq!(errors(float), vec![(0, 0, 5)]);
     }
 }

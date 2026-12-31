@@ -35,6 +35,7 @@ mod characters;
 mod clock;
 mod commands;
 mod comments;
+mod compare;
 mod completion;
 mod diagnostics;
 pub(crate) mod edits;
@@ -173,6 +174,7 @@ pub fn install_primitives<B: BufferTrait>(
     clock::install(&into);
     commands::install(&into);
     comments::install(&into);
+    compare::install(&into);
     completion::install(&into);
     diagnostics::install(&into);
     edits::install(&into);

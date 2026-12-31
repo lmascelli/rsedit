@@ -96,30 +96,6 @@ pub(super) fn colors(style: Style, default: Style, theme: &Theme) -> (Color32, C
     (foreground, background)
 }
 
-/// Adds OVERLAY to BASE: its colours where it sets them, and its attributes.
-fn merge(base: &mut Style, overlay: Style) {
-    if overlay.fg.is_some() {
-        base.fg = overlay.fg;
-    }
-    if overlay.bg.is_some() {
-        base.bg = overlay.bg;
-    }
-    if overlay.underline {
-        base.underline_style = overlay.underline_style;
-    }
-    if overlay.underline_color.is_some() {
-        base.underline_color = overlay.underline_color;
-    }
-    base.bold |= overlay.bold;
-    base.italic |= overlay.italic;
-    base.underline |= overlay.underline;
-    base.reverse |= overlay.reverse;
-    base.dim |= overlay.dim;
-    base.strike |= overlay.strike;
-    base.blink |= overlay.blink;
-    base.hidden |= overlay.hidden;
-}
-
 /// Draws TEXT at AT in STYLE; bold is the text drawn twice, a little apart.
 /// Blinking text is drawn steady.
 fn label(
@@ -339,8 +315,7 @@ pub(super) fn paint_view(
             let end = highlight.end_col.min(styles.len());
             let start = highlight.start_col.min(end);
             for style in &mut styles[start..end] {
-                merge(
-                    style,
+                style.merge(
                     highlight
                         .style
                         .unwrap_or_else(|| theme.style(highlight.face)),
@@ -369,9 +344,11 @@ pub(super) fn paint_view(
     );
     for (line, cell) in view.gutter.iter().enumerate() {
         let mut styles = vec![frame.theme.style(cell.face); gutter_columns];
-        // A sign starts the cell, in a face of its own.
-        if let (Some(face), Some(first)) = (cell.sign, styles.first_mut()) {
-            *first = frame.theme.style(face);
+        // The signs start the cell, each in a face of its own.
+        for (sign, style) in cell.signs.iter().zip(&mut styles) {
+            if let Some(face) = sign {
+                *style = frame.theme.style(*face);
+            }
         }
         row(
             &gutter_painter,
@@ -396,7 +373,7 @@ pub(super) fn paint_view(
         let mut styles = vec![style; width];
         for span in &view.mode_line_spans {
             for cell in &mut styles[span.start..span.end] {
-                merge(cell, frame.theme.style(span.face));
+                cell.merge(frame.theme.style(span.face));
             }
         }
         row(

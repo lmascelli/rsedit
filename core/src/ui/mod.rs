@@ -1,8 +1,9 @@
 //! What the screen shows, apart from any front end: the windows and how they
 //! share the frame, how one is composed into rows, highlights, a gutter and a
-//! status line, the findings drawn over a buffer, the faces and the theme, the menus, the rows of
-//! the echo area, the frame a front end draws, what a front end can draw, how
-//! large a buffer's scaled text is drawn, and the font of a window.
+//! status line, which ones scroll together, the findings drawn over a buffer,
+//! the faces and the theme, the menus, the rows of the echo area, the frame a
+//! front end draws, what a front end can draw, how large a buffer's scaled
+//! text is drawn, and the font of a window.
 //!
 //! Design: `doc/architettura-editor.typ, <frame>`.
 mod compose;
@@ -17,6 +18,7 @@ mod gutter;
 pub mod layout;
 mod menu;
 mod mode_line;
+pub(crate) mod scroll_groups;
 mod tab_bar;
 mod terminal;
 mod text_scale;
@@ -70,7 +72,7 @@ pub use window_font::{
 pub(crate) use windows::split_rects;
 pub use windows::{
     Division, FloatingWindow, Focus, LayoutNode, Orientation, Prompt, Rect, Side, SplitPath,
-    Window, WindowId, WrappedWindow,
+    ScrollGroup, Window, WindowId, WindowRows,
 };
 // For the tests, which check the layout against it.
 #[cfg(test)]

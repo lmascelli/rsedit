@@ -1,7 +1,9 @@
-//! Scrolling wrapped windows, in the same rows used for drawing and motion.
+//! Scrolling windows whose rows are not their lines, one each -- those that
+//! wrap, and those with rows of virtual text -- in the same rows used for
+//! drawing and motion.
 use super::*;
-use crate::ui::WrappedWindow;
-use crate::ui::visual_lines::{MODE, VisualLines, VisualPoint};
+use crate::ui::WindowRows;
+use crate::ui::visual_lines::{MODE, VisualLines, rows_are_not_lines};
 
 enum Change {
     Lines(isize),
@@ -10,13 +12,11 @@ enum Change {
 }
 
 impl<B: BufferTrait> EditorState<B> {
-    pub(crate) fn scroll_wrapped_window(
-        &self,
-        id: WindowId,
-        amount: isize,
-        page: bool,
-    ) -> Option<bool> {
-        self.change_wrapped_view(
+    /// Scrolls window ID by AMOUNT rows, or screenfuls with PAGE, and returns
+    /// whether it moved; `None` when its rows are its lines, which
+    /// [`Windows::scroll_by`] counts.
+    pub(crate) fn scroll_rows(&self, id: WindowId, amount: isize, page: bool) -> Option<bool> {
+        self.change_rows(
             id,
             if page {
                 Change::Pages(amount)
@@ -26,30 +26,24 @@ impl<B: BufferTrait> EditorState<B> {
         )
     }
 
-    pub(crate) fn recenter_wrapped_window(&self, id: WindowId, position: f64) -> Option<bool> {
-        self.change_wrapped_view(id, Change::Recenter(position))
+    /// Scrolls window ID so that point's row sits POSITION of the way down it,
+    /// as [`Self::scroll_rows`] does.
+    pub(crate) fn recenter_rows(&self, id: WindowId, position: f64) -> Option<bool> {
+        self.change_rows(id, Change::Recenter(position))
     }
 
-    fn change_wrapped_view(&self, id: WindowId, change: Change) -> Option<bool> {
+    fn change_rows(&self, id: WindowId, change: Change) -> Option<bool> {
         let (win, focused) =
             self.windows(|windows| (windows.root().window(id).cloned(), windows.focused() == id));
         let win = win?;
-        let width = win.rect.width.saturating_sub(win.gutter_width).max(1);
+        let (width, tab_width) = win.composed_for();
         let height = win.text_height.max(1);
-        let tab_width = win
-            .wrap
-            .as_ref()
-            .map_or(layout::DEFAULT_TAB_WIDTH, |wrap| wrap.tab_width);
         let result = self.with_buffer_mut(&win.buffer_name, |buf| {
-            if !buf.minor_mode_enabled(MODE) {
+            if !rows_are_not_lines(buf) {
                 return None;
             }
-            let visual = VisualLines::new(&buf.text, &buf.virtual_text, width, tab_width)
-                .within(crate::ui::Visibility::of(buf));
-            let old = visual.normalize(VisualPoint {
-                line: win.scroll_y,
-                row: win.wrap.as_ref().map_or(0, |wrap| wrap.row),
-            });
+            let visual = VisualLines::of(&win, buf, width, tab_width);
+            let old = visual.normalize(win.top());
             let (line, column) = buf.text.cursor_pos();
             let (point, screen) = visual.position(line, column);
             let rows = height.saturating_sub(1).min(isize::MAX as usize) as isize;
@@ -68,20 +62,7 @@ impl<B: BufferTrait> EditorState<B> {
             };
             let layout = visual.compose(top, height);
             let target = if focused && !matches!(change, Change::Recenter(_)) {
-                let bottom = visual.advance(top, rows);
-                let row = if point < top {
-                    Some(top)
-                } else if point > bottom {
-                    Some(bottom)
-                } else {
-                    None
-                };
-                row.and_then(|at| {
-                    visual
-                        .line(at.line)
-                        .get(at.row)
-                        .map(|row| (at.line, row.to_buffer(screen)))
-                })
+                layout.nearest_to((line, column), screen)
             } else {
                 None
             };
@@ -94,14 +75,17 @@ impl<B: BufferTrait> EditorState<B> {
                 buf.version,
                 buf.text.cursor_pos_1d(),
                 old != top,
+                buf.minor_mode_enabled(MODE),
             ))
         })??;
-        let (top, layout, version, point, changed) = result;
+        let (top, layout, version, point, changed, wraps) = result;
         self.windows_mut(|windows| {
             if let Some(win) = windows.root_mut().window_mut(id) {
                 win.scroll_y = top.line;
-                win.scroll_x = 0;
-                win.wrap = Some(WrappedWindow {
+                if wraps {
+                    win.scroll_x = 0;
+                }
+                win.rows = Some(WindowRows {
                     row: top.row,
                     layout,
                     width,

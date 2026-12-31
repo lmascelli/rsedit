@@ -229,7 +229,7 @@ mod tests {
                     buf.text.cursor_pos_1d(),
                     buf.overlays
                         .iter()
-                        .map(|overlay| (overlay.start, overlay.end, overlay.style))
+                        .map(|overlay| (overlay.start, overlay.end, overlay.look.style))
                         .collect::<Vec<_>>(),
                 )
             })

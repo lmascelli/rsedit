@@ -68,8 +68,9 @@ WHAT YOU ARE GIVEN
                     given to you as an error, and the program is stopped.
 
     The standard error is always cut into lines, whatever FORM is. Bytes
-    that are not UTF-8 become a replacement character; a character cut in
-    two between two reads arrives whole.
+    that are not UTF-8 become a replacement character, unless :coding says
+    otherwise (see BYTES THAT ARE NOT UTF-8); a character cut in two
+    between two reads arrives whole.
 
 ITS ERRORS AND ITS ENVIRONMENT
     With :errors merged, what the program writes to its standard error
@@ -92,6 +93,37 @@ ITS ERRORS AND ITS ENVIRONMENT
     page says. :query nil keeps it out of that question: for a program a
     module runs for itself and starts again when it is needed, as the
     language servers are.
+
+BYTES THAT ARE NOT UTF-8
+    What a program prints is read as UTF-8, and what `process-send' writes
+    is written so. :coding says another coding for both: windows-1252,
+    which gives each of the 256 bytes a character of its own. So what is
+    read in it is never changed, whatever it is -- an old text, a patch
+    of one, a file that is not text -- and what is written back as it was
+    read is the same bytes:
+
+        (process-start 'patch "git" '("apply" "--cached" "-") 'my-show
+                       nil :coding 'windows-1252)
+
+    A byte is not a letter: in windows-1252 the UTF-8 of é reads as two
+    characters. Ask for it where the bytes matter, and for UTF-8 where a
+    person reads. A string with a character windows-1252 has no byte for
+    is refused as an error, and none of it is written. The standard error
+    is read as UTF-8 in any case.
+
+PASSWORDS AND OTHER QUESTIONS
+    git, ssh and sudo ask their questions at the terminal, and a program
+    the editor runs has none. With :askpass t they ask at the editor's
+    prompt instead, as the connections to other machines do: a password or
+    a passphrase is typed without being shown, a user's name is typed as
+    any answer is, and whether to trust the key of a host is a yes or a
+    no. The `passwords' page says what is kept of them.
+
+        (process-start 'fetch "git" '("fetch") 'my-show nil :askpass t)
+
+    What the program runs in its turn asks the same way, as the ssh git
+    starts does. sudo asks so only when run as sudo -A. A closed prompt is
+    a refusal, and the program gives up as it does when it cannot ask.
 
 WHEN YOU ARE GIVEN IT
     Never in the middle of a command: FUNCTION is called between one
@@ -166,9 +198,14 @@ LIMITS
     The program has no terminal, even when the editor runs in one: one
     that asks at the terminal, for a password or to take it over as an
     interactive shell does, is told there is none, and goes on without it
-    or gives up. It never takes the terminal the editor draws on. One
-    that reads a password from its input is given it, unseen, by
+    or gives up. It never takes the terminal the editor draws on. git,
+    ssh and sudo can ask at the prompt, with :askpass, and a program that
+    reads a password from its input is given it, unseen, by
     `process-send-password': see `passwords'.
+
+    :askpass is for programs on this machine: on another it does nothing,
+    since what carries the questions is not there. An rsedit started by a
+    program that has it takes itself for that carrier, and does not open.
 
     A daemon the program starts leaves its process group, and is not
     stopped with it.

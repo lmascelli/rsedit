@@ -3,19 +3,40 @@
 //! divides its rectangle.
 //!
 //! Design: `doc/architettura-editor.typ, <finestre>`.
-use super::layout::Layout;
+use super::layout::{DEFAULT_TAB_WIDTH, Layout};
+use super::text_scale::scaled_cells;
+use super::visual_lines::VisualPoint;
 use crate::ELispExp;
 use crate::buffer::BufferTrait;
 
-/// A wrapped window's continuation at the top and the rows it last drew.
-/// Cached rows let the mouse use precisely the mapping that was displayed.
+/// The rows of a window that shows more than a row to a line: one that wraps
+/// its lines, or with rows of virtual text among them.
 #[derive(Clone, Debug, PartialEq)]
-pub struct WrappedWindow {
+pub struct WindowRows {
+    /// Which of the rows of the line at [`Window::scroll_y`] is at the top.
     pub row: usize,
+    /// The rows last drawn, kept so that the mouse uses precisely the mapping
+    /// that was displayed.
     pub layout: Layout,
+    /// What they were composed for: the cells of the window, those a Tab
+    /// reaches to, and the version of the text.
     pub width: usize,
     pub tab_width: usize,
     pub version: u64,
+}
+
+/// A window's place among those that scroll together: see
+/// [`crate::ui::scroll_groups`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScrollGroup {
+    /// What the windows of one group have in common.
+    pub name: String,
+    /// The buffer the window showed when it joined: while it shows another,
+    /// it scrolls on its own.
+    pub buffer: String,
+    /// The row and the column at its corner when the group last scrolled:
+    /// a window found anywhere else is the one that has moved.
+    pub settled: Option<(usize, usize)>,
 }
 
 /// Which way a split divides its rectangle.
@@ -104,13 +125,19 @@ pub struct Window {
     /// The first column and the first line it shows.
     pub scroll_x: usize,
     pub scroll_y: usize,
-    pub wrap: Option<WrappedWindow>,
+
+    /// Its rows, where they are more than its lines, one each: `None` in any
+    /// other window.
+    pub rows: Option<WindowRows>,
 
     /// The line each row showed when the last frame was composed, where the
     /// rows are not the lines from `scroll_y` on, one a row: where closed
     /// folds hide lines among them. Empty otherwise, and in a window that
-    /// wraps, whose rows `wrap` keeps. What a click's line is read from.
+    /// has [`Self::rows`]. What a click's line is read from.
     pub row_lines: Vec<usize>,
+
+    /// The windows it scrolls with, if any.
+    pub scroll_group: Option<ScrollGroup>,
 
     /// How many rows of text it had when the last frame was composed, or 0
     /// if it has never been on screen: what a screenful is to a scrolling
@@ -184,7 +211,7 @@ impl Window {
         }
         self.scroll_x = 0;
         self.scroll_y = 0;
-        self.wrap = None;
+        self.rows = None;
         self.row_lines = Vec::new();
         self.point = None;
         self.followed = None;
@@ -199,8 +226,9 @@ impl Window {
             buffer_name: buffer_name.to_string(),
             scroll_x: 0,
             scroll_y: 0,
-            wrap: None,
+            rows: None,
             row_lines: Vec::new(),
+            scroll_group: None,
             text_height: 0,
             text_frame_rows: 0,
             scale: 1.0,
@@ -219,6 +247,35 @@ impl Window {
         self.prompt.is_some()
     }
 
+    /// Returns the row at its top: the line it starts at, and which of the
+    /// line's rows.
+    pub fn top(&self) -> VisualPoint {
+        VisualPoint {
+            line: self.scroll_y,
+            row: self.rows.as_ref().map_or(0, |rows| rows.row),
+        }
+    }
+
+    /// Returns how many of its own cells its text has across, and how many a
+    /// Tab reaches to: what the last frame composed it for.
+    pub fn composed_for(&self) -> (usize, usize) {
+        match &self.rows {
+            Some(rows) => (rows.width, rows.tab_width),
+            None => {
+                let width = self.rect.width.saturating_sub(self.gutter_width);
+                (scaled_cells(width, self.scale).max(1), DEFAULT_TAB_WIDTH)
+            }
+        }
+    }
+
+    /// Returns the windows it scrolls with now: the group it is in, while it
+    /// shows the buffer it joined with.
+    pub fn active_group(&self) -> Option<&ScrollGroup> {
+        self.scroll_group
+            .as_ref()
+            .filter(|group| group.buffer == self.buffer_name)
+    }
+
     /// Returns the most recent buffer of the history that KEEP accepts.
     pub fn previous_buffer(&self, keep: impl Fn(&str) -> bool) -> Option<&str> {
         self.history
@@ -232,6 +289,11 @@ impl Window {
     pub fn rename_buffer(&mut self, old: &str, new: &str) {
         if self.buffer_name == old {
             new.clone_into(&mut self.buffer_name);
+        }
+        if let Some(group) = &mut self.scroll_group
+            && group.buffer == old
+        {
+            new.clone_into(&mut group.buffer);
         }
         if self.history.iter().any(|name| name == old) {
             // A name left by a buffer gone some other way than closing would

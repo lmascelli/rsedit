@@ -49,11 +49,13 @@ THE MINOR MODES THAT SHIP
 
         auto-fill-mode              breaks lines as you type   filling
         auto-revert-mode          * reads a changed file again files
+        conflicts-mode            ! keeps one of two versions  conflicts
         display-line-numbers-mode   numbers the lines          visual-aids
         electric-indent-mode      * indents as you type        indentation
         electric-pair-mode        - closes brackets and quotes pairs
         eldoc-mode                  says what a call takes     code-inspection
         findings-mode             * shows what a build found   findings
+        git-changes-mode          * marks what is not committed git-changes
         hl-line-mode                lights the line you are on visual-aids
         lsp-mode                    talks to a language server lsp
         overwrite-mode              types over what is there   editing
@@ -67,9 +69,10 @@ THE MINOR MODES THAT SHIP
         whitespace-mode           * shows blanks at line ends  visual-aids
         whitespace-cleanup-mode     removes them on saving     visual-aids
 
-    Those with * are on in every buffer from the start; the one with -
-    in plain text and in Rust, until you ask for it elsewhere. The others
-    are off until you turn them on.
+    Those with * are on in every buffer from the start, git-changes-mode
+    in the files of a git repository; the one with - in plain text and in
+    Rust, until you ask for it elsewhere; the one with ! in a file where a
+    merge has left a conflict. The others are off until you turn them on.
 
 ON FROM THE START
     To have a minor mode on whenever a file of some language is opened,
@@ -89,8 +92,8 @@ ON FROM THE START
         (global-hl-line-mode 1)
 
     Those that start on do so through theirs: global-show-paren-mode,
-    global-whitespace-mode, global-auto-revert-mode and
-    global-findings-mode. So
+    global-whitespace-mode, global-auto-revert-mode, global-findings-mode
+    and global-git-changes-mode. So
 
         (global-show-paren-mode -1)
 

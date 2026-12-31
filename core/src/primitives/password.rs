@@ -2,18 +2,19 @@
 //! answer is never in its buffer and hands it to a callback; the commands
 //! that type and edit it there; `process-send-password`, which writes the
 //! answer to a process without making a string of it; the cache, Emacs'
-//! `password-read' and its company; and the questions ssh asks, asked here
-//! and answered to its helper. What is kept, and how the buffer shows it, is
-//! [`crate::feature::password`].
+//! `password-read' and its company; and the questions of ssh, git and sudo,
+//! asked here and answered to their helper. What is kept, and how the buffer
+//! shows it, is [`crate::feature::password`].
 //!
 //! Design: `doc/architettura-editor.typ, <password>`.
 use super::*;
+use crate::buffer::coding::Coding;
 use crate::editor::processes::Form;
 use crate::feature::minibuffer::PROMPT_BUFFER;
 use crate::feature::password::{
     self, Answer, CONFIRM_PROMPT, NOT_REPEATED, PROMPT_DATA, PasswordPrompt, Request, Secret,
 };
-use crate::host::remote::askpass::{Kind, Question, cache_key as ssh_cache_key};
+use crate::host::remote::askpass::{Kind, Question, cache_key as asked_cache_key};
 use risp::call_callable;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -410,8 +411,11 @@ fn deliver<B: BufferTrait>(
             on_sent,
         } => {
             let sent = ctx.dialogue(process).is_some_and(|dialogue| {
-                let mut body = typed.bytes_with(newline);
-                let bytes = match dialogue.exchange.form() {
+                let reading = dialogue.exchange.reading();
+                let Some(mut body) = typed.bytes_with(newline, reading.coding) else {
+                    return false;
+                };
+                let bytes = match reading.form {
                     Form::Messages => {
                         let mut framed =
                             format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
@@ -439,11 +443,11 @@ fn deliver<B: BufferTrait>(
             if let Some(key) = cache_key {
                 add_to_cache(ctx, env, key, typed.duplicate());
             }
-            let mut answer = typed.bytes_with("");
+            let mut answer = typed.bytes_with("", Coding::Utf8).unwrap_or_default();
             let sent = take(question).is_some_and(|question| question.answer(&answer));
             password::wipe_bytes(&mut answer);
             if !sent {
-                ctx.set_echo_message("ssh is not asking any more: the password did not go");
+                ctx.set_echo_message(NOT_ASKING);
             }
         }
     }
@@ -451,8 +455,14 @@ fn deliver<B: BufferTrait>(
 }
 
 // ---------------------------------------------------------------------------
-// The questions ssh asks
+// The questions of ssh, git and sudo
 // ---------------------------------------------------------------------------
+
+/// Said when an answer comes too late.
+const NOT_ASKING: &str = "Nothing is asking any more: the answer did not go";
+
+/// The history the names given to git are kept in.
+const NAME_HISTORY: &str = "askpass-name";
 
 /// How often a question that waits for another prompt to close looks again.
 const WAIT_SLICE: Duration = Duration::from_millis(100);
@@ -461,7 +471,7 @@ const WAIT_SLICE: Duration = Duration::from_millis(100);
 /// own, so that two questions waiting are both asked.
 static WAITS: AtomicU64 = AtomicU64::new(1);
 
-/// A question ssh asked, kept for whichever of its answers comes first.
+/// A question, kept for whichever of its answers comes first.
 type Asked = Arc<Mutex<Option<Question>>>;
 
 /// Takes the question ASKED keeps, if no answer has taken it yet.
@@ -475,12 +485,12 @@ fn prompt_open<B: BufferTrait>(ctx: &EditorState<B>) -> bool {
 }
 
 /// Returns the function a callback owed for QUESTION calls: it asks it.
-pub(crate) fn ssh_question<B: BufferTrait>(question: Question) -> ELispExp<B> {
+pub(crate) fn asked<B: BufferTrait>(question: Question) -> ELispExp<B> {
     let asked: Asked = Arc::new(Mutex::new(Some(question)));
     ELispExp::native(
         move |_, env, ctx| {
             if let Some(question) = take(&asked) {
-                ask_ssh(ctx, &env, question)?;
+                ask(ctx, &env, question)?;
             }
             Ok(ELispExp::nil())
         },
@@ -488,20 +498,34 @@ pub(crate) fn ssh_question<B: BufferTrait>(question: Question) -> ELispExp<B> {
     )
 }
 
-/// Asks QUESTION, one ssh asked: a secret at `read-passwd`'s prompt, its
-/// bytes written to the helper, or the password the cache keeps for the
-/// machine; whether to go on with `yes-or-no`, the question whole; a message
-/// in the echo area. While another prompt is open, says so and asks once it
-/// has closed.
-fn ask_ssh<B: BufferTrait>(
+/// Returns the function that refuses the question ASKED keeps: what closing
+/// its prompt calls.
+fn refusing<B: BufferTrait>(asked: Asked) -> ELispExp<B> {
+    ELispExp::native(
+        move |_, _, _| {
+            if let Some(question) = take(&asked) {
+                question.refuse();
+            }
+            Ok(ELispExp::nil())
+        },
+        None,
+    )
+}
+
+/// Asks QUESTION: a secret at `read-passwd`'s prompt, its bytes written to
+/// the helper, or the password the cache keeps for the machine; a name at
+/// an ordinary prompt; whether to go on with `yes-or-no`, the question whole;
+/// a message in the echo area. While another prompt is open, says so and asks
+/// once it has closed.
+fn ask<B: BufferTrait>(
     ctx: &EditorState<B>,
     env: &Arc<Env<EditorState<B>>>,
     question: Question,
 ) -> Result<(), Failure<B>> {
     if prompt_open(ctx) {
         ctx.set_echo_message(&format!(
-            "ssh {} asks a question once this prompt is closed",
-            question.machine
+            "{} asks a question once this prompt is closed",
+            question.asker
         ));
         let name = format!("askpass-wait-{}", WAITS.fetch_add(1, Ordering::Relaxed));
         let waiting = name.clone();
@@ -509,15 +533,15 @@ fn ask_ssh<B: BufferTrait>(
             while prompt_open(state) && !stop.is_cancelled() {
                 std::thread::sleep(WAIT_SLICE);
             }
-            state.owe_callback(&waiting, id, ssh_question(question), Vec::new());
+            state.owe_callback(&waiting, id, asked(question), Vec::new());
         });
         return Ok(());
     }
     match question.kind {
         Kind::Message => {
             ctx.set_echo_message(&format!(
-                "ssh {}: {}",
-                question.machine,
+                "{}: {}",
+                question.asker,
                 question.text.trim_end()
             ));
             question.answer(b"");
@@ -535,19 +559,41 @@ fn ask_ssh<B: BufferTrait>(
                 },
                 None,
             );
-            let on_no = ELispExp::native(
-                move |_, _, _| {
-                    if let Some(question) = take(&no) {
-                        question.refuse();
+            super::ask::yes_or_no(
+                &[ELispExp::string(prompt), on_yes, refusing(no)],
+                env.clone(),
+                ctx,
+            )?;
+        }
+        Kind::Name => {
+            let prompt = question.text.clone();
+            let asked: Asked = Arc::new(Mutex::new(Some(question)));
+            let refused = Arc::clone(&asked);
+            let on_confirm = ELispExp::native(
+                move |args, _, ctx: &EditorState<B>| {
+                    let name = args::text(args.first())?;
+                    if !take(&asked).is_some_and(|question| question.answer(name.as_bytes())) {
+                        ctx.set_echo_message(NOT_ASKING);
                     }
                     Ok(ELispExp::nil())
                 },
                 None,
             );
-            super::ask::yes_or_no(&[ELispExp::string(prompt), on_yes, on_no], env.clone(), ctx)?;
+            super::minibuffer::minibuffer_read(
+                &[
+                    ELispExp::string(prompt),
+                    on_confirm,
+                    ELispExp::nil(),
+                    refusing(refused),
+                    ELispExp::nil(),
+                    ELispExp::string(NAME_HISTORY.to_string()),
+                ],
+                env.clone(),
+                ctx,
+            )?;
         }
         Kind::Secret => {
-            let key = ssh_cache_key(&question.text, &question.machine);
+            let key = asked_cache_key(&question.text, &question.asker);
             if let Some(key) = &key
                 && let Some(mut cached) = from_cache(ctx, env, key)
             {
@@ -562,15 +608,7 @@ fn ask_ssh<B: BufferTrait>(
                 prompt,
                 confirm: false,
                 default: None,
-                on_cancel: ELispExp::native(
-                    move |_, _, _| {
-                        if let Some(question) = take(&refused) {
-                            question.refuse();
-                        }
-                        Ok(ELispExp::nil())
-                    },
-                    None,
-                ),
+                on_cancel: refusing(refused),
                 answer: Answer::Reply {
                     question: asked,
                     cache_key: key,

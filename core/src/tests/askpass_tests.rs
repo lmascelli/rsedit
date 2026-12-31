@@ -1,10 +1,11 @@
-//! The questions ssh asks, through the editor: the helper's exchange on the
-//! socket of the thread `askpass`, or on its named pipe on Windows, answered
-//! by the test; the texts of OpenSSH
-//! 9.6 told apart; a question become a callback owed and asked at
-//! `read-passwd`'s prompt, at `yes-or-no`'s, or in the echo area, and asked
-//! only once another prompt has closed; and the cache, which keeps a password
-//! for its machine and never a passphrase or a code.
+//! The questions of ssh, git and sudo, through the editor: the helper's
+//! exchange on the socket of the thread `askpass`, or on its named pipe on
+//! Windows, answered by the test; the texts of OpenSSH 9.6, git and sudo told
+//! apart; a question become a callback owed and asked at `read-passwd`'s
+//! prompt, at an ordinary one, at `yes-or-no`'s, or in the echo area, and
+//! asked only once another prompt has closed; the cache, which keeps a
+//! password for its machine and never a passphrase or a code, nor what a
+//! process asks for; and a program `process-start` runs, told where to ask.
 //!
 //! Design: `doc/architettura-editor.typ, <remoto-askpass>`.
 #[cfg(all(test, any(unix, windows)))]
@@ -13,10 +14,10 @@ mod tests {
     use crate::editor::{EditorState, create_global_env};
     use crate::feature::minibuffer::PROMPT_BUFFER;
     use crate::feature::password::PASSWORD_MODE;
-    use crate::host::remote::askpass::{Bridge, Kind, Question, ask, cache_key, classify};
+    use crate::host::remote::askpass::{Asker, Bridge, Kind, Question, ask, cache_key, classify};
     use crate::host::remote::connection::Body;
     use crate::input::{KeyCode, KeyEvent, parse_key_sequence};
-    use crate::primitives::password::ssh_question;
+    use crate::primitives::password::asked as callback;
     use crate::work::Stop;
     use risp::{Env, LispExp, Parser, call_callable, eval};
     use std::io::Write;
@@ -44,6 +45,19 @@ mod tests {
     const CODE: &str = "(leo@machine.example) Verification code: ";
 
     const MACHINE: &str = "leo@machine.example";
+
+    /// What git asks before an https fetch, and sudo.
+    const GIT_NAME: &str = "Username for 'https://machine.example': ";
+    const GIT_PASSWORD: &str = "Password for 'https://leo@machine.example': ";
+    const SUDO: &str = "[sudo] password for leo: ";
+
+    fn machine() -> Asker {
+        Asker::Machine(MACHINE.to_string())
+    }
+
+    fn process() -> Asker {
+        Asker::Process("git-fetch".to_string())
+    }
 
     /// A directory of the test's own, `0700` as the runtime directory is,
     /// removed when it goes.
@@ -106,12 +120,12 @@ mod tests {
     fn answering(seen: mpsc::Sender<(String, String, Kind)>) -> impl Fn(Question) + Send + 'static {
         move |question: Question| {
             let _ = seen.send((
-                question.machine.clone(),
+                question.asker.written(),
                 question.text.clone(),
                 question.kind,
             ));
             match question.kind {
-                Kind::Secret => {
+                Kind::Secret | Kind::Name => {
                     question.answer(b"hunter2");
                 }
                 Kind::YesNo => question.refuse(),
@@ -142,15 +156,19 @@ mod tests {
         }
     }
 
-    /// The question MACHINE asks with TEXT, PROMPT its `SSH_ASKPASS_PROMPT`,
+    /// The question ASKER asks with TEXT, PROMPT its `SSH_ASKPASS_PROMPT`,
     /// and what its helper will be handed.
-    fn question(text: &str, prompt: &str) -> (Question, Reply) {
+    fn question_of(asker: Asker, text: &str, prompt: &str) -> (Question, Reply) {
         let reply = Reply::default();
         let kind = classify(text, prompt);
         (
-            Question::new(MACHINE, text, kind, Box::new(reply.clone())),
+            Question::new(asker, text, kind, Box::new(reply.clone())),
             reply,
         )
+    }
+
+    fn question(text: &str, prompt: &str) -> (Question, Reply) {
+        question_of(machine(), text, prompt)
     }
 
     fn run(src: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) -> LispExp<Ctx> {
@@ -178,7 +196,7 @@ mod tests {
 
     /// Makes the call the thread `askpass` owes for QUESTION.
     fn asked(question: Question, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
-        call_callable(&ssh_question(question), &[], env.clone(), ctx).expect("asked");
+        call_callable(&callback(question), &[], env.clone(), ctx).expect("asked");
     }
 
     fn press(keys: &str, env: &Arc<Env<Ctx>>, ctx: &Ctx) {
@@ -292,14 +310,114 @@ mod tests {
     }
 
     #[test]
+    fn the_name_git_asks_for_is_told_apart_from_the_passwords() {
+        assert_eq!(classify(GIT_NAME, ""), Kind::Name);
+        assert_eq!(classify(GIT_PASSWORD, ""), Kind::Secret);
+        assert_eq!(classify(SUDO, ""), Kind::Secret);
+    }
+
+    #[test]
+    fn an_asker_is_read_back_as_it_was_written() {
+        for asker in [machine(), process()] {
+            assert_eq!(Asker::read(&asker.written()), asker);
+        }
+        assert_eq!(machine().to_string(), format!("ssh {MACHINE}"));
+        assert_eq!(process().to_string(), "git-fetch");
+    }
+
+    #[test]
     fn only_a_password_has_a_key_in_the_cache_never_a_passphrase_or_a_code() {
         assert_eq!(
-            cache_key(PASSWORD, MACHINE).as_deref(),
+            cache_key(PASSWORD, &machine()).as_deref(),
             Some("ssh:leo@machine.example")
         );
         for text in [PASSPHRASE, CODE, HOST_KEY, TYPE_AGAIN] {
-            assert_eq!(cache_key(text, MACHINE), None, "{text}");
+            assert_eq!(cache_key(text, &machine()), None, "{text}");
         }
+        for text in [PASSWORD, GIT_PASSWORD, SUDO] {
+            assert_eq!(cache_key(text, &process()), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_name_git_logs_in_under_is_typed_where_it_shows() {
+        let (ctx, env) = editor();
+        let (asking, reply) = question_of(process(), GIT_NAME, "");
+        asked(asking, &env, &ctx);
+        assert_ne!(prompt_mode(&ctx).as_deref(), Some(PASSWORD_MODE));
+        type_in("leo", &env, &ctx);
+        let typed = ctx.with_buffer(PROMPT_BUFFER, |buf| buf.text.to_string());
+        assert_eq!(typed.as_deref(), Some("leo"));
+        press("<ret>", &env, &ctx);
+        assert_eq!(reply.bytes(), answered("leo"));
+
+        let (asking, reply) = question_of(process(), GIT_NAME, "");
+        asked(asking, &env, &ctx);
+        press("C-g", &env, &ctx);
+        assert_eq!(prompt_mode(&ctx), None);
+        assert_eq!(reply.bytes(), vec![0], "a closed prompt is a refusal");
+    }
+
+    #[test]
+    fn what_a_process_is_given_is_asked_for_each_time() {
+        let (ctx, env) = editor();
+        for text in [GIT_PASSWORD, SUDO, PASSWORD] {
+            let (asking, reply) = question_of(process(), text, "");
+            asked(asking, &env, &ctx);
+            assert_eq!(prompt_mode(&ctx).as_deref(), Some(PASSWORD_MODE), "{text}");
+            type_in("hunter2", &env, &ctx);
+            press("<ret>", &env, &ctx);
+            assert_eq!(reply.bytes(), answered("hunter2"));
+            assert!(ctx.passwords_mut(|cache| cache.is_empty()), "{text}");
+        }
+    }
+
+    /// The program prints where it was told to ask, and the test asks there
+    /// as the helper would.
+    #[test]
+    #[cfg(unix)]
+    fn a_program_started_with_askpass_asks_at_the_prompt_as_its_process() {
+        let (ctx, env) = editor();
+        run(
+            r#"(defvar told nil)
+               (defun keep (name kind value) (if (eq kind 'output) (setq told value)))
+               (process-start 'pull "/bin/sh"
+                              '("-c" "echo \"$RSEDIT_ASKPASS|$RSEDIT_ASKPASS_FOR|$SSH_ASKPASS_REQUIRE|$GIT_ASKPASS|$SUDO_ASKPASS|$SSH_ASKPASS\"")
+                              'keep nil :askpass t :environment '("SUDO_ASKPASS=mine"))"#,
+            &env,
+            &ctx,
+        );
+        let deadline = Instant::now() + DEADLINE;
+        let told = loop {
+            assert!(Instant::now() < deadline, "the program said nothing");
+            ctx.tick(&env);
+            if let LispExp::String(told) = run("told", &env, &ctx) {
+                break told.to_string();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let helper = std::env::current_exe().unwrap();
+        let helper = helper.to_string_lossy();
+        let fields: Vec<&str> = told.split('|').collect();
+        assert_eq!(
+            fields[1..],
+            ["process:pull", "force", &helper, "mine", &helper],
+            "its own variables go over the editor's"
+        );
+        let socket = PathBuf::from(fields[0]);
+        let helper = std::thread::spawn(move || ask(&socket, "process:pull", "", GIT_PASSWORD));
+        while prompt_mode(&ctx).as_deref() != Some(PASSWORD_MODE) {
+            assert!(Instant::now() < deadline, "the question was never asked");
+            ctx.tick(&env);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        type_in("hunter2", &env, &ctx);
+        press("<ret>", &env, &ctx);
+        assert_eq!(
+            helper.join().unwrap().expect("asked").as_deref(),
+            Some(&b"hunter2"[..])
+        );
+        ctx.shutdown(DEADLINE);
     }
 
     #[test]

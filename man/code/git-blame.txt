@@ -1,0 +1,131 @@
+NAME
+    git-blame - which commit each line of a file is from
+
+SYNOPSIS
+    (git-blame)
+    (git-blame-refresh)
+    (git-blame-quit)
+
+    (git-blame-next)
+    (git-blame-previous)
+    (git-blame-next-same)
+    (git-blame-previous-same)
+
+    (git-blame-show)
+    (git-blame-show-beside)
+    (git-blame-before)
+    (git-blame-copy-hash &optional REFERENCE)
+
+    git-blame-options
+
+DESCRIPTION
+    Who wrote this line, when, and why? In a file of a repository
+
+        C-x v g
+
+    puts a heading over each group of lines that are from the same commit:
+    its hash, the day it was made, who made it, and its subject.
+
+        7acc121 2026-01-01 Ada Rossi  First commit
+        fn main() {
+        d7bbdc6 2026-04-01 Ada Rossi  Two is better
+            let a = 2;
+        7acc121 2026-01-01 Ada Rossi  First commit
+            println!("{}", a);
+        }
+
+    The headings are not in the text, which stays as it is. Lines that are
+    in no commit, whether the file is saved or not, are under "Not committed
+    yet".
+
+    With a region git is asked only about the lines it is over, which is
+    also quicker in a long file with a long history. An empty heading says
+    where they end.
+
+    It is for the files as they are now, and for a version of one too: what
+    C-x v ~ opens, or Return on a line of a commit (see git-diff).
+
+WHILE IT IS ON
+    Until q, or C-x v g again, the text cannot be changed and letters are
+    commands:
+
+        n  p            go to the next heading, and to the one before
+        N  P            the same, over the lines of this commit only
+        <ret>           show the commit of this line: why it was made, and
+                        what else it changed, with point on this line there
+        o               show it in the window beside, and stay here
+        b               show the file as it was before that commit
+        w               copy its hash; after C-u, how a message speaks of
+                        it: d7bbdc6 (Two is better, 2026-04-01)
+        g               ask git again
+        q               take the headings away
+
+    What moves point and what searches is as always. C-x C-q, which has the
+    text changed again, takes the headings away too. After a commit, or when
+    the file is read again, they are put up anew.
+
+    On a line not committed yet <ret> shows what the file has different from
+    the last commit, and b the file as that commit has it.
+
+FURTHER BACK
+    The last commit that touched a line is often not the one you look for:
+    it has only renamed something in it. b goes past it. It opens the file
+    as it was before that commit, under the name it had then, with point
+    where the line was, and with headings of its own; there b goes back
+    again, and q closes it and comes back to the one after.
+
+    Commits that only move or indent can be passed over from the start:
+
+        (setq git-blame-options '("-w" "-M"))
+
+    in init.lisp has "-w" for those that changed only the blanks of a line,
+    and "-M" for those that moved it from elsewhere in the file; "-C" looks
+    for it in the other files they changed as well. Each takes git longer.
+
+    A repository may also have a file with the hashes of the commits not to
+    be counted, those that have only put its files in another format. Git
+    reads it once you have said where it is, here for .git-ignore-revs: with
+    ! in a view of the repository, or in a terminal,
+
+        git config blame.ignoreRevsFile .git-ignore-revs
+
+LIMITS
+    Git looks through the history for a while when it is long, and the
+    headings come when it has done: q gives it up. For a file of tens of
+    thousands of lines it may print more than is read here, which is said:
+    the region asks about a part of it.
+
+EXAMPLES
+    A key for the paragraph point is in, and nothing else:
+
+        (defcommand my-blame-paragraph () nil
+          "Say who wrote the lines of this paragraph."
+          (forward-paragraph)
+          (set-mark (point))
+          (backward-paragraph)
+          (git-blame))
+        (define-key nil "<f7>" 'my-blame-paragraph)
+
+    Headings that are seen more:
+
+        (set-face 'git-blame "black" "yellow")
+
+KEYS
+    C-x v g                 git-blame
+
+KEYS IN GIT BLAME MODE
+    n                       git-blame-next
+    p                       git-blame-previous
+    N                       git-blame-next-same
+    P                       git-blame-previous-same
+    <ret>                   git-blame-show
+    o                       git-blame-show-beside
+    <space>                 git-blame-show-beside
+    b                       git-blame-before
+    w                       git-blame-copy-hash
+    g                       git-blame-refresh
+    ?                       describe-mode
+    q                       git-blame-quit
+
+SEE ALSO
+    git, git-diff, git-log, git-changes

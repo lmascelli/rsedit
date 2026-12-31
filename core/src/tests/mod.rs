@@ -24,11 +24,15 @@ mod coding_tests;
 mod command_loop_tests;
 mod command_test;
 mod comment_tests;
+mod compare_mode_tests;
+mod compare_tests;
 mod compile_tests;
 mod completion_at_point_tests;
 mod completion_cost_tests;
 mod completion_tests;
 mod completion_ui_tests;
+#[cfg(unix)]
+mod conflicts_tests;
 mod connection_tests;
 mod dangling_window_tests;
 mod deadlock_tests;
@@ -36,6 +40,7 @@ mod debug_lisp_tests;
 mod delete_trailing_tests;
 mod deletion_tests;
 mod dialog_tests;
+mod diff_tests;
 mod dired_sidebar_tests;
 mod dired_tests;
 mod distributed_mode_role_tests;
@@ -66,6 +71,22 @@ mod fuel_tests;
 mod functions_page_tests;
 mod fuzzy_tests;
 mod gap_buffer_tests;
+#[cfg(unix)]
+mod git_blame_tests;
+#[cfg(unix)]
+mod git_branch_tests;
+#[cfg(unix)]
+mod git_changes_tests;
+#[cfg(unix)]
+mod git_commit_tests;
+#[cfg(unix)]
+mod git_diff_tests;
+#[cfg(unix)]
+mod git_log_tests;
+#[cfg(unix)]
+pub(crate) mod git_support;
+#[cfg(unix)]
+mod git_tests;
 mod guide_tests;
 mod help_lisp_tests;
 mod help_tests;
@@ -151,6 +172,7 @@ mod scan_cache_tests;
 mod scan_tests;
 mod screen_tests;
 mod scroll_conservatively_tests;
+mod scroll_group_tests;
 mod scroll_tests;
 mod sequences_tests;
 mod session_tests;
@@ -188,6 +210,7 @@ mod undo_tests;
 mod utf8_gap_buffer_tests;
 mod verb_tests;
 mod vim_tests;
+mod virtual_row_tests;
 mod virtual_text_tests;
 mod visual_line_tests;
 mod watcher_tests;

@@ -1,0 +1,316 @@
+NAME
+    diff - what two files have different, and patches, a change at a time
+
+SYNOPSIS
+    (diff OLD NEW)
+    (diff-buffers OLD NEW)
+    (diff-buffer-with-file)
+    (diff-directories OLD NEW)
+
+    (diff-hunk-next &optional N)
+    (diff-hunk-prev &optional N)
+    (diff-file-next &optional N)
+    (diff-file-prev &optional N)
+    (diff-goto-source &optional OTHER)
+    (diff-show-source &optional OTHER)
+
+    (diff-apply-hunk &optional REVERSE)
+    (diff-revert-hunk)
+    (diff-apply-buffer &optional REVERSE)
+    (diff-test-hunk &optional REVERSE)
+
+    (diff-split-hunk)
+    (diff-hunk-kill)
+    (diff-file-kill)
+    (diff-reverse-direction)
+    (diff-ignore-whitespace-hunk)
+    (diff-refine-hunk)
+    (diff-recount-hunks)
+
+    (diff-refresh)
+    (diff-more-context &optional N)
+    (diff-less-context &optional N)
+    (diff-cycle-space)
+    (diff-save-patch PATH)
+
+    (diff-directories-goto)
+    (diff-directories-patch)
+    (diff-directories-refresh)
+    (diff-directories-copy-to-new)
+    (diff-directories-copy-to-old)
+
+    (diff-text OLD NEW OLD-NAME NEW-NAME)
+    (diff-view NAME DIRECTORY REFRESH)
+    (diff-draw TEXT &optional SIDES)
+    (diff-replacements START END TEXT)
+    (diff-colour-lines MODE)
+
+    diff-context-lines
+    diff-ignore-space
+    diff-refine
+    diff-excluded-directories
+    diff-directories-buffer-name
+
+DESCRIPTION
+    C-c = and a letter compares two things and shows, beside what you were
+    looking at, what they have different:
+
+        C-c = f         two files
+        C-c = b         two buffers, as they are, saved or not
+        C-c = s         this buffer and its file: what saving would change
+        C-c = d         two directories
+
+    What you get is a patch, the text that makes one the other. Opening a
+    file whose name ends with .diff, .patch or .rej, one you were sent or
+    the output of git diff, shows the same. Either way each change in it is
+    something you can act on: put it into the file, or take it out, one at
+    a time and wherever its lines are now.
+
+READING A DIFF
+    The two names at the top are the old version and the new one. Under
+    them come the hunks, the places where the two are not the same:
+
+        --- a/src/main.rs
+        +++ b/src/main.rs
+        @@ -1,4 +1,5 @@
+         fn main() {
+        -    let a = 1;
+        +    let a = 2;
+             let b = 2;
+        +    log(a);
+             run(a);
+
+    A line with a - before it is only in the old version, one with a + only
+    in the new, and one with a blank is in both: it shows where the change
+    is. The header of a hunk says which lines it is about, -1,4 being four
+    lines from the first in the old version and +1,5 the five they are in
+    the new; after it comes the last line above that begins at the margin,
+    the function the change is in as a rule.
+
+    Where lines taken away have lines added after them, the words that
+    changed are marked in both. With `diff-refine' nil they are marked only
+    when you ask, with C-c C-b on a hunk.
+
+MOVING AROUND
+    In a comparison n and p go from hunk to hunk, and N and P from file to
+    file. A patch is a text you can edit, so there they take Meta: M-n, M-p,
+    M-N and M-P. From any other window, M-g n and M-g p go to the place of
+    each change in the file: see `searching'.
+
+    Return goes to the place of point's line in the file, in the window
+    beside; o shows it and stays in the diff. A line with a - leads to the
+    old version, any other to the new one, and with C-u before the key to
+    the other of the two. In a patch Return is C-c C-c.
+
+    e shows the file of point's line side by side in its two versions, both
+    of them there to be edited; in a patch the key is C-c C-e. See compare.
+
+PUTTING A CHANGE IN, OR TAKING IT OUT
+        a               put the change of this hunk into the old version
+        u               take it out of the new version
+        A               put in every change of the diff
+        t               say whether this one would go in, changing nothing
+
+    In a patch, a and u are C-c C-a and C-c C-u, and the version they change
+    is the file on your disk: C-c C-a for a patch you have received, C-c
+    C-u to go back on one that is in already.
+
+    The file is changed in its buffer, which is opened when it is not, and
+    is not saved: look at it, take the change back with C-x u if you do not
+    like it, and save it when you do. In a comparison the hunk goes away,
+    its lines being the same now; in a patch point goes on to the next one.
+
+    Select lines inside a hunk, and only the changes on them are made: with
+    one line with a + selected, that line alone goes in. On the header of a
+    file, or with a selection over more than one hunk, all of them do.
+    Hunks put in together go in all or none: when one is not in the file,
+    nothing is changed and point goes to it. C-u A takes all of them out.
+
+    The lines need not be where the patch says. They are looked for from
+    there on, up and down; then without the unchanged line at each end,
+    then without two; and last where the patch says, whatever blanks they
+    have. The echo area tells what it took, as in (2 lines down), (fuzz 1)
+    and (other blanks). When the file has the change already you are asked
+    whether to take it out instead, and the other way round.
+
+    A patch that adds a file makes a buffer for it, and the directories on
+    the way. When a change leaves a file empty, and the patch says it is
+    there no more, you are asked whether to delete it.
+
+WHICH FILE A PATCH IS ABOUT
+    The names in a patch are looked for under the directory the patch is in
+    and at the root of its project: without the a/ and b/ git puts first,
+    then as they are, then with one directory after another left out at the
+    front, as patch does with -p. One that is not found is asked for, and
+    the files after it are looked for in the same place.
+
+CHANGING THE PATCH ITSELF
+        C-c C-s         split the hunk in two at point's line
+        M-k             leave this hunk out of the patch
+        M-K             leave this file out
+        C-c C-w         leave out of the hunk what changes only blanks
+        C-c C-r         turn the diff round: what it added it takes away
+
+    None of them touches the files. The lines of a patch can be edited too,
+    as in any text: the headers count them again when it is saved, or with
+    M-x diff-recount-hunks. In a comparison these keys change what is shown,
+    until it is made again.
+
+COMPARISONS
+        g               compare again
+        + and -         more, or fewer, unchanged lines around each change
+        w               which blanks count: all; not those at the end of a
+                        line; not how many there are; none
+        W               save the comparison as a patch
+        q               close it
+
+    A comparison starts with the unchanged lines `diff-context-lines' says,
+    and with the blanks `diff-ignore-space' says of no account. The patch
+    that W saves is read by git apply and by patch, on any machine.
+
+    Two files that are not text are only said to be different.
+
+DIRECTORIES
+    C-c = d lists the files that are not the same under two directories,
+    whatever is between them, comparing what is in them and not their dates:
+
+        --- 3 files different ---
+        - ~/site-of-march/
+        + ~/site/
+
+        + css/print.css
+        - index.htm
+        ~ index.html
+
+    A ~ is a file that changed, a - one that only the first directory has,
+    a + one that only the second has.
+
+        <ret>           show what changed in this file
+        D               show all of it, as one patch
+        >               copy this file from the first directory to the second
+        <               copy it the other way
+        g               compare again
+        q               close the list
+
+    With several lines selected, > and < copy the files on them. One that
+    replaces another asks first, and nothing is ever deleted. The names in
+    `diff-excluded-directories' are of directories left out: those git,
+    Mercurial and Subversion keep their history in.
+
+FROM LISP
+    `diff-text' gives the patch between two buffers, or nil when they are
+    the same. `diff-view' makes a buffer a comparison like those above, of
+    whatever a function of yours answers: the function gives a patch to
+    `diff-draw', when it is called or later, and g and every change made
+    from the view call it again. Show the buffer with
+    `display-buffer-beside':
+
+        (defun my-diff-with-backup ()
+          (let ((patch (diff-text "notes~" "notes" "a/notes" "b/notes")))
+            (diff-draw (or patch "")
+                       '(("a/notes" . (none . "The backup stays as it is"))
+                         ("b/notes" . (buffer . "notes"))))))
+
+        (diff-view "*backup*" "~/" 'my-diff-with-backup)
+        (display-buffer-beside "*backup*" t)
+
+    SIDES, the second argument of `diff-draw', says what the names in the
+    patch stand for: (file . PATH), (buffer . NAME), or (none . WHY) for a
+    version that cannot be changed, and why. Without it they are looked for
+    as those of a patch file are.
+
+    `diff-replacements' tells `replace-regions' how to make a text another
+    by changing only the lines that are not the same, so that point and the
+    marks on the others stay. `diff-colour-lines' gives a mode of yours the
+    colours of a diff.
+
+EXAMPLES
+    More of the text around each change, and no notice of blanks at the
+    end of a line:
+
+        (setq diff-context-lines 5)
+        (setq diff-ignore-space 'trailing)
+
+    Leave out what a build makes, too:
+
+        (setq diff-excluded-directories
+              (append '("target" "node_modules") diff-excluded-directories))
+
+    A key for the comparison used most:
+
+        (define-key nil "<f7>" 'diff-buffer-with-file)
+
+    What did a command change in this buffer?
+
+        (defun my-what-changed ()
+          (buffer-create "*before*")
+          (let ((text (buffer-substring (point-min) (point-max))))
+            (with-current-buffer "*before*"
+              (lambda () (clear-buffer) (insert text)))))
+        (defcommand my-show-what-changed () nil
+          "Compare this buffer with what it was at the last my-what-changed."
+          (diff-buffers "*before*" (current-buffer)))
+
+KEYS
+    C-c = f                 diff
+    C-c = b                 diff-buffers
+    C-c = s                 diff-buffer-with-file
+    C-c = d                 diff-directories
+
+KEYS IN DIFF MODE
+    M-n                     diff-hunk-next
+    M-p                     diff-hunk-prev
+    M-N                     diff-file-next
+    M-P                     diff-file-prev
+    C-c C-c                 diff-goto-source
+    C-c C-a                 diff-apply-hunk
+    C-c C-u                 diff-revert-hunk
+    C-c <ret> a             diff-apply-buffer
+    C-c C-t                 diff-test-hunk
+    C-c C-s                 diff-split-hunk
+    M-k                     diff-hunk-kill
+    M-K                     diff-file-kill
+    C-c C-r                 diff-reverse-direction
+    C-c C-w                 diff-ignore-whitespace-hunk
+    C-c C-b                 diff-refine-hunk
+    C-c C-e                 compare-diff-file
+
+KEYS IN DIFF VIEW MODE
+    n                       diff-hunk-next
+    p                       diff-hunk-prev
+    N                       diff-file-next
+    P                       diff-file-prev
+    <ret>                   diff-goto-source
+    o                       diff-show-source
+    <space>                 diff-show-source
+    a                       diff-apply-hunk
+    u                       diff-revert-hunk
+    A                       diff-apply-buffer
+    t                       diff-test-hunk
+    s                       diff-split-hunk
+    k                       diff-hunk-kill
+    K                       diff-file-kill
+    R                       diff-reverse-direction
+    g                       diff-refresh
+    +                       diff-more-context
+    -                       diff-less-context
+    w                       diff-cycle-space
+    W                       diff-save-patch
+    e                       compare-diff-file
+    q                       quit-window
+
+KEYS IN DIFF DIRECTORIES MODE
+    <ret>                   diff-directories-goto
+    =                       diff-directories-goto
+    n                       next-line
+    p                       previous-line
+    D                       diff-directories-patch
+    >                       diff-directories-copy-to-new
+    <                       diff-directories-copy-to-old
+    g                       diff-directories-refresh
+    e                       compare-diff-file
+    q                       quit-window
+
+SEE ALSO
+    compare, git, git-diff, comparing-from-lisp, project, files, buffers,
+    searching, themes

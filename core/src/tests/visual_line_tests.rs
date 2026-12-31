@@ -456,7 +456,7 @@ mod tests {
         let _ = ctx.snapshot(&env, 20, 20);
         ctx.windows(|windows| {
             for id in windows.root().window_ids() {
-                assert!(windows.root().window(id).unwrap().wrap.is_none());
+                assert!(windows.root().window(id).unwrap().rows.is_none());
             }
         });
     }

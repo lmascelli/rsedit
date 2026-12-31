@@ -2,7 +2,7 @@ NAME
     virtual-text - text shown in a window and not in the buffer
 
 SYNOPSIS
-    (make-virtual-text POSITION TEXT &optional FACE PRIORITY CATEGORY)
+    (make-virtual-text POSITION TEXT &optional FACE PRIORITY ... &key ...)
     (clear-virtual-text &optional CATEGORY)
     (delete-virtual-text HANDLE)
     (virtual-text-at POSITION)
@@ -34,12 +34,37 @@ WHERE IT GOES
     drawn after it, on the character it is in front of; C-f and C-b step
     over it in one go, and a click on it puts point on that character.
 
+ROWS OF ITS OWN
+    With :rows above, or :rows below, TEXT is not put among the characters
+    of a line but on rows of its own, above or below the line POSITION is
+    on: a line that was deleted, a heading over a part of a file, the gap
+    left for what only another file has.
+
+        (make-virtual-text (point) "This line is gone.\nAnd this one."
+                           'shadow 0 'my-rows :rows 'above)
+
+    There is a row for each line of TEXT, and an empty TEXT is an empty
+    row. A row is one however long it is: it scrolls sideways with the
+    lines, and is cut at the edge of a window that wraps them.
+
+    :fill is a string to go on with from the end of the text to the edge of
+    the window, over and over, in the same face. " " draws the face across
+    the whole row, and "-" makes a rule of a heading.
+
+    The cursor is never on these rows, and moving by lines, or by rows where
+    the lines wrap, passes over them. Scrolling does count them, a row at a
+    time, so that however many there are they can all be read. They have no
+    line number, no sign in the margin and none of the colours of the line,
+    and a click on one is a click on the line it is beside. Where a fold or
+    a narrowing hides the line, they are hidden with it.
+
 AS THE TEXT CHANGES
     Typing before it carries it along, and so does typing at its position:
     it stays in front of the character it was in front of. Deleting the
     text around it leaves it where the deletion began. No edit removes it,
     not even one that takes away everything around it; reverting the
-    buffer removes all of it.
+    buffer removes all of it. Rows of its own go where their position goes:
+    they stay beside the line it is on.
 
 CATEGORIES
     CATEGORY names whoever made the text, and is virtual-text when it is not
@@ -52,7 +77,8 @@ CATEGORIES
     With no category `clear-virtual-text' clears all of it, and it says how
     many went. `delete-virtual-text' takes away one, by its handle.
     `virtual-text-at' lists what is shown at a position, each as (TEXT FACE
-    CATEGORY HANDLE), in the order it is drawn.
+    CATEGORY HANDLE ROWS), in the order it is drawn: ROWS is above or below
+    for text on rows of its own, which comes last, and nil for the rest.
 
 EXAMPLES
     Say after each line that is too long how long it is, without touching the
@@ -75,6 +101,11 @@ EXAMPLES
         (end-of-line)
         (make-virtual-text (point) "  <- look here" nil 0 'my-notes)
 
+    A rule with a title above the line point is on:
+
+        (make-virtual-text (point) "-- To do " 'warning 0 'my-notes
+                           :rows 'above :fill "-")
+
     What is shown at point:
 
         (virtual-text-at (point))
@@ -84,4 +115,4 @@ EXAMPLES
         (clear-virtual-text 'my-notes)
 
 SEE ALSO
-    overlays, rectangles, minibuffer, themes
+    overlays, rectangles, minibuffer, themes, windows-from-lisp

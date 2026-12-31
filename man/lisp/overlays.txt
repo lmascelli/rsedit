@@ -1,8 +1,8 @@
 NAME
-    overlays - a face on one particular span of text
+    overlays - a face on one particular span of text, a sign beside it
 
 SYNOPSIS
-    (make-overlay START END FACE &optional PRIORITY CATEGORY)
+    (make-overlay START END FACE &optional PRIORITY CATEGORY &key ...)
     (delete-overlay HANDLE)
     (remove-overlays &optional CATEGORY START END)
     (overlays-at POSITION)
@@ -20,7 +20,8 @@ DESCRIPTION
     draws the characters from 10 up to 20 in the face error, and returns a
     handle: a number that names the overlay. START and END may come in
     either order, and are kept within the buffer; an empty span makes
-    nothing, and returns nil. FACE is any face, as `themes' says.
+    nothing, and returns nil. FACE is any face, as `themes' says, or nil
+    for an overlay that leaves its text as it is.
 
 DRAW ORDER
     The mode's colouring first, then the overlays, then the region, so an
@@ -28,6 +29,46 @@ DRAW ORDER
     overlap, the one with the higher PRIORITY is drawn last, and shows; of
     two with the same, the one made later. A manual page's emphasis is 10,
     the marks of M-g n 20, M-% and vim 100.
+
+    What each draws is added to what is under it: a face that is only a
+    background leaves a keyword its colour, and one that is only bold
+    leaves both. Where two of them set the same colour, the last shows.
+
+WHOLE LINES
+    A face stops where the text does. With :extend, an overlay's goes on to
+    the window's edge on every line it covers to its end, the newline
+    included, so that a block of lines is a block of colour whatever their
+    length:
+
+        (make-overlay (line-beginning-position) (line-beginning-position 2)
+                      'results-target nil 'my-marks :extend t)
+
+    An empty line covered whole is coloured whole. The last line of a text
+    that does not end in a newline is covered whole when it is covered to
+    its end. A line wrapped over several rows is coloured to the edge on
+    each of them.
+
+SIGNS IN THE MARGIN
+    :sign puts a character left of the text, beside each line the overlay
+    covers a character of, on the first row of a wrapped one:
+
+        (make-overlay 10 20 nil nil 'my-marks :sign "|")
+        (make-overlay 10 20 nil nil 'my-marks :sign '("|" error))
+
+    The sign is a string of one character, one cell wide, drawn in the
+    overlay's face, or in that of the line numbers when it has none; a list
+    of one and a face says which. Beside a line under several overlays with
+    a sign, the one drawn last has it.
+
+    The signs of the overlays have a column of their own, after that of the
+    findings (see `findings') and in front of the line numbers. It is there
+    while an overlay of the buffer has a sign, and the text moves over when
+    the first comes. A buffer whose signs come and go keeps the column with
+
+        (buffer-put 'sign-column t)
+
+    A floating window and a prompt have no signs, nor does a window with
+    too little room left for its text.
 
 AS THE TEXT CHANGES
     Typing before an overlay carries it along. Typing at either end leaves
@@ -56,11 +97,12 @@ CATEGORIES
     `overlay-face' the face one is drawn in.
 
 LIMITS
-    An overlay has a face and a priority, and nothing else: it cannot give
-    text keys of its own, nor close up the room the text takes. A face with
-    the attribute "hidden" leaves blanks in its place, as wide as it is.
-    Lines folded out of sight are `folding', and text that is not in the
-    buffer at all is `virtual-text'.
+    An overlay cannot give text keys of its own, nor close up the room the
+    text takes. A face with the attribute "hidden" leaves blanks in its
+    place, as wide as it is. Lines folded out of sight are `folding', and
+    text that is not in the buffer at all is `virtual-text'. A line with no
+    character, the last of a text that ends in a newline, can have neither
+    a face nor a sign.
 
 EXAMPLES
     Make the TODOs of every file you open stand out, whatever its mode, and
@@ -80,6 +122,11 @@ EXAMPLES
 
         (make-overlay (point) (+ (point) 10) 'error 5 'my-marks)
 
+    Mark the line the cursor is on in the margin, and its whole width:
+
+        (make-overlay (line-beginning-position) (line-beginning-position 2)
+                      'results-target nil 'my-marks :extend t :sign "*")
+
     The faces of whatever covers point:
 
         (mapcar 'overlay-face (overlays-at (point)))
@@ -94,4 +141,4 @@ EXAMPLES
                          (line-end-position))
 
 SEE ALSO
-    virtual-text, folding, themes, writing-modes, searching
+    virtual-text, folding, findings, themes, writing-modes, searching

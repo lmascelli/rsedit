@@ -1,0 +1,180 @@
+NAME
+    git-diff - what is different from any commit, and files as they were
+
+SYNOPSIS
+    (git-diff-file &optional ASK)
+    (git-diff-head &optional ASK)
+    (git-diff-unstaged)
+    (git-diff-staged)
+    (git-diff-revision &optional REVISION)
+    (git-diff-this)
+    (git-show &optional REVISION)
+    (git-diff-visit &optional OTHER)
+
+    (git-compare-file &optional ASK)
+    (git-compare-this)
+    (git-show-version)
+    (git-quit-version)
+
+DESCRIPTION
+    What the file you are in has different from the last commit:
+
+        C-x v =         as a diff, in the window beside, at the change
+                        nearest to where you are
+        C-x v e         side by side with what it was, to go on editing it
+        C-x v ~         what it was, by itself, at the same line: you are
+                        asked in which commit
+        C-x v D         what every file of the repository has different
+
+    After C-u the first two and the last ask for the commit to compare with,
+    instead of taking the last one. A file that is not saved is, for git,
+    what the disk has: C-x v = asks whether to save it first.
+
+    In the status of a repository (C-x g, see git), and in any of these
+    views:
+
+        d d             what this line is about: a file, or all of a section
+        d u             everything not staged
+        d s             everything staged: what the next commit changes
+        d h             both together: everything since the last commit
+        d r             everything since a commit you are asked for
+        d c             a commit you are asked for: who made it, why, and
+                        what it changed
+
+    Return on a commit or a stash of the status shows it too, and on a file
+    that is not there any more what it had. d d is only in the status, and
+    so is e, which puts side by side the two versions a line is about: what
+    is staged and your file, or the last commit and what is staged.
+
+NAMING A COMMIT
+    Wherever you are asked for one, a branch, a tag, a hash or anything else
+    git takes will do; <tab> completes the names of branches and tags.
+
+        HEAD~3          three commits before the last
+        v1.0            the commit with that tag
+        main..topic     what topic has different from main
+        main...topic    what topic has changed since it left main
+        main...         what your branch has changed since it left main
+
+    With one of the last three nothing here is about your files as they are:
+    what you see is between two commits. On the line of a commit, in the
+    status or in its history (see git-log), Return at once is that one.
+
+READING IT
+    First what is shown and the files it has, each with how many lines were
+    put in and taken away; then the differences, as in any diff:
+
+        Changes since HEAD in src/lines.rs
+
+         src/lines.rs | 4 ++--
+         1 file changed, 2 insertions(+), 2 deletions(-)
+
+        diff --git a/src/lines.rs b/src/lines.rs
+        --- a/src/lines.rs
+        +++ b/src/lines.rs
+        @@ -9,5 +9,5 @@ fn lines(text: &str) {
+             let mut start = 0;
+        -    let mut count = 1;
+        +    let mut count = 0;
+             for (at, c) in text.char_indices() {
+
+    The keys that move about, mark the words that changed and hide the
+    blanks are those of diff: n and p, M-n and M-p, w. Return on a file of
+    the list goes to it further down; on a line of a hunk
+
+        <ret>           goes to it in the version it is of: for a line taken
+                        away the old one, for the others the new one, which
+                        is your file unless you are looking at a commit
+        C-u <ret>       goes to it on the other side
+        f               goes to your file, as it is now
+        e               shows the file side by side, in its two versions
+
+    and on the name of a commit, to that commit. The versions of a file open
+    in a buffer of their own, lines.rs (HEAD), to be read: q closes it.
+
+STAGING FROM IT
+        s  u  k         stage, unstage or throw away what is on this line,
+                        as in the status: a hunk, a file from its header,
+                        the lines selected
+
+    They work on what is not staged, on what is, and on both together.
+    There a hunk may be staged in part, or already: s stages what is not
+    yet, u unstages what is, and the hunk stays, since it is different from
+    the last commit all the same. k takes it out of your file, and out of
+    what is staged too. A file in conflict is settled as from the status.
+
+    Since an older commit k alone works, and puts back what the file had
+    then. In a commit, or between two, nothing is to be staged:
+
+        a               put this change into your files, as they are now
+        v               take it out of them
+
+    a on a commit of another branch takes one change of it; v undoes one
+    change of an old commit and leaves the rest. Both find the lines
+    wherever they are by now, and say so when they are not there: see diff.
+    What they change is in the buffers, not saved.
+
+    When blanks do not count, after w, what you see is not all there is, and
+    nothing can be staged from it: w again until every blank does.
+
+LIMITS
+    The first half a million characters of the differences are read, and up
+    to 20000 lines of hunks shown; what is left out says so. A version of a
+    file can have a million characters. Nothing is shown of files that are
+    no text.
+
+EXAMPLES
+    A key for what your branch has changed since it left main:
+
+        (defcommand my-branch-work () nil
+          "Show what this branch has changed since it left main."
+          (git-diff-revision "main..."))
+        (define-key nil "<f6>" 'my-branch-work)
+
+    What has changed since the last release, for a menu:
+
+        (defcommand my-since-release () nil
+          "Show what is different from the tag of the last release."
+          (git-diff-revision "v1.0"))
+        (menu-bar-add '("Tools" "Since the Release") 'my-since-release)
+
+KEYS
+    C-x v =                 git-diff-file
+    C-x v e                 git-compare-file
+    C-x v ~                 git-show-version
+    C-x v D                 git-diff-head
+
+KEYS IN GIT STATUS MODE
+    d d                     git-diff-this
+    d u                     git-diff-unstaged
+    d s                     git-diff-staged
+    d h                     git-diff-head
+    d r                     git-diff-revision
+    d c                     git-show
+    e                       git-compare-this
+
+KEYS IN GIT DIFF MODE
+    <ret>                   git-diff-visit
+    f                       git-visit
+    s                       git-stage
+    u                       git-unstage
+    k                       git-discard
+    v                       diff-revert-hunk
+    +                       git-more-context
+    -                       git-less-context
+    d u                     git-diff-unstaged
+    d s                     git-diff-staged
+    d h                     git-diff-head
+    d r                     git-diff-revision
+    d c                     git-show
+    !                       git-command
+    $                       git-show-output
+    g                       git-refresh
+    ?                       describe-mode
+
+KEYS IN GIT VERSION MODE
+    q                       git-quit-version
+
+SEE ALSO
+    git, git-changes, git-log, git-blame, git-commit, git-branch, diff,
+    compare

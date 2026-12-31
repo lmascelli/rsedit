@@ -339,5 +339,6 @@ EXAMPLES
             (list (+ (car at) (car size)) (nth 1 size))))
 
 SEE ALSO
-    writing-commands, matching-from-lisp, buffers-from-lisp, markers,
-    moving, editing, narrowing, indentation, killing
+    writing-commands, matching-from-lisp, comparing-from-lisp,
+    buffers-from-lisp, markers, moving, editing, narrowing, indentation,
+    killing

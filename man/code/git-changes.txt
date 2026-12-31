@@ -1,0 +1,160 @@
+NAME
+    git-changes - what a file has different from the last commit, as you type
+
+SYNOPSIS
+    (git-changes-mode &optional ARG)
+    (global-git-changes-mode &optional ARG)
+
+    (git-changes-next &optional N)
+    (git-changes-previous &optional N)
+    (git-changes-show &optional ALL)
+    (git-changes-revert)
+    (git-changes-stage)
+    (git-changes-set-since &optional REVISION)
+
+    git-changes-since
+    git-changes-signs
+    git-changes-repeat-keys
+
+DESCRIPTION
+    In a file of a git repository the margin says, as you type, which
+    lines are not those of the last commit:
+
+        +               this line is new
+        ~               it was another
+        -               some lines that were before it are gone
+
+    As here, where a line has been added to the structure, and another
+    changed below it:
+
+          struct Clock {
+              hours: u64,
+              minutes: u64,
+        +     seconds: u64,
+          }
+
+          fn text(clock: &Clock) -> String {
+        ~     format!("{:02}:{:02}", clock.hours, clock.minutes)
+          }
+
+    The file need not be saved for that. What is staged keeps its signs
+    until it is committed, here or in a terminal.
+
+FROM ONE TO THE NEXT
+        C-x v n         go to the next change
+        C-x v p         go to the one before
+        C-x v h         show what was there
+
+    Each says which change it is, and how many lines of it are new and how
+    many are gone:
+
+        Change 2 of 5, +3 -1  (n next, p previous, h old text)
+
+    From there n, p and h go on by themselves. Any other key ends that, and
+    does what it always does.
+
+    What C-x v h shows is over the change, in rows that are not in the text:
+    point does not go there, and nothing of it is saved. The words that are
+    new are marked. It stays while you edit, until you press the key again
+    on the same change. C-u C-x v h does it for every change of the file.
+
+    To have the whole file beside what it was, C-x v e; the differences by
+    themselves, C-x v = (see git-diff).
+
+TAKEN BACK, OR STAGED
+        C-x v k         put back what was there, in place of this change
+        C-x v s         stage this change, and leave the others
+
+    With a region both are about the lines in it only, of one change or of
+    several.
+
+    C-x v k is an edit as any other: the file has it once you save it, and
+    C-/ takes it back.
+
+    C-x v s has the change in the next commit: C-x v c then commits what is
+    staged, and not the rest of the file (see git-commit). Git reads the
+    file and not the buffer, so it asks to save it first. To take something
+    out of the next commit again, C-x g shows what is in it (see git). A
+    file git does not track yet is staged whole, after asking.
+
+COMPARED WITH ANOTHER COMMIT
+    M-x git-changes-set-since asks for a commit, a branch or a tag, and has
+    the files of this repository compared with that one until you leave the
+    editor. main... stands for the commit where this branch left main: the
+    signs then say all that the branch has changed. HEAD is the last commit
+    again.
+
+    In init.lisp
+
+        (setq git-changes-since "")
+
+    has files compared with what is staged: a change no longer has a sign
+    once it is.
+
+OTHER SIGNS, OTHER KEYS
+    git-changes-signs has the three signs, a character each: a new line's, a
+    changed one's, and that of lines that are gone.
+
+        (setq git-changes-signs '("┃" "┃" "▔"))
+
+    They then differ by their colours only. These are the faces diff-added,
+    diff-changed and diff-removed, and the words that are new have
+    diff-refine-added (see diff, themes).
+
+    git-changes-repeat-keys has the keys that go on by themselves. Those
+    that change something are not among them, so that what you type after
+    looking at a change does nothing else. To have them too:
+
+        (with-eval-after-load 'git-changes
+          (setq git-changes-repeat-keys
+                (append git-changes-repeat-keys
+                        '(("k" . git-changes-revert)
+                          ("s" . git-changes-stage)))))
+
+LEAVING IT OFF
+    git-changes-mode is on from the start in the files of a repository. M-x
+    git-changes-mode turns it off in this one, and
+
+        (global-git-changes-mode -1)
+
+    in init.lisp in all of them, until you ask for it in one. The keys work
+    only where it is on.
+
+LIMITS
+    It is for the files on this machine, up to a million characters long. A
+    link has no signs, nor has a file that is not a text. A file whose
+    differences take long to find has them at the first pause in your
+    typing.
+
+    While a file is compared side by side (see compare) the margin has the
+    signs of that comparison, and these come back when it ends.
+
+    In a file in conflict everything that is not yours has a sign, the lines
+    with <<<<<<< and >>>>>>> too, and no part of it can be staged: C-x v S
+    stages the whole of it, once it is settled (see conflicts).
+
+EXAMPLES
+    A key that goes to the next change and shows what was there:
+
+        (defcommand my-next-change () nil
+          "Go to the next change, and show what was there before."
+          (git-changes-next)
+          (git-changes-show))
+        (define-key nil "<f7>" 'my-next-change)
+
+    A key that has signs only for what is not staged, in this repository:
+
+        (defcommand my-signs-not-staged () nil
+          "Mark only what is not staged yet."
+          (git-changes-set-since ""))
+        (define-key nil "<f8>" 'my-signs-not-staged)
+
+KEYS
+    C-x v n                 git-changes-next
+    C-x v p                 git-changes-previous
+    C-x v h                 git-changes-show
+    C-x v k                 git-changes-revert
+    C-x v s                 git-changes-stage
+
+SEE ALSO
+    git, git-diff, git-commit, git-blame, conflicts, diff, modes

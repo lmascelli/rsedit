@@ -61,11 +61,11 @@ A MINOR MODE IN EVERY BUFFER
 
     ON, when it is not nil, starts the global mode on: the mode is on in
     every buffer as soon as it is defined, without a word in the echo
-    area. show-paren, whitespace, auto-revert and findings define their
-    global modes that way, global-show-paren-mode, global-whitespace-mode,
-    global-auto-revert-mode and global-findings-mode, and
-    (global-show-paren-mode -1) in init.lisp, after the modules, turns
-    show-paren-mode off everywhere.
+    area. show-paren, whitespace, auto-revert, findings and git-changes
+    define their global modes that way, global-show-paren-mode,
+    global-whitespace-mode, global-auto-revert-mode, global-findings-mode
+    and global-git-changes-mode, and (global-show-paren-mode -1) in
+    init.lisp, after the modules, turns show-paren-mode off everywhere.
 
     With TURN-ON nil, as above, the mode is asked for in every buffer with
     `minor-mode-enable', and taken back with `minor-mode-disable' when the
@@ -121,12 +121,14 @@ BUFFER ROLES
     goes in every role, and vim-mode in no terminal, whatever the rules
     say: it would take the keys the program waits for.
 
-    The editor ships with three permissions: show-paren-mode in prompt, so
+    The editor ships with five permissions: show-paren-mode in prompt, so
     that the brackets of an expression typed at M-: pair; visual-line-mode
     in document-view, so that the help and the manual pages wrap under
-    global-visual-line-mode; and vim-mode in view, so that M-x vim-mode
-    gives Vim's keys to a listing or the help, as the `vim' page says. Every
-    other minor mode it ships -- electric-indent-mode, electric-pair-mode,
+    global-visual-line-mode; compare-mode and git-diff-mode in view, so that
+    a view can be compared side by side, and the differences git gives have
+    its keys; and vim-mode in view, so that M-x vim-mode gives Vim's keys to
+    a listing or the help, as the `vim' page says. Every other minor mode
+    it ships -- electric-indent-mode, electric-pair-mode,
     whitespace-mode, auto-revert-mode, findings-mode, hl-line-mode,
     display-line-numbers-mode, auto-fill-mode, overwrite-mode, subword-mode,
     lsp-mode and the others -- has no rule, and so goes in editing buffers

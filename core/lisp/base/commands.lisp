@@ -360,16 +360,82 @@ and `quit-window' there closes the strip."
       (buffer-put 'strip (cons window from) buffer))
     window))
 
+(defun select-window-beside ()
+  "Go to the window beside this one, and return its id: the one buffers were
+last shown in from here, or else the next that is not a strip; one split off
+for it, to the right in a frame of 160 columns or more and otherwise below,
+when there is none.
+
+Example:
+  (select-window-beside)
+  (find-file \"notes.txt\")"
+  (let* ((from (selected-window)) (windows (window-list))
+         (after (cdr (member from windows)))
+         (others (append after (take (- (length windows) (length after) 1) windows)))
+         (strip-p (lambda (window)
+                    (equal (car (buffer-get 'strip (window-buffer window))) window)))
+         (last (buffer-get 'beside))
+         (window (cond ((and (member last others) (not (funcall strip-p last))) last)
+                       (t (seq-find (lambda (one) (not (funcall strip-p one))) others)))))
+    (if window
+        (select-window window)
+      (if (>= frame-width 160) (split-window-right) (split-window-below))
+      (other-window 1))
+    (selected-window)))
+
+(defun display-buffer-beside (buffer &optional select)
+  "Show BUFFER in the window beside this one, as `select-window-beside'
+chooses it, or in the one that shows it already, and return that window's id;
+go there when SELECT is non-nil. `quit-window' there comes back here, once it
+has closed a window split off for it, or shown again what the window showed.
+
+Example:
+  (display-buffer-beside \"*scratch*\")"
+  (let* ((from (selected-window)) (here (current-buffer)) (count (count-windows))
+         (shown (if (equal (window-buffer from) buffer)
+                    from
+                  (seq-find (lambda (window) (equal (window-buffer window) buffer))
+                            (window-list))))
+         (window (if shown (progn (select-window shown) shown) (select-window-beside)))
+         (before (if (= (count-windows) count) (window-buffer window))))
+    (unless shown
+      (switch-to-buffer buffer)
+      (buffer-put 'opened-beside (list window from before) buffer))
+    (unless (equal here buffer) (buffer-put 'beside window here))
+    (unless select (select-window from))
+    window))
+
+(defun quit-window--back (window from before)
+  "Close WINDOW, opened from FROM for its buffer, or show BEFORE in it again,
+what it had; then go to FROM, with what it had before a buffer was shown in it
+from WINDOW."
+  (if before
+      (switch-to-buffer before)
+    (delete-window window))
+  (when (window-buffer from)
+    (select-window from)
+    (let ((beside (buffer-get 'opened-beside)))
+      (when (and (equal (car beside) from) (equal (nth 1 beside) window)
+                 (member (nth 2 beside) (all-buffer-names)))
+        (buffer-put 'opened-beside nil)
+        (switch-to-buffer (nth 2 beside))))))
+
 (defcommand quit-window () nil
-  "Close the window when it is a strip opened for its buffer, and go back to
-the window it was opened from; otherwise show the previous buffer in it. The
-buffer stays."
-  (let ((strip (buffer-get 'strip)))
-    (if (and strip (equal (car strip) (selected-window)) (> (count-windows) 1))
-        (progn (delete-window (car strip))
-               (when (window-buffer (cdr strip)) (select-window (cdr strip))))
-        (let ((other (other-buffer)))
-          (when other (switch-to-buffer other)))))
+  "Close the window when it was opened for its buffer, a strip or one beside
+another, or show again what it had when the buffer was shown in it, and go
+back to the window it was opened from; otherwise show the previous buffer in
+it. The buffer stays."
+  (let* ((here (selected-window)) (several (> (count-windows) 1))
+         (strip (buffer-get 'strip)) (beside (buffer-get 'opened-beside))
+         (before (nth 2 beside)))
+    (cond ((and several strip (equal (car strip) here))
+           (quit-window--back here (cdr strip) nil))
+          ((and several beside (equal (car beside) here)
+                (or (null before) (member before (all-buffer-names))))
+           (buffer-put 'opened-beside nil)
+           (quit-window--back here (nth 1 beside) before))
+          (t (let ((other (other-buffer)))
+               (when other (switch-to-buffer other))))))
   nil)
 
 (log "End of the commands.lisp")

@@ -14,6 +14,7 @@ SYNOPSIS
     (project-switch-to-buffer)
     (project-eshell)
     (project-dired)
+    (project-git-status)
     (project-kill-buffers)
     (project-claim-mode &optional ARG)
     (project-tab-mode &optional ARG)
@@ -65,6 +66,7 @@ DESCRIPTION
         C-x p e         go to the project's shell, started at the root
         C-x p d         list the root, as dired does
         C-x p k         kill every buffer of the project
+        C-x p v         what its repository has changed (see git)
 
     Nothing moves: the directory of every buffer stays what it was, a
     file's buffer in its file's folder. The `files' page says what the
@@ -512,7 +514,8 @@ KEYS
     C-x p e                 project-eshell
     C-x p d                 project-dired
     C-x p k                 project-kill-buffers
+    C-x p v                 project-git-status
 
 SEE ALSO
-    files, dired, searching, findings, compile, shell, eshell, session,
-    remote, tabs, spyglass, lsp, hooks
+    files, dired, searching, findings, compile, git, shell, eshell,
+    session, remote, tabs, spyglass, lsp, hooks

@@ -8,6 +8,8 @@ SYNOPSIS
     (count-windows)
     (window-buffer &optional WINDOW)
     (window-history &optional WINDOW)
+    (set-window-scroll-group WINDOW GROUP)
+    (window-scroll-group &optional WINDOW)
 
     (current-window-configuration)
     (set-window-configuration CONFIG)
@@ -19,6 +21,8 @@ SYNOPSIS
     (close-floating-window)
     (display-buffer-at-bottom BUFFER HEIGHT)
     (display-buffer-in-strip BUFFER HEIGHT)
+    (display-buffer-beside BUFFER &optional SELECT)
+    (select-window-beside)
 
 DESCRIPTION
     A window is a number here, its id, and never names two windows: once a
@@ -38,6 +42,30 @@ THE WINDOWS OF A TAB
     first; with no WINDOW, both are about the focused one.
     `selected-window' is the one with the focus, and `select-window' gives
     it to another, or answers nil when that one has been closed.
+
+WINDOWS THAT SCROLL TOGETHER
+    Two versions of a text side by side are read together when scrolling
+    one scrolls the other. `set-window-scroll-group' puts a window in a
+    group, named by a symbol of your choosing:
+
+        (dolist (window (window-list))
+          (set-window-scroll-group window 'my-pair))
+
+    From then on, whichever window of the group is scrolled -- by a command,
+    by the wheel, by point walking off its edge -- the others show the same
+    row at the top and the same column at the left. A row of virtual text
+    is counted as a line is, so that rows shown where one text has no line
+    (see the virtual-text page) keep what follows side by side; a line
+    wrapped on several rows counts as one. A window with fewer rows stops at
+    its last. The point of each stays among the lines it shows, so that
+    C-x o does not send the group back.
+
+    A window is in the group for as long as it shows the buffer it joined
+    with: showing another it scrolls alone, and takes its place again when
+    that buffer is back. A GROUP of nil takes it out, and
+    `window-scroll-group' tells which one a window scrolls with now. A
+    window split off one of them is not in the group. The groups are not
+    part of a window configuration.
 
 WINDOW CONFIGURATIONS
     Each successful operation that changes the permanent layout calls
@@ -82,6 +110,26 @@ FLOATING WINDOWS
     the width of the frame, of a fixed height, along the bottom, which
     keeps that height when the terminal is resized. The focus stays where
     it is, so typing goes on where it was. (delete-window ID) closes it.
+
+A WINDOW BESIDE
+    What goes with a text is best seen beside it, in a window that is used
+    again and not in a new one each time. `display-buffer-beside' shows a
+    buffer there: in the window that shows it already, or in the one last
+    used from here, or in the next that is not a strip, or in one it splits
+    off, to the right in a frame of 160 columns or more and below in a
+    narrower one. The focus stays here, unless SELECT is non-nil, and the
+    window's id is the answer:
+
+        (buffer-create "*sums*" :role 'view)
+        (display-buffer-beside "*sums*")
+
+    `quit-window' there, which a listing has on q, takes it all back: the
+    window split off is closed, another shows again what it had, and the
+    focus returns. `select-window-beside' only goes to that window, for a
+    command that opens something in the window with the focus:
+
+        (select-window-beside)
+        (find-file "~/notes.txt")
 
 THE FRAME
     The variables frame-width and frame-height hold the terminal's size,
@@ -153,6 +201,16 @@ EXAMPLES
                                   (floor (/ (- frame-width width) 2))
                                   4 width 6 "Note" 'note-mode)))
 
+    A command that makes the windows of this tab scroll together, and
+    separately again the next time:
+
+        (defcommand my-scroll-together () nil
+          "Make the windows of this tab scroll together, or stop them."
+          (let ((group (if (window-scroll-group) nil 'my-group)))
+            (dolist (window (window-list))
+              (set-window-scroll-group window group))
+            (message (if group "Scrolling together" "Scrolling alone"))))
+
     Do something in every window, and leave the focus where it was:
 
         (let ((here (selected-window)))
@@ -175,4 +233,4 @@ EXAMPLES
 
 SEE ALSO
     windows, tabs, buffers-from-lisp, hooks, internals, registers, session,
-    text-scale
+    text-scale, virtual-text

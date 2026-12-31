@@ -1,0 +1,262 @@
+NAME
+    git - what a repository has changed, staged a file, a hunk or a line
+    at a time
+
+SYNOPSIS
+    (git-status)
+
+    (git-next &optional N)
+    (git-previous &optional N)
+    (git-next-section &optional N)
+    (git-previous-section &optional N)
+    (git-toggle)
+    (git-toggle-all)
+    (git-visit)
+    (git-visit-beside)
+
+    (git-stage)
+    (git-unstage)
+    (git-stage-all)
+    (git-unstage-all)
+    (git-discard)
+    (git-ignore &optional PRIVATELY)
+
+    (git-more-context &optional N)
+    (git-less-context &optional N)
+    (git-refresh)
+    (git-command)
+    (git-show-output)
+
+    (git-root &optional DIRECTORY)
+
+    git-program
+    git-recent-commits
+
+DESCRIPTION
+    C-x g shows the status of the repository the file you are in belongs
+    to: what has changed since the last commit, and what the next one will
+    be made of.
+
+        Head:      main  1f3c2aa Read the settings once
+        Upstream:  origin/main, 2 to push
+
+        Untracked (1)
+        untracked  notes.txt
+
+        Unstaged (2)
+        modified   src/lines.rs
+        deleted    src/old.rs
+
+        Staged (1)
+        new file   src/settings.rs
+
+        Unpushed (2)
+        1f3c2aa Read the settings once
+        90b1d07 The settings of a project
+
+    Git makes a commit of what is staged, and of nothing else: s on a line
+    stages it, u takes it out again, and neither touches your files; then
+    c c makes the commit (see git-commit). A file of which some changes are
+    staged and some are not is in both sections. Untracked files are those
+    git has never been told about.
+
+    In the files themselves the margin says which lines have changed, as
+    you type, and C-x v s stages one change from there (see git-changes).
+
+    The first line is the branch and its last commit, the second the branch
+    it follows. When there is something to push or to pull the commits are
+    listed; when there is not, the last `git-recent-commits' are. What is
+    stashed, files in conflict, files open here with changes not saved yet,
+    and a merge or a rebase begun and not ended are there too, when there
+    are any.
+
+    Where there is no repository you are offered one, as git init makes it.
+    The status is in *NAME-git*, NAME being the directory of the repository;
+    q goes back to what you were looking at. C-x p v shows that of a project
+    (see project).
+
+LOOKING CLOSER
+        <tab>           open the file on this line into its hunks, the
+                        places where it is different, or close it again
+        S-<tab>         open every file of the section, or close them all
+        n  p            to the next line that is something: a hunk, a
+                        file, a commit, a section; and to the one before
+        M-n  M-p        to the next section, and to the one before
+        <ret>           go to the file, at the line of the hunk point is on;
+                        on a commit or a stash, show what it changed
+        o               show it beside, and stay here
+        + and -         more, or fewer, unchanged lines around the changes
+        d               and another key, the differences in a view of their
+                        own: d d those of this file, d u and d s all of
+                        those not staged and of those staged, d r since any
+                        commit: see git-diff
+        e               the file side by side with what is staged of it
+        l               and another key, the commits there have been: l l
+                        those of this branch, l f those that changed the
+                        file on this line: see git-log
+
+    Tab on the title of a section closes all of it. Return on a submodule
+    goes to its own status, and on the line of the files not saved asks
+    which of them to save. A hunk reads as in any diff: see diff.
+
+STAGING
+        s               stage what is on this line
+        u               take it out of what is staged
+        S               stage every change of the files git tracks
+        U               take everything out
+
+    On a file, s stages all of it; on the title of a section, every file it
+    has; inside a hunk, that hunk alone. Select some lines of a hunk and
+    only the changes on them go: with one line with a + selected, that line.
+    Select more than one hunk or file and they all go. Point moves on to
+    what comes next, so that s s s stages three files.
+
+    What is staged is the file as it was at that moment. Change it again and
+    the new change is among those not staged. A file with changes not saved
+    is not yet, for git, what you see: s asks whether to save it first.
+
+    S and U ask when some changes are staged and some are not: which was
+    which would not be known any more.
+
+    A file in conflict is one a merge could not put together: git left both
+    versions in it. Return goes to the first conflict, where u keeps the
+    upper version, l the lower one, and a both (see conflicts). s says that
+    the file is settled, and asks when the marks are still there. What goes
+    on from there is in git-branch.
+
+THROWING AWAY
+        k               throw away what is on this line: a file, a hunk, or
+                        the lines selected; or a stash
+
+    A hunk, or some lines of it, are taken out of the buffer of the file,
+    and the buffer saved: C-x u there brings them back. When the buffer has
+    other changes not saved it is not saved, for you to look at.
+
+    A file goes back to what is staged of it, or to the last commit, after
+    you have said so; a file that was deleted comes back. An untracked one
+    is deleted, and so is one git has only the name of, after git add -N:
+    that takes a whole yes, as there is no copy of it. A directory goes with
+    all it has, but for the files git leaves out and for a repository of its
+    own. What is staged is not thrown away: unstage it first.
+
+    Where something else is now in the place of a file that was deleted, a
+    directory of its name for one, k does not bring the file back, and says
+    what is in the way.
+
+    Of a file in conflict k asks which version stays, the whole of it, and
+    stages that: ours or theirs, as git calls them (conflicts says whose
+    they are), one of which may be that the file is deleted. That is how a
+    picture is settled. With b it is in conflict again, as the merge left
+    it, for what has been put together wrong. A submodule has a commit for
+    each version: the one chosen is staged, and its files stay as they are
+    until git submodule update brings them there.
+
+FILES GIT IS NOT TO TRACK
+        i               leave out the untracked file on this line: git will
+                        not list it any more
+
+    What a build makes, or the notes of one's own, would be among the
+    untracked files for ever. i asks for a pattern: Return at once is this
+    file and no other, and Tab has the others that would do, as
+
+        *.log           every file that ends so
+        /build/         that directory, at the top of the repository
+
+    It goes in the .gitignore at the top, which is a file like the others:
+    commit it, and it is so for all who use the repository. With C-u only
+    this copy knows. A file git tracks already is not left out by it.
+
+ANY OTHER COMMAND
+        !               ask for a command of git, and run it
+        $               show what git has said, or hide it
+
+    ! runs at the top of the repository, with * and ? in a path standing for
+    any text, as git has them. What the command says is shown along the
+    bottom; when it fails the echo area says why in a line, and the rest is
+    along the bottom. $ shows the last commands, those of the other keys
+    too, and what git said of each. Git runs with no terminal: it cannot
+    ask you anything, nor open an editor.
+
+STAYING UP TO DATE
+    The status is read again after each of its commands, when a file of the
+    repository is saved, when a shell command or a build ends, when you go
+    elsewhere from a terminal or a shell in the editor (see term, eshell),
+    and when the editor's own window, or the terminal it runs in, gets the
+    focus back. g reads it again at any time. Point stays on what it was
+    on.
+
+    Git runs beside the editor and nothing waits for it. Keys typed before
+    it has answered are done in their order, each on what point was on.
+
+LIMITS
+    The first 4000 files are listed, and up to 8000 lines of differences
+    shown; one too long for that says so, and is still staged whole. A text
+    that is not UTF-8 is read as windows-1252, and staged with the bytes it
+    has. A symbolic link, a submodule and a file made or deleted go whole.
+    Git has to be 2.23, of 2019, or a later one. For a file on another
+    machine (see remote) it is the git of that machine that runs.
+
+FROM LISP
+    `git-root' gives the top directory of the repository a directory is in,
+    or nil:
+
+        (git-root "~/src/site/pages")
+
+    `git-change-functions' runs when commands asked for here have changed a
+    repository, with its top directory. When something else has, a command
+    of yours, run it yourself and every status is brought up to date:
+
+        (defun my-after-deploy ()
+          (run-hook-with-args "git-change-functions" (git-root)))
+
+EXAMPLES
+    More commits listed, and more text around each change, which the
+    comparisons of diff take too:
+
+        (setq git-recent-commits 20)
+        (setq diff-context-lines 5)
+
+    A git that is not in PATH:
+
+        (setq git-program "/opt/git/bin/git")
+
+    Another key for the status:
+
+        (define-key nil "<f8>" 'git-status)
+
+    Say so when a repository has changed:
+
+        (defun my-changed (root)
+          (message "%s has changed" (abbreviate-file-name root)))
+        (add-hook nil "git-change-functions" 'my-changed)
+
+KEYS
+    C-x g                   git-status
+
+KEYS IN GIT STATUS MODE
+    n                       git-next
+    p                       git-previous
+    M-n                     git-next-section
+    M-p                     git-previous-section
+    <tab>                   git-toggle
+    S-<tab>                 git-toggle-all
+    <ret>                   git-visit
+    o                       git-visit-beside
+    <space>                 git-visit-beside
+    s                       git-stage
+    u                       git-unstage
+    S                       git-stage-all
+    U                       git-unstage-all
+    k                       git-discard
+    i                       git-ignore
+    +                       git-more-context
+    -                       git-less-context
+    !                       git-command
+    $                       git-show-output
+    g                       git-refresh
+    ?                       describe-mode
+    q                       quit-window
+
+SEE ALSO
+    git-diff, git-commit, git-branch, git-log, git-blame, git-changes,
+    conflicts, diff, compare, project, hooks, themes

@@ -1,6 +1,6 @@
 //! What a window's rows say, and how a column of the buffer maps to a cell of
 //! the screen and back: a Tab drawn to the next stop, a wide character across
-//! two cells, and virtual text between them.
+//! two cells, and virtual text between them, or on rows of its own.
 //!
 //! Design: `doc/architettura-editor.typ, <righe>`.
 use crate::buffer::virtual_text::VirtualText;
@@ -132,6 +132,10 @@ pub struct Row {
     /// The columns composed, for the row of a long line: `None` for a line
     /// composed whole, and then `columns` counts from its first.
     part: Option<Part>,
+    /// Whether it is a row of virtual text, drawn above its line or below it:
+    /// it shows no column of the line, and `to` is where its own text ends,
+    /// short of what fills it to the window's edge.
+    is_virtual: bool,
 }
 
 impl Row {
@@ -154,7 +158,77 @@ impl Row {
             tail: None,
             text_from: 0,
             part: None,
+            is_virtual: false,
         }
+    }
+
+    /// Returns a row of virtual text to draw beside LINE: TEXT, then FILL
+    /// over and over up to cell EDGE, where the window ends, all of it in
+    /// FACE. WRAPPED says whether it is in a window that wraps, which is
+    /// never scrolled sideways.
+    pub(crate) fn beside(
+        line: usize,
+        text: &str,
+        fill: &str,
+        face: Face,
+        edge: usize,
+        tab_width: usize,
+        wrapped: bool,
+    ) -> Self {
+        let mut row = Composer {
+            text: String::new(),
+            cells: 0,
+            tab_width: tab_width.clamp(1, MAX_TAB_WIDTH),
+        };
+        text.chars().for_each(|c| row.push(c));
+        let to = row.cells;
+        // As many whole times as it takes, and nothing of a wide character
+        // that would cross the edge.
+        'filling: while row.cells < edge {
+            let before = row.cells;
+            for c in fill.chars() {
+                if row.cells + char_cells(c) > edge {
+                    break 'filling;
+                }
+                row.push(c);
+            }
+            if row.cells == before {
+                // Nothing that takes a cell.
+                break;
+            }
+        }
+        Self {
+            columns: None,
+            length: 0,
+            cells: row.cells,
+            faces: if row.cells > 0 {
+                vec![(0, row.cells, face)]
+            } else {
+                Vec::new()
+            },
+            to,
+            wrapped,
+            is_virtual: true,
+            ..Self::plain(line, row.text)
+        }
+    }
+
+    /// Returns whether this row shows text of LINE: whether it is one of its
+    /// own rows, and not one of virtual text beside it.
+    pub fn shows(&self, line: usize) -> bool {
+        self.line == line && !self.is_virtual
+    }
+
+    /// Returns whether this row is of virtual text, and shows no text of its
+    /// line.
+    pub fn is_virtual(&self) -> bool {
+        self.is_virtual
+    }
+
+    /// Returns whether a line of the buffer starts on this row: the row its
+    /// number and its signs are drawn beside.
+    pub fn starts_line(&self) -> bool {
+        self.continuation == 0 && !self.is_virtual
     }
 
     /// Returns the first column composed and its cell: 0 and 0 but for the
@@ -308,13 +382,32 @@ impl Row {
     /// Returns whether COLUMN is displayed on this row, rather than on one
     /// of the other rows of the same logical line.
     pub fn contains(&self, column: usize) -> bool {
+        if self.is_virtual {
+            return false;
+        }
         let cell = self.line_cell(column);
         cell >= self.from && (self.last || cell < self.to)
     }
 
+    /// Returns whether a span of the line's columns from START to END takes in
+    /// the end of this row: the newline, on the last row of its line, and the
+    /// last cell shown on a row the line goes on below, or that a narrowing
+    /// cuts.
+    fn ended_by(&self, start: usize, end: usize) -> bool {
+        if self.last && self.limit.is_none() {
+            end > self.length
+        } else {
+            self.line_cell(start) < self.to && self.line_cell(end) >= self.to
+        }
+    }
+
     /// Maps a cell on this row back to the unwrapped composed line. Mouse
     /// handling uses this before doing its existing cell-to-buffer mapping.
+    /// A row of virtual text answers the same cell of the line it is beside.
     pub fn line_screen(&self, screen: usize) -> usize {
+        if self.is_virtual {
+            return screen;
+        }
         self.line_cell(self.to_buffer(screen))
     }
 
@@ -468,6 +561,7 @@ impl Row {
                 tail: self.tail,
                 text_from: from,
                 part: self.part.clone(),
+                is_virtual: false,
             })
             .collect()
     }
@@ -677,14 +771,16 @@ impl Layout {
         Self { rows }
     }
 
-    /// Returns the row showing buffer line LINE, with its index, if it is on
-    /// screen.
+    /// Returns the first row showing buffer line LINE, with its index, if it
+    /// is on screen: not one of virtual text above it.
     pub fn row_of_line(&self, line: usize) -> Option<(usize, &Row)> {
-        let index = self.rows.partition_point(|row| row.line < line);
+        let first = self.rows.partition_point(|row| row.line < line);
         self.rows
-            .get(index)
-            .filter(|row| row.line == line)
-            .map(|row| (index, row))
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take_while(|(_, row)| row.line == line)
+            .find(|(_, row)| row.shows(line))
     }
 
     /// Returns the visual row that displays a particular buffer position.
@@ -692,7 +788,29 @@ impl Layout {
         self.rows
             .iter()
             .enumerate()
-            .find(|(_, row)| row.line == line && row.contains(column))
+            .find(|(_, row)| row.shows(line) && row.contains(column))
+    }
+
+    /// Returns where point goes when these rows leave it out, at (LINE,
+    /// COLUMN): onto cell SCREEN of the first that shows a line when it is
+    /// above them, and of the last when it is below. `None` when one of them
+    /// shows it, or when none shows a line.
+    pub fn nearest_to(
+        &self,
+        (line, column): (usize, usize),
+        screen: usize,
+    ) -> Option<(usize, usize)> {
+        if self.row_of_position(line, column).is_some() {
+            return None;
+        }
+        let text = |row: &&Row| !row.is_virtual;
+        let first = self.rows.iter().find(text)?;
+        let row = if (line, column) < (first.line, first.first_column()) {
+            first
+        } else {
+            self.rows.iter().rfind(text)?
+        };
+        Some((row.line, row.to_buffer(screen)))
     }
 
     pub(crate) fn from_rows(rows: Vec<Row>) -> Self {
@@ -887,6 +1005,7 @@ fn compose_row(
         tail: None,
         text_from: 0,
         part: None,
+        is_virtual: false,
     }
 }
 
@@ -1146,6 +1265,7 @@ fn compose_part<B: BufferTrait>(
             end_cell,
             exact,
         }),
+        is_virtual: false,
     }
 }
 
@@ -1162,6 +1282,9 @@ pub struct BufferHighlight {
     /// A style written in, drawn in place of the face's: see
     /// [`Highlight::style`].
     pub style: Option<Style>,
+    /// Whether a row it covers to its end is drawn in it to the window's
+    /// edge, past the text.
+    pub extend: bool,
 }
 
 /// Returns HIGHLIGHTS placed on the rows of LAYOUT, scrolled by SCROLL_X and
@@ -1180,18 +1303,24 @@ pub fn place(
                 .rows
                 .iter()
                 .enumerate()
-                .filter(move |(_, row)| row.line == highlight.line)
+                .filter(move |(_, row)| row.shows(highlight.line))
                 .filter_map(move |(row, line)| {
+                    let extended =
+                        highlight.extend && line.ended_by(highlight.start, highlight.end);
                     clip(
                         Highlight {
                             row,
                             start_col: line.to_screen(highlight.start),
-                            end_col: line.to_screen(highlight.end),
+                            end_col: if extended {
+                                scroll_x + width
+                            } else {
+                                line.to_screen(highlight.end)
+                            },
                             face: highlight.face,
                             style: highlight.style,
                         },
                         scroll_x,
-                        if line.last && line.limit.is_none() {
+                        if extended || (line.last && line.limit.is_none()) {
                             width
                         } else if line.wrapped {
                             width.min(line.to - line.from)

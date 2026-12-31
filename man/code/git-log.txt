@@ -1,0 +1,198 @@
+NAME
+    git-log - the history of a repository, of a file, or of some lines of it
+
+SYNOPSIS
+    (git-log &optional ASK)
+    (git-log-all)
+    (git-log-revision &optional REVISION ONLY)
+    (git-log-file)
+    (git-reflog)
+
+    (git-log-more)
+    (git-log-only)
+    (git-log-diff)
+    (git-log-version)
+    (git-log-compare)
+
+    (git-cherry-pick &optional REVISION)
+    (git-revert &optional REVISION)
+    (git-reset &optional REVISION)
+    (git-log-branch)
+    (git-copy-hash &optional REFERENCE)
+
+    git-log-commits
+    git-log-graph
+
+DESCRIPTION
+    Who changed this line, when, and why? In the file it is in
+
+        C-x v l         the commits that changed this file; with a region,
+                        those that changed the lines it is over
+        C-x v L         all those of the branch you are on
+
+    and in the status of a repository (C-x g, see git), as in any view of
+    one:
+
+        l l             the commits of the branch you are on
+        l a             those of every branch
+        l o             those of another branch, or of any other commit: you
+                        are asked which
+        l f             those that changed the file on this line
+        l r             where the repository has been: see GOING BACK
+
+    C-x v g says it of every line of a file at once: see git-blame.
+
+    The last one comes first, each with its hash, when it was made, who made
+    it, the branches and the tags that are there, and its subject:
+
+        Commits of main
+
+        bd41735 2026-05-05 Ada Rossi  *   (HEAD -> main) Merge branch 'app'
+                                      |\
+        79838b1 2026-05-02 Ada Rossi  | * (app) Count the lines
+        aafbd66 2026-05-04 Ada Rossi  * | Another file
+                                      |/
+        c25957d 2026-03-01 Ada Rossi  * (tag: v1) Count to four
+
+    The lines between them say where a branch began and where it was merged.
+    What HEAD points at is the branch you are on.
+
+LOOKING FOR ONE
+        n  p            go to the next, and to the one before
+        <ret>           show it: why it was made, and what it changed
+        o               show it in the window beside, and stay here
+        +               show more of them: `git-log-commits', 200, are at
+                        first, and then twice as many each time
+        /               have only some of them
+
+    / takes a text that is in the message, in capitals or not, or what git
+    log itself takes, as many as you like, with quotes around what has
+    blanks:
+
+        --author=ada            of who has this in the name
+        --since="2 weeks ago"   not before; --until= is not after
+        -S"let mut count"       that add this text, or take it away
+        --no-merges             without the merges
+        -- core/src             that changed something in there
+
+    <tab> has the most useful, and after --author= the names there are. What
+    you asked is there to be changed the next time, and an empty answer
+    shows them all again.
+
+A FILE AS IT WAS
+    The history of a file goes on under the names it had before. In it
+
+        v               shows the file as it was in this commit, in the
+                        window beside, at the line you are at in it; q
+                        closes it
+        e               puts it side by side with what it is now, to copy
+                        over what is wanted (see compare)
+        d d             shows only what is different since then
+
+    In any other list d d is about every file. With a region over several
+    commits it shows what has changed from the first of them to the last.
+
+DOING SOMETHING OF ONE
+    With point on a commit, here or in the status:
+
+        A               make it again on the branch you are on: git calls it
+                        a cherry-pick
+        V               undo what it changed, with another commit
+        X               have the branch you are on end there
+        b c             make a branch that begins there; not in the status
+        c f             commit what is staged as a correction of it (see
+                        git-commit)
+        w               copy its hash; after C-u, how a message speaks of
+                        it: bd41735 (Merge branch 'app', 2026-05-05)
+
+    A, V and X ask first. A and V take a region over several commits, and
+    may stop at a conflict, as a rebase does: git-branch says how to go on.
+    Merges chosen with what they brought are left out, as it is there
+    already. Where you are asked for a commit, to compare with or to merge,
+    Return at once is the one on this line.
+
+    X says how many commits are left out of the branch, and asks what is to
+    be of what they changed:
+
+        Stays, staged           to be committed again in another way
+        Stays, not staged       in the files only
+        Goes away               gone from the files too
+
+    In any case what was not committed stays, or git says which file is in
+    the way and does nothing. V is for what others have already: the history
+    they have goes on, and says that it was undone.
+
+GOING BACK
+    l r lists the commits the repository has been at, with when and by which
+    command: also those no branch has any more, after a rebase, an amend or
+    an X that was a mistake. X on one of them brings the branch back there,
+    and b c gives it one of its own. Git throws away what no branch has only
+    after some weeks.
+
+LIMITS
+    A list has up to 3200 commits, and 8000 lines: / finds what is further
+    back. To draw how the branches go git reads the whole history first,
+    which takes a while when it has hundreds of thousands of commits. With
+
+        (setq git-log-graph nil)
+
+    in init.lisp the list is there at once, without the lines.
+
+EXAMPLES
+    A key for what you have committed since yesterday:
+
+        (defcommand my-day () nil
+          "List what I have committed since yesterday."
+          (git-log-revision "HEAD" "--since=yesterday --author=ada"))
+        (define-key nil "<f6>" 'my-day)
+
+    What is on this branch and not in the last release:
+
+        (defcommand my-since-release () nil
+          "List the commits made since the tag of the last release."
+          (git-log-revision "v1.0..HEAD"))
+        (menu-bar-add '("Tools" "Since the Release") 'my-since-release)
+
+KEYS
+    C-x v l                 git-log-file
+    C-x v L                 git-log
+
+KEYS IN GIT STATUS MODE
+    l l                     git-log
+    l a                     git-log-all
+    l o                     git-log-revision
+    l f                     git-log-file
+    l r                     git-reflog
+    A                       git-cherry-pick
+    V                       git-revert
+    X                       git-reset
+    w                       git-copy-hash
+
+KEYS IN GIT LOG MODE
+    n                       git-next
+    p                       git-previous
+    <ret>                   git-visit
+    o                       git-visit-beside
+    <space>                 git-visit-beside
+    +                       git-log-more
+    /                       git-log-only
+    v                       git-log-version
+    e                       git-log-compare
+    d d                     git-log-diff
+    b c                     git-log-branch
+    c f                     git-commit-fixup
+    A                       git-cherry-pick
+    V                       git-revert
+    X                       git-reset
+    w                       git-copy-hash
+    !                       git-command
+    $                       git-show-output
+    g                       git-refresh
+    ?                       describe-mode
+    q                       quit-window
+
+    Those of the status that begin with l, d, c, b, z, f, F, P, m and r are
+    the same here.
+
+SEE ALSO
+    git, git-blame, git-diff, git-commit, git-branch, compare

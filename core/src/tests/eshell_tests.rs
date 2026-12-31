@@ -88,7 +88,7 @@ mod tests {
         ctx.with_buffer("*eshell*", |b| {
             b.overlays
                 .iter()
-                .filter_map(|o| o.style.map(|style| (o.start, o.end, style.fg)))
+                .filter_map(|o| o.look.style.map(|style| (o.start, o.end, style.fg)))
                 .collect()
         })
         .unwrap_or_default()

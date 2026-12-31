@@ -27,7 +27,7 @@
 //!   text/        what can be worked out about text with nothing but
 //!                BufferTrait: searching and the sessions of incremental
 //!                search and replace, rectangles, the kill ring, lists of
-//!                places.
+//!                places, what differs between two texts.
 //!   term/        the terminal emulator's mechanism: what the bytes a program
 //!                writes to a terminal mean. parser.rs reads them into text,
 //!                controls and sequences; grid.rs keeps the cells they are

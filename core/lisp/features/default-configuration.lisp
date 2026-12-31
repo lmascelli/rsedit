@@ -57,6 +57,38 @@
   (define-key nil (concat key " " key) 'help-for-help)
   key)
 
+(defvar default-configuration--with-git nil
+  "The modules that give the status of a repository more keys, the last one first.")
+
+(defun default-configuration--load-with-git ()
+  "Load the modules of `default-configuration--with-git', now that git is there.
+When one of them is what has asked for git they come after it: some need it."
+  (let ((asking (seq-find (lambda (module) (and (eq (feature-status module) 'loading)
+                                                (not (featurep module))))
+                          default-configuration--with-git)))
+    (if asking
+        (eval-after-load asking 'default-configuration--load-with-git)
+      (mapc 'require (reverse default-configuration--with-git)))))
+
+(defun default-configuration--in-repository ()
+  "Load git-changes in a moment, once a file that is in a repository is opened:
+the file is shown first, and then the signs in its margin."
+  (when (stringp (locate-dominating-file (buffer-directory) ".git"))
+    (remove-hook nil "find-file-hook" 'default-configuration--in-repository)
+    (run-with-timer 0 nil (lambda () (require 'git-changes)))))
+
+(defun default-configuration--with-conflicts ()
+  "Load conflicts with a file, opened or read again, that has a conflict."
+  (when (save-excursion
+          (goto-char (point-min))
+          (or (looking-at-p "<<<<<<<") (search-forward "\n<<<<<<<" nil t)))
+    (conflicts-detect)))
+
+(defun default-configuration--settled ()
+  "Offer to stage a file whose conflicts are settled, when it is in a repository."
+  (when (stringp (locate-dominating-file (buffer-directory) ".git"))
+    '("s" git-stage-file "stages it")))
+
 (defun default-configuration--vim-policy ()
   "Load Vim if its global or major-mode setting asks for it."
   (when (and (not (featurep 'vim))
@@ -259,6 +291,82 @@
     :bind ("C-c c" . compile)
     :commands compilation-recompile
     :autoload compile-buffer-file)
+  (use-package diff
+    :mode ("\\.(diff|patch|rej)$" . diff-mode)
+    :bind (("C-c = f" . diff) ("C-c = b" . diff-buffers)
+           ("C-c = s" . diff-buffer-with-file) ("C-c = d" . diff-directories))
+    :autoload (diff-view diff-draw diff-text diff-replacements diff-colour-lines)
+    :init (default-configuration--language 'diff 'diff-mode))
+  (use-package compare
+    :bind (("C-c = F" . compare-files) ("C-c = B" . compare-buffers)
+           ("C-c = S" . compare-buffer-with-file))
+    :commands compare-diff-file
+    :autoload compare-version
+    :init (with-eval-after-load 'diff
+            (define-key 'diff-view-mode "e" 'compare-diff-file)
+            (define-key 'diff-directories-mode "e" 'compare-diff-file)
+            (dolist (mode '(diff-mode diff-view-mode))
+              (define-key mode "C-c C-e" 'compare-diff-file))
+            (dolist (mode '(diff-mode diff-view-mode diff-directories-mode))
+              (menu-bar-add '("Diff" "Side by Side") 'compare-diff-file nil :mode mode))))
+  (use-package conflicts
+    :commands (conflicts-mode conflicts-next conflicts-previous conflicts-first
+               conflicts-keep-upper conflicts-keep-lower conflicts-keep-both
+               conflicts-keep-base conflicts-keep-this conflicts-compare)
+    :autoload conflicts-detect
+    ;; Loaded with the first file that has a conflict, opened with it or read
+    ;; again after a merge.
+    :init (dolist (hook '("find-file-hook" "after-revert-hook"))
+            (add-hook nil hook 'default-configuration--with-conflicts))
+    :config (progn
+              (add-hook nil "conflicts-settled-functions" 'default-configuration--settled)
+              (dolist (entry '(("--git" . nil) ("Stage This File" . git-stage-file)
+                               ("Next File in Conflict" . git-next-conflict)))
+                (menu-bar-add (list "Conflicts" (car entry)) (cdr entry)
+                              'default-configuration--settled :mode 'conflicts-mode))))
+  (use-package git
+    :bind ("C-x g" . git-status)
+    :commands (git-command git-show-output)
+    :autoload git-root
+    :config (default-configuration--load-with-git))
+  (use-package git-diff
+    :bind (("C-x v =" . git-diff-file) ("C-x v e" . git-compare-file)
+           ("C-x v D" . git-diff-head) ("C-x v ~" . git-show-version))
+    :commands (git-diff-revision git-diff-staged git-diff-unstaged git-show)
+    :init (push 'git-diff default-configuration--with-git))
+  (use-package git-commit
+    :bind ("C-x v c" . git-commit)
+    :mode ("(^|/)(COMMIT_EDITMSG|MERGE_MSG|SQUASH_MSG|TAG_EDITMSG)$" . git-commit-mode)
+    :commands (git-commit-amend git-commit-reword git-commit-extend)
+    :init (push 'git-commit default-configuration--with-git))
+  (use-package git-branch
+    :bind (("C-x v b" . git-switch) ("C-x v z" . git-stash)
+           ("C-x v +" . git-pull) ("C-x v P" . git-push)
+           ("C-x v S" . git-stage-file) ("C-x v ^" . git-next-conflict))
+    :commands (git-branch-create git-fetch git-merge git-rebase git-continue git-abort)
+    :init (push 'git-branch default-configuration--with-git))
+  (use-package git-log
+    :bind (("C-x v l" . git-log-file) ("C-x v L" . git-log))
+    :commands (git-log-all git-log-revision git-reflog git-cherry-pick git-revert git-reset)
+    :init (push 'git-log default-configuration--with-git))
+  (use-package git-blame
+    :bind (("C-x v g" . git-blame)))
+  (use-package git-changes
+    :bind (("C-x v n" . git-changes-next) ("C-x v p" . git-changes-previous)
+           ("C-x v h" . git-changes-show) ("C-x v k" . git-changes-revert)
+           ("C-x v s" . git-changes-stage))
+    :commands (git-changes-mode global-git-changes-mode git-changes-set-since)
+    ;; Loaded with the first file opened that is in a repository.
+    :init (add-hook nil "find-file-hook" 'default-configuration--in-repository)
+    :config (dolist (entry '(("--file" . nil) ("Differences of This File" . git-diff-file)
+                             ("Side by Side" . git-compare-file)
+                             ("As It Was..." . git-show-version)
+                             ("History of This File" . git-log-file)
+                             ("Who Wrote Each Line" . git-blame)
+                             ("--repository" . nil) ("Status" . git-status)
+                             ("Commit..." . git-commit)))
+              (menu-bar-add (list "Git" (car entry)) (cdr entry) nil
+                            :mode 'git-changes-mode)))
   (use-package project
     :defer 0.1
     :bind (("C-x p f" . project-find-file) ("C-x p g" . project-grep)
@@ -266,7 +374,8 @@
            ("C-x p l" . project-findings) ("C-x p c" . project-compile)
            ("C-x p !" . project-shell-command) ("C-x p p" . project-switch)
            ("C-x p b" . project-switch-to-buffer) ("C-x p e" . project-eshell)
-           ("C-x p d" . project-dired) ("C-x p k" . project-kill-buffers))
+           ("C-x p d" . project-dired) ("C-x p k" . project-kill-buffers)
+           ("C-x p v" . project-git-status))
     :commands (project-claim-mode project-tab-mode project-lsp-mode
                project-declare-root project-forget project-show-root project-recompute-root)
     :autoload (project-root project-name project-buffers project-with-root
