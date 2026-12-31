@@ -63,6 +63,7 @@ MODULES
     commands             defcommand, and the command registry's Lisp side
     use-package          declare how to load and configure a module
     debug                message, and the *Messages* buffer
+    risp                 Lisp at a prompt, before point or in a region
     common-keymaps       the default bindings
     indent               what Tab does; a mode plugs its own rule in
     minibuffer           the prompt in a floating window

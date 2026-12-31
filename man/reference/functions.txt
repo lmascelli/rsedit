@@ -1976,6 +1976,14 @@ WORKSPACE
             to press for each answer, while `mouse-mode' is on.
         (eval-expression-prompt)                                           M-:
             Ask for a Lisp expression, and evaluate it in the running editor.
+        (eval-expression)                                                  M-x
+            Ask for a Lisp expression as M-: does and show its value in the
+            echo area.
+        (eval-last-sexp &optional INSERT-VALUE)                        C-x C-e
+            Evaluate the Lisp expression before point and show its value.
+        (eval-region)                                                      M-x
+            Evaluate the active region as Lisp and show the last value in the
+            echo area.
         preview-commands
             The names of the commands previewed.
         minibuffer-lines
@@ -4563,7 +4571,10 @@ LISP
             newest first, as a list of strings.
         (clear-minibuffer-history KEY)
             Forget what has been typed at the prompt whose history is KEY.
-        (eval-string-top-level STRING)
+        (preceding-sexp)
+            Return the text of the last complete Lisp expression before point,
+            including its quote, or nil if there is none.
+        (eval-string-top-level STRING &optional ALL)
             Evaluate the expression in STRING as init.lisp would, outside any
             function, and return (t VALUE), or (nil WHY) when it does not
             parse or fails.

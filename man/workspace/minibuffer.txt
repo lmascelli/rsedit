@@ -11,6 +11,9 @@ SYNOPSIS
     use-dialog-box
 
     (eval-expression-prompt)
+    (eval-expression)
+    (eval-last-sexp &optional INSERT-VALUE)
+    (eval-region)
     preview-commands
 
     minibuffer-lines
@@ -113,12 +116,24 @@ EVALUATING AN EXPRESSION
     M-: asks for a Lisp expression, evaluates it, and shows it in the echo
     area with its value, as (+ 1 2) => 3. One that fails shows !! and the
     error in place of => and the value. Both stay in the log, where C-h e
-    finds them.
+    finds them. M-x eval-expression opens the same prompt.
 
     The expression is evaluated as init.lisp is, outside any function, so
     what it defines -- a function, a variable, a command -- is the
     editor's from then on, and a function defined again works the new way
     at once.
+
+    C-x C-e evaluates the Lisp expression immediately before the cursor
+    in any buffer. Put the cursor after the last parenthesis of (+ 1 2)
+    and press C-x C-e to see 3 in the echo area. C-u C-x C-e inserts the
+    value at the cursor instead. If the expression switches buffers, the
+    value goes to the echo area.
+
+    To evaluate several expressions, select them and run M-x eval-region
+    or choose Evaluate Region from the Risp menu. Expressions run in order.
+    The echo area shows the last value, or the first error. Definitions made
+    before an error remain in effect. The command writes no result into the
+    buffer.
 
     To evaluate a few expressions at a time, and keep them where they can
     be changed and evaluated again, use a buffer: see `repl'.
@@ -182,6 +197,7 @@ EXAMPLES
 
 KEYS
     M-:                     eval-expression-prompt
+    C-x C-e                 eval-last-sexp
 
 KEYS IN MINIBUFFER MODE
     <ret>                   minibuffer-confirm

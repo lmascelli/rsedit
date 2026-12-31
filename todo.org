@@ -7,7 +7,7 @@
 * Fixes todo
 - [ ] incorporare in rsedit gui un font di riserva per i simboli mancanti.
       consigliato Noto Sans Symbols 2 in formato TTF.
-- [ ] eval expression and eval region
+- [X] eval expression and eval region
 
 --------------------------------------------------
 * Macro todo

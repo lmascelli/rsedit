@@ -22,27 +22,11 @@
 
 (require 'debug)
 (require 'indent)
+(require 'risp)
 
 ;; ---------------------------------------------------------------------------
 ;; The commands of this file
 ;; ---------------------------------------------------------------------------
-
-;; M-:, an expression evaluated at a prompt: the `minibuffer' manual page.
-(defun eval-expression-confirm (input)
-  "Evaluate INPUT, a string, and show it in the echo area with its value, or
-with the error when it fails."
-  ;; At the top level, so that what INPUT defines outlives this function; and
-  ;; with the failure caught, so that a bad expression is reported rather than
-  ;; ending the confirm.
-  (let ((outcome (eval-string-top-level input)))
-    (if (car outcome)
-        (message "%s => %s" input (nth 1 outcome))
-        (message "%s !! %s" input (nth 1 outcome)))))
-
-(defun eval-expression-prompt ()
-  "Ask for a Lisp expression, and evaluate it in the running editor. M-:."
-  (minibuffer-read "Eval:" 'eval-expression-confirm nil nil))
-(register-command "eval-expression-prompt" nil)
 
 ;; Background workers, by name with M-x: the `background' manual page.
 (defun list-workers ()
@@ -243,7 +227,7 @@ C-j a newline, as in Emacs."
 ;; C-g: the `editing' manual page.
 (define-key nil "C-g" 'keyboard-quit)
 
-;; M-:, with its command above: the `minibuffer' manual page.
+;; M-:, from risp: the `minibuffer' manual page.
 (define-key nil "M-:" 'eval-expression-prompt)
 
 ;; The window the editor is drawn in: the `gui' manual page.
@@ -253,6 +237,9 @@ C-j a newline, as in Emacs."
 ;; ---------------------------------------------------------------------------
 ;; C-x: files, buffers, windows and the rest
 ;; ---------------------------------------------------------------------------
+
+;; Evaluate the expression before point: the `minibuffer' manual page.
+(define-key nil "C-x C-e" 'eval-last-sexp)
 
 ;; Files and buffers: the `files' and `buffers' manual pages.
 (define-key nil "C-x C-f" 'find-file)

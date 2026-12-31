@@ -8,6 +8,7 @@
 (require 'commands)
 (require 'debug)
 (require 'indent)
+(require 'risp)
 
 (make-mode 'risp-mode)
 (put 'risp-mode 'imenu-generic-expression
@@ -117,10 +118,12 @@ interpreter for them again."
 
 ;; The Risp menu, on the bar of a Lisp buffer: evaluating, the REPL, and the
 ;; comments. The `menus' page.
+(menu-bar-add '("Risp" "Evaluate Last Expression") 'eval-last-sexp nil :mode 'risp-mode)
 (menu-bar-add '("Risp" "Evaluate Block Before Point") 'risp-repl-eval-print-block nil
               :mode 'risp-mode)
 (menu-bar-add '("Risp" "Evaluate Expression...") 'eval-expression-prompt nil
               :mode 'risp-mode)
+(menu-bar-add '("Risp" "Evaluate Region") 'eval-region 'use-region-p :mode 'risp-mode)
 (menu-bar-add '("Risp" "Load Saved File") '(eval-file (buffer-file-name))
               '(and (buffer-file-name) (not (buffer-modified-p))) :mode 'risp-mode)
 (menu-bar-add '("Risp" "REPL") 'risp-repl nil :mode 'risp-mode)

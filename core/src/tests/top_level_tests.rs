@@ -106,6 +106,19 @@ mod tests {
     }
 
     #[test]
+    fn only_a_request_for_all_forms_reads_past_the_first() {
+        let (ctx, env) = create_global_env::<GapBuffer>().expect("env");
+        assert_eq!(
+            run(r#"(eval-string-top-level "1 2")"#, &env, &ctx),
+            LispExp::proper_list(vec![LispExp::t(), LispExp::number(1.0)])
+        );
+        assert_eq!(
+            run(r#"(eval-string-top-level "; no forms" t)"#, &env, &ctx),
+            LispExp::proper_list(vec![LispExp::t(), LispExp::nil()])
+        );
+    }
+
+    #[test]
     fn a_failure_at_the_top_level_is_returned_and_leaves_no_frames() {
         let (ctx, env) = create_global_env::<GapBuffer>().expect("env");
         assert_eq!(

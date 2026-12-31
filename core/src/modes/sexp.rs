@@ -636,6 +636,44 @@ pub fn backward<B: BufferTrait>(text: &B, table: &SyntaxTable, from: usize, coun
     frame.children[frame.children.len() - count].start
 }
 
+/// The complete Risp expression before point, at the current nesting level.
+/// Use Lisp syntax even in *scratch* or a buffer in another language: dropping
+/// a quote from a quoted call would run it.
+pub(crate) fn preceding_lisp<B: BufferTrait>(text: &B, point: usize) -> Option<Sexp> {
+    static LISP: std::sync::LazyLock<SyntaxTable> = std::sync::LazyLock::new(|| {
+        let mut table = SyntaxTable::default();
+        for c in "'`,".chars() {
+            table.set_class(c, SyntaxClass::Prefix);
+        }
+        // Keep names such as buffer-file-name and numbers like -1.5 whole.
+        for c in "!#$%&*+-./:<=>?@^|~".chars() {
+            table.set_class(c, SyntaxClass::Symbol);
+        }
+        table.set_comments(vec![CommentStyle::Line { opener: ";".into() }]);
+        table
+    });
+    let mut scan = Scan::begin(text, &LISP, point, None, 1);
+    while scan.pos < point {
+        // Unlike motion, the Lisp reader keeps a quote across whitespace
+        // and comments. Keep it until the following expression starts.
+        let prefix = scan.prefix;
+        let gap = prefix.is_some()
+            && scan
+                .at(scan.pos)
+                .is_some_and(|c| c.is_whitespace() || c == ';');
+        if matches!(scan.step(), Step::End) {
+            return None;
+        }
+        if gap {
+            scan.prefix = prefix;
+        }
+    }
+    if scan.pos != point || scan.prefix.is_some() || !matches!(scan.state, State::Code) {
+        return None;
+    }
+    scan.stack.last()?.children.back().copied()
+}
+
 /// Returns where `down-list` lands: just inside the first list the scan
 /// enters deeper than FROM's depth, or `None` when there is none before the
 /// list FROM is in ends. An opener completes nothing, so the scan watches the

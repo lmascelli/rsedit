@@ -9201,7 +9201,7 @@ verifica le forme condivise dalle primitive, come il controllo dell'arità.
   [`text_scale`], [4], [La scala del testo di un buffer, letta, scritta e cambiata dalla rotella; `frame-capability` (@zoom).],
   [`lines`], [4], [Le righe intere: `sort-lines`, `move-line-up`, `move-line-down`, `align-regexp` (@righe-intere).],
   [`virtual_text`], [4], [Testo virtuale: metterlo, cercarlo, toglierlo.],
-  [`evaluation`], [2], [`eval-file`, `eval-string-top-level`.],
+  [`evaluation`], [3], [`eval-file`, `eval-string-top-level`, `preceding-sexp`.],
   [`grammar`], [2], [`add-syntax-rule`, `add-syntax-region`.],
   [`occur`], [2], [`occur--scan`, `grep--scan`: le ricerche che fanno una lista.],
   [`fuzzy`], [2], [`fuzzy-filter` e `fuzzy-match-positions`.],
@@ -10720,8 +10720,13 @@ sono dello stesso modo, e si mostrano nella stessa striscia.
 `eval-file` e `eval-string-top-level` valutano alla radice dell'ambiente, come
 `init.lisp` (@avvio): ciò che il testo definisce resta, da qualunque funzione
 siano chiamate. `eval-string-top-level` risponde `(t VALUE)` o `(nil WHY)`, e
-toglie dalla pila delle chiamate le voci che un errore vi ha lasciato; è ciò che
-`M-:` usa, in `minibuffer.lisp`.
+toglie dalla pila delle chiamate le voci che un errore vi ha lasciato.
+`M-:` e `M-x eval-expression` le passano l'espressione scritta nel prompt.
+`C-x C-e` (`eval-last-sexp`) le passa il testo che `preceding-sexp` trova
+prima del cursore con la sintassi del Lisp, anche nei buffer di altri modi.
+`eval-region` le passa una copia della selezione attiva e `t` come secondo
+argomento. In questo caso il lettore procede una forma alla volta fino al
+primo errore o alla fine del testo, quando restituisce l'ultimo valore.
 
 `log` aggiunge una riga al log senza mostrarla, `all-logs` lo restituisce,
 `backtrace` dà la pila delle chiamate dell'ultimo errore sul thread, senza
@@ -14377,9 +14382,10 @@ e aggiunge il nome del modulo in fondo all'elenco.
   [`base`], [`commands`], [`defcommand`, `save-match-data`, `with-eval-after-load` e altre macro di base.],
   [`base`], [`use-package`], [Dichiarazioni per caricare e configurare le feature (@mod-use-package).],
   [`base`], [`debug`], [`message`, `report-error`, il buffer `*Backtrace*`, `debug-on-error`.],
+  [`base`], [`risp`], [`M-:`, `C-x C-e` e `eval-region`.],
   [`base`], [`common-keymaps`], [Le associazioni di Emacs: movimento, kill, file, buffer, finestre, `C-g`.],
   [`base`], [`indent`], [Tab, `indent-region`, `newline-and-indent`, `electric-indent-mode`.],
-  [`base`], [`minibuffer`], [`M-:`.],
+  [`base`], [`minibuffer`], [Il prompt flottante.],
   [`languages`], [`rust-mode`, `risp-mode`, `cc-mode`, `python-mode`, `toml-mode`, `bash-mode`, `cmake-mode`], [I modi dei linguaggi.],
   [`features`], [`dired`], [Una directory in un buffer (`C-x d`).],
   [`features`], [`diff`], [`C-c =`: confronti di file, buffer e cartelle, e patch applicate un cambio alla volta (@mod-diff).],
@@ -14770,6 +14776,13 @@ l'errore intero e la pila delle chiamate in una flottante `*Backtrace*`.
   focus alla finestra, non il buffer corrente: il modulo ricorda il buffer
   della prima apertura, e una seconda flottante non lo sovrascrive.
 
+=== `risp` <mod-risp>
+
+I comandi di valutazione (@valutazione) funzionano in qualunque buffer.
+Il modulo richiede `commands` per `defcommand` e `debug` per `message`.
+Il prompt di `M-:` è quello del nucleo. Il modo del linguaggio e il REPL
+si possono caricare in seguito.
+
 === `common-keymaps` <mod-common-keymaps>
 
 I legami della keymap globale, sui tasti di Emacs, in una sezione per ogni
@@ -14781,12 +14794,8 @@ gruppi, e ogni gruppo comincia con un commento che nomina la pagina che lo
 descrive. I tasti di un modo stanno nel suo modulo; Return sta in `indent`,
 accanto al comando che esegue.
 
-+ *`M-:` è qui, con il suo comando.* Valutare un'espressione è un tasto di
-  base, che deve esserci anche senza il modulo `minibuffer`: il prompt che usa
-  è quello del nucleo. `eval-expression-confirm` valuta al livello più alto,
-  perché ciò che l'espressione definisce sopravviva al comando, e con l'errore
-  catturato, perché un'espressione sbagliata si riferisca invece di chiudere
-  il prompt.
++ *I tasti di valutazione.* Il modulo richiede `risp` (@mod-risp) e lega
+  `M-:` a `eval-expression-prompt` e `C-x C-e` a `eval-last-sexp`.
 + *`C-q` legge un tasto e inserisce il suo carattere.* `quoted-insert` arma
   `read-key-sequence` (@cattura) sotto una mappa transitoria che rifiuta, così
   `C-x` e `C-u` arrivano da soli. Il comando che inserisce non è `self-insert`:
@@ -17843,7 +17852,7 @@ scelto. La lista e la sua memoria tra un avvio e l'altro sono dell'editor
 blocco di espressioni che finisce al punto e ne scrive il valore sotto, in una
 riga di commento: il `*scratch*` di Emacs con `eval-print-last-sexp`. Il
 modulo è tutto in Lisp, sopra `backward-sexp`, `forward-sexp`, `syntax-ppss` ed
-`eval-string-top-level`, la stessa valutazione di `M-:` (@mod-minibuffer).
+`eval-string-top-level`, la stessa valutazione di `M-:` (@mod-risp).
 
 + *Una mappa locale, non un modo maggiore.* I modi non ereditano: un modo
   `risp-repl-mode` dovrebbe ripetere la colorazione, la tabella e
@@ -17860,7 +17869,8 @@ modulo è tutto in Lisp, sopra `backward-sexp`, `forward-sexp`, `syntax-ppss` ed
   chiude il blocco di sopra senza un segnaposto nel buffer. Scartato: un
   marcatore della fine dell'ultimo output, come fa ielm, che non sopravvive a
   un taglio o a un salvataggio su file.
-+ *Una forma alla volta.* `eval-string-top-level` legge una sola espressione:
++ *Una forma alla volta.* Con un solo argomento `eval-string-top-level`
+  legge una sola espressione:
   il modulo divide il blocco con `forward-sexp` e le valuta in ordine,
   fermandosi alla prima che fallisce, così il resto non gira su uno stato a
   metà.

@@ -55,7 +55,7 @@ WHAT ONE PRESS EVALUATES
     line takes as many comment lines.
 
     With point inside a list, C-j evaluates only the expression before
-    point, as C-x C-e does in Emacs: the expressions around it are the
+    point, as C-x C-e does in any buffer: the expressions around it are the
     arguments of a call, not a program. With point inside a string or a
     comment, it evaluates nothing, and says so.
 

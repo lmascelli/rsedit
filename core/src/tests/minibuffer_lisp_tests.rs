@@ -1,7 +1,5 @@
 //! The prompt `minibuffer-read` opens, confirmed, cancelled and completed in,
-//! and `M-:`, which `minibuffer.lisp` defines over it. The module is read
-//! from the source tree, since `eval-file` would look for it where the
-//! installed binary is.
+//! and `M-:` and the other evaluation commands from `risp.lisp`.
 //!
 //! Design: `doc/architettura-editor.typ, <minibuffer>`.
 #[cfg(test)]
@@ -23,27 +21,28 @@ mod tests {
         eval(&ast, env.clone(), ctx)
     }
 
-    /// A fresh editor with `debug.lisp`, `common-keymaps.lisp` and
-    /// `minibuffer.lisp` loaded (in that order, matching the default
-    /// init.lisp -- `eval-expression-confirm`, of the keymaps, calls
-    /// `message`, from `debug.lisp`) and
-    /// `frame-width`/`frame-height` set (both needed by
-    /// `default-minibuffer-prompt`, and otherwise only set by the real
-    /// resize event from a UI frontend).
+    /// Load the bindings with their real dependencies and the optional
+    /// floating prompt from the source tree, with a frame as in the UI.
     fn setup() -> (EditorState<GapBuffer>, Arc<Env<EditorState<GapBuffer>>>) {
         let (ctx, env) = create_global_env::<GapBuffer>().expect("create_global_env failed");
         env.set_variable("frame-width".into(), LispExp::number(80.0));
         env.set_variable("frame-height".into(), LispExp::number(24.0));
-        eval_str(include_str!("../../lisp/base/debug.lisp"), &env, &ctx)
-            .unwrap_or_else(|e| panic!("loading debug.lisp failed: {e:?}"));
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/lisp/base");
+        env.set_variable(
+            "lisp-path".into(),
+            LispExp::proper_list(vec![LispExp::string(base.into())]),
+        );
         eval_str(
-            include_str!("../../lisp/base/common-keymaps.lisp"),
+            "(require 'common-keymaps) (require 'minibuffer)",
             &env,
             &ctx,
         )
-        .unwrap_or_else(|e| panic!("loading common-keymaps.lisp failed: {e:?}"));
-        eval_str(include_str!("../../lisp/base/minibuffer.lisp"), &env, &ctx)
-            .unwrap_or_else(|e| panic!("loading minibuffer.lisp failed: {e:?}"));
+        .unwrap();
+        assert!(
+            eval_str("(featurep 'risp)", &env, &ctx)
+                .unwrap()
+                .is_truthy()
+        );
         (ctx, env)
     }
 
@@ -409,8 +408,6 @@ mod tests {
         // Defined as well as registered, so that M-x runs it rather than
         // failing with UndefinedFunction.
         let (ctx, env) = setup();
-        eval_str(include_str!("../../lisp/base/commands.lisp"), &env, &ctx)
-            .unwrap_or_else(|e| panic!("loading commands.lisp failed: {e:?}"));
         eval_str("(setq probe-ran nil)", &env, &ctx).unwrap();
         evaluate_at_meta_colon(
             "(defcommand probe-cmd () nil (setq probe-ran t))",
@@ -436,6 +433,175 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ctx.get_current_buffer_name(), "*Minibuffer*");
+    }
+
+    #[test]
+    fn eval_expression_by_name_uses_the_meta_colon_prompt() {
+        let (ctx, env) = setup();
+        eval_str(
+            r#"(execute-extended-command "eval-expression")"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(ctx.get_current_buffer_name(), "*Minibuffer*");
+        eval_str(r#"(insert "(+ 2 3)") (minibuffer-confirm)"#, &env, &ctx).unwrap();
+        assert_eq!(ctx.get_echo_message(), "(+ 2 3) => 5");
+    }
+
+    #[test]
+    fn control_x_control_e_evaluates_only_the_last_expression_in_place() {
+        let (ctx, env) = setup();
+        eval_str(
+            r#"(setq probe nil)
+               (insert "é (setq probe t) (+ 2 (* 4 10))  ")
+               (setq here (point))
+               (insert "(setq probe t)")
+               (goto-char here)
+               (setq before (buffer-string))
+               (call-interactively (car (nth 1 (key-binding "C-x C-e"))))"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(ctx.get_echo_message(), "42");
+        assert!(
+            eval_str(
+                "(and (null probe) (= here (point)) (string= before (buffer-string)))",
+                &env,
+                &ctx
+            )
+            .unwrap()
+            .is_truthy()
+        );
+    }
+
+    #[test]
+    fn eval_last_sexp_keeps_quotes_comments_and_lisp_names_in_scratch() {
+        let (ctx, env) = setup();
+        eval_str(
+            r#"(setq probe nil)
+               (insert "' ; quoted\n(setq probe t) ; ignored ()\n")
+               (eval-last-sexp)"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        assert!(eval_str("probe", &env, &ctx).unwrap().is_nil());
+        assert_eq!(ctx.get_echo_message(), "(setq probe t)");
+        eval_str(
+            r#"(insert "(defun probe-value () 7)") (eval-last-sexp)"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(
+            eval_str("(probe-value)", &env, &ctx).unwrap(),
+            LispExp::number(7.0)
+        );
+        eval_str(
+            r#"(setq my-value -1.5) (insert " (list my-value") (eval-last-sexp)"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(ctx.get_echo_message(), "-1.5");
+    }
+
+    #[test]
+    fn eval_last_sexp_inserts_only_on_success_with_a_prefix() {
+        let (ctx, env) = setup();
+        eval_str(
+            r#"(insert "(+ 1 2)") (execute-extended-command "eval-last-sexp" '(4))"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(
+            eval_str("(buffer-string)", &env, &ctx).unwrap(),
+            LispExp::string("(+ 1 2)3".into())
+        );
+        eval_str(r#"(insert "(1 2)") (eval-last-sexp t)"#, &env, &ctx).unwrap();
+        assert!(ctx.get_echo_message().starts_with("!! "));
+        assert_eq!(
+            eval_str("(buffer-string)", &env, &ctx).unwrap(),
+            LispExp::string("(+ 1 2)3(1 2)".into())
+        );
+    }
+
+    #[test]
+    fn eval_last_sexp_does_not_run_an_earlier_form_from_a_string_or_comment() {
+        let (ctx, env) = setup();
+        eval_str("(eval-last-sexp)", &env, &ctx).unwrap();
+        assert_eq!(ctx.get_echo_message(), "No expression before point");
+        for tail in [r#"\"unfinished"#, "; comment", "("] {
+            eval_str(&format!(r#"(clear-buffer) (setq probe nil) (insert "(setq probe t) {tail}") (eval-last-sexp)"#), &env, &ctx).unwrap();
+            assert!(eval_str("probe", &env, &ctx).unwrap().is_nil());
+            assert_eq!(ctx.get_echo_message(), "No expression before point");
+        }
+    }
+
+    #[test]
+    fn eval_region_reads_only_the_selection_and_keeps_definitions() {
+        let (ctx, env) = setup();
+        eval_str(
+            r#"(insert "é (defun probe () 40)\n(+ (probe) 2) ; end\n")
+               (setq end (point))
+               (insert "(probe)")
+               (set-mark end)
+               (goto-char 2)
+               (setq before (buffer-string))
+               (execute-extended-command "eval-region")"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(ctx.get_echo_message(), "=> 42");
+        assert_eq!(
+            eval_str("(probe)", &env, &ctx).unwrap(),
+            LispExp::number(40.0)
+        );
+        assert!(
+            eval_str("(string= before (buffer-string))", &env, &ctx)
+                .unwrap()
+                .is_truthy()
+        );
+        assert_eq!(
+            eval_str("(point)", &env, &ctx).unwrap(),
+            LispExp::number(2.0)
+        );
+    }
+
+    #[test]
+    fn eval_region_stops_at_runtime_and_reader_errors() {
+        for bad in ["(1 2 3)", "("] {
+            let (ctx, env) = setup();
+            eval_str(
+                &format!(
+                    r#"(insert "(setq probe 1) {bad} (setq probe 2)") (set-mark 0) (eval-region)"#
+                ),
+                &env,
+                &ctx,
+            )
+            .unwrap();
+            assert!(ctx.get_echo_message().starts_with("!! "));
+            assert_eq!(eval_str("probe", &env, &ctx).unwrap(), LispExp::number(1.0));
+            assert!(eval_str("(backtrace)", &env, &ctx).unwrap().is_nil());
+        }
+    }
+
+    #[test]
+    fn eval_region_ignores_an_inactive_mark() {
+        let (ctx, env) = setup();
+        eval_str(
+            r#"(setq probe nil) (insert "(setq probe t)") (set-mark 0)
+               (deactivate-mark) (eval-region)"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(ctx.get_echo_message(), "No active region");
+        assert!(eval_str("probe", &env, &ctx).unwrap().is_nil());
     }
 
     #[test]

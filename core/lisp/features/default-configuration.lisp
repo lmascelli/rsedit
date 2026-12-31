@@ -99,6 +99,7 @@ the file is shown first, and then the signs in its margin."
 (default-configuration--load
   (commands use-package)
   (use-package debug)
+  (use-package risp)
   (use-package common-keymaps)
   (use-package indent)
   (use-package minibuffer

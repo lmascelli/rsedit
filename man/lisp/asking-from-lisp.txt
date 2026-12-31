@@ -12,7 +12,8 @@ SYNOPSIS
     (pending-argument-kind)
     (minibuffer-history KEY)
     (clear-minibuffer-history KEY)
-    (eval-string-top-level STRING)
+    (preceding-sexp)
+    (eval-string-top-level STRING &optional ALL)
     (eval-expression-confirm INPUT)
 
     (default-minibuffer-prompt PROMPT ON-CONFIRM ON-CHANGE ON-CANCEL ...)
@@ -151,9 +152,13 @@ ASKING FOR A YES
 HISTORY AND EVALUATION
     `minibuffer-history' returns the answers kept under a KEY, the newest
     first, and `clear-minibuffer-history' forgets them.
+    `preceding-sexp' returns the text C-x C-e would evaluate, or nil if
+    there is no complete expression before point.
     `eval-string-top-level' evaluates a string as M-: does, outside any
     function, so what it defines is the editor's from then on; it returns
-    (t VALUE), or (nil WHY) when it fails.
+    (t VALUE), or (nil WHY) when it fails. With ALL non-nil it reads and
+    evaluates successive expressions as `eval-region' does, stopping at the
+    first error. VALUE is then the last value, or nil for an empty string.
 
 REPLACING THE PROMPT
     `minibuffer-read' hands its arguments to the function
