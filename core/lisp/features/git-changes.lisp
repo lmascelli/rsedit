@@ -74,10 +74,10 @@ nil."
   "Return what the files of the repository at ROOT are compared with."
   (gethash root git-changes--sinces git-changes-since))
 
-(defun git-changes--since-said (root)
-  "Return since when a message says that a file of the repository at ROOT has
-changed."
-  (let ((since (git-changes--since root))) (if (equal since "") "it was staged" since)))
+(defun git-changes--since-said (state)
+  "Return since when a message says that the file of STATE has changed."
+  (let ((since (git-changes--since (gethash :root state))))
+    (if (or (equal since "") (gethash :new state)) "it was staged" since)))
 
 (defun git-changes--file ()
   "Return (ROOT PATH) for the file of the current buffer when git may have a text
@@ -119,12 +119,16 @@ where it may be another by now: once for all those of a repository."
 
 (defun git-changes--ask-about (root states)
   "Ask git which text the files of STATES, all of the repository at ROOT, are
-compared with: that of the commit or, for one it does not have, what is staged."
+compared with: that of the commit or, for one it does not have, what is staged.
+Of each it is known then whether it is :new since the commit, and whether it is
+:gone from the index, for the next commit to leave out."
   (let* ((since (git-changes--since root)) (named (not (member since '("" "HEAD"))))
          (question (setq git-changes--asked (+ git-changes--asked 1)))
          (names (mapcan (lambda (state)
                           (let ((path (gethash :path state)))
-                            (list (concat since ":" path) (concat ":" path))))
+                            (list (concat since ":" path) (concat ":" path)
+                                  ;; Those of a file in conflict.
+                                  (concat ":2:" path) (concat ":3:" path))))
                         states)))
     (dolist (state states)
       (puthash :stale nil state)
@@ -133,9 +137,9 @@ compared with: that of the commit or, for one it does not have, what is staged."
      root '("cat-file" "--batch-check")
      (lambda (code output errors)
        ;; A line for each name, in order, with the hash of what it names or
-       ;; the word missing.
+       ;; the word missing. A directory of that name is no file.
        (let* ((hashes (mapcar (lambda (line)
-                                (when (string-match "^([0-9a-f]+) [a-z]+ [0-9]+$" line)
+                                (when (string-match "^([0-9a-f]+) (?:blob|commit) [0-9]+$" line)
                                   (match-string 1 line)))
                               (split-string output "\n")))
               (why (cond ((not (equal code 0))
@@ -144,10 +148,14 @@ compared with: that of the commit or, for one it does not have, what is staged."
                           (format "%s names no commit here" since)))))
          (setq hashes (cdr hashes))
          (dolist (state states)
-           (git-changes--answered state question
-                                  (unless why (or (nth 0 hashes) (nth 1 hashes)))
-                                  (or why git-changes--untracked))
-           (setq hashes (nthcdr 2 hashes)))))
+           (let ((then (nth 0 hashes)) (staged (nth 1 hashes))
+                 (conflict (or (nth 2 hashes) (nth 3 hashes))))
+             (puthash :new (and (null then) staged t) state)
+             (puthash :gone (not (or staged conflict)) state)
+             (git-changes--answered state question (unless why (or then staged))
+                                    (cond (why) (conflict git-diff--in-conflict)
+                                          (t git-changes--untracked))))
+           (setq hashes (nthcdr 4 hashes)))))
      :input (string-join (append (cons (concat (if named since "HEAD") "^{commit}") names)
                                  '(""))
                          "\n"))))
@@ -515,7 +523,7 @@ given, is at, or nil: one whose lines are gone is at the line that has its sign.
   "Say that no change of STATE is here, or that there is none."
   (if (= (length (gethash :blocks state)) 0)
       (message "Nothing has changed since %s"
-               (git-changes--since-said (gethash :root state)))
+               (git-changes--since-said state))
     (git-changes--say "No change here")))
 
 (defun git-changes--step (count)
@@ -728,11 +736,13 @@ asks to save it first. A file git does not track is staged whole, after asking."
   (git-changes--start-command
    (lambda (state)
      (let ((place (git-changes--place)))
-       (if (null (car (git-changes--chosen state place)))
-           (git-changes--none state)
-         (git-changes--saved
-          place (lambda (place)
-                  (git-changes--do (lambda (state) (git-changes--put state place)) nil))))))
+       (cond
+        ((null (car (git-changes--chosen state place))) (git-changes--none state))
+        ((gethash :gone state)
+         (git-changes--say "The next commit leaves this file out: C-x v S stages it whole"))
+        (t (git-changes--saved
+            place (lambda (place)
+                    (git-changes--do (lambda (state) (git-changes--put state place)) nil)))))))
    'git-changes--put-whole))
 
 (defcommand git-changes-set-since (&optional revision) nil

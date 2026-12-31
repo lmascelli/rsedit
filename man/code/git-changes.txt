@@ -75,7 +75,9 @@ TAKEN BACK, OR STAGED
     staged, and not the rest of the file (see git-commit). Git reads the
     file and not the buffer, so it asks to save it first. To take something
     out of the next commit again, C-x g shows what is in it (see git). A
-    file git does not track yet is staged whole, after asking.
+    file git does not track yet is staged whole, after asking. A file in
+    conflict, one the next commit leaves out, or one that was a link has no
+    change to stage by itself: C-x v S stages it whole (see git-branch).
 
 COMPARED WITH ANOTHER COMMIT
     M-x git-changes-set-since asks for a commit, a branch or a tag, and has

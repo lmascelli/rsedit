@@ -232,6 +232,22 @@ mod tests {
     }
 
     #[test]
+    fn everything_changed_can_be_the_first_commit_too() {
+        let repository = Repository::new("c-first-all", &[]);
+        repository.git(&["checkout", "-q", "--orphan", "fresh"]);
+        repository.write("a", "1\n");
+        repository.git(&["add", "-N", "a"]);
+        let editor = on(&repository);
+        editor.press("c c y");
+        // There is nothing to show it compared with, which is no failure.
+        assert!(editor.echo().starts_with("C-c C-c makes the commit"));
+        write(&editor, "The first");
+        editor.press("C-c C-c");
+        assert_eq!(messages(&repository, 5), ["The first"]);
+        assert_eq!(repository.status(), [""; 0]);
+    }
+
+    #[test]
     fn a_message_is_wanted_and_what_git_would_leave_out_is_none() {
         let repository = half_staged("c-blank");
         let editor = on(&repository);

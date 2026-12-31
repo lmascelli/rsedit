@@ -179,13 +179,13 @@ return its name."
 (defun git-commit--fill-in (name state text diff)
   "Give NAME, the buffer of a message, its STATE and, when nothing is written
 there yet, TEXT to begin from; and show what is to be committed, DIFF, a kind
-of differences, in the window it was opened from."
+of differences, in the window it was opened from, unless it is nil."
   (with-current-buffer name
     (lambda ()
       (when (string-blank-p (buffer-string)) (git-commit--write text))
       (git-commit--now-is state)))
   (message "C-c C-c makes the commit, C-c C-k gives it up, M-p brings an earlier message")
-  (when git-commit-show-diff
+  (when (and git-commit-show-diff diff)
     (let ((from (buffer-get 'git-commit-from name)) (here (selected-window)))
       (git-diff--open (buffer-get 'git-root name) "git-to-commit" diff nil
                       (lambda (view)
@@ -384,7 +384,8 @@ change with ALL."
                                 (git-commit--branch root))
                   :earlier (git-commit--earlier root (plist-get now :log)))
        (plist-get now :template)
-       (if all (git-diff--since "HEAD") git-diff--staged)))))
+       ;; Before the first commit the files are compared with nothing.
+       (if all (when (plist-get now :hash) (git-diff--since "HEAD")) git-diff--staged)))))
 
 (defun git-commit--give-up (root)
   "Close the message of a commit of the repository at ROOT that cannot be made."

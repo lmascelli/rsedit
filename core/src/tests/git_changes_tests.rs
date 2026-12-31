@@ -475,6 +475,64 @@ mod tests {
         assert_eq!(repository.status(), ["UU a"]);
     }
 
+    #[test]
+    fn a_file_with_no_change_to_stage_by_itself_says_why() {
+        let repository = Repository::new("c-whole", &[("a", TEN), ("d/x", "1\n")]);
+        std::os::unix::fs::symlink("a", repository.path("link")).expect("a link");
+        repository.commit("A link", &[]);
+        // A link that is a file now: git gives two differences for it.
+        std::fs::remove_file(repository.path("link")).expect("the link goes");
+        repository.write("link", "text\n");
+        let editor = on(&repository, "link");
+        editor.press("C-x v s");
+        assert_eq!(
+            said(&editor),
+            "It was a link, or is one now: C-x v S stages it whole"
+        );
+        assert_eq!(repository.status(), [" T link"]);
+        // One taken out of the index, and still here.
+        repository.git(&["rm", "-q", "--cached", "a"]);
+        repository.write("a", EDITED);
+        visit(&editor, &repository, "a");
+        editor.press("C-x v n C-x v s");
+        assert_eq!(
+            said(&editor),
+            "The next commit leaves this file out: C-x v S stages it whole"
+        );
+        assert_eq!(repository.status(), ["D  a", " T link", "?? a"]);
+        // A file where a directory was.
+        std::fs::remove_dir_all(repository.path("d")).expect("the directory goes");
+        repository.write("d", "1\n");
+        visit(&editor, &repository, "d");
+        editor.press("C-x v n");
+        assert_eq!(editor.echo(), "Git does not track this file");
+    }
+
+    #[test]
+    fn a_file_the_last_commit_has_not_says_what_it_is() {
+        let repository = Repository::new("c-other", &[("a", TEN)]);
+        repository.write("new", "1\n");
+        repository.git(&["add", "new"]);
+        let editor = on(&repository, "new");
+        editor.press("C-x v n");
+        assert_eq!(editor.echo(), "Nothing has changed since it was staged");
+        // Deleted here, changed by them: git leaves theirs, in conflict.
+        repository.commit("New", &[]);
+        repository.git(&["checkout", "-q", "-b", "other"]);
+        repository.commit("Theirs", &[("a", &TEN.replace("5", "five"))]);
+        repository.git(&["checkout", "-q", "main"]);
+        repository.git(&["rm", "-q", "a"]);
+        repository.commit("Ours", &[]);
+        repository.try_git(&["merge", "other"]);
+        visit(&editor, &repository, "a");
+        editor.press("C-x v s");
+        assert_eq!(
+            editor.echo(),
+            "This file is in conflict: C-x v S stages it whole"
+        );
+        assert_eq!(repository.status(), ["DU a"]);
+    }
+
     // -----------------------------------------------------------------------
     // What it is compared with
     // -----------------------------------------------------------------------

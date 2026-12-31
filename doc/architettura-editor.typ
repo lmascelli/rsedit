@@ -16533,7 +16533,9 @@ file di un repository (@modi-minori).
   lasciato possono aver cambiato ogni file, e quasi sempre non ne hanno cambiato
   nessuno. Un comando solo dà l'hash di tutti quelli in una finestra, e un testo
   si legge se il suo è un altro; i file che nessuna finestra mostra aspettano di
-  essere mostrati.
+  essere mostrati. Con quello del commit si chiedono gli hash dell'indice, anche
+  delle versioni in conflitto: dicono di un file se è nuovo, se il prossimo commit
+  non lo avrà, se è in conflitto, senza un altro comando.
 + *La colonna c'è da subito*, anche vuota (`sign-column`): alla prima modifica il
   testo non si sposta di due posti.
 + *Il testo di prima è sopra quello nuovo*, su righe virtuali, e intanto si

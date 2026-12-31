@@ -197,7 +197,10 @@ from LINE on in the buffer of its output, when that is more than a line."
   (let* ((said (git--lines (string-join (append errors (list output)) "\n")))
          (why (or (seq-find (lambda (row) (string-match-p git--failure row)) said)
                   (car (last said)) "it did not say why")))
-    (message "git %s: %s" (car args) (replace-regexp-in-string git--failure "" why))
+    (message "git %s: %s" (car args)
+             ;; Whatever the language: HEAD is always there but before the first.
+             (if (string-match-p "('HEAD'|: HEAD)$" why) "there is no commit yet"
+               (replace-regexp-in-string git--failure "" why)))
     (when (cdr said) (git--show-output root line))))
 
 ;; ---------------------------------------------------------------------------

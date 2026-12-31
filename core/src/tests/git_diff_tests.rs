@@ -1140,6 +1140,22 @@ mod tests {
     }
 
     #[test]
+    fn what_there_is_nothing_to_compare_with_is_said() {
+        let repository = Repository::new("d-nothing", &[("d/x", "1\n")]);
+        std::fs::remove_dir_all(repository.path("d")).expect("the directory goes");
+        repository.write("d", "1\n");
+        let editor = visiting(&repository, "d", 1);
+        editor.press("C-x v e");
+        assert_eq!(editor.echo(), "There is no text of d to show");
+        // Before the first commit.
+        repository.git(&["checkout", "-q", "--orphan", "fresh"]);
+        for keys in ["C-x v =", "C-x v D"] {
+            editor.press(keys);
+            assert_eq!(editor.echo(), "git diff: there is no commit yet");
+        }
+    }
+
+    #[test]
     fn nothing_waits_when_git_is_not_there() {
         let repository = Repository::new("d-lost", &[("a", "1\n")]);
         repository.write("a", "2\n");

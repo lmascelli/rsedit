@@ -139,10 +139,19 @@ a file in conflict."
               (lambda (code output errors)
                 (cond
                  ((equal code 0)
-                  (funcall then (git-diff--target
-                                 (list root (string-trim output) path
-                                       (unless (string-match-p "^(?::|$)" revision) revision))
-                                 said)))
+                  (let ((hash (string-trim output)))
+                    ;; It may be a directory there, or a submodule.
+                    (git--start
+                     root (list "cat-file" "-t" hash)
+                     (lambda (code output errors)
+                       (if (not (equal (string-trim output) "blob"))
+                           (when code
+                             (message "There is no text of %s to show" (git--printable path)))
+                         (funcall then (git-diff--target
+                                        (list root hash path
+                                              (unless (string-match-p "^(?::|$)" revision)
+                                                revision))
+                                        said)))))))
                  (code (message "%s has no %s" (if (equal revision "") "The index" said)
                                 (git--printable path)))))))
 
@@ -684,6 +693,9 @@ REVERSE. Say so when there is nothing to do, but not when QUIET."
                  reverse
                  (lambda (done) (when (and (stringp done) (not quiet)) (message "%s" done)))))
 
+(defconst git-diff--in-conflict "This file is in conflict: C-x v S stages it whole"
+  "What is said of a file no change of which can be staged by itself.")
+
 (defun git-diff--put (root file choose reverse then)
   "Stage what CHOOSE leaves of the hunks of FILE, one of a status, as
 `git-diff--index-patch' has it, or unstage it with REVERSE. Then call THEN: with
@@ -696,10 +708,12 @@ nil when git has failed, which has been said."
        (funcall
         read
         (lambda (diffs)
-          (let ((diff (cdr (car diffs))) (patch nil) (combined nil) (put nil))
+          ;; Of a link that is a file now git gives two: one gone, and one new.
+          (let ((diff (cdr (car diffs))) (another (cdr diffs))
+                (patch nil) (combined nil) (put nil))
             (unwind-protect
                 (progn (setq combined (git--combined-p diff))
-                       (when (and (plist-get diff :hunks) (not combined))
+                       (when (and (plist-get diff :hunks) (not (or combined another)))
                          (setq patch (git-diff--index-patch diff choose reverse))))
               (if patch
                   (git--change root (git--apply-args reverse)
@@ -710,7 +724,9 @@ nil when git has failed, which has been said."
                     (funcall then
                              (cond ((plist-get diff :long)
                                     "Too many changes in this file for that")
-                                   (combined "This file is in conflict: C-x v S stages it whole")
+                                   (combined git-diff--in-conflict)
+                                   (another
+                                    "It was a link, or is one now: C-x v S stages it whole")
                                    (reverse "This is not staged")
                                    (t "This is staged already")))
                   (funcall done)))))))))))
