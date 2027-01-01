@@ -337,7 +337,7 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// Returns what the editor can answer for the user as a command starts:
-    /// the prefix argument, and the region. Read once, then: see
+    /// the prefix argument, the region, and where a click was. Read once, then: see
     /// [`Invocation`].
     pub(crate) fn capture_invocation(&self) -> Invocation {
         // The argument is read before the buffer is locked: one compartment at
@@ -346,7 +346,12 @@ impl<B: BufferTrait> EditorState<B> {
         let region = self.with_current_buffer(|buf| {
             crate::buffer::mark::region_bounds(buf.mark, buf.text.cursor_pos_1d(), buf.text.len())
         });
-        Invocation { prefix_arg, region }
+        let click = self.windows(|windows| windows.click());
+        Invocation {
+            prefix_arg,
+            region,
+            click,
+        }
     }
 
     /// Answers every argument the editor can answer itself, in order, and

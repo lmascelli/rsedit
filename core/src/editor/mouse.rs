@@ -1,9 +1,11 @@
 //! Turning pointer events into commands. Where a click landed is worked out
 //! here, against the layout and each window's scroll; what it means is a
-//! command, which Lisp can bind to something else.
+//! command: the one the keymaps give it, as they do a key, or what the mouse
+//! does by itself.
 //!
 //! Design: `doc/architettura-editor.typ, <mouse>`.
 
+use super::keys::{MouseBinding, command_named_by};
 use super::*;
 use crate::ui::MenuKind;
 use crate::ui::layout::Layout;
@@ -11,10 +13,28 @@ use crate::ui::layout::Layout;
 /// Returns the command form NAME with the numbers ARGS, built rather than
 /// parsed: the numbers have just been worked out, and the parser would only
 /// read back the text they were written into.
-fn mouse_form<B: BufferTrait>(name: &str, args: &[f64]) -> ELispExp<B> {
+pub(super) fn mouse_form<B: BufferTrait>(name: &str, args: &[f64]) -> ELispExp<B> {
     let mut items = vec![ELispExp::symbol(name.into())];
     items.extend(args.iter().copied().map(ELispExp::number));
     ELispExp::form(items)
+}
+
+/// The commands a drag goes on with when a press is bound to one: they leave
+/// point where the button went down, and say that a selection is meant.
+const DRAG_FOLLOWS: [&str; 3] = [
+    "mouse-set-point",
+    "mouse-select-word",
+    "mouse-extend-region",
+];
+
+/// Returns what KIND does in the text of a window when no keymap binds it, as
+/// C-h k says it, or `None` for what does nothing.
+fn default_command(kind: MouseKind) -> Option<&'static str> {
+    match kind {
+        MouseKind::Down(MouseButton::Left) => Some("mouse-set-point"),
+        MouseKind::Down(MouseButton::Right) => Some("context-menu-open"),
+        _ => None,
+    }
 }
 
 impl<B: BufferTrait> EditorState<B> {
@@ -86,7 +106,7 @@ impl<B: BufferTrait> EditorState<B> {
 
     /// Returns whether (LINE, COLUMN) of WINDOW is inside the selection: the
     /// window has the focus, and its buffer an active region around them.
-    fn in_active_region(&self, window: WindowId, line: usize, column: usize) -> bool {
+    pub(super) fn in_active_region(&self, window: WindowId, line: usize, column: usize) -> bool {
         if window != self.get_focused_window_id() {
             return false;
         }
@@ -278,7 +298,8 @@ impl<B: BufferTrait> EditorState<B> {
     ///
     /// Where the event landed is worked out here. What it means is a command,
     /// run as a key's is: one undo step, one `post-command-hook`, a name that
-    /// `M-x` and the log know, and a binding Lisp can replace.
+    /// `M-x` and the log know. In the text of a window the keymaps are asked
+    /// for it first, and what follows is for what they do not bind.
     pub fn handle_mouse_event(&self, event: MouseEvent, env: &Arc<Env<EditorState<B>>>) -> bool {
         self.note_input_activity();
         // Asked here and not only where the terminal turns the mouse on, so
@@ -308,6 +329,49 @@ impl<B: BufferTrait> EditorState<B> {
         let Some(hit) = self.hit_test(x, y) else {
             return false;
         };
+        // One press or the second of a pair: a terminal reports presses and no
+        // more, and only the editor keeps the first. See
+        // `Windows::register_click`.
+        let double = event.kind == MouseKind::Down(MouseButton::Left)
+            && matches!(hit, Hit::Text { .. })
+            && self.register_click(x, y) == ClickCount::Double;
+        if let Hit::Text {
+            window,
+            line,
+            column,
+        } = hit
+            && let Some(mut code) = MouseKey::of(event.kind)
+        {
+            if double {
+                code = MouseKey::Double;
+            }
+            let key = KeyEvent {
+                code: KeyCode::Mouse(code),
+                modifiers: event.modifiers,
+            };
+            let click = Click {
+                window: window.0,
+                line,
+                column: self.buffer_column(window, line, column, env),
+            };
+            match self.mouse_binding(key, click, default_command(event.kind), env) {
+                Some(MouseBinding::Run(ast, key)) => {
+                    if event.kind == MouseKind::Down(MouseButton::Left)
+                        && command_named_by(&ast)
+                            .is_some_and(|name| DRAG_FOLLOWS.contains(&name.as_str()))
+                    {
+                        self.set_mouse_drag(Some(MouseDrag::Text { window, at: (x, y) }));
+                    }
+                    self.run_mouse_binding(ast, &key, click, env);
+                    return true;
+                }
+                Some(MouseBinding::Taken) => {
+                    self.forget_click();
+                    return true;
+                }
+                None => (),
+            }
+        }
         // Ctrl and the wheel make the text of the buffer under the pointer
         // larger or smaller, as in Emacs, over a terminal or a float as over
         // any other.
@@ -347,22 +411,17 @@ impl<B: BufferTrait> EditorState<B> {
                 },
             ) => {
                 self.set_mouse_drag(Some(MouseDrag::Text { window, at: (x, y) }));
-                // One press or the second of a pair: a terminal reports presses
-                // and no more, and only the editor keeps the first. See
-                // `Windows::register_click`.
-                let command = match self.register_click(x, y) {
-                    ClickCount::Single => "mouse-set-point",
-                    ClickCount::Double => {
-                        // In a list, the entry the first click put point on is
-                        // chosen, as Return chooses it; anywhere else, the
-                        // word under the pointer is selected.
-                        if let Some(command) = self.mode_command(window, DOUBLE_CLICK_COMMAND, env)
-                        {
-                            self.run_command_form(command, env);
-                            return true;
-                        }
-                        "mouse-select-word"
+                let command = if double {
+                    // In a list, the entry the first click put point on is
+                    // chosen, as Return chooses it; anywhere else, the word
+                    // under the pointer is selected.
+                    if let Some(command) = self.mode_command(window, DOUBLE_CLICK_COMMAND, env) {
+                        self.run_command_form(command, env);
+                        return true;
                     }
+                    "mouse-select-word"
+                } else {
+                    "mouse-set-point"
                 };
                 Some(mouse_form(
                     command,

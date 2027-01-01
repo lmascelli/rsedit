@@ -17,8 +17,13 @@ mod tests {
     type Ctx = EditorState<GapBuffer>;
 
     /// The commands with a key in a window alone: a terminal draws text at one
-    /// size, and `M-- C-M-k` kills an expression backwards.
-    const WINDOW_ONLY: [&str; 2] = ["backward-kill-sexp", "text-scale-adjust"];
+    /// size, `M-- C-M-k` kills an expression backwards, and most terminals
+    /// keep a click with Shift for a selection of their own.
+    const WINDOW_ONLY: [&str; 3] = [
+        "backward-kill-sexp",
+        "mouse-extend-region",
+        "text-scale-adjust",
+    ];
 
     /// The keys the global keymap of the default configuration binds, each
     /// with the name of the command it runs.

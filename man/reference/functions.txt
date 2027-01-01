@@ -982,6 +982,9 @@ EDITING
         (mc/mark-sgml-tag-pair)                                        C-c m t
             Select the names of the tag point is in and of the one that goes
             with it, to change them together.
+        (mc/add-cursor-on-click WINDOW LINE COLUMN)                M-<mouse-1>
+            Add a cursor where the mouse is clicked, or take away the one
+            there, the primary one excepted.
         (mc/mark-all-like-this)                                        C-c m a
             Add cursors at all non-overlapping occurrences of the region or
             symbol.
@@ -2208,6 +2211,9 @@ WORKSPACE
         (mouse-drag-to WINDOW LINE COLUMN)                                 M-x
             Extend the selection in WINDOW to LINE and COLUMN, setting the
             mark where the drag began.
+        (mouse-extend-region WINDOW LINE COLUMN)                   S-<mouse-1>
+            Extend the selection in WINDOW to LINE and COLUMN, or select from
+            point to there when there is none, and give WINDOW the focus.
         (mouse-resize DELTA)                                               M-x
             Move the border being dragged by DELTA cells, towards the second
             window when DELTA is positive, and return t if it moved.
@@ -3746,7 +3752,7 @@ CUSTOMIZING
         (command-args NAME)
             Return the arguments the editor collects for the command NAME, as
             a list of (KIND PROMPT), KIND being one of string, number, buffer,
-            file, count, raw-count and region.
+            file, count, raw-count, region and click.
         (command-specs NAME)
             Return the argument codes the command NAME was registered with, as
             strings such as "fFind file: ", or nil when it takes none or is no

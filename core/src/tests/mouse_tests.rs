@@ -10,7 +10,10 @@ mod tests {
     use crate::buffer::{BufferTrait, gap_buffer::GapBuffer};
     use crate::editor::boot::DEFAULT_INIT_LISP;
     use crate::editor::{EditorState, create_global_env};
-    use crate::input::{KeyModifiers, MouseButton, MouseEvent, MouseKind};
+    use crate::input::{
+        KeyModifiers, MouseButton, MouseEvent, MouseKind, describe_keys, parse_key,
+        parse_key_sequence,
+    };
     use crate::managers::Hit;
     use crate::ui::Rect;
     use risp::{Env, EvalError, LispExp, Parser, eval};
@@ -1096,5 +1099,236 @@ mod tests {
         drag_select(&ctx, &env, (0, 2), (5, 2));
         let (start, end) = selection(&ctx).expect("the drag made a selection");
         assert_eq!(end - start, 5, "five characters of line 2, not a jump");
+    }
+
+    // ----------------------------------------------------------------
+    // The mouse in the keymaps
+    // ----------------------------------------------------------------
+
+    const LEFT: MouseKind = MouseKind::Down(MouseButton::Left);
+
+    /// KIND in the cell (COLUMN, ROW), with the modifiers HELD names, as `C-`.
+    fn press(
+        ctx: &Ctx,
+        env: &Arc<Env<Ctx>>,
+        held: &str,
+        kind: MouseKind,
+        (column, row): (u16, u16),
+    ) -> bool {
+        let modifiers = KeyModifiers {
+            ctrl: held.contains("C-"),
+            alt: held.contains("M-"),
+            shift: held.contains("S-"),
+        };
+        let event = MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers,
+        };
+        ctx.handle_mouse_event(event, env)
+    }
+
+    fn keys(sequence: &str, ctx: &Ctx, env: &Arc<Env<Ctx>>) {
+        for key in parse_key_sequence(sequence).expect("keys") {
+            ctx.handle_key_event(key, env);
+        }
+    }
+
+    #[test]
+    fn a_key_of_the_mouse_is_written_back_as_it_is_read() {
+        for key in [
+            "<mouse-1>",
+            "C-<mouse-2>",
+            "C-M-S-<mouse-3>",
+            "<double-mouse-1>",
+            "S-<wheel-up>",
+            "C-x C-<wheel-down>",
+        ] {
+            let read = parse_key_sequence(key).unwrap_or_else(|| panic!("{key}"));
+            assert_eq!(describe_keys(&read), key);
+        }
+        assert!(parse_key_sequence("<mouse-4>").is_none());
+    }
+
+    #[test]
+    fn a_command_bound_to_a_click_runs_at_the_place_clicked() {
+        let (ctx, env) = editor(20);
+        run(
+            r#"(defun here (n) (setq found (list (point) n)))
+               (register-command 'here '("p"))
+               (define-key nil "C-<mouse-1>" 'here)
+               (define-key nil "M-<mouse-1>" (lambda () (setq found (point))))"#,
+            &env,
+            &ctx,
+        );
+        ctx.handle_key_event(parse_key("C-u").expect("a key"), &env);
+        assert!(press(&ctx, &env, "C-", LEFT, (2, 3)));
+        assert_eq!(point(&ctx), (3, 2));
+        // The argument typed before the click is the command's.
+        assert_eq!(run("found", &env, &ctx), run("(list 23 4)", &env, &ctx));
+        press(&ctx, &env, "M-", LEFT, (1, 0));
+        assert_eq!(run("found", &env, &ctx), LispExp::number(1.0));
+        // No drag goes on from it, as from a plain click.
+        drag(&ctx, &env, 5, 5);
+        assert_eq!(point(&ctx), (0, 1));
+    }
+
+    #[test]
+    fn a_command_that_asks_for_the_place_finds_point_where_it_was() {
+        let (ctx, env) = editor(20);
+        run(
+            r#"(defun there (w l c) (setq found (list w l c (point))))
+               (register-command 'there '("e"))
+               (define-key nil "C-<mouse-3>" 'there)
+               (define-key nil "S-<wheel-down>" 'there)"#,
+            &env,
+            &ctx,
+        );
+        let right = MouseKind::Down(MouseButton::Right);
+        press(&ctx, &env, "C-", right, (2, 3));
+        assert_eq!(run("found", &env, &ctx), run("(list 0 3 2 0)", &env, &ctx));
+        press(&ctx, &env, "S-", MouseKind::ScrollDown, (4, 1));
+        assert_eq!(run("found", &env, &ctx), run("(list 0 1 4 0)", &env, &ctx));
+        // And with no click there is no place.
+        let why = eval_str("(call-interactively 'there)", &env, &ctx).expect_err("no click");
+        assert!(format!("{why:?}").contains("mouse"), "{why:?}");
+    }
+
+    #[test]
+    fn a_click_is_looked_up_in_the_buffer_under_the_pointer() {
+        let (ctx, env) = editor(20);
+        run(
+            r#"(make-mode 'other-mode)
+               (buffer-create "other" :mode 'other-mode)
+               (define-key 'other-mode "C-<mouse-1>" '(setq hit (current-buffer)))
+               (setq hit nil)
+               (split-window-right) (other-window) (switch-to-buffer "other")
+               (other-window)"#,
+            &env,
+            &ctx,
+        );
+        compose(&ctx, &env);
+        press(&ctx, &env, "C-", LEFT, (2, 3));
+        assert!(run("hit", &env, &ctx).is_nil());
+        press(&ctx, &env, "C-", LEFT, (60, 3));
+        assert_eq!(run("hit", &env, &ctx), LispExp::string("other".into()));
+    }
+
+    #[test]
+    fn what_no_keymap_binds_does_what_it_always_did() {
+        for held in ["", "C-", "M-", "S-", "C-M-"] {
+            let (ctx, env) = editor(40);
+            // A handler of every key, as a terminal's, is not the mouse's.
+            run("(define-key nil \"<char>\" 'self-insert)", &env, &ctx);
+            assert!(press(&ctx, &env, held, LEFT, (2, 3)), "{held}");
+            assert_eq!(point(&ctx), (3, 2), "{held}");
+            press(&ctx, &env, held, LEFT, (2, 3));
+            assert_eq!(selected_text(&ctx), "line", "{held}");
+            if !held.contains("C-") {
+                press(&ctx, &env, held, MouseKind::ScrollDown, (2, 3));
+                assert_eq!(scroll_of(&ctx), 3, "{held}");
+            }
+            let middle = MouseKind::Down(MouseButton::Middle);
+            assert!(!press(&ctx, &env, held, middle, (2, 3)));
+        }
+    }
+
+    #[test]
+    fn a_double_click_runs_its_own_binding_or_the_clicks_again() {
+        let (ctx, env) = editor(20);
+        run(
+            r#"(setq n 0)
+               (define-key nil "C-<mouse-1>" '(setq n (+ n 1)))
+               (define-key nil "M-<double-mouse-1>" '(setq n (+ n 10)))"#,
+            &env,
+            &ctx,
+        );
+        press(&ctx, &env, "C-", LEFT, (2, 3));
+        press(&ctx, &env, "C-", LEFT, (2, 3));
+        assert_eq!(run("n", &env, &ctx), LispExp::number(2.0));
+        press(&ctx, &env, "M-", LEFT, (2, 4));
+        press(&ctx, &env, "M-", LEFT, (2, 4));
+        assert_eq!(run("n", &env, &ctx), LispExp::number(12.0));
+    }
+
+    #[test]
+    fn a_click_goes_on_with_a_sequence_or_ends_it() {
+        let (ctx, env) = editor(40);
+        run(
+            r#"(setq hit nil)
+               (define-key nil "<f5> a" '(setq hit 'a))
+               (define-key nil "<f5> <mouse-1>" '(setq hit 'click))"#,
+            &env,
+            &ctx,
+        );
+        keys("<f5>", &ctx, &env);
+        press(&ctx, &env, "", LEFT, (2, 3));
+        assert_eq!(run("hit", &env, &ctx), run("'click", &env, &ctx));
+        // One that is bound to nothing ends it, as a key does, and is no
+        // click: a wheel turned to look does not.
+        keys("<f5>", &ctx, &env);
+        press(&ctx, &env, "", MouseKind::ScrollDown, (2, 3));
+        assert_eq!(ctx.pending_input(), "<f5>-");
+        press(&ctx, &env, "C-", LEFT, (4, 5));
+        assert_eq!(ctx.pending_input(), "");
+        assert_eq!(ctx.get_echo_message(), "<f5> C-<mouse-1> is undefined");
+        keys("a", &ctx, &env);
+        assert_eq!(run("hit", &env, &ctx), run("'click", &env, &ctx));
+    }
+
+    #[test]
+    fn a_click_ends_an_offer_and_not_a_question() {
+        for (release, stays) in [("'release", false), ("", true)] {
+            let (ctx, env) = editor(40);
+            let map = format!("(set-transient-keymap '((\"y\" . ignore)) \"?\" {release})");
+            run(&map, &env, &ctx);
+            press(&ctx, &env, "", MouseKind::ScrollDown, (2, 3));
+            assert!(ctx.modes(|modes| modes.transient().is_some()));
+            press(&ctx, &env, "", LEFT, (2, 3));
+            assert_eq!(ctx.modes(|modes| modes.transient().is_some()), stays);
+        }
+    }
+
+    #[test]
+    fn a_click_is_given_to_what_waits_for_a_key() {
+        let (ctx, env) = editor(40);
+        run("(define-key nil \"C-<mouse-1>\" 'undo)", &env, &ctx);
+        for (held, kind, expected) in [
+            ("", LEFT, r#"'("<mouse-1>" (mouse-set-point) "mouse")"#),
+            ("C-", LEFT, r#"'("C-<mouse-1>" (undo) "global")"#),
+            (
+                "",
+                MouseKind::Down(MouseButton::Middle),
+                r#"'("<mouse-2>" nil nil)"#,
+            ),
+        ] {
+            run(
+                "(read-key-sequence (lambda (k target s) (setq got (list k target s))))",
+                &env,
+                &ctx,
+            );
+            press(&ctx, &env, "", MouseKind::ScrollDown, (2, 3));
+            press(&ctx, &env, held, kind, (2, 3));
+            assert_eq!(run("got", &env, &ctx), run(expected, &env, &ctx));
+            assert_eq!(point(&ctx).1, 0, "nothing was clicked");
+        }
+    }
+
+    #[test]
+    fn a_click_with_shift_extends_the_selection_and_a_drag_goes_on() {
+        let (ctx, env) = editor(20);
+        run(
+            "(define-key nil \"S-<mouse-1>\" 'mouse-extend-region)",
+            &env,
+            &ctx,
+        );
+        click(&ctx, &env, 2, 1);
+        press(&ctx, &env, "S-", LEFT, (4, 1));
+        assert_eq!(selected_text(&ctx), "ne");
+        press(&ctx, &env, "S-", LEFT, (0, 1));
+        assert_eq!(selected_text(&ctx), "li");
+        drag(&ctx, &env, 6, 1);
+        assert_eq!(selected_text(&ctx), "ne 1");
     }
 }

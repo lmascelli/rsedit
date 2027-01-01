@@ -4,6 +4,7 @@
 //!
 //! Design: `doc/architettura-editor.typ, <tasto>`.
 
+use super::mouse::mouse_form;
 use super::*;
 
 /// The variable naming what is waiting to be told the next key sequence, and
@@ -121,6 +122,30 @@ enum Dispatch<B: BufferTrait> {
     },
 }
 
+/// What a click or a notch of the wheel came to in the keymaps.
+pub(super) enum MouseBinding<B: BufferTrait> {
+    /// Run this, which the key is bound to.
+    Run(ELispExp<B>, KeyEvent),
+    /// Nothing more to do: it began a sequence, or ended one bound to nothing,
+    /// or was given to what was waiting for a key.
+    Taken,
+}
+
+/// Returns the modes whose keymaps are BUF's: see
+/// [`EditorState::keymap_modes`].
+fn keymaps_of<B: BufferTrait>(buf: &Buffer<B>) -> Vec<String> {
+    let mut names = Vec::with_capacity(2 + buf.minor_modes.len());
+    if let Some(ELispExp::Symbol(name) | ELispExp::String(name)) =
+        buf.data::<ELispExp<B>>("lisp:local-keymap")
+        && name.as_str() != "nil"
+    {
+        names.push(name.to_string());
+    }
+    names.extend(buf.minor_modes.iter().rev().map(|on| on.name.clone()));
+    names.push(buf.current_mode.clone());
+    names
+}
+
 impl<B: BufferTrait> EditorState<B> {
     /// Returns the keymaps of the buffer the keys are typed into, the ones
     /// after the transient keymap: the buffer's local keymap, when
@@ -130,18 +155,14 @@ impl<B: BufferTrait> EditorState<B> {
     /// The buffer is read, and let go, before the modes are taken: buffers
     /// come before modes.
     fn keymap_modes(&self) -> Vec<String> {
-        self.with_current_buffer(|buf| {
-            let mut names = Vec::with_capacity(2 + buf.minor_modes.len());
-            if let Some(ELispExp::Symbol(name) | ELispExp::String(name)) =
-                buf.data::<ELispExp<B>>("lisp:local-keymap")
-                && name.as_str() != "nil"
-            {
-                names.push(name.to_string());
-            }
-            names.extend(buf.minor_modes.iter().rev().map(|on| on.name.clone()));
-            names.push(buf.current_mode.clone());
-            names
-        })
+        self.with_current_buffer(keymaps_of)
+    }
+
+    /// Returns the same of the buffer WINDOW shows, which is where a click is
+    /// looked up; `None` when there is no such window.
+    fn keymap_modes_in(&self, window: WindowId) -> Option<Vec<String>> {
+        let name = self.windows(|windows| windows.buffer_of(window))?;
+        self.with_buffer(&name, keymaps_of)
     }
 
     /// Returns whether the transient keymap up binds EVENT itself, and so
@@ -175,14 +196,18 @@ impl<B: BufferTrait> EditorState<B> {
     /// that what this reports and what would happen agree. `None` when nothing
     /// would run, a sequence that only starts a longer one included.
     pub(crate) fn key_binding(&self, keys: &[KeyEvent]) -> Option<Binding<B>> {
-        let names = self.keymap_modes();
+        self.key_binding_in(&self.keymap_modes(), keys)
+    }
+
+    /// Returns the same where the keymaps of the modes NAMES are in force.
+    fn key_binding_in(&self, names: &[String], keys: &[KeyEvent]) -> Option<Binding<B>> {
         let modes: Vec<&str> = names.iter().map(String::as_str).collect();
         self.modes(|registry| registry.binding_for(&modes, keys))
     }
 
-    /// Returns whether KEYS start a longer binding.
-    fn key_is_prefix(&self, keys: &[KeyEvent]) -> bool {
-        let names = self.keymap_modes();
+    /// Returns whether KEYS start a longer binding, where the keymaps of the
+    /// modes NAMES are in force.
+    fn key_is_prefix_in(&self, names: &[String], keys: &[KeyEvent]) -> bool {
         let modes: Vec<&str> = names.iter().map(String::as_str).collect();
         self.modes(|registry| registry.is_prefix(&modes, keys))
     }
@@ -376,7 +401,8 @@ impl<B: BufferTrait> EditorState<B> {
         format!("{}-", parts.join(" "))
     }
 
-    /// Adds EVENT to the sequence being typed, and returns what to do: run a
+    /// Adds EVENT to the sequence being typed, where the keymaps of the modes
+    /// NAMES are in force, and returns what to do: run a
     /// command; nothing, when more keys are to come or the key was refused;
     /// or report a sequence bound to nothing. The sequence is cleared unless
     /// it is a prefix.
@@ -385,7 +411,7 @@ impl<B: BufferTrait> EditorState<B> {
     /// sequence is not a command, and must not reach the undo group, the flags
     /// rolled over or `last-command`, which are all past the point where this
     /// returns.
-    fn resolve_key_sequence(&self, event: KeyEvent) -> Dispatch<B> {
+    fn resolve_key_sequence(&self, event: KeyEvent, names: &[String]) -> Dispatch<B> {
         let now = self.work.now();
         let mut pending = self
             .pending_keys
@@ -393,8 +419,6 @@ impl<B: BufferTrait> EditorState<B> {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.push(event, now);
 
-        // Read before the modes are taken: buffers come before modes.
-        let names = self.keymap_modes();
         let current_modes: Vec<&str> = names.iter().map(String::as_ref).collect();
 
         // One acquisition answers the whole question: the transient keymap,
@@ -450,8 +474,6 @@ impl<B: BufferTrait> EditorState<B> {
         let reaching_past = match (&bound, pending.keys().len()) {
             (Bound::Unbound, len) if len >= 2 => {
                 let prefix = pending.keys()[..len - 1].to_vec();
-                let names = self.keymap_modes();
-                let current_modes: Vec<&str> = names.iter().map(String::as_str).collect();
                 self.modes(|modes| modes.is_prefix(&current_modes, &prefix))
                     .then(|| describe_keys(&prefix))
             }
@@ -504,9 +526,15 @@ impl<B: BufferTrait> EditorState<B> {
     /// that a half-typed `C-x` shows as always, and the same questions of the
     /// same keymaps -- and turns aside only where it would be run: what a key
     /// does has one true answer, the one the editor would act on.
+    ///
+    /// The keymaps are those of the modes NAMES. UNBOUND is the command a
+    /// click runs by itself, TARGET with the SOURCE `mouse` when no keymap
+    /// binds it.
     fn capture_key_sequence(
         &self,
         event: KeyEvent,
+        names: &[String],
+        unbound: Option<&str>,
         watcher: ELispExp<B>,
         env: &Arc<Env<EditorState<B>>>,
     ) {
@@ -529,15 +557,16 @@ impl<B: BufferTrait> EditorState<B> {
         let binding = if prefix_argument {
             None
         } else {
-            self.key_binding(&keys)
+            self.key_binding_in(names, &keys)
         };
-        if binding.is_none() && !prefix_argument && self.key_is_prefix(&keys) {
+        if binding.is_none() && !prefix_argument && self.key_is_prefix_in(names, &keys) {
             // Part-way through a sequence: the keys are kept, and the next one
             // awaited, as the editor would.
             return;
         }
         pending.clear();
         drop(pending);
+        let unbound = unbound.filter(|_| keys.len() == 1);
 
         // Disarmed before the watcher runs: a watcher that opens a buffer,
         // prompts or fails must not leave the next key captured too.
@@ -546,6 +575,7 @@ impl<B: BufferTrait> EditorState<B> {
         let source = match (&binding, prefix_argument) {
             (Some(binding), _) => ELispExp::string(binding.source.name().to_string()),
             (None, true) => ELispExp::string("prefix-argument".to_string()),
+            (None, false) if unbound.is_some() => ELispExp::string("mouse".to_string()),
             (None, false) => ELispExp::nil(),
         };
         let target = match &binding {
@@ -557,7 +587,12 @@ impl<B: BufferTrait> EditorState<B> {
                 ELispExp::symbol("quote".into()),
                 risp::form_to_data(&binding.target),
             ]),
-            None => ELispExp::nil(),
+            None => unbound.map_or_else(ELispExp::nil, |command| {
+                ELispExp::form(vec![
+                    ELispExp::symbol("quote".into()),
+                    ELispExp::proper_list(vec![ELispExp::symbol(command.into())]),
+                ])
+            }),
         };
         self.run_command_form(
             ELispExp::form(vec![
@@ -630,7 +665,7 @@ impl<B: BufferTrait> EditorState<B> {
             // way, and a recorder of commands would replay a wait for a
             // character that never came.
             self.record_keys(std::slice::from_ref(&event), None);
-            self.capture_key_sequence(event, watcher, env);
+            self.capture_key_sequence(event, &self.keymap_modes(), None, watcher, env);
             return;
         }
 
@@ -675,7 +710,7 @@ impl<B: BufferTrait> EditorState<B> {
 
         // A key may be a whole binding, the start of a longer one, or neither:
         // see `resolve_key_sequence`.
-        let mut ast = match self.resolve_key_sequence(event.clone()) {
+        let ast = match self.resolve_key_sequence(event.clone(), &self.keymap_modes()) {
             Dispatch::Run(ast) => {
                 self.record_keys(&sequence, command_named_by(&ast).as_deref());
                 ast
@@ -720,19 +755,138 @@ impl<B: BufferTrait> EditorState<B> {
             }
         };
 
+        if self.run_binding(ast, &event, env) {
+            self.install_repeat_keymap(&event);
+        }
+    }
+
+    /// Runs AST, what EVENT is bound to, and returns whether it could.
+    fn run_binding(
+        &self,
+        mut ast: ELispExp<B>,
+        event: &KeyEvent,
+        env: &Arc<Env<EditorState<B>>>,
+    ) -> bool {
         // A key bound to a lambda calls it, with no arguments, since a key has
         // none to give.
         if let ELispExp::Lambda(ref lambda) = ast {
             if lambda.params.len() != 0 {
                 self.log_diagnostic(&format!("Keymap {event:?} associated to a lambda with some parameters. Associate it to a lambda with 0 parameters."));
-                return;
+                return false;
             } else {
                 ast = ELispExp::form(vec![ELispExp::symbol("funcall".into()), ast]);
             }
         }
 
         self.run_command_form(ast, env);
-        self.install_repeat_keymap(&event);
+        true
+    }
+
+    /// Takes KEY, a button of the mouse pressed or a notch of its wheel turned
+    /// at CLICK, to the keymaps, as a key typed there would be, and returns
+    /// what it came to; `None` when the mouse is to do what it does by itself,
+    /// which is the command UNBOUND.
+    ///
+    /// The keymaps are those of the buffer under the pointer. The second click
+    /// of a pair that they do not bind is asked about as one more first click,
+    /// as in Emacs. A click that nothing binds still ends a sequence begun and
+    /// an offer up, as a key does; the wheel leaves both: it is turned to look
+    /// before the next key.
+    pub(super) fn mouse_binding(
+        &self,
+        key: KeyEvent,
+        click: Click,
+        unbound: Option<&str>,
+        env: &Arc<Env<EditorState<B>>>,
+    ) -> Option<MouseBinding<B>> {
+        let names = self.keymap_modes_in(WindowId(click.window))?;
+        let wheel = matches!(
+            key.code,
+            KeyCode::Mouse(MouseKey::WheelUp | MouseKey::WheelDown)
+        );
+        let pending = self.pending_key_events();
+        let single = KeyEvent {
+            code: KeyCode::Mouse(MouseKey::Button(MouseButton::Left)),
+            modifiers: key.modifiers,
+        };
+        let again = (key.code == KeyCode::Mouse(MouseKey::Double)).then_some(single);
+        let bound = std::iter::once(key.clone()).chain(again).find(|key| {
+            let mut keys = pending.clone();
+            keys.push(key.clone());
+            self.key_binding_in(&names, &keys).is_some() || self.key_is_prefix_in(&names, &keys)
+        });
+        if bound.is_none() && wheel {
+            return None;
+        }
+
+        if let Some(watcher) = env.get_variable(KEY_CAPTURE_FUNCTION)
+            && watcher.is_truthy()
+        {
+            self.capture_key_sequence(bound.unwrap_or(key), &names, unbound, watcher, env);
+            return Some(MouseBinding::Taken);
+        }
+        if let Some(key) = bound {
+            return Some(match self.resolve_key_sequence(key.clone(), &names) {
+                Dispatch::Run(ast) => MouseBinding::Run(ast, key),
+                Dispatch::Nothing | Dispatch::Unbound { .. } => {
+                    self.ask_prefix_hint(env);
+                    MouseBinding::Taken
+                }
+            });
+        }
+        if !pending.is_empty() {
+            self.abandon_pending_input();
+            let mut keys = pending;
+            keys.push(key);
+            self.set_echo_message(&format!("{} is undefined", describe_keys(&keys)));
+            return Some(MouseBinding::Taken);
+        }
+        let offered = self.modes(|modes| {
+            modes
+                .transient()
+                .is_some_and(|map| map.on_unbound == OnUnbound::Release)
+        });
+        if offered {
+            self.clear_transient_keymap();
+            self.end_replace_left_behind();
+        }
+        None
+    }
+
+    /// Runs AST, which KEY pressed at CLICK is bound to.
+    ///
+    /// A command that asks for the place with `e` is given it, and does what
+    /// it wants with point. Any other is about what was clicked, as
+    /// `lsp-find-definition` is, so a click puts point there first. The wheel
+    /// moves neither point nor the focus, whatever it is bound to.
+    pub(super) fn run_mouse_binding(
+        &self,
+        ast: ELispExp<B>,
+        key: &KeyEvent,
+        click: Click,
+        env: &Arc<Env<EditorState<B>>>,
+    ) {
+        let takes_place = command_named_by(&ast)
+            .and_then(|name| self.command_specs(&name))
+            .is_some_and(|specs| specs.contains(&ArgSpec::Click));
+        let button = match key.code {
+            KeyCode::Mouse(MouseKey::Button(button)) => Some(button),
+            KeyCode::Mouse(MouseKey::Double) => Some(MouseButton::Left),
+            _ => None,
+        };
+        // A right click in the selection keeps it, bound or not.
+        let keeps = button == Some(MouseButton::Right)
+            && self.in_active_region(WindowId(click.window), click.line, click.column);
+        if button.is_some() && !takes_place && !keeps {
+            // The argument typed before the click is the command's.
+            let argument = self.prefix_argument();
+            self.run_command_form(mouse_form("mouse-set-point", &click.values()), env);
+            self.set_prefix_argument(argument);
+        }
+        self.set_click(Some(click));
+        self.run_binding(ast, key, env);
+        self.set_click(None);
+        self.end_replace_left_behind();
     }
 
     /// Inserts TEXT, a bracketed paste, as one command: one undo group, one
@@ -792,7 +946,7 @@ impl<B: BufferTrait> EditorState<B> {
 /// Returns the command a key's binding names, if it names one: a bare symbol,
 /// or a form whose head is one. The shapes `run_command_form` reads for the
 /// command it runs; here they decide whether a recorder keeps the keys.
-fn command_named_by<B: BufferTrait>(ast: &ELispExp<B>) -> Option<String> {
+pub(super) fn command_named_by<B: BufferTrait>(ast: &ELispExp<B>) -> Option<String> {
     match ast {
         ELispExp::Symbol(name) => Some(name.to_string()),
         ELispExp::Form(items) => items.first().and_then(|head| match head {

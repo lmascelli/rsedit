@@ -1,7 +1,7 @@
 //! What a click, a drag and a wheel notch do: the commands that
 //! `EditorState::handle_mouse_event` runs once it knows where the pointer
-//! is. Their arguments come from it, not from a prompt, so they register with
-//! no argument specs.
+//! is, or that a key of the mouse is bound to. Their arguments come from the
+//! pointer, not from a prompt: `e` gives them to those a key can run.
 //!
 //! Design: `doc/architettura-editor.typ, <mouse>`.
 use super::*;
@@ -165,6 +165,29 @@ pub const MOUSE_DRAG_TO_DOC: &str = "(mouse-drag-to WINDOW LINE COLUMN): Extend 
          there is no such window. What a drag runs.";
 
 primitive!(mouse_drag_to, args, _env, ctx, {
+    Ok(ELispExp::boolean(extend_to(args, ctx)?))
+});
+
+pub const MOUSE_EXTEND_REGION_DOC: &str = "(mouse-extend-region WINDOW LINE COLUMN): Extend the \
+         selection in WINDOW to LINE and COLUMN, or select from point to there when there is \
+         none, and give WINDOW the focus; return t, or nil when there is no such window. What \
+         S-<mouse-1> runs.";
+
+primitive!(mouse_extend_region, args, _env, ctx, {
+    let window = WindowId(number_arg(args, 0)?.max(0.0) as usize);
+    // Another window's own point is where its selection starts from.
+    if window != ctx.get_focused_window_id() && !ctx.select_window(window) {
+        return Ok(ELispExp::nil());
+    }
+    Ok(ELispExp::boolean(extend_to(args, ctx)?))
+});
+
+/// Moves point, in the window that has the focus, and sets the mark where it
+/// was unless there is a selection already; false when ARGS name another.
+fn extend_to<B: BufferTrait>(
+    args: &[ELispExp<B>],
+    ctx: &EditorState<B>,
+) -> Result<bool, EvalError<EditorState<B>>> {
     let window = number_arg(args, 0)?.max(0.0) as usize;
     let line = number_arg(args, 1)?.max(0.0) as usize;
     let column = number_arg(args, 2)?.max(0.0) as usize;
@@ -173,7 +196,7 @@ primitive!(mouse_drag_to, args, _env, ctx, {
     // click already focused it and already put point where the button went
     // down, and that position is what the region is about to be anchored to.
     if WindowId(window) != ctx.get_focused_window_id() {
-        return Ok(ELispExp::nil());
+        return Ok(false);
     }
     ctx.with_current_buffer_mut(|buf| {
         // The first event of the drag: point is still where the button went
@@ -185,8 +208,8 @@ primitive!(mouse_drag_to, args, _env, ctx, {
         let column = column.min(movement::line_length(&buf.text, line));
         buf.text.cursor_move(line, column);
     });
-    Ok(ELispExp::symbol("t".into()))
-});
+    Ok(true)
+}
 
 pub const MOUSE_RESIZE_DOC: &str = "(mouse-resize DELTA): Move the border being dragged by DELTA \
          cells, towards the second window when DELTA is positive, and return t if it moved. What \
@@ -212,12 +235,23 @@ primitive!(mouse_resize, args, env, ctx, {
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     // Commands, as keys are: each click is one undo step and runs the
     // `post-command-hook'.
-    into.command("mouse-set-point", mouse_set_point, &[], MOUSE_SET_POINT_DOC);
+    into.command(
+        "mouse-set-point",
+        mouse_set_point,
+        &["e"],
+        MOUSE_SET_POINT_DOC,
+    );
     into.command(
         "mouse-select-word",
         mouse_select_word,
-        &[],
+        &["e"],
         MOUSE_SELECT_WORD_DOC,
+    );
+    into.command(
+        "mouse-extend-region",
+        mouse_extend_region,
+        &["e"],
+        MOUSE_EXTEND_REGION_DOC,
     );
     into.command("mouse-drag-to", mouse_drag_to, &[], MOUSE_DRAG_TO_DOC);
     into.command("mouse-resize", mouse_resize, &[], MOUSE_RESIZE_DOC);

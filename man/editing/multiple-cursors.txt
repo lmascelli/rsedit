@@ -21,6 +21,7 @@ SYNOPSIS
     (mc/unmark-previous-like-this)
     (mc/mark-pop)
     (mc/mark-sgml-tag-pair)
+    (mc/add-cursor-on-click WINDOW LINE COLUMN)
 
     (mc/mark-all-like-this)
     (mc/mark-all-words-like-this)
@@ -116,6 +117,14 @@ SELECTING OCCURRENCES
     That one works anywhere: it selects the name of the tag point is in and
     that of the one that goes with it, or, with point in the text, those of
     the element around it. A tag with no other, as <br>, is left alone.
+
+CLICKING
+    Alt and a click add a cursor where you click, and take away the one that
+    is there; the primary one stays where it was. Selections end, leaving
+    their cursors. Some desktops of Linux keep Alt and the mouse to move
+    windows. Another key is one line in init.lisp: see `mouse'.
+
+        (define-key nil "C-M-<mouse-1>" 'mc/add-cursor-on-click)
 
 GOING BACK ALONG THE MARKS
     Set the mark with C-<space> at each place that wants a cursor, go to the
@@ -213,9 +222,7 @@ ENDING
     Each buffer can have up to `mc/max-cursors' cursors, 256 to begin with.
 
 LIMITS
-    Of what Emacs has, one command is missing: the one that adds a cursor
-    where you click, since a click with a key held cannot be bound. The keys
-    that make cursors are the editor's own, since Emacs sets none.
+    The keys that make cursors are the editor's own, since Emacs sets none.
 
 EXAMPLES
     Rename a variable. With the cursor on it, C-c m a puts a cursor at each
@@ -295,8 +302,9 @@ KEYS
     C-c m R                 mc/reverse-regions
     C-c m |                 mc/vertical-align-with-space
     C-c m e                 mc/clear
+    M-<mouse-1>             mc/add-cursor-on-click
 
     With several cursors, <ret>, C-v, M-v, C-' and C-: are as told above.
 
 SEE ALSO
-    editing, killing, pairs, keymaps, rectangles, macros
+    editing, killing, pairs, keymaps, mouse, rectangles, macros

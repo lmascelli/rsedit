@@ -99,6 +99,7 @@ its page shows on a line of its own: see `help--call'."
     (cond ((string= kind "count") "the prefix count")
           ((string= kind "raw-count") "the raw prefix argument")
           ((string= kind "region") "the region")
+          ((string= kind "click") "where the mouse is clicked")
           (t (concat (cond ((string= kind "string") "a string")
                            ((string= kind "number") "a number")
                            ((string= kind "buffer") "a buffer name")
@@ -242,6 +243,12 @@ its page shows on a line of its own: see `help--call'."
                 "It never reaches a keymap: the digits after it build a count"
                 "that the next command receives. `C-u 4 C-n' moves down four"
                 "lines."))
+         ((string= source "mouse")
+          (append
+           (list (concat keys " is in no keymap, and by itself runs "
+                         (help--name target) ".")
+                 "")
+           (help--function-lines (help--name target))))
          (t
           (append
            (list (concat keys " runs " (help--name target)

@@ -16,7 +16,9 @@
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
-    use crate::input::{KeyCode, KeyEvent, parse_key_sequence};
+    use crate::input::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseKind, parse_key_sequence,
+    };
     use risp::{Env, LispExp, Parser, eval};
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -1307,6 +1309,38 @@ BEGIN {
         run("(other-window) (delete-other-windows) (quit-window)", &env, &ctx);
         assert_eq!(ctx.window_count(), 1);
         assert!(run(r#"(equal (current-buffer) "*lsp documentation*")"#, &env, &ctx).is_nil());
+    }
+
+    /// C-<mouse-1> goes to the definition of what is clicked, and M-, comes
+    /// back to it.
+    #[test]
+    fn a_click_with_control_goes_to_the_definition() {
+        let sandbox = Sandbox::new("click");
+        let file = sandbox.file("a.fake", "abc\nsecond\n");
+        sandbox.file("target.txt", TARGET);
+        let (ctx, env) = editor(&sandbox, "utf-32");
+        let name = open(&file, &env, &ctx);
+        ready(&sandbox, &env, &ctx);
+        run("(setq mouse-mode t)", &env, &ctx);
+        let _ = ctx.snapshot(&env, 80, 24);
+        let click = MouseEvent {
+            kind: MouseKind::Down(MouseButton::Left),
+            column: 2,
+            row: 1,
+            modifiers: KeyModifiers {
+                ctrl: true,
+                ..KeyModifiers::default()
+            },
+        };
+        assert!(ctx.handle_mouse_event(click, &env));
+        assert_eq!(run("(point)", &env, &ctx), run("6", &env, &ctx));
+        tick_until(
+            &format!("(not (equal (current-buffer) {name:?}))"),
+            &env,
+            &ctx,
+        );
+        run("(lsp-go-back)", &env, &ctx);
+        assert_eq!(run("(point)", &env, &ctx), run("6", &env, &ctx));
     }
 
     /// Every command has a key where lsp-mode is on, and C-c l h, pressed,

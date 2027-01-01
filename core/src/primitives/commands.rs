@@ -99,7 +99,7 @@ primitive!(commandp, args, _env, ctx, {
 
 pub const COMMAND_ARGS_DOC: &str = "(command-args NAME): Return the arguments the editor collects \
          for the command NAME, as a list of (KIND PROMPT), KIND being one of string, number, \
-         buffer, file, count, raw-count and region; nil for a command with none and for a name \
+         buffer, file, count, raw-count, region and click; nil for a command with none and for a name \
          that is no command.\n\n\
          Example:\n\
          (command-args 'find-file)   ; ((file \"Find file: \"))";
@@ -159,7 +159,8 @@ pub const CALL_INTERACTIVELY_DOC: &str = "(call-interactively COMMAND): Run COMM
          press would: ask for the arguments its registration names, one prompt at a time, then \
          call it with them. A function that is no command is called with no arguments. A command \
          with arguments to ask for runs after this returns, when the last prompt is answered, and \
-         one that takes the region is refused when there is none.\n\n\
+         one that takes the region is refused when there is none, as is one that takes the place \
+         of a click when no key of the mouse runs it.\n\n\
          Example:\n\
          (call-interactively 'find-file)";
 
@@ -194,6 +195,11 @@ primitive!(call_interactively, args, env, ctx, {
         return Err(EvalError::RuntimeMessage(
             "The mark is not set now, so there is no region".into(),
         ));
+    }
+    if specs.contains(&ArgSpec::Click) && invocation.click.is_none() {
+        return Err(EvalError::RuntimeMessage(format!(
+            "{name} is for a key of the mouse, as <mouse-1> is"
+        )));
     }
 
     ctx.push_pending_command(name, specs, invocation);

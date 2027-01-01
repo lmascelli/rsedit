@@ -65,6 +65,27 @@ pub struct Invocation {
     pub prefix_arg: Option<PrefixArg>,
     /// The active region as it stood, ordered and clamped.
     pub region: Option<(usize, usize)>,
+    /// Where the pointer was when a key of the mouse ran the command.
+    pub click: Option<Click>,
+}
+
+/// A place in the text of a window the mouse pointed at: what `e` gives a
+/// command, and what `mouse-set-point` takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Click {
+    /// The number of the window.
+    pub window: usize,
+    /// The line of the buffer, from 0.
+    pub line: usize,
+    /// The column of the buffer, from 0, which may be past the line's end.
+    pub column: usize,
+}
+
+impl Click {
+    /// Returns the window, the line and the column, as Lisp is given them.
+    pub fn values(&self) -> [f64; 3] {
+        [self.window as f64, self.line as f64, self.column as f64]
+    }
 }
 
 /// One argument the editor collects for a command before invoking it.
@@ -85,12 +106,16 @@ pub enum ArgSpec {
     /// The active region, as *two* arguments -- its start and its end. Never
     /// prompts, and refuses the command outright when there is no region.
     Region,
+    /// Where the mouse was, as *three* arguments: the window, the line and the
+    /// column of [`Click`]. Never prompts, and refuses a command that no key
+    /// of the mouse ran.
+    Click,
 }
 
 impl ArgSpec {
     /// Parses one Emacs-style spec: a one-character code, then the prompt.
     /// The codes are Emacs's own: `s`tring, `n`umber, `b`uffer, `f`ile, and
-    /// the three the editor answers itself, `p`, `P` and `r`.
+    /// the four the editor answers itself, `p`, `P`, `r` and `e`.
     pub fn parse(code: &str) -> Result<Self, String> {
         let mut chars = code.chars();
         let kind = chars
@@ -102,19 +127,20 @@ impl ArgSpec {
             'n' => Ok(ArgSpec::Number { prompt }),
             'b' => Ok(ArgSpec::Buffer { prompt }),
             'f' => Ok(ArgSpec::File { prompt }),
-            // The three that answer themselves. They take no prompt, so
+            // The four that answer themselves. They take no prompt, so
             // anything written after the code is a mistake worth reporting
             // rather than silently dropping.
-            'p' | 'P' | 'r' if !prompt.is_empty() => Err(format!(
+            'p' | 'P' | 'r' | 'e' if !prompt.is_empty() => Err(format!(
                 "argument spec {code:?} takes no prompt: '{kind}' is answered by the editor"
             )),
             'p' => Ok(ArgSpec::Count),
             'P' => Ok(ArgSpec::RawCount),
             'r' => Ok(ArgSpec::Region),
+            'e' => Ok(ArgSpec::Click),
             other => Err(format!(
                 "unknown argument spec code '{other}' in {code:?} -- expected one of \
                  s (string), n (number), b (buffer name), f (file name), \
-                 p (prefix count), P (raw prefix), r (region)"
+                 p (prefix count), P (raw prefix), r (region), e (mouse position)"
             )),
         }
     }
@@ -130,6 +156,7 @@ impl ArgSpec {
             ArgSpec::Count => "p".to_string(),
             ArgSpec::RawCount => "P".to_string(),
             ArgSpec::Region => "r".to_string(),
+            ArgSpec::Click => "e".to_string(),
         }
     }
 
@@ -144,14 +171,16 @@ impl ArgSpec {
             ArgSpec::Count => "count",
             ArgSpec::RawCount => "raw-count",
             ArgSpec::Region => "region",
+            ArgSpec::Click => "click",
         }
     }
 
     /// Returns how many values this spec hands the command: one, but two for
-    /// `r`, the region's ends.
+    /// `r`, the region's ends, and three for `e`, a place in a window.
     pub fn arity(&self) -> usize {
         match self {
             ArgSpec::Region => 2,
+            ArgSpec::Click => 3,
             _ => 1,
         }
     }
@@ -160,7 +189,10 @@ impl ArgSpec {
     /// are answered from [`Invocation`] at once, so a command whose arguments
     /// are all of that kind -- `["p"]`, most of them -- runs in one step.
     pub fn prompts(&self) -> bool {
-        !matches!(self, ArgSpec::Count | ArgSpec::RawCount | ArgSpec::Region)
+        !matches!(
+            self,
+            ArgSpec::Count | ArgSpec::RawCount | ArgSpec::Region | ArgSpec::Click
+        )
     }
 
     /// Returns the prompt, empty for an argument that is not asked.
@@ -170,7 +202,7 @@ impl ArgSpec {
             | ArgSpec::Number { prompt }
             | ArgSpec::Buffer { prompt }
             | ArgSpec::File { prompt } => prompt,
-            ArgSpec::Count | ArgSpec::RawCount | ArgSpec::Region => "",
+            ArgSpec::Count | ArgSpec::RawCount | ArgSpec::Region | ArgSpec::Click => "",
         }
     }
 }

@@ -39,9 +39,11 @@ THE ARGUMENTS
                     after C-u, 5 after C-u 5, the symbol - after C-u -
         "r"         the region, as two arguments: where it begins, and
                     where it ends
+        "e"         where the mouse was clicked, as three arguments: the
+                    window, and the line and the column, both from 0
 
     Those with a PROMPT ask for their arguments in turn, each in a prompt
-    that names the command; p, P and r ask nothing. An answer to "n" that
+    that names the command; p, P, r and e ask nothing. An answer to "n" that
     is not a number is refused, and the prompt asks again. nil for SPECS is
     a command with no arguments.
 
@@ -52,10 +54,21 @@ THE ARGUMENTS
             (goto-char start) (insert before)))
 
     The codes are checked when the command is defined, not when it runs: a
-    code the editor does not know, a prompt after p, P or r, or codes that
-    give more or fewer values than there are parameters, r giving two, is
-    an error then. A command that takes the region does not run when the
-    mark is not set.
+    code the editor does not know, a prompt after p, P, r or e, or codes
+    that give more or fewer values than there are parameters, r giving two
+    and e three, is an error then. A command that takes the region does not
+    run when the mark is not set.
+
+    A command bound to a click finds point where you clicked, and seldom
+    needs e. With e point stays where it was, for a command that wants both
+    places; it runs from a key of the mouse alone (see `mouse'):
+
+        (defcommand copy-to-click (window line column) ("e")
+          "Copy the line of point to where the mouse is clicked."
+          (let ((line-text (current-line)))
+            (mouse-set-point window line column)
+            (insert line-text)))
+        (define-key nil "C-M-<mouse-1>" 'copy-to-click)
 
     From Lisp a command is a function like any other, and asks for
     nothing: (surround "<" ">") puts the two around the region. To ask, as

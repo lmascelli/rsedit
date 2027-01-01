@@ -2236,6 +2236,7 @@ changes made as one undo."
       (message "No active region")))
 
 (define-key 'lsp-mode "M-." 'lsp-find-definition)
+(define-key 'lsp-mode "C-<mouse-1>" 'lsp-find-definition)
 (define-key 'lsp-mode "M-?" 'lsp-find-references)
 (define-key 'lsp-mode "M-," 'lsp-go-back)
 (define-key 'lsp-mode "C-c a" 'lsp-code-action)

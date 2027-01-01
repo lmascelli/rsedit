@@ -32,6 +32,57 @@ pub enum KeyCode {
     PageDown,
     /// A function key, F1 and on.
     F(u8),
+    /// A button of the mouse going down, or a notch of its wheel, where a
+    /// keymap is asked about it. The editor makes one from a [`MouseEvent`];
+    /// no front-end sends one.
+    Mouse(MouseKey),
+}
+
+/// What the mouse does that a keymap can bind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MouseKey {
+    Button(MouseButton),
+    /// The second left click of a pair.
+    Double,
+    WheelUp,
+    WheelDown,
+}
+
+impl MouseKey {
+    /// Every one of them, as a binding writes it: Emacs' names.
+    const NAMES: [(MouseKey, &'static str); 6] = [
+        (MouseKey::Button(MouseButton::Left), "<mouse-1>"),
+        (MouseKey::Button(MouseButton::Middle), "<mouse-2>"),
+        (MouseKey::Button(MouseButton::Right), "<mouse-3>"),
+        (MouseKey::Double, "<double-mouse-1>"),
+        (MouseKey::WheelUp, "<wheel-up>"),
+        (MouseKey::WheelDown, "<wheel-down>"),
+    ];
+
+    /// Returns what KIND is in a keymap, or `None` for a drag and a release,
+    /// which belong to the press before them.
+    pub(crate) fn of(kind: MouseKind) -> Option<Self> {
+        match kind {
+            MouseKind::Down(button) => Some(MouseKey::Button(button)),
+            MouseKind::ScrollUp => Some(MouseKey::WheelUp),
+            MouseKind::ScrollDown => Some(MouseKey::WheelDown),
+            MouseKind::Up(_) | MouseKind::Drag(_) => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        Self::NAMES
+            .iter()
+            .find(|(key, _)| *key == self)
+            .map_or("<none>", |(_, name)| name)
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        Self::NAMES
+            .iter()
+            .find(|(_, known)| *known == name)
+            .map(|(key, _)| *key)
+    }
 }
 
 /// The highest function key a binding can name: as far as a keyboard or a
@@ -136,8 +187,12 @@ impl KeyEvent {
     /// page says what arrives instead of the others.
     ///
     /// C-i and C-m, which arrive as Tab and Return, count as sent: what is
-    /// bound to one is bound to the key it arrives as too.
+    /// bound to one is bound to the key it arrives as too. A click with Shift
+    /// does not: most terminals keep it for a selection of their own.
     pub(crate) fn arrives_from_a_terminal(&self) -> bool {
+        if matches!(self.code, KeyCode::Mouse(_)) {
+            return !self.modifiers.shift;
+        }
         if !self.modifiers.ctrl {
             return !(self.modifiers.shift && self.code == KeyCode::Enter);
         }
@@ -188,6 +243,7 @@ fn describe_key(key: &KeyEvent) -> String {
         KeyCode::PageUp => "<prior>".to_string(),
         KeyCode::PageDown => "<next>".to_string(),
         KeyCode::F(n) => format!("<f{n}>"),
+        KeyCode::Mouse(key) => key.name().to_string(),
         KeyCode::None => "<none>".to_string(),
     });
     out
@@ -263,6 +319,7 @@ pub(crate) fn parse_key(seq: &str) -> Option<KeyEvent> {
         "<prior>" | "<pageup>" => KeyCode::PageUp,
         "<next>" | "<pagedown>" => KeyCode::PageDown,
         s if function_key(s).is_some() => KeyCode::F(function_key(s)?),
+        s if MouseKey::named(s).is_some() => KeyCode::Mouse(MouseKey::named(s)?),
         s if s.chars().count() == 1 => {
             let c = s.chars().next()?;
             if modifiers.shift {
@@ -358,7 +415,8 @@ impl<B: BufferTrait> Keymap<B> {
     /// Returns what KEYS runs: its binding or, for a single key that begins
     /// no binding, a fallback called with it -- the character handler with
     /// an unmodified character, the key handler with the key as
-    /// [`describe_keys`] writes it.
+    /// [`describe_keys`] writes it. The mouse goes to neither: a click no map
+    /// binds does what a click does.
     pub fn binding(&self, keys: &[KeyEvent]) -> Option<ELispExp<B>> {
         if let Some(binding) = self.get(keys) {
             return Some(binding.clone());
@@ -366,7 +424,7 @@ impl<B: BufferTrait> Keymap<B> {
         let [event] = keys else {
             return None;
         };
-        if self.is_prefix(keys) {
+        if self.is_prefix(keys) || matches!(event.code, KeyCode::Mouse(_)) {
             return None;
         }
         let character = match event.code {

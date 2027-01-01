@@ -60,6 +60,9 @@ WRITING A KEY
     M-C-a is C-M-a. Of the function keys only F10 is bound, to the menus:
     the others are yours.
 
+    The buttons of the mouse and its wheel are keys too, from <mouse-1> to
+    <wheel-down>: the `mouse' page has them, and what is different.
+
     The editor writes keys back the same way, so what C-h k shows you is
     what you can bind.
 
@@ -100,6 +103,7 @@ KEYS A TERMINAL CANNOT SEND
         C-;  C-,  C-.  C-=      the character itself, typed
         C-S-a                   C-a, and so for every letter
         C-M-%                   M-%
+        S-<mouse-1>             nothing: the terminal selects with it
 
     C-h k shows what arrives on yours. For a key of your own take one that
     every terminal sends: Control or Meta with a letter, a function key, or

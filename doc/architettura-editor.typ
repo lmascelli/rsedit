@@ -1088,7 +1088,7 @@ che li condivide.
   columns: (3.7cm, 5.0cm, 1fr),
   header: ([Campo], [Tipo], [Contenuto]),
   [`buffers`], [`RwLock<Buffers<B>>`], [Tabella nome → `Arc<RwLock<Buffer>>`, buffer corrente, ordine di recente uso.],
-  [`windows`], [`RwLock<Windows>`], [Albero delle finestre affiancate, finestre flottanti, focus, prossimo id, trascinamento, ultimo clic.],
+  [`windows`], [`RwLock<Windows>`], [Albero delle finestre affiancate, finestre flottanti, focus, prossimo id, trascinamento, ultimo clic, posto del clic che esegue un comando.],
   [`modes`], [`RwLock<Modes<B>>`], [Registro dei modi, maggiori e minori, regole dei modi minori, keymap globale, completamenti globali, modi per estensione, keymap transitoria, tasti di ripetizione, hook globali.],
   [`commands`], [`RwLock<Commands<B>>`], [Registro dei comandi, pila dei comandi in attesa di argomenti, argomento prefisso, ultimo comando e sua forma.],
   [`kill_yank`], [`RwLock<KillYank>`], [Kill ring, ultimo yank, flag «il comando precedente ha ucciso/incollato», ultimo rettangolo ucciso, testo dovuto agli appunti di sistema.],
@@ -1640,7 +1640,9 @@ fuori dal thread dell'interfaccia è il prezzo, che qui non si paga.
 
 Un `KeyEvent` è un `KeyCode` (`Char(c)`, `Backspace`, `Enter`, `Esc`, `Tab`, le
 quattro frecce, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `F(n)`
-per i tasti funzione, e `None`, che nessuno costruisce) più i modificatori
+per i tasti funzione, `Mouse(MouseKey)`, che costruisce solo l'editor da un
+clic o da uno scatto della rotella per chiederlo alle keymap (@mouse), e
+`None`, che nessuno costruisce) più i modificatori
 `ctrl`, `alt`, `shift`. Un `MouseEvent` dice che cosa ha fatto il
 mouse (`MouseKind`: un pulsante premuto, rilasciato o trascinato, la rotella),
 in quale cella del frame e con quali modificatori. Sono i tipi che un
@@ -1651,7 +1653,8 @@ Nelle associazioni i tasti si scrivono come in Emacs: `C-x`, `M-x`, `C-M-f`,
 `<space>`, `<left>`, `<right>`, `<up>`, `<down>`, e quelli di Emacs per gli
 altri: `<delete>`, `<insert>`, `<home>`, `<end>`, `<prior>` e `<next>` per le
 pagine (accettati anche `<pageup>`, `<pagedown>` e `<deletechar>`), da `<f1>` a
-`<f35>`. I legami di base li legano come i tasti di Emacs che fanno lo stesso
+`<f35>`; quelli del mouse sono `<mouse-1>`, `<mouse-2>`, `<mouse-3>`,
+`<double-mouse-1>`, `<wheel-up>` e `<wheel-down>`. I legami di base li legano come i tasti di Emacs che fanno lo stesso
 (`common-keymaps.lisp`), e vim, nello stato normale, come i suoi. I
 modificatori `C-`, `M-` e `S-` si leggono in un ciclo, in qualunque ordine e
 ognuno una volta: `M-C-x` è `C-M-x`, e `C-C-x` non è un tasto. Con un
@@ -1714,8 +1717,8 @@ ed è ciò che fa `(define-key MAPPA "<char>" ...)`; con `nil` lo toglie. Un
 secondo ripiego, il `key_handler`, prende ogni altro tasto solo, con o senza
 modificatori, che non è un legame né l'inizio di uno, e lo riceve come lo
 scrive `describe_keys`: `(term-send-key "C-<up>")`. Per un carattere senza
-modificatori il `character_handler`, se c'è, viene prima. Lo installa
-`set_key_handler`, e oggi lo ha solo `term-mode` (@term-editor).
+modificatori il `character_handler`, se c'è, viene prima; un tasto del mouse
+non va a nessuno dei due. Lo installa `set_key_handler`, e oggi lo ha solo `term-mode` (@term-editor).
 
 Le keymap stanno nel compartimento `Modes`: la globale, quella di ogni modo e
 la #emph[transitoria], consultata prima delle altre finché resta installata.
@@ -2309,6 +2312,7 @@ e `M-x` sono in `primitives/commands.rs`.
   [`p`], [`Count`], [L'argomento prefisso come numero, 1 se assente. Non chiede nulla.],
   [`P`], [`RawCount`], [L'argomento grezzo: `nil`, `(4)` per `C-u`, un numero, o il simbolo `-`. Non chiede nulla.],
   [`r`], [`Region`], [#emph[Due] valori, inizio e fine della regione attiva. Senza regione il comando è rifiutato prima di aprire qualunque prompt.],
+  [`e`], [`Click`], [#emph[Tre] valori: la finestra, la riga e la colonna del clic (`Click`). Se non lo esegue un tasto del mouse il comando è rifiutato allo stesso modo.],
 )
 
 == `call-interactively` e la catena degli argomenti
@@ -2343,9 +2347,9 @@ una catena, e lo stato tra un anello e l'altro sta nella pila dei
   #seq-note(5.55cm, 8.7cm)[con più argomenti, al posto della chiamata\ si apre il prompt successivo: stessa funzione `advance_pending`]
 ]
 
-`Invocation` --- argomento prefisso e regione --- è catturata quando il comando
+`Invocation` --- argomento prefisso, regione e posto del clic --- è catturata quando il comando
 inizia (`capture_invocation`), non quando l'ultimo argomento arriva, e risponde
-agli argomenti `p`, `P` e `r` di tutta la catena.
+agli argomenti `p`, `P`, `r` ed `e` di tutta la catena.
 
 Il titolo del prompt è la domanda dell'argomento (`argument_title`):
 `Find file:` o, con più argomenti, `(2/2) With:`. Il nome del comando non
@@ -2380,7 +2384,7 @@ ricevendo il tipo come simbolo (`buffer`, `file`, …) e il prefisso.
 + *Le specifiche si analizzano alla registrazione.* Un codice sbagliato, come
   `"zFind file: "`, diventa un errore all'avvio dell'editor invece di una
   sorpresa la prima volta che qualcuno esegue il comando. Per la stessa
-  ragione un testo dopo `p`, `P` o `r`, che non chiedono nulla, è un errore e
+  ragione un testo dopo `p`, `P`, `r` o `e`, che non chiedono nulla, è un errore e
   non un dettaglio da ignorare.
 + *Prefisso e regione si fissano quando il comando comincia.* Gli argomenti
   non arrivano tutti insieme: uno chiesto arriva qualche tasto dopo, da un
@@ -8762,9 +8766,25 @@ non da quelle del testo; una flottante, dove l'ultimo frame l'ha disegnata
 (`drawn_rect`). Ctrl con la rotella sul testo o su una flottante esegue
 `mouse-wheel-text-scale`, che cambia la scala del buffer della finestra sotto
 il puntatore, anche sopra un terminale, senza spostare il focus né il punto
-(@zoom). I comandi sono in `primitives/mouse.rs`, e si registrano senza
-specifiche degli argomenti: i loro argomenti li passa `handle_mouse_event`, non
-un prompt.
+(@zoom). I comandi sono in `primitives/mouse.rs`; i loro argomenti li passa
+`handle_mouse_event`, e a quelli che si possono legare a un tasto del mouse
+anche la specifica `e`.
+
+*Le keymap prima.* Un pulsante premuto o uno scatto della rotella sul testo di
+una finestra affiancata diventa un `KeyEvent` (`MouseKey::of`; il secondo
+clic di una coppia è `Double`) e va a `mouse_binding`, in `editor/keys.rs`.
+Lì la ricerca è quella di un tasto, sequenza in corso e keymap transitoria
+comprese, ma con le keymap del buffer sotto il puntatore (`keymap_modes_in`).
+Tutto ciò che questa sezione dice di un clic vale quando la risposta è
+`None`. `MouseBinding::Run` porta invece ciò che il tasto esegue, e
+`run_mouse_binding` lo esegue: se il comando chiede il posto con `e`, lo trova
+in `Windows::click`, che dura quanto il comando; altrimenti un clic esegue
+prima `mouse-set-point`. Il trascinamento comincia solo dopo i comandi in
+`DRAG_FOLLOWS`. `MouseBinding::Taken` dice che non resta nulla da fare: il
+clic ha cominciato una sequenza, ne ha chiusa una che non porta a niente, o è
+andato a chi aspettava un tasto (`read-key-sequence`). Quest'ultimo riceve, per
+un clic che nessuna keymap lega, il comando che farebbe da sé, con `"mouse"`
+come origine.
 
 == I menu <menu>
 
@@ -8894,8 +8914,9 @@ egui, come dice @gui.
   l'ordine degli editor grafici.
 + *Il doppio clic in un elenco è una proprietà del modo.* Un modo dice quale
   comando esegue il doppio clic con `double-click-command`, come dice
-  `tab-width`. Scartati i tasti del mouse nelle keymap, che avrebbero chiesto
-  un nuovo genere di tasto a tutto il percorso dei tasti per un uso solo.
+  `tab-width`. È di prima che i clic passassero dalle keymap (@mouse), e
+  resta, perché i modi degli utenti la usano: un legame di
+  `<double-mouse-1>` viene prima di lei.
 + *I menu dei modi stanno tra quelli dell'editor e Help.* Come in Emacs, con
   la sua `menu-bar-final-items`: i menu di tutti i buffer prima, quelli che
   cambiano con il buffer in mezzo, l'aiuto in fondo, dove lo si cerca.
@@ -8948,6 +8969,20 @@ egui, come dice @gui.
   l'editor; che cosa significa passa dai comandi come un tasto: un passo di
   undo, un `post-command-hook`, un nome che `M-x` e il log conoscono, un
   legame che il Lisp può cambiare.
++ *Un clic è un tasto, e ciò che fa da sé non è un legame.* Con i modificatori
+  gli usi sono troppi per scriverli in Rust: andare alla definizione,
+  aggiungere un cursore, estendere la selezione. Il clic semplice resta fuori
+  dalla keymap globale: fa cose diverse nella selezione, in un elenco o sopra
+  un terminale, e `C-<mouse-1>` senza un legame deve restare un clic, non un
+  tasto indefinito. Scartati i soli casi fissi nel `match`, che nessun
+  `init.lisp` avrebbe potuto cambiare.
++ *Il comando trova il punto dove si è cliccato.* Così ogni comando sul punto
+  si lega a un clic com'è; in Emacs ognuno ne vuole una versione che riceva
+  l'evento. Chi ha bisogno dei due posti, come `mouse-extend-region`, chiede
+  quello del clic con `e`.
++ *La rotella senza un legame non tocca ciò che aspetta un tasto.* Un clic
+  chiude una sequenza a metà e un'offerta, come un tasto. La rotella si gira
+  per guardare prima di rispondere, e dopo `M-%` chiuderebbe la domanda.
 + *Un clic chiude la selezione.* Una regione va dal mark al punto, e spostare
   il punto ne sposta un capo: senza questo, ogni clic con una selezione aperta
   ne trascinerebbe il capo dove si è cliccato, anche lontano, e lascerebbe una

@@ -527,6 +527,11 @@ impl<B: BufferTrait> EditorState<B> {
         self.windows_mut(|windows| windows.register_click(x, y))
     }
 
+    /// Records CLICK for the command about to run: see [`Windows::set_click`].
+    pub(super) fn set_click(&self, click: Option<Click>) {
+        self.windows_mut(|windows| windows.set_click(click));
+    }
+
     /// Forgets the last click: see [`Windows::forget_click`].
     pub(super) fn forget_click(&self) {
         self.windows_mut(|windows| windows.forget_click());

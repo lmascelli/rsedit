@@ -50,7 +50,7 @@ Example:
 (defvar mc/cmds-to-run-once
   '(undo redo save-buffer write-file scroll-up-command scroll-down-command
     recenter other-window mouse-set-point mouse-select-word mouse-drag-to
-    command-execute-prompt keyboard-quit)
+    mouse-extend-region command-execute-prompt keyboard-quit)
   "The commands that act at the primary cursor alone while there are several,
 and leave the others where they are. An n to the question asked after a
 command of neither list puts it here.")
@@ -870,6 +870,21 @@ negative it has no cursor, and with any other it is filled out with spaces."
   "Put a cursor at the end of each line from the mark's to point's."
   ;; A column past the end of a line is its end.
   (mc--edit-lines (point-max) nil))
+
+(defcommand mc/add-cursor-on-click (window line column) ("e")
+  "Add a cursor where the mouse is clicked, or take away the one there, the
+primary one excepted. Selections end, each leaving its cursor. In a window
+without the focus it is a plain click."
+  (cond ((not (= window (selected-window))) (mouse-set-point window line column))
+        ((mc--ready-p)
+         (let* ((at (line-column-to-position (+ line 1) column))
+                (ranges (mc--merged (mapcar 'mc--collapsed (mc--current-ranges))))
+                (there (car (seq-filter (lambda (range) (= (car range) at)) ranges))))
+           (cond ((null there)
+                  (mc--report (mc--merged (append ranges (list (mc--range at at nil))))))
+                 ((null (nth 2 there))
+                  (mc--report (seq-remove (lambda (range) (= (car range) at))
+                                          ranges))))))))
 
 (defcommand mc/clear nil nil
   "End multiple-cursor editing in the current buffer."

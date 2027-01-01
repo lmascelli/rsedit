@@ -338,7 +338,7 @@ pub(crate) fn prefix_from_raw<B: BufferTrait>(value: &ELispExp<B>) -> Option<Opt
 
 /// Returns what the editor hands a command for an argument it answers
 /// itself: one value, or two for `r`, the region's ends, as `interactive "r"`
-/// gives in Emacs. Everything it needs was captured when the command began.
+/// gives in Emacs, and three for `e`. Everything it needs was captured when the command began.
 fn answer_spec<B: BufferTrait>(spec: &ArgSpec, invocation: &Invocation) -> Vec<ELispExp<B>> {
     match spec {
         // `p`: a plain count, and one when the user asked for nothing. This is
@@ -357,6 +357,11 @@ fn answer_spec<B: BufferTrait>(spec: &ArgSpec, invocation: &Invocation) -> Vec<E
             let (start, end) = invocation.region.unwrap_or((0, 0));
             vec![ELispExp::number(start as f64), ELispExp::number(end as f64)]
         }
+        // `e`: refused before this too, without a click.
+        ArgSpec::Click => match invocation.click {
+            Some(click) => click.values().map(ELispExp::number).to_vec(),
+            None => Vec::new(),
+        },
         prompted => {
             debug_assert!(prompted.prompts(), "an unprompted spec with no answer");
             Vec::new()

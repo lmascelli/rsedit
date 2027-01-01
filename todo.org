@@ -1,7 +1,6 @@
 #+author: Leonardo Mascelli
 #+title: rsedit
 
-- [ ] imenu deve fornire una visuale laterale in stile ilist o tagbar di vim
 - [ ] la vim mode deve potersi integrare con gli altri plugin se caricati. ad esemio
       deve potersi muovere in dired con j, k e fornire un tasto leader. Inoltre valutare
       se per prestazioni può beneficiare di definizioni delle funzioni come kernels.

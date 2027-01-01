@@ -101,6 +101,7 @@ SELECTING WITH SHIFT
         S-<home>  S-<end>           to the start or end of the line
         C-S-<left>  C-S-<right>     a word
         C-S-<up>  C-S-<down>        a paragraph
+        S-<mouse-1>                 up to where you click (see mouse)
 
     The first sets the mark where point was, and the next ones extend the
     region; the first command that moves point without Shift ends it. A

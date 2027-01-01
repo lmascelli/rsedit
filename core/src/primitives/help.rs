@@ -234,8 +234,9 @@ primitive!(command_specs, args, _env, ctx, {
 pub const READ_KEY_SEQUENCE_DOC: &str = "(read-key-sequence FUNCTION): Hand the next key sequence \
          to FUNCTION instead of running it, and return t. FUNCTION is called as (FUNCTION KEYS \
          TARGET SOURCE): KEYS written as a binding writes them, TARGET the form they would run, \
-         quoted, and SOURCE the keymap as `key-binding' names it, \"prefix-argument\" for C-u, or \
-         nil for keys bound to nothing. A prefix waits for the rest of its sequence. This sets \
+         quoted, and SOURCE the keymap as `key-binding' names it, \"prefix-argument\" for C-u, \
+         \"mouse\" for a click that no keymap binds and that does TARGET by itself, or nil for \
+         keys bound to nothing. A prefix waits for the rest of its sequence. This sets \
          `*key-capture-function*', and setting that to nil cancels it.\n\n\
          Example:\n\
          (read-key-sequence (lambda (keys target source) (message \"%s runs %s\" keys target)))";

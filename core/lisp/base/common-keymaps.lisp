@@ -166,6 +166,7 @@ C-j a newline, as in Emacs."
 ;; Selecting with Shift held, as Emacs does with shift-select-mode on: the
 ;; `killing' manual page. Each key runs the motion of the same key without
 ;; Shift, and the region it begins ends at the first move without Shift.
+(define-key nil "S-<mouse-1>" 'mouse-extend-region)
 (define-key nil "S-<left>" '(shift-select 'backward-char))
 (define-key nil "S-<right>" '(shift-select 'forward-char))
 (define-key nil "S-<up>" '(shift-select 'move-previous-line))

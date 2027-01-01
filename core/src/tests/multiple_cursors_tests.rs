@@ -1,7 +1,7 @@
 use crate::buffer::BufferTrait;
 use crate::buffer::gap_buffer::GapBuffer;
 use crate::editor::{EditorState, create_global_env};
-use crate::input::parse_key_sequence;
+use crate::input::{KeyModifiers, MouseButton, MouseEvent, MouseKind, parse_key_sequence};
 use crate::tests::shipped::load_default_modules;
 use risp::{Env, LispExp, Parser, eval};
 use std::sync::Arc;
@@ -825,4 +825,51 @@ fn guessing_takes_the_pair_on_the_name_of_a_tag_in_a_page() {
     run("(goto-char 1)", &ctx, &env);
     keys("C-c m d X", &ctx, &env);
     assert_eq!(text(&ctx), "<X>X</X> <i>X</i>");
+}
+
+/// A left click with Meta on the cell (COLUMN, ROW).
+fn meta_click(column: u16, row: u16, ctx: &Ctx, env: &Arc<Env<Ctx>>) {
+    let _ = ctx.snapshot(env, 80, 24);
+    ctx.handle_mouse_event(
+        MouseEvent {
+            kind: MouseKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers {
+                alt: true,
+                ..KeyModifiers::default()
+            },
+        },
+        env,
+    );
+}
+
+#[test]
+fn help_says_what_a_click_runs() {
+    let (ctx, env) = editor("one\ntwo\nthree");
+    run("(setq mouse-mode t)", &ctx, &env);
+    keys("C-h k", &ctx, &env);
+    meta_click(1, 1, &ctx, &env);
+    assert!(
+        text(&ctx).contains("M-<mouse-1> runs mc/add-cursor-on-click"),
+        "{}",
+        text(&ctx)
+    );
+}
+
+#[test]
+fn a_click_with_meta_adds_a_cursor_and_another_takes_it_away() {
+    let (ctx, env) = editor("one\ntwo\nthree");
+    run("(setq mouse-mode t)", &ctx, &env);
+    run("(goto-char 4)", &ctx, &env);
+    meta_click(0, 0, &ctx, &env);
+    meta_click(2, 2, &ctx, &env);
+    assert_eq!(cursors(&ctx, &env), LispExp::number(3.0));
+    keys("x", &ctx, &env);
+    assert_eq!(text(&ctx), "xone\nxtwo\nthxree");
+    // On one that is there already, and past the end of a line.
+    meta_click(1, 0, &ctx, &env);
+    meta_click(40, 0, &ctx, &env);
+    keys("y", &ctx, &env);
+    assert_eq!(text(&ctx), "xoney\nxytwo\nthxyree");
 }

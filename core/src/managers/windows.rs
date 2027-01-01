@@ -6,6 +6,7 @@
 //! number.
 //!
 //! Design: `doc/architettura-editor.typ, <compartimenti>`.
+use crate::commands::Click;
 use crate::ui::layout::Row;
 use crate::ui::{
     Division, FloatingWindow, LayoutNode, Orientation, Prompt, Rect, Side, SplitPath, TabId,
@@ -238,6 +239,8 @@ pub struct Windows {
     /// Cleared once a pair is complete, so that three presses are a pair and
     /// then a single.
     last_click: Option<(Instant, isize, isize)>,
+    /// Where the pointer is, while a command a key of the mouse runs begins.
+    click: Option<Click>,
 }
 
 impl Default for Windows {
@@ -251,6 +254,7 @@ impl Default for Windows {
             next_id: 1,
             drag: None,
             last_click: None,
+            click: None,
         }
     }
 }
@@ -622,6 +626,17 @@ impl Windows {
     /// wherever it lands: what was under the last is gone.
     pub fn forget_click(&mut self) {
         self.last_click = None;
+    }
+
+    /// Records CLICK as what the command about to run was pressed at, or that
+    /// no key of the mouse runs it.
+    pub fn set_click(&mut self, click: Option<Click>) {
+        self.click = click;
+    }
+
+    /// Returns what [`Self::set_click`] recorded.
+    pub fn click(&self) -> Option<Click> {
+        self.click
     }
 
     // ------------------------------------------------------------------

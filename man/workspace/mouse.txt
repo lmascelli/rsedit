@@ -6,6 +6,7 @@ SYNOPSIS
     (mouse-set-point WINDOW LINE COLUMN)
     (mouse-select-word WINDOW LINE COLUMN)
     (mouse-drag-to WINDOW LINE COLUMN)
+    (mouse-extend-region WINDOW LINE COLUMN)
     (mouse-resize DELTA)
     (mouse-scroll WINDOW NOTCHES)
     mouse-mode
@@ -24,6 +25,11 @@ WHAT THE MOUSE DOES
         double click    select the word there; in a list, choose
                         the line, as Return does
         drag            select from where the button went down
+        Shift and click extend the selection there, from the cursor when
+                        there is none
+        Ctrl and click  go to the definition of what is there, in the
+                        buffers with a language server (see lsp)
+        Alt and click   add a cursor there (see multiple-cursors)
         drag a border   move the border between two windows
         wheel           scroll the window under the pointer, or the list
                         of a picker (see spyglass)
@@ -54,6 +60,40 @@ WHAT THE MOUSE DOES
 
     Each of these runs one of the commands in the SYNOPSIS, as a key runs
     its command: a click is one step to undo, like a key.
+
+BINDING A CLICK
+    A click in the text of a window is a key too. The names are Emacs':
+
+        <mouse-1>  <mouse-2>  <mouse-3>     the left, middle, right button
+        <double-mouse-1>                    the second of two left clicks
+        <wheel-up>  <wheel-down>            a notch of the wheel
+
+    with C-, M- and S- before them, alone or after other keys, as in
+    C-c <mouse-1>. `define-key' binds one in a mode or everywhere, and it
+    is looked up in the keymaps of the buffer under the pointer, whether
+    or not its window has the focus:
+
+        (define-key 'rust-mode "C-<mouse-3>" 'duplicate-line)
+
+    A command bound to a click runs with the cursor where you clicked. One
+    that wants the cursor left alone asks for the place with the code e:
+    see `writing-commands'. The wheel moves neither the cursor nor the
+    focus, whatever it is bound to.
+
+    What no keymap binds does what the list above says, and so does a click
+    with a modifier, as if it were not held. A second click that is not
+    bound runs the command of the first again, when that one is.
+
+    After C-h k a click is described instead of done. In the middle of a
+    sequence a click that does not continue it ends it: C-x and a click say
+    that C-x <mouse-1> is undefined. A click ends an offer, as the o after
+    C-x o, as a key does. The wheel, where it is not bound, scrolls and
+    leaves all three waiting. A keyboard macro does not record the mouse.
+
+    A terminal tells the editor of fewer clicks than a window does. Most
+    keep those with Shift for a selection of their own, and the one of
+    macOS those with Ctrl; some desktops of Linux move the window with Alt
+    and the mouse. Another modifier, or a click after C-c, gets through.
 
 QUESTIONS
     While the editor reads the mouse, a question is asked in a window in
@@ -92,11 +132,11 @@ THE WHEEL IN A MODE OF YOUR OWN
 LIMITS
     A click in a floating window does nothing, but on a button of a
     question, nor does the wheel over one whose mode has no
-    `wheel-command'; nor does the middle button off the tab bar, nor a
-    click past the tab bar's labels. What each of the above does cannot be
-    changed from Lisp, but for the double click and the wheel in a mode:
-    the editor calls these commands by name, and a definition of your own
-    under the same name does not replace them.
+    `wheel-command'; nor does the middle button off the tab bar where it is
+    not bound, nor a click past the tab bar's labels. Only the text of a
+    window asks the keymaps: a border, a status line, a floating window and
+    the bars do not. A drag and the release of a button have no name to
+    bind.
 
 EXAMPLES
     Leave the mouse to the terminal, from the start:
@@ -106,6 +146,15 @@ EXAMPLES
     A key to turn it on and off:
 
         (define-key nil "C-c M" 'mouse-mode-toggle)
+
+    The wheel with Shift goes through the buffers:
+
+        (define-key nil "S-<wheel-up>" 'previous-buffer)
+        (define-key nil "S-<wheel-down>" 'next-buffer)
+
+    The middle button pastes where you click:
+
+        (define-key nil "<mouse-2>" 'yank)
 
     A double click on a line of a list of your own chooses it, as Return
     does:
@@ -119,6 +168,9 @@ EXAMPLES
         (put 'my-list-mode 'wheel-command
              (lambda (window notches) (message "%d" notches)))
 
+KEYS
+    S-<mouse-1>             mouse-extend-region
+
 SEE ALSO
-    menus, windows, tabs, files, killing, text-scale, spyglass, tutorial,
-    configuration
+    menus, keymaps, windows, tabs, files, killing, text-scale, spyglass,
+    tutorial, configuration

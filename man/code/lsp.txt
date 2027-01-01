@@ -177,7 +177,8 @@ THE FINDINGS
 GOING TO A DEFINITION
     M-. asks the server where what is at point is defined, and goes
     there, opening the file if need be. M-, goes back to where you were;
-    after several M-. in a row, each M-, goes back one more.
+    after several M-. in a row, each M-, goes back one more. Ctrl and a
+    click do as M-. on what you click.
 
     When the server gives more than one place, they are listed instead,
     in the buffer *lsp locations*, one line per place, and M-g n and M-g p
@@ -475,6 +476,7 @@ EXAMPLES
 
 KEYS IN LSP MODE
     M-.                     lsp-find-definition
+    C-<mouse-1>             lsp-find-definition
     M-,                     lsp-go-back
     M-?                     lsp-find-references
     C-c a                   lsp-code-action

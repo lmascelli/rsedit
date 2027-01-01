@@ -334,7 +334,7 @@ fn arity<B: BufferTrait>(
 /// Returns EVENT as a terminal tells keys apart: `None` for no key.
 fn term_key(event: &KeyEvent) -> Option<(Key, Modifiers)> {
     let key = match event.code {
-        KeyCode::None => return None,
+        KeyCode::None | KeyCode::Mouse(_) => return None,
         KeyCode::Char(c) => Key::Char(c),
         KeyCode::Backspace => Key::Backspace,
         KeyCode::Enter => Key::Enter,

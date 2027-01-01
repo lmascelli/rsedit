@@ -201,7 +201,8 @@ the file is shown first, and then the signs in its margin."
            ("C-c m s" . mc/sort-regions)
            ("C-c m R" . mc/reverse-regions)
            ("C-c m |" . mc/vertical-align-with-space)
-           ("C-c m e" . mc/clear))
+           ("C-c m e" . mc/clear)
+           ("M-<mouse-1>" . mc/add-cursor-on-click))
     :commands (mc/mark-next-like-this mc/mark-previous-like-this
                mc/mark-next-like-this-word mc/mark-previous-like-this-word
                mc/mark-next-word-like-this mc/mark-previous-word-like-this

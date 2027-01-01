@@ -8,13 +8,13 @@
 use crate::{
     ELispExp,
     buffer::{Buffer, BufferTrait},
-    commands::{ArgSpec, Invocation, PrefixArg},
+    commands::{ArgSpec, Click, Invocation, PrefixArg},
     feature::isearch::install_isearch,
     feature::minibuffer::install_minibuffer,
     feature::password::{PasswordCache, install_password},
     input::{
-        KeyEvent, Keymap, MouseButton, MouseEvent, MouseKind, OnUnbound, TransientKeymap,
-        describe_keys, fill_default_keymaps,
+        KeyCode, KeyEvent, Keymap, MouseButton, MouseEvent, MouseKey, MouseKind, OnUnbound,
+        TransientKeymap, describe_keys, fill_default_keymaps,
     },
     jobs::autosave::{AutoSaver, auto_save_directory},
     jobs::highlighter::Highlighter,

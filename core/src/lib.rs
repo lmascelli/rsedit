@@ -190,7 +190,7 @@ pub use crate::{
     host::process::in_own_session,
     host::remote::askpass::{ASKPASS, askpass_helper},
     host::remote::bootstrap::{embed_agents, embedded_agents},
-    input::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseKind},
+    input::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseKey, MouseKind},
     managers::{Buffers, Windows},
     paths::{
         AppDir, CACHE_DIR, CONFIG_DIR, DATA_DIR, DirError, DirOptions, RUNTIME_DIR, STATE_DIR,
