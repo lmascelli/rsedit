@@ -457,59 +457,42 @@ impl<B: BufferTrait> Keymap<B> {
     }
 }
 
-/// Fills KEYMAPS with the few bindings written in Rust: `M-x`, the arrows,
-/// Return, and `self-insert` as the character handler, for every character
-/// typed alone. Everything else comes from `common-keymaps.lisp` and the
-/// modules.
+/// Fills KEYMAPS with the bindings written in Rust: the keys whose meaning is
+/// printed on them, `C-g`, `M-x`, and `self-insert` as the character handler,
+/// for every character typed alone. They are enough to correct an `init.lisp`
+/// that loads no module, `M-x` opening and saving it; keys that are a matter
+/// of taste, `C-x C-s` among them, come from `common-keymaps.lisp` and the
+/// modules. `init.lisp` can change or take away each of these too.
 pub fn fill_default_keymaps<B: BufferTrait>(keymaps: &mut Keymap<B>) {
-    // -------------------------------- EDITOR ---------------------------------
-    keymaps.insert_key(
-        KeyEvent {
-            code: KeyCode::Char('x'),
-            modifiers: KeyModifiers {
-                alt: true,
-                ..Default::default()
-            },
-        },
-        ELispExp::symbol("command-execute-prompt".into()),
-    );
-
-    // -------------------------------- BUFFER ---------------------------------
-    keymaps.insert_key(
-        KeyEvent {
-            code: KeyCode::Left,
-            modifiers: KeyModifiers::default(),
-        },
-        ELispExp::form(vec![ELispExp::symbol("backward-char".into())]),
-    );
-    keymaps.insert_key(
-        KeyEvent {
-            code: KeyCode::Right,
-            modifiers: KeyModifiers::default(),
-        },
-        ELispExp::form(vec![ELispExp::symbol("forward-char".into())]),
-    );
-    keymaps.insert_key(
-        KeyEvent {
-            code: KeyCode::Up,
-            modifiers: KeyModifiers::default(),
-        },
-        ELispExp::form(vec![ELispExp::symbol("move-previous-line".into())]),
-    );
-    keymaps.insert_key(
-        KeyEvent {
-            code: KeyCode::Down,
-            modifiers: KeyModifiers::default(),
-        },
-        ELispExp::form(vec![ELispExp::symbol("move-next-line".into())]),
-    );
-    keymaps.insert_key(
-        KeyEvent {
-            code: KeyCode::Enter,
-            modifiers: KeyModifiers::default(),
-        },
-        ELispExp::form(vec![ELispExp::symbol("newline".into())]),
-    );
+    let none = KeyModifiers::default();
+    let ctrl = KeyModifiers { ctrl: true, ..none };
+    let alt = KeyModifiers { alt: true, ..none };
+    for (code, modifiers, command) in [
+        (KeyCode::Char('x'), alt, "command-execute-prompt"),
+        (KeyCode::Char('g'), ctrl, "keyboard-quit"),
+        (KeyCode::Left, none, "backward-char"),
+        (KeyCode::Right, none, "forward-char"),
+        // By visual rows where the buffer wraps.
+        (KeyCode::Up, none, "move-previous-line"),
+        (KeyCode::Down, none, "move-next-line"),
+        (KeyCode::Home, none, "move-beginning-of-line"),
+        (KeyCode::End, none, "move-end-of-line"),
+        (KeyCode::Home, ctrl, "beginning-of-buffer"),
+        (KeyCode::End, ctrl, "end-of-buffer"),
+        (KeyCode::PageUp, none, "scroll-down-command"),
+        (KeyCode::PageDown, none, "scroll-up-command"),
+        // `indent.lisp` takes Return over, and `parens.lisp` the two that
+        // delete.
+        (KeyCode::Enter, none, "newline"),
+        (KeyCode::Tab, none, "indent-for-tab-command"),
+        (KeyCode::Backspace, none, "delete-backward-char"),
+        (KeyCode::Delete, none, "delete-char"),
+    ] {
+        keymaps.insert_key(
+            KeyEvent { code, modifiers },
+            ELispExp::form(vec![ELispExp::symbol(command.into())]),
+        );
+    }
 
     // Every character typed alone -- `a`, `è`, `€` -- is inserted: the
     // character handler, as `(define-key nil "<char>" 'self-insert)` would

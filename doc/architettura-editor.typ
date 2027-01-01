@@ -1663,11 +1663,20 @@ con una riga nel log. Una sequenza è una stringa di tasti separati da spazi:
 `"C-x C-f"`. `parse_key_sequence` legge queste stringhe e `describe_keys` le
 riscrive nello stesso modo; stanno in `input.rs`, con i tipi.
 
-La keymap globale scritta in Rust (`fill_default_keymaps`) contiene
-pochissimo: `M-x` (`command-execute-prompt`), le frecce, e `self-insert` che
+La keymap globale scritta in Rust (`fill_default_keymaps`) contiene i tasti
+che hanno il loro significato stampato sopra --- le frecce, `Home` e `End`, anche
+con Control, le pagine, `Return`, `Tab`, `Backspace`, `Delete` ---, `C-g`
+(`keyboard-quit`), `M-x` (`command-execute-prompt`), e `self-insert` che
 inserisce ogni carattere premuto da solo, ASCII o no. Tutto il resto ---
 `C-x C-f`, `C-s`, `C-k`, … --- viene da `common-keymaps.lisp` e dagli altri
 moduli.
+
++ *Quanto basta a correggere `init.lisp`.* Chi non carica `common-keymaps`, o
+  ha un errore prima della riga che lo carica, può ancora scrivere e cancellare;
+  apre, salva ed esce con `M-x`, e il messaggio dell'errore nomina `find-file`,
+  che è in Rust. Scartati: `C-x C-f` e `C-x C-s`, che sono di Emacs e non di
+  tutti, e toglierebbero un `C-x` libero a chi lo vuole per tagliare; caricare
+  `common-keymaps` dopo un errore, che coprirebbe i tasti già scelti.
 
 == Le keymap <keymap>
 
@@ -8167,7 +8176,8 @@ registrate sulla finestra per risalire alla linea e alla colonna originali.
 `primitives/visual_lines.rs` registra i quattro comandi visivi e i quattro
 dei tasti ordinari, `move-next-line`, `move-previous-line`,
 `move-beginning-of-line` e `move-end-of-line`, legati nella keymap globale
-(le frecce in `fill_default_keymaps`, gli altri in `common-keymaps`). Ognuno
+(le frecce, `Home` e `End` in `fill_default_keymaps`, gli altri in
+`common-keymaps`). Ognuno
 chiede al buffer corrente se `visual-line-mode` è acceso e si comporta come
 il comando visivo o come quello logico; `next-line` e gli altri comandi
 logici restano logici anche quando un tasto li esegue. Una serie di
@@ -14792,7 +14802,8 @@ tasti che ripetono un comando appena eseguito. I comandi del file stanno in
 testa, prima dei tasti che li legano. Dentro una sezione i tasti vanno a
 gruppi, e ogni gruppo comincia con un commento che nomina la pagina che lo
 descrive. I tasti di un modo stanno nel suo modulo; Return sta in `indent`,
-accanto al comando che esegue.
+accanto al comando che esegue; quelli che valgono anche senza il modulo,
+`Backspace`, `Home` o `C-g`, in Rust (`fill_default_keymaps`).
 
 + *I tasti di valutazione.* Il modulo richiede `risp` (@mod-risp) e lega
   `M-:` a `eval-expression-prompt` e `C-x C-e` a `eval-last-sexp`.

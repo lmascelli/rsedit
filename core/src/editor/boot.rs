@@ -44,7 +44,9 @@ pub(crate) const DEFAULT_INIT_LISP: &str = r#";; rsedit init.lisp
 /// An error stops what is left of the file, a module it requires included, as
 /// in Emacs, and not the editor: one that does not start leaves nothing to
 /// correct the file with. It is said in the echo area, where it is seen at
-/// once, and in the log, which keeps it for the file `main` opens next.
+/// once, and in the log, which keeps it for the file `main` opens next. What
+/// the echo area advises is a command written in Rust: no module may have
+/// been loaded yet.
 ///
 /// A PATH that is not UTF-8, which `eval_file` cannot be given, is said the
 /// same way, and none of the file is evaluated.
@@ -59,7 +61,7 @@ pub(crate) fn load_init<B: BufferTrait>(
             path.display()
         ));
         editor_state.set_echo_message(
-            "init.lisp not loaded: its path is not valid UTF-8 -- the log has more, M-x switch-to-messages",
+            "init.lisp not loaded: its path is not valid UTF-8 -- the log has more",
         );
         return false;
     };
@@ -72,7 +74,7 @@ pub(crate) fn load_init<B: BufferTrait>(
         path.display()
     ));
     editor_state.set_echo_message(&format!(
-        "init.lisp stopped at an error: {why:?} -- the log has more, M-x switch-to-messages"
+        "init.lisp stopped at an error: {why:?} -- M-x find-file to correct it"
     ));
     false
 }

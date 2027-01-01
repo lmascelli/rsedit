@@ -1,5 +1,8 @@
 ;;; common-keymaps --- the default bindings, on Emacs' keys.
 ;;;
+;;; The keys whose meaning is printed on them, Backspace, Home or Tab, and
+;;; C-g and M-x are bound in the core, and are there without this file.
+;;;
 ;;; The global keymap, a section for each keymap a key goes through: the keys
 ;;; typed alone, then those after a prefix, C-x and the prefixes under it,
 ;;; C-x r, C-x n and C-x C-k, and M-g; then the keys that repeat a command
@@ -88,8 +91,8 @@ C-j a newline, as in Emacs."
 ;; Moving: the `moving' manual page. The keys for lines run the `move-'
 ;; commands, by visual rows where the buffer wraps (the `wrapping' page) and
 ;; by lines elsewhere; the Lisp commands `next-line', `beginning-of-line' and
-;; the others always move by lines. The arrows, bound in the core, run the
-;; same two vertical ones.
+;; the others always move by lines. The arrows, Home and End, bound in the
+;; core, run the same ones.
 (define-key nil "C-a" 'move-beginning-of-line)
 (define-key nil "C-e" 'move-end-of-line)
 (define-key nil "C-f" 'forward-char)
@@ -102,11 +105,6 @@ C-j a newline, as in Emacs."
 (define-key nil "M-{" 'backward-paragraph)
 (define-key nil "M-<" 'beginning-of-buffer)
 (define-key nil "M->" 'end-of-buffer)
-;; The same, on the keys made for them.
-(define-key nil "<home>" 'move-beginning-of-line)
-(define-key nil "<end>" 'move-end-of-line)
-(define-key nil "C-<home>" 'beginning-of-buffer)
-(define-key nil "C-<end>" 'end-of-buffer)
 
 ;; Motion over balanced expressions: the `moving' manual page. `up-list' is
 ;; left unbound, as in Emacs.
@@ -122,8 +120,6 @@ C-j a newline, as in Emacs."
 ;; C-M-v.
 (define-key nil "C-v" 'scroll-up-command)
 (define-key nil "M-v" 'scroll-down-command)
-(define-key nil "<next>" 'scroll-up-command)
-(define-key nil "<prior>" 'scroll-down-command)
 (define-key nil "C-M-v" 'scroll-other-window)
 (define-key nil "C-M-S-v" 'scroll-other-window-down)
 (define-key nil "M-<next>" 'scroll-other-window)
@@ -132,9 +128,7 @@ C-j a newline, as in Emacs."
 
 ;; Deleting and killing: the `editing' and `killing' manual pages.
 ;; parens.lisp takes Backspace, C-d and Delete over when it is loaded.
-(define-key nil "<backspace>" 'delete-backward-char)
 (define-key nil "C-d" 'delete-char)
-(define-key nil "<delete>" 'delete-char)
 (define-key nil "C-k" 'kill-line)
 (define-key nil "M-d" 'kill-word)
 (define-key nil "M-<backspace>" 'backward-kill-word)
@@ -219,13 +213,9 @@ C-j a newline, as in Emacs."
 (define-key nil "C-M-i" 'completion-at-point)
 (define-key nil "M-tab" 'completion-at-point)
 
-;; Tab and Shift-Tab: the `indentation' manual page. Return is bound in
-;; indent.lisp, beside the command it runs.
-(define-key nil "tab" 'indent-for-tab-command)
+;; Shift-Tab: the `indentation' manual page. Return is bound in indent.lisp,
+;; beside the command it runs.
 (define-key nil "S-<tab>" 'indent-rigidly-left)
-
-;; C-g: the `editing' manual page.
-(define-key nil "C-g" 'keyboard-quit)
 
 ;; M-:, from risp: the `minibuffer' manual page.
 (define-key nil "M-:" 'eval-expression-prompt)

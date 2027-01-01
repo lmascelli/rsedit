@@ -10,6 +10,7 @@ mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::boot::DEFAULT_INIT_LISP;
     use crate::editor::{EditorState, MODULE_KINDS, create_global_env};
+    use crate::input::{KeyCode, KeyEvent, parse_key_sequence};
     use crate::tests::shipped::{default_modules, shipped_modules};
     use risp::{Env, EvalError, LispExp, Parser, eval};
     use std::path::{Path, PathBuf};
@@ -1404,12 +1405,110 @@ mod tests {
         let said = ctx.get_echo_message();
         assert!(said.starts_with("init.lisp stopped at an error"), "{said}");
         assert!(said.contains("no-such-function"), "{said}");
+        assert!(said.ends_with("M-x find-file to correct it"), "{said}");
         assert!(
             ctx.get_logs()
                 .iter()
                 .any(|line| line.contains(&init.display().to_string())),
             "the log names the file"
         );
+    }
+
+    /// Without a module, as when init.lisp stops at its first line, the keys
+    /// written in Rust open the file, correct it and save it.
+    #[test]
+    fn the_keys_written_in_rust_are_enough_to_correct_init_lisp() {
+        let (ctx, env) = editor();
+        let sandbox = Sandbox::new("init-by-hand");
+        let dir = sandbox.file("init.lisp", "(no-such-function)\n(setq kept t)x\n");
+        let init = dir.join("init.lisp");
+        assert!(!crate::editor::boot::load_init(&ctx, &env, &init));
+        let press = |keys: &str| {
+            for key in parse_key_sequence(keys).expect(keys) {
+                ctx.handle_key_event(key, &env);
+            }
+        };
+        let type_in = |text: &str| {
+            for ch in text.chars() {
+                ctx.handle_key_event(KeyEvent::new(KeyCode::Char(ch)), &env);
+            }
+        };
+        let m_x = |command: &str| {
+            press("M-x");
+            type_in(command);
+            press("<ret>");
+        };
+
+        m_x("find-file");
+        // Whatever directory the prompt starts with goes first.
+        for _ in 0..number(&run("(length (buffer-string))", &env, &ctx)) as usize {
+            press("<backspace>");
+        }
+        type_in(&init.display().to_string());
+        press("<ret>");
+        // Read and written in the background, as a command does both.
+        crate::tests::file_io_tests::settle(&ctx, &env);
+        assert_eq!(ctx.get_current_buffer_name(), "init.lisp");
+
+        press("C-<end> <up> <end> <backspace>");
+        press("C-<home>");
+        for _ in 0.."(no-such-function)".len() {
+            press("<delete>");
+        }
+        type_in("(setq mended t)");
+        press("<home> <right> <end> C-g");
+        m_x("save-buffer");
+        crate::tests::file_io_tests::settle(&ctx, &env);
+
+        assert_eq!(
+            std::fs::read_to_string(&init).expect("init.lisp"),
+            "(setq mended t)\n(setq kept t)\n"
+        );
+        assert!(crate::editor::boot::load_init(&ctx, &env, &init));
+    }
+
+    /// Every one of them names a command, there with no module loaded, and
+    /// gives way to a binding of init.lisp's.
+    #[test]
+    fn the_keys_written_in_rust_run_commands_and_can_be_changed() {
+        let (ctx, env) = editor();
+        let keys = [
+            "<left>",
+            "<right>",
+            "<up>",
+            "<down>",
+            "<home>",
+            "<end>",
+            "C-<home>",
+            "C-<end>",
+            "<prior>",
+            "<next>",
+            "<ret>",
+            "<tab>",
+            "<backspace>",
+            "<delete>",
+            "C-g",
+            "M-x",
+        ];
+        let target = |key: &str| {
+            let keys = parse_key_sequence(key).expect(key);
+            ctx.modes(|modes| modes.global_keymap().get(&keys).cloned())
+        };
+        for key in keys {
+            let Some(LispExp::Form(form)) = target(key) else {
+                panic!("{key} is not bound");
+            };
+            let Some(LispExp::Symbol(name)) = form.first() else {
+                panic!("{key} runs no name");
+            };
+            assert_eq!(
+                run(&format!("(commandp '{name})"), &env, &ctx),
+                LispExp::t(),
+                "{key} runs {name}"
+            );
+            run(&format!("(define-key nil \"{key}\" nil)"), &env, &ctx);
+            assert!(target(key).is_none(), "{key} taken away");
+        }
     }
 
     /// The card's case: a module init.lisp requires, which raises.

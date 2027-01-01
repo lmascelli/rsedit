@@ -54,7 +54,10 @@ A FIRST CONFIGURATION
         (define-key nil "C-c n" 'open-notes)
 
     A mistake in it does no harm: the editor starts all the same, with what
-    came before the mistake, and C-h e says where it is.
+    came before the mistake, and C-h e says where it is. When the mistake
+    comes before the modules are loaded, C-h e and C-x C-f are not there
+    yet, and M-x find-file opens the file: see `keymaps', WITHOUT THE
+    DEFAULT KEYS.
 
 THE FOUR THINGS YOU WILL WRITE
     A setting:

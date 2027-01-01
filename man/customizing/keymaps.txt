@@ -277,6 +277,29 @@ MOVING A KEY YOU DISLIKE
     a module or the editor itself. To change one physical sequence,
     use define-key. To move a named group, use remap-prefix.
 
+WITHOUT THE DEFAULT KEYS
+    To start from keys of your own, leave common-keymaps out, before the
+    line that loads the rest:
+
+        (setq default-configuration-skip '(common-keymaps))
+
+    The other modules still bind theirs. The editor itself binds these,
+    which are there with no module at all, even when init.lisp stops at
+    its first line:
+
+        <left>  <right>  <up>  <down>     move
+        <home>  <end>                     the ends of the line
+        C-<home>  C-<end>                 the ends of the buffer
+        <prior>  <next>                   a page up, a page down
+        <ret>  <tab>                      a new line, indent
+        <backspace>  <delete>             delete a character
+        C-g                               give up
+        M-x                               run a command by name
+
+    So you can always correct init.lisp: M-x find-file opens it, M-x
+    save-buffer saves it and M-x quit leaves. They are bindings as any
+    other, and `define-key' changes them or takes them away.
+
 COMMAND REMAPPING
     A buffer can remap an interactive command by putting an association
     list of (ORIGINAL . REPLACEMENT) symbol pairs in the buffer property
