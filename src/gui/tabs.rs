@@ -24,7 +24,7 @@ const NEW: f32 = 28.;
 /// points.
 const WHEEL_LINE: f32 = 20.;
 
-/// Shows BAR in CTX, in a panel under the menu bar's, in the faces of THEME,
+/// Shows BAR in UI, in a panel under the menu bar's, in the faces of THEME,
 /// and returns what was asked of it -- a click on a tab selects it, on its ×
 /// or with the middle button closes it, the + makes one, and the wheel goes
 /// along the tabs -- and where each tab was drawn, the + last. WHEEL keeps
@@ -33,7 +33,7 @@ const WHEEL_LINE: f32 = 20.;
 ///
 /// The tabs scroll, the selected one kept in sight, when they do not fit.
 pub(super) fn show_tab_bar(
-    ctx: &egui::Context,
+    ui: &mut egui::Ui,
     bar: &TabBar,
     theme: &Theme,
     wheel: &mut f32,
@@ -51,7 +51,7 @@ pub(super) fn show_tab_bar(
     }
     let mut asked = None;
     let mut drawn = Vec::with_capacity(bar.tabs.len() + 1);
-    let panel = egui::TopBottomPanel::top("tab-bar")
+    let panel = egui::Panel::top("tab-bar")
         .show_separator_line(false)
         .frame(egui::Frame::NONE.fill(bar_bg).inner_margin(Margin {
             left: 4,
@@ -59,7 +59,7 @@ pub(super) fn show_tab_bar(
             top: 4,
             bottom: 0,
         }))
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
                 egui::ScrollArea::horizontal()
@@ -90,11 +90,11 @@ pub(super) fn show_tab_bar(
                 }
             });
         });
-    let over = ctx
+    let over = ui
         .input(|i| i.pointer.hover_pos())
         .is_some_and(|at| panel.response.rect.contains(at));
     if over {
-        let lines: f32 = ctx.input(|i| {
+        let lines: f32 = ui.input(|i| {
             i.events
                 .iter()
                 .filter_map(|event| match event {

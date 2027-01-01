@@ -8381,9 +8381,9 @@ scritto e i comandi delle scorciatoie della piattaforma, che passano da dove
 passa il terminale, i tasti per `handle_key_event`. Così vim, le macro e gli
 hook vedono ciò che si fa nella finestra come ciò che si fa nel terminale.
 
-A ogni aggiornamento (`EditorApp::update`, in `src/gui/app.rs`) la finestra
-legge gli eventi una volta per frame, chiama `tick`, disegna la barra dei
-comandi, adatta la griglia alla finestra e chiama `resize` se è cambiata,
+A ogni aggiornamento la finestra (`src/gui/app.rs`) chiama `tick` in
+`EditorApp::logic`, una volta per frame, poi in `EditorApp::ui` legge gli
+eventi, disegna la barra dei comandi, adatta la griglia alla finestra e chiama `resize` se è cambiata,
 compone la fotografia con `snapshot` e la disegna (`src/gui/paint.rs`); poi
 chiede il prossimo aggiornamento solo quando `next_redraw_in` o
 `drag_scroll_in` danno una durata. Il lavoro di sfondo la sveglia come
@@ -8391,11 +8391,19 @@ sveglia il ciclo della TUI: la callback registrata con `on_background_change`,
 il `waker` di `WindowFront` che `FrontEnd::start` consegna (@front-end),
 chiama `request_repaint` sul contesto di egui. Ferma, la finestra non si
 aggiorna: prima lo faceva ogni 250 ms anche quando nulla cambiava. I tasti
-arrivano in `update`, sul thread che esegue i comandi: un `C-g` premuto
+arrivano in `ui`, sul thread che esegue i comandi: un `C-g` premuto
 durante un comando lungo aspetta che finisca (@interruzione).
 Chiudere la finestra chiama `close`: `Local` chiede all'editor di uscire come
 `C-x C-c`, con le domande sui buffer modificati, e la finestra resta per
 loro; `Remote` lascia la sessione, che continua, e la finestra si chiude.
+
++ *Una finestra che non si vede non si disegna, ma l'editor va avanti.* Di una
+  finestra ridotta a icona o coperta egui chiama solo `logic`: lì si fa `tick`,
+  si chiede all'editor se può uscire, si fa ciò che la fotografia chiede alla
+  finestra e si chiede il prossimo aggiornamento. I tasti e i clic arrivati
+  intanto li tiene egui fino al primo frame che si vede. Scartato
+  `RequestPaintWhileHidden`, che fa disegnare lo stesso: ogni richiesta ne
+  porta un'altra, e la finestra nascosta girava a vuoto.
 
 Sopra la griglia, mentre `menu-bar-mode` è acceso, c'è la barra dei menu di
 egui (`egui::MenuBar`), con le etichette dell'ultima fotografia, un separatore
@@ -8428,7 +8436,9 @@ e Ctrl-V e li consegna come Copy, Cut e Paste: Copy e Cut tornano `C-c` e
 `C-x`, e sono `kill-ring-save` e `kill-region` solo con Shift o su macOS;
 Paste incolla con Shift o su macOS, altrimenti è `C-v`. Canc, Ins, Inizio,
 Fine, PagSu, PagGiù e i tasti da F1 a F12 arrivano al core con il loro nome
-(`special_key`), come dal terminale, e fanno ciò che le mappe dicono.
+(`special_key`), come dal terminale, e fanno ciò che le mappe dicono. Un tasto
+modificatore premuto da solo, che egui consegna come gli altri, non è un tasto
+per l'editor (`is_modifier`).
 
 Il disegno usa una griglia di celle come il terminale, un carattere per cella;
 gli stili delle evidenziazioni si fondono con quelli del testo sotto, come
@@ -8449,22 +8459,29 @@ con l'RGB del tema, l'attenuato a metà strada verso lo sfondo, l'invisibile
 nel colore dello sfondo, il barrato con la riga di egui, le sottolineature
 come forme sotto il testo (`underline`): una o due righe, un'onda, punti o
 trattini. Il lampeggio si disegna fermo (@term-schermo). Un glifo che il font
-non ha si cerca nei font di riserva, in quest'ordine (`fallback_paths`,
-`font_definitions`, in `src/gui/fonts.rs`): i file di `--fallback-font`, nell'ordine dato; per ogni
-genere di `SYSTEM_FONTS` --- CJK, poi simboli --- il primo dei file noti su
-Linux, macOS e Windows che c'è; poi gli altri font di egui; per ultimo
-`SYMBOLS`, Noto Sans Symbols 2, che sta nell'eseguibile. Solo font di
-glifi monocromatici: egui non disegna quelli a colori, come le emoji. Un file
-di `--fallback-font` che non si legge è un errore, come quello di `--font`;
-uno del sistema è un font in meno.
+non ha si cerca nei font di riserva, in quest'ordine (`font_definitions`, in
+`src/gui/fonts.rs`): i file di `--fallback-font`, nell'ordine dato; gli altri
+font di egui; `SYMBOLS`, Noto Sans Symbols 2, che sta nell'eseguibile; per
+ultimi i font del sistema, che egui cerca da sé. Un file di `--fallback-font`
+che non si legge è un errore, come quello di `--font`.
 
-+ *Un font di simboli nell'eseguibile, e per ultimo.* L'editor scrive segni
++ *Tra i font del sistema cerca egui.* Con la sua opzione `system_fonts`, al
+  primo carattere che nessun altro font ha chiede al sistema quale ne ha uno,
+  secondo la scrittura e la lingua, e lo mappa in memoria senza copiarlo: il
+  CJK, l'arabo, il tailandese. L'elenco si fa all'avvio su un altro thread.
+  Prima c'era un elenco di percorsi noti per sistema, che non trovava un font
+  installato altrove e leggeva per intero all'avvio i file CJK, decine di MB.
+  Costo: su Linux serve la libreria di fontconfig, caricata quando si cerca;
+  senza, restano i font prima di questi.
+
++ *Un font di simboli nell'eseguibile, dopo quelli di egui.* L'editor scrive segni
   che i font di egui non hanno, come il `✓` dei menu e i caratteri di controllo
-  (`␛`), e senza un font del sistema si vedevano come riquadri. Ultimo, disegna
-  solo ciò che manca a tutti gli altri, e nulla di ciò che si vedeva cambia.
+  (`␛`), e senza un font del sistema si vedevano come riquadri. Viene prima di
+  quelli del sistema perché l'editor abbia lo stesso aspetto su ognuno.
   Costo: 1,2 MB nell'eseguibile. Il file, intero e con la sua licenza (SIL OFL
   1.1), è in `fonts/`. Restano fuori le icone dei Nerd Font, in un'area privata
-  di Unicode, e il CJK, che vuole decine di MB: per loro c'è `--fallback-font`.
+  di Unicode, per cui c'è `--fallback-font`, e il CJK, che vuole decine di MB
+  e si prende dal sistema.
 
 === Il font della finestra <gui-font>
 
@@ -8478,21 +8495,51 @@ Con una sessione il `WindowFont` viaggia nello stato del front-end
 sulla macchina della finestra.
 
 `(font-family-list)` (`primitives/fonts.rs`) dà i nomi delle famiglie
-installate. egui disegna i font di cui gli si danno i byte e non sa quali ci
-siano: li elenca `fontdb`, in `src/gui/fonts.rs`, che cerca anche il file di
-una famiglia.
+installate. egui cerca tra i font del sistema solo chi ha un carattere, e non
+un nome: li elenca `fontique`, in `src/gui/fonts.rs`, che trova anche le facce
+di una famiglia.
 
 + *Il nucleo chiede a una funzione ricevuta.* `core` non dipende da egui né
-  da `fontdb`: `main` gli consegna con `provide_fonts` la funzione che elenca,
+  da `fontique`: `main` gli consegna con `provide_fonts` la funzione che elenca,
   prima di fare l'editor, così anche `init.lisp` può chiedere. Senza --- in un
   terminale, in un server --- la lista è vuota. I font si cercano una volta,
   alla prima domanda, e non a ogni avvio.
++ *I crate con cui egui cerca e legge i font, e nessun altro.* `fontique` e
+  `skrifa` sono già nell'eseguibile, perché egui li usa: chiederli anche da qui
+  non aggiunge nulla, purché le versioni in `Cargo.toml` restino le sue.
+  Hanno preso il posto di `fontdb` e `ttf-parser`, e danno lo stesso elenco.
+  `skrifa` serve solo a dire quali famiglie sono a larghezza fissa.
 + *Un font si legge prima di darlo a egui.* egui va in panico su un file che
-  non è un font, e con lui l'editor: `readable` lo prova con `ttf-parser`, e
-  ciò che non si legge è come se non ci fosse.
+  non è un font, e con lui l'editor: `find_in` prova il file di un percorso, e
+  ciò che non si legge è come se non ci fosse. Una faccia del sistema l'ha già
+  letta `fontique`.
 + *Una famiglia che non c'è lascia il font com'è.* Lo dice l'area dell'eco,
   una volta. Una lista prende la prima che c'è, per una configurazione sola su
   più macchine.
++ *Grassetto e corsivo sono della famiglia.* `find` dà un `MainFont`: la
+  faccia regolare e le tre `Variant` che la famiglia ha tra i font del
+  sistema; anche `--font`, dal nome che il file dà alla sua. `variant_in`
+  rifiuta la faccia più vicina che `fontique` propone quando quella chiesta non
+  c'è. Ognuna è la prima di una famiglia di egui sua, seguita dalla riserva
+  di tutte. Ciò che manca si fa con quello che c'è (`TextFont::face`): il
+  grassetto è la lettera disegnata due volte, a un pixel intero di distanza,
+  il corsivo è inclinato. Prima era sempre così, e la distanza, 0,35 punti,
+  egui la arrotondava a zero sugli schermi al 100% e al 125%. Un font
+  variabile ha una faccia sola, e il suo grassetto non si trova.
++ *Quali facce ci sono si chiede a egui a ogni frame.* I font nuovi valgono
+  dal suo passo dopo, e una famiglia che non ha lo manda in panico:
+  `TextFont::of` legge quelle di adesso, invece di ricordare quelle date.
++ *Una cella è un numero intero di pixel.* `cell_size` arrotonda in pixel
+  dello schermo, non in punti, e `from_a_pixel` fa cominciare la griglia su
+  uno. egui disegna ogni lettera da un pixel intero: al 125% una cella di 10
+  punti, 12,5 pixel, le metteva a 12 e a 13 pixel di distanza, a turno. Una
+  vista in scala (@zoom) ha celle `scale` volte queste, e non intere.
++ *Lo spessore delle lettere segue lo sfondo del tema.* egui ingrossa le
+  lettere chiare su uno sfondo scuro e lascia le altre come sono;
+  `smoothing` sceglie dallo sfondo di `default`. Prima valeva sempre la
+  regola dei temi scuri, e su un tema chiaro tutto sembrava in grassetto. La
+  scelta è una per tutta la finestra, perché lo è l'atlante dei glifi: i menu
+  di egui, scuri anche con un tema chiaro, hanno lettere un poco più sottili.
 + *`--font` vince.* Chi lo scrive sulla riga di comando lo vuole adesso. I
   pulsanti − e + partono da `gui-font-size`, e ciò che hanno cambiato resta
   finché l'impostazione non cambia di nuovo.
@@ -8913,6 +8960,11 @@ egui, come dice @gui.
   chiudeva al frame dopo. Si apre al rilascio, come i menu contestuali di
   egui; la TUI lo apre alla pressione, perché lì il rilascio, a menu aperto,
   non conta.
++ *Nella GUI il puntatore cambia menu quando arriva su un'etichetta.* Con un
+  menu della barra aperto, egui apre quello dell'etichetta su cui il puntatore
+  sta: la freccia che passa al menu accanto non avrebbe effetto, con il
+  puntatore ancora sull'etichetta di prima. `menu_bar` lo fa da sé, e solo
+  quando il puntatore entra nell'etichetta.
 + *La GUI non ha più una barra dei comandi.* I suoi pulsanti ripetevano il
   menu File e pochi altri comandi; restano i pulsanti della dimensione del
   testo, che sono della finestra e non dell'editor.
@@ -14099,11 +14151,8 @@ Cinque decisioni:
   timer della finestra per il testo che lampeggia.
 + *I font di riserva del client.* In modalità server disegna il client, con i
   font della sua macchina: `--fallback-font` è un'opzione del client, e
-  `--attach` la accetta. Dopo i file dati, dei font di sistema noti si prende
-  il primo che c'è di ogni genere, perché un font CJK occupa decine di MB in
-  memoria. Costo: un elenco di percorsi per sistema, che non trova un font
-  installato altrove. Scartato: cercare tra tutti i font del sistema, che
-  vorrebbe una dipendenza per leggerli e un avvio che cresce con loro.
+  `--attach` la accetta. Anche i font del sistema, tra cui cerca egui (@gui),
+  sono quelli di chi disegna.
 
 == Il terminale nell'editor <term-editor>
 

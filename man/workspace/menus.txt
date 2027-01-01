@@ -68,9 +68,10 @@ THE MENU BAR
     or to the menu before. In the window left and right close the menu
     open and open the one before or after it on the bar, past the lines,
     the first after the last and the last before the first, except while a
-    menu inside is open. Return or the space chooses, a letter goes to the
-    next entry it begins, and Esc, C-g or F10 close the menus. A click
-    outside them closes them too.
+    menu inside is open; so does moving the pointer to another label.
+    Return or the space chooses, a letter goes to the next entry it begins,
+    and Esc, C-g or F10 close the menus. A click outside them closes them
+    too.
 
     An entry greyed out cannot be chosen now: its condition says no, or
     its command does not exist, as when the module that defines it was

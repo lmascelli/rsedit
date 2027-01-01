@@ -1,109 +1,171 @@
 //! The fonts of the system, listed by family and found by name, and those the
-//! window draws with. egui draws a font it is handed the bytes of, and knows
-//! nothing of the ones installed: the fontdb crate looks for them, where each
-//! system keeps them.
+//! window draws with. egui looks by itself for an installed font that has a
+//! character its own have not, but not for one of a given name: the fontique
+//! crate, which it does that with, is asked for it here.
 //!
 //! Design: `doc/architettura-editor.typ, <gui-font>`.
-use eframe::egui::{FontData, FontDefinitions, FontFamily};
-use fontdb::{Database, Family, Query};
+use eframe::egui::{self, FontData, FontDefinitions, FontFamily, FontId};
+use fontique::{
+    Blob, Collection, CollectionOptions, FamilyInfo, FontInfo, FontStyle, FontWeight, FontWidth,
+};
 use rsedit_core::FontFamily as SystemFamily;
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
-
-/// The fonts of the system known to have what a monospace font lacks, kind
-/// by kind -- CJK, then symbols -- each with the files it may be in, in
-/// order. Only fonts of monochrome glyphs, the only ones egui draws.
-#[cfg(all(unix, not(target_os = "macos")))]
-const SYSTEM_FONTS: &[&[&str]] = &[
-    &[
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
-    ],
-    &[
-        "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
-        "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
-        "/usr/share/fonts/google-noto/NotoSansSymbols2-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
-    ],
-];
-#[cfg(target_os = "macos")]
-const SYSTEM_FONTS: &[&[&str]] = &[
-    &[
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/STHeiti Medium.ttc",
-    ],
-    &["/System/Library/Fonts/AppleSDGothicNeo.ttc"],
-    &["/System/Library/Fonts/Apple Symbols.ttf"],
-];
-#[cfg(windows)]
-const SYSTEM_FONTS: &[&[&str]] = &[
-    &[
-        r"C:\Windows\Fonts\msyh.ttc",
-        r"C:\Windows\Fonts\msgothic.ttc",
-        r"C:\Windows\Fonts\simsun.ttc",
-    ],
-    &[r"C:\Windows\Fonts\malgun.ttf"],
-    &[r"C:\Windows\Fonts\seguisym.ttf"],
-];
-#[cfg(not(any(unix, windows)))]
-const SYSTEM_FONTS: &[&[&str]] = &[];
+use skrifa::MetadataProvider;
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 /// Noto Sans Symbols 2, in the executable: the check marks, control pictures,
-/// arrows and shapes that neither the fonts above nor egui's own may have,
-/// whatever the system has installed. Its licence is beside it.
+/// arrows and shapes that egui's own fonts have not, whatever the system has
+/// installed. Its licence is beside it.
 static SYMBOLS: &[u8] = include_bytes!("../../fonts/NotoSansSymbols2-Regular.ttf");
 
-/// Returns the fallback fonts, in their order: FILES, as `--fallback-font`
-/// gave them, then of each kind of SYSTEM the first file EXISTS finds.
-pub(super) fn fallback_paths(
-    files: &[PathBuf],
-    system: &[&[&str]],
-    exists: impl Fn(&Path) -> bool,
-) -> Vec<PathBuf> {
-    let found = system
-        .iter()
-        .filter_map(|kind| kind.iter().map(Path::new).find(|path| exists(path)));
+/// Returns the fonts of FILES, as `--fallback-font` gave them, which the window
+/// falls back on first where its own has no glyph. Where they have none either,
+/// nor egui's, egui looks for one among the system's.
+pub(super) fn fallback_fonts(files: &[PathBuf]) -> std::io::Result<Vec<Arc<FontData>>> {
     files
         .iter()
-        .cloned()
-        .chain(found.map(Path::to_path_buf))
+        .map(|path| Ok(Arc::new(FontData::from_owned(std::fs::read(path)?))))
         .collect()
 }
 
-/// Returns the fonts the window falls back on where its own has no glyph:
-/// FILES, then the system's for CJK and symbols. A file of FILES that cannot
-/// be read is an error; one of the system's, one font less.
-pub(super) fn fallback_fonts(files: &[PathBuf]) -> std::io::Result<Vec<Arc<FontData>>> {
-    let mut fonts = Vec::new();
-    for path in fallback_paths(files, SYSTEM_FONTS, Path::exists) {
-        match std::fs::read(&path) {
-            Ok(bytes) => fonts.push(Arc::new(FontData::from_owned(bytes))),
-            Err(error) if files.contains(&path) => return Err(error),
-            Err(_) => {}
+/// The faces of a family besides its regular one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Variant {
+    Bold,
+    Italic,
+    BoldItalic,
+}
+
+impl Variant {
+    pub(super) const ALL: [Self; 3] = [Self::Bold, Self::Italic, Self::BoldItalic];
+
+    /// Returns egui's name for the fonts text in this face is drawn with.
+    pub(super) fn family(self) -> FontFamily {
+        // Made once: one is asked for at every character drawn.
+        static FAMILIES: LazyLock<[FontFamily; 3]> = LazyLock::new(|| {
+            ["mono-bold", "mono-italic", "mono-bold-italic"]
+                .map(|name| FontFamily::Name(name.into()))
+        });
+        FAMILIES[self as usize].clone()
+    }
+}
+
+/// The font the window's text is drawn with: its regular face, and those of
+/// [`Variant::ALL`] its family has, in that order.
+pub(super) struct MainFont {
+    pub(super) regular: FontData,
+    pub(super) variants: [Option<FontData>; 3],
+}
+
+impl MainFont {
+    /// Returns the font of a file, BYTES, with the other faces that its
+    /// family has among the fonts of the system.
+    pub(super) fn from_file(bytes: Vec<u8>) -> Self {
+        Self::beside(&mut system(), FontData::from_owned(bytes))
+    }
+
+    /// Returns REGULAR with the other faces that its family has in FONTS.
+    fn beside(fonts: &mut Collection, regular: FontData) -> Self {
+        let mut own = no_fonts();
+        let family = own
+            .register_fonts(Blob::new(regular.font.clone()), None)
+            .into_iter()
+            .find(|(_, faces)| faces.iter().any(|face| face.index() == regular.index))
+            .and_then(|(family, _)| own.family_name(family))
+            .and_then(|family| fonts.family_by_name(family));
+        Self {
+            variants: Variant::ALL.map(|variant| variant_in(family.as_ref()?, variant)),
+            regular,
         }
     }
-    Ok(fonts)
+}
+
+/// How the window's text is drawn: the size, and which faces the font egui
+/// draws it with has of its own. Those it has not are made out of another.
+#[derive(Clone, Debug)]
+pub(super) struct TextFont {
+    size: f32,
+    own: [bool; 3],
+}
+
+/// The face a piece of text is drawn in, and what its font leaves to do.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct TextFace {
+    pub(super) id: FontId,
+    /// To be drawn twice, the font having no bold.
+    pub(super) embolden: bool,
+    /// To be slanted, the font having no italic.
+    pub(super) slant: bool,
+}
+
+impl TextFont {
+    /// Returns the font CTX draws the text with now, at SIZE. Asked of egui,
+    /// and not kept from when its fonts were set: they change at its next
+    /// pass, and egui panics when it is asked for a family it has not.
+    pub(super) fn of(ctx: &egui::Context, size: f32) -> Self {
+        let own = ctx.fonts(|fonts| {
+            let families = &fonts.definitions().families;
+            Variant::ALL.map(|variant| families.contains_key(&variant.family()))
+        });
+        Self { size, own }
+    }
+
+    pub(super) fn size(&self) -> f32 {
+        self.size
+    }
+
+    /// Returns this font SCALE times as large.
+    pub(super) fn scaled(&self, scale: f32) -> Self {
+        Self {
+            size: self.size * scale,
+            ..self.clone()
+        }
+    }
+
+    /// Returns the regular face.
+    pub(super) fn regular(&self) -> FontId {
+        FontId::monospace(self.size)
+    }
+
+    /// Returns the face for text that is BOLD and ITALIC, or the nearest to
+    /// it that the font has.
+    pub(super) fn face(&self, bold: bool, italic: bool) -> TextFace {
+        let has = |variant: Variant| self.own[variant as usize];
+        let (variant, embolden, slant) = match (bold, italic) {
+            (true, true) if has(Variant::BoldItalic) => (Some(Variant::BoldItalic), false, false),
+            (true, _) if has(Variant::Bold) => (Some(Variant::Bold), false, italic),
+            (_, true) if has(Variant::Italic) => (Some(Variant::Italic), bold, false),
+            _ => (None, bold, italic),
+        };
+        TextFace {
+            id: FontId::new(
+                self.size,
+                variant.map_or(FontFamily::Monospace, Variant::family),
+            ),
+            embolden,
+            slant,
+        }
+    }
 }
 
 /// Returns egui's fonts with MAIN first among the monospace ones, when there
 /// is one, and FALLBACKS after it, or after egui's first, in their order and
 /// before egui's others; FALLBACKS also after the proportional ones, for the
 /// menus. SYMBOLS is last in both, so that it draws only what no other font
-/// has.
+/// has. Each other face MAIN has is first in a family of its own, before the
+/// monospace ones; one it has not has no family.
 pub(super) fn font_definitions(
-    main: Option<FontData>,
+    main: Option<MainFont>,
     fallbacks: &[Arc<FontData>],
 ) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
+    let mut variants = [None, None, None];
     if let Some(main) = main {
-        fonts.font_data.insert("user-mono".into(), main.into());
+        variants = main.variants;
+        fonts
+            .font_data
+            .insert("user-mono".into(), main.regular.into());
         monospace.insert(0, "user-mono".into());
     }
     let after = monospace.len().min(1);
@@ -125,71 +187,111 @@ pub(super) fn font_definitions(
     for family in fonts.families.values_mut() {
         family.push("symbols".into());
     }
+    for (variant, data) in Variant::ALL.into_iter().zip(variants) {
+        let Some(data) = data else { continue };
+        let name = format!("user-{variant:?}");
+        let mut family = vec![name.clone()];
+        family.extend(fonts.families[&FontFamily::Monospace].iter().cloned());
+        fonts.font_data.insert(name, data.into());
+        fonts.families.insert(variant.family(), family);
+    }
     fonts
 }
 
 /// Returns the fonts of the system, looked for at the first call: only their
 /// names and where they are, not the fonts themselves.
-fn system() -> &'static Database {
-    static SYSTEM: OnceLock<Database> = OnceLock::new();
-    SYSTEM.get_or_init(|| {
-        let mut fonts = Database::new();
-        fonts.load_system_fonts();
-        fonts
+fn system() -> MutexGuard<'static, Collection> {
+    static SYSTEM: LazyLock<Mutex<Collection>> =
+        LazyLock::new(|| Mutex::new(Collection::new(CollectionOptions::default())));
+    SYSTEM.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Returns a collection of no font, for those that are registered in it.
+fn no_fonts() -> Collection {
+    Collection::new(CollectionOptions {
+        system_fonts: false,
+        ..CollectionOptions::default()
+    })
+}
+
+/// Returns whether the characters of FACE are all as wide, as it says itself.
+fn monospaced(face: &FontInfo) -> bool {
+    face.load(None).is_some_and(|bytes| {
+        skrifa::FontRef::from_index(bytes.as_ref(), face.index()).is_ok_and(|font| {
+            font.metrics(
+                skrifa::instance::Size::unscaled(),
+                skrifa::instance::LocationRef::default(),
+            )
+            .is_monospace
+        })
     })
 }
 
 /// Returns the families of FONTS, sorted by name, each once: monospaced when
 /// one of its faces is.
-fn families_of(fonts: &Database) -> Vec<SystemFamily> {
-    let mut families = BTreeMap::new();
-    for face in fonts.faces() {
-        // The first name is the English one, when the font has it.
-        if let Some((name, _)) = face.families.first() {
-            *families.entry(name.clone()).or_insert(false) |= face.monospaced;
-        }
-    }
-    families
+fn families_of(fonts: &mut Collection) -> Vec<SystemFamily> {
+    let ids: Vec<_> = fonts.family_ids().collect();
+    let mut families: Vec<_> = ids
         .into_iter()
-        .map(|(name, monospaced)| SystemFamily { name, monospaced })
-        .collect()
+        .filter_map(|id| fonts.family(id))
+        .map(|family| SystemFamily {
+            name: family.name().to_owned(),
+            monospaced: family.fonts().iter().any(monospaced),
+        })
+        .collect();
+    families.sort_by(|a, b| a.name.cmp(&b.name));
+    families
 }
 
 /// Returns the families of the system: what `font-family-list` lists.
 pub fn system_families() -> Vec<SystemFamily> {
-    families_of(system())
+    families_of(&mut system())
 }
 
-/// Returns the font BYTES holds at INDEX, unless it is one egui cannot read:
-/// egui panics on such a font when it is given to it, and the editor would go
-/// down with the text not saved.
-fn readable(bytes: Vec<u8>, index: u32) -> Option<FontData> {
-    ttf_parser::Face::parse(&bytes, index).ok()?;
-    let mut font = FontData::from_owned(bytes);
-    font.index = index;
-    Some(font)
+/// Returns FACE as egui takes it, its file mapped in memory and not copied.
+/// One egui cannot read is never a face: fontique has read it before.
+fn data(face: &FontInfo) -> Option<FontData> {
+    let (bytes, _) = face.load(None)?.into_raw_parts();
+    Some(FontData::from_blob(bytes, face.index()))
+}
+
+/// Returns the face VARIANT of FAMILY; `None` when it has none: the nearest
+/// to it would be the regular one, or one half-way.
+fn variant_in(family: &FamilyInfo, variant: Variant) -> Option<FontData> {
+    let bold = variant != Variant::Italic;
+    let italic = variant != Variant::Bold;
+    let (weight, style) = (
+        if bold {
+            FontWeight::BOLD
+        } else {
+            FontWeight::NORMAL
+        },
+        if italic {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        },
+    );
+    let face = family.match_font(FontWidth::NORMAL, style, weight, false)?;
+    let found = (
+        face.weight() >= FontWeight::SEMI_BOLD,
+        face.style() != FontStyle::Normal,
+    );
+    (found == (bold, italic)).then(|| data(face))?
 }
 
 /// Returns the font NAMED names in FONTS: the regular face of the family of
 /// that name, in any case, in any of the languages the font gives it in; or
 /// else what is in the file of that path, a leading `~` being the home
-/// directory. `None` when there is neither, or egui cannot read it.
-fn find_in(fonts: &Database, named: &str) -> Option<FontData> {
-    let wanted = named.trim().to_lowercase();
-    let family = fonts
-        .faces()
-        .flat_map(|face| &face.families)
-        .find(|(name, _)| name.to_lowercase() == wanted)
-        .map(|(name, _)| name.as_str());
-    if let Some(family) = family {
-        // The regular face, or the nearest to it the family has.
-        let face = fonts.query(&Query {
-            families: &[Family::Name(family)],
-            ..Query::default()
-        })?;
-        return fonts
-            .with_face_data(face, |bytes, index| readable(bytes.to_vec(), index))
-            .flatten();
+/// directory; with the other faces of its family that FONTS has. `None` when
+/// there is neither, or egui cannot read it.
+fn find_in(fonts: &mut Collection, named: &str) -> Option<MainFont> {
+    if let Some(family) = fonts.family_by_name(named.trim()) {
+        return Some(MainFont {
+            // The regular face, or the nearest to it the family has.
+            regular: data(family.default_font()?)?,
+            variants: Variant::ALL.map(|variant| variant_in(&family, variant)),
+        });
     }
     let path = match named.strip_prefix("~/") {
         Some(rest) => std::env::home_dir()?.join(rest),
@@ -197,63 +299,126 @@ fn find_in(fonts: &Database, named: &str) -> Option<FontData> {
     };
     // A path, and not a name that is a file's in the directory the editor
     // was started in.
-    path.is_absolute()
+    let bytes = path
+        .is_absolute()
         .then(|| std::fs::read(path).ok())
-        .flatten()
-        .and_then(|bytes| readable(bytes, 0))
+        .flatten()?;
+    // egui panics on a file that is no font when it is given to it, and the
+    // editor would go down with the text not saved.
+    skrifa::FontRef::from_index(&bytes, 0).ok()?;
+    Some(MainFont::beside(fonts, FontData::from_owned(bytes)))
 }
 
 /// Returns the first font of the system that FAMILIES, names or paths, names;
 /// `None` when there is none of them.
-pub(super) fn find(families: &[String]) -> Option<FontData> {
-    families.iter().find_map(|named| find_in(system(), named))
+pub(super) fn find(families: &[String]) -> Option<MainFont> {
+    families
+        .iter()
+        .find_map(|named| find_in(&mut system(), named))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
-    /// A database with one family of two faces, egui's own monospace font
-    /// under a name of its own, as a system would have it.
-    fn fonts() -> (Database, String) {
-        let own = FontDefinitions::default();
-        let mut fonts = Database::new();
-        for name in &own.families[&FontFamily::Monospace][..1] {
-            fonts.load_font_data(own.font_data[name].font.to_vec());
+    /// Returns the fonts FILES hold, as a system would have them.
+    fn collection(files: impl IntoIterator<Item = Vec<u8>>) -> Collection {
+        let mut fonts = no_fonts();
+        for bytes in files {
+            fonts.register_fonts(Blob::new(Arc::new(bytes)), None);
         }
-        let family = fonts.faces().next().expect("a face").families[0].0.clone();
-        (fonts, family)
+        fonts
+    }
+
+    /// Returns egui's own monospace font, and the name of its family.
+    fn a_font() -> (Vec<u8>, String) {
+        let own = FontDefinitions::default();
+        let name = &own.families[&FontFamily::Monospace][0];
+        let bytes = own.font_data[name].bytes().to_vec();
+        let mut fonts = collection([bytes.clone()]);
+        let family = fonts.family_names().next().expect("a family").to_owned();
+        (bytes, family)
     }
 
     #[test]
     fn a_family_is_listed_once_and_found_in_any_case() {
-        let (mut fonts, family) = fonts();
-        let again = fonts
-            .with_face_data(fonts.faces().next().expect("a face").id, |bytes, _| {
-                bytes.to_vec()
-            })
-            .expect("its bytes");
-        fonts.load_font_data(again.clone());
-        let listed = families_of(&fonts);
+        let (bytes, family) = a_font();
+        let mut fonts = collection([bytes.clone(), styled(&bytes, true, false)]);
+        let listed = families_of(&mut fonts);
         assert_eq!(listed.len(), 1, "{listed:?}");
         assert_eq!(listed[0].name, family);
         assert!(listed[0].monospaced);
-        let found = find_in(&fonts, &format!(" {} ", family.to_uppercase()));
-        assert_eq!(found.expect("found").font.as_ref(), again.as_slice());
-        assert!(find_in(&fonts, "No Such Font").is_none());
+        let found = find_in(&mut fonts, &format!(" {} ", family.to_uppercase()));
+        assert!(found.expect("found").regular.bytes() == bytes);
+        assert!(find_in(&mut fonts, "No Such Font").is_none());
+    }
+
+    #[test]
+    fn a_proportional_family_is_listed_as_one() {
+        let own = FontDefinitions::default();
+        let name = &own.families[&FontFamily::Proportional][0];
+        let mut fonts = collection([own.font_data[name].bytes().to_vec()]);
+        let listed = families_of(&mut fonts);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert!(!listed[0].monospaced);
+    }
+
+    /// Returns BYTES, a font, as one that says it is BOLD and ITALIC: in its
+    /// table `OS/2`.
+    fn styled(bytes: &[u8], bold: bool, italic: bool) -> Vec<u8> {
+        let mut bytes = bytes.to_vec();
+        let record = bytes
+            .windows(4)
+            .position(|tag| tag == b"OS/2")
+            .expect("the table");
+        let at = u32::from_be_bytes(bytes[record + 8..record + 12].try_into().unwrap()) as usize;
+        let weight: u16 = if bold { 700 } else { 400 };
+        bytes[at + 4..at + 6].copy_from_slice(&weight.to_be_bytes());
+        bytes[at + 63] = (bytes[at + 63] & !1) | u8::from(italic);
+        bytes
+    }
+
+    #[test]
+    fn a_family_brings_the_faces_it_has_and_no_other() {
+        let (bytes, family) = a_font();
+        let has = |faces: &[(bool, bool)]| {
+            let mut fonts = collection(
+                faces
+                    .iter()
+                    .map(|(bold, italic)| styled(&bytes, *bold, *italic)),
+            );
+            let by_name = find_in(&mut fonts, &family).expect("found");
+            // A file of the family brings them as its name does.
+            let beside = MainFont::beside(&mut fonts, FontData::from_owned(bytes.clone()));
+            let there = |font: &MainFont| font.variants.each_ref().map(Option::is_some);
+            assert_eq!(there(&by_name), there(&beside));
+            there(&by_name)
+        };
+        let (plain, bold, italic, both) =
+            ((false, false), (true, false), (false, true), (true, true));
+        assert_eq!(has(&[plain]), [false; 3]);
+        assert_eq!(has(&[plain, bold]), [true, false, false]);
+        assert_eq!(has(&[plain, italic]), [false, true, false]);
+        assert_eq!(has(&[plain, bold, italic, both]), [true; 3]);
+
+        let mut all = collection([bytes.clone(), styled(&bytes, true, false)]);
+        let found = find_in(&mut all, &family).expect("found");
+        let given = found.variants[0].as_ref().expect("the bold");
+        assert!(given.bytes() == styled(&bytes, true, false));
     }
 
     #[test]
     fn a_file_that_is_no_font_is_not_handed_to_egui() {
-        let (fonts, family) = fonts();
+        let (bytes, _) = a_font();
         let dir = std::env::temp_dir().join(format!("rsedit-fonts-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a directory");
         let (good, bad) = (dir.join("good.ttf"), dir.join("bad.ttf"));
-        let bytes = find_in(&fonts, &family).expect("found").font.to_vec();
         std::fs::write(&good, &bytes).expect("written");
         std::fs::write(&bad, b"not a font").expect("written");
-        let find = |path: &Path| find_in(&fonts, path.to_str().expect("UTF-8"));
-        let found = find(&good).is_some_and(|font| font.font.as_ref() == bytes.as_slice());
+        let mut fonts = no_fonts();
+        let mut find = |path: &Path| find_in(&mut fonts, path.to_str().expect("UTF-8"));
+        let found = find(&good).is_some_and(|font| font.regular.bytes() == bytes);
         let refused = find(&bad).is_none() && find(&dir.join("none.ttf")).is_none();
         std::fs::remove_dir_all(&dir).expect("removed");
         assert!(found && refused, "{found} {refused}");

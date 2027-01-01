@@ -94,7 +94,6 @@ pub fn gui_main<K: Backend>(
         multisampling: 0,
         depth_buffer: 0,
         stencil_buffer: 0,
-        vsync: true,
         ..Default::default()
     };
     eframe::run_native(

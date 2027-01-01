@@ -6,10 +6,12 @@
 //! Design: `doc/architettura-editor.typ, <gui>`.
 use super::Core;
 use super::app::{EditorApp, WindowFront, set_up_context};
-use super::fonts::{fallback_paths, font_definitions};
+use super::fonts::{MainFont, TextFont, Variant, font_definitions};
 use super::keys::{character_shortcut, special_key};
 use super::menus::beside_in_bar;
-use super::paint::{Grid, colors, paint_view, text_format, underline};
+use super::paint::{
+    Grid, cell_size, colors, from_a_pixel, paint_view, row, smoothing, text_format, underline,
+};
 use super::tabs::{CLOSE, PADDING, show_tab_bar};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use rsedit_core::{
@@ -17,7 +19,18 @@ use rsedit_core::{
     Parser, Style, TabBar, TabBarAction, TabId, Theme, UnderlineStyle, WindowFont,
     create_global_env, eval,
 };
-use std::path::PathBuf;
+
+/// Runs a pass of egui in CTX with INPUT and returns what came of it, but for
+/// the textures, which no test draws and egui will have cleared, not dropped.
+fn pass(
+    ctx: &egui::Context,
+    input: egui::RawInput,
+    run: impl FnMut(&egui::Context),
+) -> egui::FullOutput {
+    let mut output = ctx.run_pass(input, run);
+    output.textures_delta.clear();
+    output
+}
 
 /// Returns an editor with the shipped modules the window relies on loaded,
 /// vim among them, kept for the rest of the test run as `EditorApp`
@@ -379,16 +392,17 @@ fn app() -> EditorApp<Local<'static, GapBuffer>> {
 /// Passes EVENTS, with MODIFIERS held, to the window as one frame of egui.
 fn input(
     app: &mut EditorApp<Local<'static, GapBuffer>>,
-    events: Vec<egui::Event>,
+    mut events: Vec<egui::Event>,
     modifiers: egui::Modifiers,
 ) {
+    events.insert(0, egui::Event::ModifiersChanged(modifiers));
     let ctx = egui::Context::default();
     let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 640.));
     let grid = Grid::new(area, Vec2::new(8., 20.));
-    let _ = ctx.run(
+    let _ = pass(
+        &ctx,
         egui::RawInput {
             events,
-            modifiers,
             screen_rect: Some(area),
             ..Default::default()
         },
@@ -565,7 +579,10 @@ fn ime_preedit_is_temporary_and_commit_is_inserted_once() {
     let mut app = app();
     input(
         &mut app,
-        vec![egui::Event::Ime(egui::ImeEvent::Preedit("è".into()))],
+        vec![egui::Event::Ime(egui::ImeEvent::Preedit {
+            text: "è".into(),
+            active_range_chars: None,
+        })],
         egui::Modifiers::default(),
     );
     assert_eq!(
@@ -729,7 +746,8 @@ fn a_popup_shows_its_entries_and_chooses_nothing_unclicked() {
     app.open_requested(request, Grid::new(area, Vec2::new(8., 20.)), area, None);
     let ctx = egui::Context::default();
     let mut chosen = None;
-    let _ = ctx.run(
+    let _ = pass(
+        &ctx,
         egui::RawInput {
             screen_rect: Some(area),
             ..Default::default()
@@ -747,14 +765,17 @@ fn bar_frame(
     events: Vec<egui::Event>,
 ) -> Option<rsedit_core::MenuItemId> {
     let mut chosen = None;
-    let _ = ctx.run(
+    let _ = pass(
+        &ctx,
         egui::RawInput {
             events,
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 640.))),
             ..Default::default()
         },
         |ctx| {
-            egui::TopBottomPanel::top("bar").show(ctx, |ui| chosen = app.menu_bar(ui, true).0);
+            ctx.root_ui(|ui| {
+                egui::Panel::top("bar").show(ui, |ui| chosen = app.menu_bar(ui, true).0);
+            });
         },
     );
     chosen
@@ -839,7 +860,8 @@ fn the_arrows_move_between_the_entries_of_a_popup_and_enter_chooses() {
     let ctx = egui::Context::default();
     let mut frame = |events| {
         let mut chosen = None;
-        let _ = ctx.run(
+        let _ = pass(
+        &ctx,
             egui::RawInput {
                 events,
                 screen_rect: Some(area),
@@ -972,6 +994,9 @@ fn the_side_arrows_close_the_menu_of_the_bar_open_and_open_the_one_beside() {
         bar_frame(&mut app, &ctx, vec![press(false)]);
         bar_frame(&mut app, &ctx, Vec::new());
         bar_frame(&mut app, &ctx, vec![key(arrow)]);
+        // The pointer, still on the label, is moved a little.
+        let near = egui::Event::PointerMoved(at + Vec2::new(1., 0.));
+        bar_frame(&mut app, &ctx, vec![near]);
         bar_frame(&mut app, &ctx, Vec::new());
         bar_frame(&mut app, &ctx, vec![key(egui::Key::ArrowDown)]);
         let expected = first_of(&app, beside);
@@ -982,6 +1007,46 @@ fn the_side_arrows_close_the_menu_of_the_bar_open_and_open_the_one_beside() {
         );
         bar_frame(&mut app, &ctx, Vec::new());
     }
+}
+
+#[test]
+fn a_menu_the_pointer_moves_to_takes_the_place_of_the_one_open() {
+    let mut app = app();
+    expression(
+        &app.core,
+        r#"(progn (menu-bar-add '("File" "Open") 'find-file)
+                  (menu-bar-add '("Help" "Keys") 'save-buffer))"#,
+    );
+    app.bar_labels = vec!["File".into(), "--".into(), "Help".into()];
+    let ctx = egui::Context::default();
+    bar_frame(&mut app, &ctx, Vec::new());
+    let (file, help) = (app.bar_rects[0].center(), app.bar_rects[2].center());
+    let moved = |at| vec![egui::Event::PointerMoved(at)];
+    // With none open, no more than a label pointed at.
+    bar_frame(&mut app, &ctx, moved(help));
+    bar_frame(&mut app, &ctx, moved(file));
+    assert!(app.bar_menu.is_none());
+    for pressed in [true, false] {
+        let button = egui::Event::PointerButton {
+            pos: file,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        bar_frame(&mut app, &ctx, vec![button]);
+    }
+    bar_frame(&mut app, &ctx, Vec::new());
+    bar_frame(&mut app, &ctx, moved(help));
+    bar_frame(&mut app, &ctx, Vec::new());
+    bar_frame(&mut app, &ctx, vec![key(egui::Key::ArrowDown)]);
+    let menu = match &app.bar_menu.as_ref().expect("open").items[2] {
+        rsedit_core::MenuItem::Submenu { menu, .. } => action_ids(menu)[0],
+        _ => panic!("a menu"),
+    };
+    assert_eq!(
+        bar_frame(&mut app, &ctx, vec![key(egui::Key::Enter)]),
+        Some(menu)
+    );
 }
 
 #[test]
@@ -1041,7 +1106,8 @@ fn menu_frame(
 ) {
     let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 640.));
     let grid = Grid::new(area, Vec2::new(8., 20.));
-    let _ = ctx.run(
+    let _ = pass(
+        &ctx,
         egui::RawInput {
             events,
             screen_rect: Some(area),
@@ -1113,6 +1179,8 @@ fn ctrl_and_the_wheel_scale_the_text_of_the_buffer_under_the_pointer() {
     let wheel = |y, ctrl| egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
         delta: Vec2::new(0., y),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
         modifiers: egui::Modifiers {
             ctrl,
             ..egui::Modifiers::NONE
@@ -1121,7 +1189,8 @@ fn ctrl_and_the_wheel_scale_the_text_of_the_buffer_under_the_pointer() {
     let ctx = egui::Context::default();
     let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 640.));
     let grid = Grid::new(area, Vec2::new(8., 20.));
-    let _ = ctx.run(
+    let _ = pass(
+        &ctx,
         egui::RawInput {
             events: vec![
                 egui::Event::PointerMoved(Pos2::new(50., 50.)),
@@ -1186,6 +1255,7 @@ fn ctrl_and_plus_scale_the_buffer_and_do_not_zoom_the_window() {
     };
     // C-x C-+ in one frame, as egui-winit sends it: Ctrl-X as a Cut.
     let events = vec![
+        egui::Event::ModifiersChanged(control),
         egui::Event::Cut,
         egui::Event::Key {
             key: egui::Key::Plus,
@@ -1198,17 +1268,17 @@ fn ctrl_and_plus_scale_the_buffer_and_do_not_zoom_the_window() {
     let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 640.));
     let grid = Grid::new(area, Vec2::new(8., 20.));
     let frame = |app: &mut EditorApp<Local<'static, GapBuffer>>, ctx: &egui::Context| {
-        let _ = ctx.run(
+        let _ = pass(
+        &ctx,
             egui::RawInput {
                 events: events.clone(),
-                modifiers: control,
                 screen_rect: Some(area),
                 ..Default::default()
             },
             |ctx| app.input(ctx, area, grid),
         );
         // A zoom egui takes is seen from the next frame on.
-        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let _ = pass(&ctx, egui::RawInput::default(), |_| {});
     };
     // Left to itself, egui takes Ctrl-+ to zoom everything.
     let ctx = egui::Context::default();
@@ -1246,11 +1316,13 @@ fn a_frame_that_asks_changes_the_window_or_gives_it_back_its_size() {
         set_up_context(&ctx);
         app.core.declare(WindowFront { ctx: ctx.clone() }.capabilities());
         app.core.run_named_command(command);
+        // The frame before, in which egui tells a new window its own colours.
+        let _ = pass(&ctx, egui::RawInput::default(), |_| {});
         let mut input = egui::RawInput::default();
         let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
         window.maximized = Some(on);
         window.fullscreen = Some(on);
-        let output = ctx.run(input, |ctx| {
+        let output = pass(&ctx, input, |ctx| {
             let snapshot = frame(&app.core);
             WindowFront { ctx: ctx.clone() }.carry_out(&snapshot);
         });
@@ -1291,7 +1363,8 @@ fn a_scaled_window_draws_its_cursor_in_a_cell_of_its_own_size() {
     let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 640.));
     let grid = Grid::new(area, Vec2::new(8., 20.));
     let mut caret = None;
-    let _ = ctx.run(
+    let _ = pass(
+        &ctx,
         egui::RawInput {
             screen_rect: Some(area),
             ..Default::default()
@@ -1304,7 +1377,7 @@ fn a_scaled_window_draws_its_cursor_in_a_cell_of_its_own_size() {
                 grid,
                 &view,
                 &frame,
-                &FontId::monospace(16.),
+                &TextFont::of(ctx, 16.),
                 true,
                 "",
             );
@@ -1331,15 +1404,18 @@ fn tab_frame(
     events: Vec<egui::Event>,
 ) -> (Option<TabBarAction>, Vec<Rect>) {
     let mut shown = (None, Vec::new());
-    let _ = ctx.run(
+    let _ = pass(
+        &ctx,
         egui::RawInput {
             events,
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 640.))),
             ..Default::default()
         },
         |ctx| {
-            shown = show_tab_bar(ctx, bar, &Theme::default(), wheel);
-            egui::CentralPanel::default().show(ctx, |_| {});
+            ctx.root_ui(|ui| {
+                shown = show_tab_bar(ui, bar, &Theme::default(), wheel);
+                egui::CentralPanel::default().show(ui, |_| {});
+            });
         },
     );
     shown
@@ -1432,6 +1508,8 @@ fn the_wheel_on_the_tab_bar_goes_along_the_tabs() {
     let turn = |y| egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
         delta: Vec2::new(0., y),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
         modifiers: egui::Modifiers::NONE,
     };
     let moved = egui::Event::PointerMoved(over);
@@ -1486,7 +1564,9 @@ fn gui_dim_and_hidden_text_take_their_colour_from_the_background_and_an_index_fr
 #[test]
 fn gui_strike_and_italic_are_in_the_text_and_each_underline_has_its_shape() {
     let theme = Theme::default();
-    let font = FontId::monospace(16.);
+    let ctx = egui::Context::default();
+    let _ = pass(&ctx, egui::RawInput::default(), |_| {});
+    let font = TextFont::of(&ctx, 16.);
     let struck = Style {
         strike: true,
         italic: true,
@@ -1535,22 +1615,14 @@ fn gui_strike_and_italic_are_in_the_text_and_each_underline_has_its_shape() {
 }
 
 #[test]
-fn gui_fallback_fonts_follow_the_main_one_in_their_order_then_the_systems() {
-    let system: &[&[&str]] = &[
-        &["/none/cjk.ttc", "/here/cjk.ttc", "/here/other-cjk.ttc"],
-        &["/none/symbols.ttf"],
-        &["/here/symbols.ttf"],
-    ];
-    let given = [PathBuf::from("b.ttf"), PathBuf::from("a.ttf")];
-    let paths = fallback_paths(&given, system, |path| path.starts_with("/here"));
-    assert_eq!(
-        paths,
-        ["b.ttf", "a.ttf", "/here/cjk.ttc", "/here/symbols.ttf"].map(PathBuf::from)
-    );
-
+fn gui_fallback_fonts_follow_the_main_one_in_their_order_before_eguis() {
     let egui_own = egui::FontDefinitions::default().families[&egui::FontFamily::Monospace].clone();
     let font = |byte: u8| egui::FontData::from_owned(vec![byte]);
-    let fonts = font_definitions(Some(font(0)), &[font(1).into(), font(2).into()]);
+    let main = MainFont {
+        regular: font(0),
+        variants: [Some(font(3)), None, None],
+    };
+    let fonts = font_definitions(Some(main), &[font(1).into(), font(2).into()]);
     let mut wanted = vec![
         "user-mono".to_string(),
         "fallback-0".into(),
@@ -1559,6 +1631,12 @@ fn gui_fallback_fonts_follow_the_main_one_in_their_order_then_the_systems() {
     wanted.extend(egui_own.iter().cloned());
     wanted.push("symbols".into());
     assert_eq!(fonts.families[&egui::FontFamily::Monospace], wanted);
+    // The bold face, then all that the regular one is followed by; and no
+    // family for a face there is not.
+    let bold = &fonts.families[&Variant::Bold.family()];
+    assert_eq!(fonts.font_data[&bold[0]].bytes(), [3]);
+    assert_eq!(bold[1..], wanted);
+    assert!(!fonts.families.contains_key(&Variant::Italic.family()));
     assert!(
         fonts.families[&egui::FontFamily::Proportional]
             .ends_with(&["fallback-0", "fallback-1", "symbols"].map(String::from))
@@ -1579,7 +1657,7 @@ fn gui_draws_symbols_with_no_font_of_the_system() {
     let context = |fonts| {
         let ctx = egui::Context::default();
         ctx.set_fonts(fonts);
-        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let _ = pass(&ctx, egui::RawInput::default(), |_| {});
         ctx
     };
     let ctx = context(font_definitions(None, &[]));
@@ -1617,4 +1695,208 @@ fn floating_anchor_keeps_the_mouse_above_the_grid() {
     ], egui::Modifiers::NONE);
     let rect = frame(&app.core).views.last().unwrap().rect;
     assert_eq!((rect.x, rect.y), (9, 1));
+}
+
+/// Bold text is drawn once in the font's own bold, and twice, a whole pixel
+/// apart, when it has none; italic text is slanted only without an italic.
+#[test]
+fn gui_draws_bold_and_italic_in_the_faces_the_font_has() {
+    let own = egui::FontDefinitions::default();
+    let name = &own.families[&egui::FontFamily::Monospace][0];
+    let data = || egui::FontData::from_owned(own.font_data[name].bytes().to_vec());
+    // The letters drawn for "a" in STYLE: where each is, and in what font.
+    let drawn = |variants, pixels: f32, style: Style| {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(pixels);
+        let main = MainFont {
+            regular: data(),
+            variants,
+        };
+        ctx.set_fonts(font_definitions(Some(main), &[]));
+        let _ = pass(&ctx, egui::RawInput::default(), |_| {});
+        let output = pass(&ctx, egui::RawInput::default(), |ctx| {
+            let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(80., 40.));
+            let grid = Grid::new(area, Vec2::new(8., 20.));
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            let (font, theme) = (TextFont::of(ctx, 16.), Theme::default());
+            let plain = Style::plain();
+            row(&painter, grid, 0, 0, 1, "a", &[style], &font, plain, &theme);
+        });
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => {
+                    let format = &text.galley.job.sections[0].format;
+                    let family = format.font_id.family.clone();
+                    Some((text.pos.x * pixels, family, format.italics))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let bold = Style {
+        bold: true,
+        ..Style::plain()
+    };
+    let both = Style {
+        italic: true,
+        ..bold
+    };
+    let mono = egui::FontFamily::Monospace;
+    let none = || [None, None, None];
+    for pixels in [1., 1.25, 2.] {
+        assert_eq!(
+            drawn(none(), pixels, bold),
+            [(0., mono.clone(), false), (1., mono.clone(), false)],
+            "at {pixels}"
+        );
+    }
+    assert_eq!(
+        drawn([Some(data()), None, None], 1., bold),
+        [(0., Variant::Bold.family(), false)]
+    );
+    assert_eq!(
+        drawn([Some(data()), None, None], 1., both),
+        [(0., Variant::Bold.family(), true)]
+    );
+    assert_eq!(
+        drawn([Some(data()), Some(data()), Some(data())], 1., both),
+        [(0., Variant::BoldItalic.family(), false)]
+    );
+    assert_eq!(
+        drawn([None, Some(data()), None], 1., both),
+        [
+            (0., Variant::Italic.family(), false),
+            (1., Variant::Italic.family(), false)
+        ]
+    );
+}
+
+/// Every cell is a whole number of the screen's pixels, whatever its scale,
+/// and the first begins on one: no letter is farther from the next.
+#[test]
+fn gui_cells_are_whole_pixels_at_any_scale() {
+    assert_eq!(cell_size(9.63, 18.63, 2., 1.), Vec2::new(10., 21.));
+    for pixels in [1., 1.1, 1.25, 1.5, 1.75, 2., 3.] {
+        let cell = cell_size(9.63, 18.63, 2., pixels);
+        for points in [cell.x, cell.y] {
+            let size = points * pixels;
+            assert!((size - size.round()).abs() < 0.001, "{size} at {pixels}");
+        }
+        assert!(cell.x >= 9.63 - 0.01 && cell.x * pixels < 9.63 * pixels + 1.);
+        // One already whole is as it was.
+        let again = cell_size(cell.x, cell.y, 0., pixels);
+        assert!((again - cell).length() < 0.001, "{again} at {pixels}");
+
+        let area = Rect::from_min_max(Pos2::new(0., 25.3), Pos2::new(800., 640.));
+        let whole = from_a_pixel(area, pixels);
+        let top = whole.min.y * pixels;
+        assert!((top - top.round()).abs() < 0.001, "{top} at {pixels}");
+        assert!(whole.min.y >= 25.29 && whole.min.y < 25.3 + 1. / pixels);
+        assert_eq!(whole.max, area.max);
+    }
+}
+
+#[test]
+fn gui_letters_are_thickened_on_a_dark_background_alone() {
+    use eframe::epaint::FontColorTransferFunction;
+    for dark in [Color32::BLACK, Color32::from_rgb(23, 26, 33), Color32::BLUE] {
+        assert_eq!(
+            smoothing(dark),
+            FontColorTransferFunction::DARK_MODE_DEFAULT
+        );
+    }
+    for light in [Color32::WHITE, Color32::from_rgb(253, 246, 227)] {
+        assert_eq!(
+            smoothing(light),
+            FontColorTransferFunction::LIGHT_MODE_DEFAULT
+        );
+    }
+}
+
+/// egui tells of a modifier as of a key: pressed by itself, or between another
+/// and its text, it is nothing to the editor.
+#[test]
+fn a_modifier_pressed_by_itself_is_no_key_of_the_editors() {
+    let mut app = app();
+    let press = |key, modifiers| egui::Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let alt = egui::Modifiers::ALT;
+    input(
+        &mut app,
+        vec![
+            press(egui::Key::AltLeft, alt),
+            egui::Event::Text("a".into()),
+            press(egui::Key::B, egui::Modifiers::NONE),
+            press(egui::Key::ShiftLeft, egui::Modifiers::SHIFT),
+            egui::Event::Text("b".into()),
+        ],
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        app.core.value("buffer-string", vec![]).unwrap(),
+        ELispExp::string("ab".into())
+    );
+}
+
+/// A window that is not seen is not drawn, but the editor goes on: its timers
+/// run, when they are due, and a window closed then still asks about what is
+/// not saved.
+#[test]
+fn a_minimized_window_keeps_the_editor_going() {
+    use eframe::App;
+    let mut app = app();
+    let ctx = egui::Context::default();
+    let _ = pass(&ctx, egui::RawInput::default(), |_| {});
+    let mut window = eframe::Frame::_new_kittest();
+    let wakes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let told = wakes.clone();
+    ctx.set_request_repaint_callback(move |asked| told.lock().unwrap().push(asked.delay));
+    let mut update = |app: &mut EditorApp<_>, events| {
+        let mut input = egui::RawInput::default();
+        let info = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        info.minimized = Some(true);
+        info.occluded = Some(false);
+        info.events = events;
+        let output = ctx.run_logic(&input, |ctx| app.logic(ctx, &mut window));
+        output
+            .viewport_commands
+            .into_values()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    expression(
+        &app.core,
+        r#"(progn (setq rang 0) (run-at-time 0.01 nil (lambda () (setq rang (+ rang 1))))
+                  (run-at-time 600 nil (lambda () (setq rang 9))))"#,
+    );
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(update(&mut app, Vec::new()), []);
+    assert_eq!(expression(&app.core, "rang"), ELispExp::number(1.));
+    // Then it waits for the next, and does not go round and round.
+    wakes.lock().unwrap().clear();
+    assert_eq!(update(&mut app, Vec::new()), []);
+    assert!(
+        wakes.lock().unwrap().iter().all(|wake| !wake.is_zero()),
+        "{wakes:?}"
+    );
+
+    let path = std::env::temp_dir().join(format!("rsedit-gui-{}-unseen.txt", std::process::id()));
+    app.core.open(&path).unwrap();
+    wait_for(&app.core, || {
+        app.core.value("buffer-file-name", vec![]).unwrap()
+            == ELispExp::string(path.display().to_string())
+    });
+    app.core.text("unsaved");
+    assert_eq!(
+        update(&mut app, vec![egui::ViewportEvent::Close]),
+        [egui::ViewportCommand::CancelClose]
+    );
+    assert!(app.core.is_running());
 }

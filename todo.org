@@ -1,15 +1,15 @@
 #+author: Leonardo Mascelli
 #+title: rsedit
 
-- [ ] la vim mode deve potersi integrare con tutti gli altri plugin
-      builtin se caricati. ad esemio deve potersi muovere in dired o
-      buffer-list con j, k e fornire un tasto leader associabile
+- [ ] modifica il core della libreria in modo che plugin che dichiarano
+      dei prefissi possano mostrare i suggerimenti dei successivi
+      keymap attraverso funzioni di hint come which-key. Poi
+      modificando solo vim.lisp la vim mode deve potersi integrare con
+      tutti gli altri plugin builtin se caricati. ad esemio deve
+      potersi muovere in dired o buffer-list con j, k. Naturalmente
+      non vale per ogni plugin ma solo per quelli builtin di cui vim
+      ha conoscenza. Inoltre deve poter fornire un tasto leader associabile
       dall'utente. Inoltre valutare se per prestazioni può beneficiare
-      di definizioni delle funzioni come kernels. Ragioniamo se è
-      necessario un meccanismo di base dell'editor per effettuare le
-      modifiche sui keymaps generati in base a quali plugins sono
-      caricati. Naturalmente non vale per ogni plugin ma solo per
-      quelli builtin di cui vim ha conoscenza. Inoltre bisogna
-      cambiare il meccanismo di suggerimento per i keymap in modo da
-      poter consentire ai prefissi di mostrare il nome della mappa del
-      prefisso e non solo +prefix in which-key
+      di definizioni delle funzioni come kernels. Inoltre bisogna cambiare il meccanismo di suggerimento
+      per i keymap in modo da poter consentire ai prefissi di mostrare
+      il nome della mappa del prefisso e non solo +prefix in which-key

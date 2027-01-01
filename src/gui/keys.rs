@@ -106,6 +106,26 @@ pub(super) fn character(key: egui::Key) -> Option<char> {
     }
 }
 
+/// Returns whether KEY is a modifier or a lock, which egui tells of as of any
+/// other key.
+pub(super) fn is_modifier(key: egui::Key) -> bool {
+    use egui::Key;
+    matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+            | Key::CapsLock
+            | Key::NumLock
+            | Key::ScrollLock
+    )
+}
+
 /// Returns the editor's name for KEY when it has one of its own: the arrows,
 /// Escape, Return, Backspace, Tab, Delete, Insert, Home, End, the two page
 /// keys and the function keys.

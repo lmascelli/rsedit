@@ -46,8 +46,8 @@ change.
 
 ## Getting started
 
-You need a recent stable Rust toolchain: the code is written in the 2024
-edition.
+You need a recent stable Rust toolchain, 1.95 or later: the window's
+library, egui, asks for it.
 
 ```sh
 git clone https://github.com/lmascelli/rsedit.git

@@ -9,9 +9,11 @@ edition = "2024"
 [dependencies]
 rsedit_core = { path = "./core" }
 crossterm = { version = "*", features = ["use-dev-tty"] }
-eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
-fontdb = "0.23"
-ttf-parser = "0.25"
+eframe = { version = "=0.38.1", default-features = false, features = ["default_fonts", "glow", "system_fonts", "wayland", "x11"] }
+# The fonts installed, found by name. Both are what egui itself looks for and
+# reads them with: keep the versions its own, or each is built twice.
+fontique = "0.13"
+skrifa = { version = "0.49", default-features = false }
 
 [features]
 # The agents of the other systems inside the executable, from target/agents

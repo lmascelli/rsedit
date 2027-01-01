@@ -133,8 +133,8 @@ impl PopupMenu {
         // One for each menu of the bar it shows: no entry of the last one
         // keeps the keyboard.
         let open = self.bar.as_ref().map(|(_, open)| *open);
-        let id = Id::new(("rsedit-menu", self.serial, open));
-        let layer = LayerId::new(Order::Foreground, Id::new("rsedit-menus"));
+        let id = Id::unique(("rsedit-menu", self.serial, open));
+        let layer = LayerId::new(Order::Foreground, Id::unique("rsedit-menus"));
         let menu = &self.menu;
         let step = egui::Popup::new(id, ctx.clone(), self.beside, layer)
             .kind(egui::PopupKind::Menu)

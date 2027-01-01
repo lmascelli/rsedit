@@ -149,11 +149,12 @@ IN A WINDOW
     drawn with the monospace font file --font names, or a built-in one.
     A character that font has no glyph for is looked for in the fallback
     fonts: first the files --fallback-font names, which may be given more
-    than once, in the order given; then the fonts for CJK and for symbols
-    that Linux, macOS and Windows are known to have, where they are; then
-    the built-in ones, the last of them Noto Sans Symbols 2, so that check
-    marks, arrows and shapes are drawn on any system. Only fonts of glyphs
-    in one colour are drawn, so no emoji in colour:
+    than once, in the order given; then the built-in ones, the last of them
+    Noto Sans Symbols 2, so that check marks, arrows and shapes are drawn on
+    any system; then the fonts the system has, looked for the first time a
+    character needs one: Chinese, Japanese, Arabic and every other script
+    some font installed is for. On Linux this takes the fontconfig library,
+    which every desktop has:
 
         rsedit --gui --font Iosevka.ttf --fallback-font NotoSansCJK.ttc
 

@@ -3,8 +3,10 @@
 //! gutter, status line and cursor.
 //!
 //! Design: `doc/architettura-editor.typ, <gui>`.
+use super::fonts::TextFont;
 use super::keys::mods;
-use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
+use eframe::epaint::FontColorTransferFunction;
 use rsedit_core::width::{cells, char_cells, cut};
 use rsedit_core::{
     CursorShape, Face, FrameSnapshot, MouseEvent, MouseKind, RenderableWindowView, Style, Theme,
@@ -59,6 +61,36 @@ impl Grid {
     }
 }
 
+/// Returns the cell of text WIDTH by HEIGHT with SPACING under each row, all in
+/// points, where a point is PIXELS of the screen's: a whole number of pixels
+/// each way, so that every letter is as far from the next. egui draws one from
+/// a whole pixel, and a cell of 12.5 would put them 12 and 13 apart in turn.
+pub(super) fn cell_size(width: f32, height: f32, spacing: f32, pixels: f32) -> Vec2 {
+    // What a whole number of pixels is off by, once turned into points.
+    const ROUNDING: f32 = 0.01;
+    let up = |points: f32| (points * pixels - ROUNDING).ceil().max(1.);
+    Vec2::new(up(width), up(height) + (spacing * pixels).round()) / pixels
+}
+
+/// Returns AREA from the first whole pixel in it, where a point is PIXELS of
+/// them: what is above the grid may end half-way through one.
+pub(super) fn from_a_pixel(area: Rect, pixels: f32) -> Rect {
+    let up = |points: f32| (points * pixels - 0.01).ceil() / pixels;
+    Rect::from_min_max(Pos2::new(up(area.min.x), up(area.min.y)), area.max)
+}
+
+/// Returns how egui is to smooth the letters drawn on BACKGROUND: thickened
+/// where they are light on dark, which the eye sees thinner than they are,
+/// and as they are on a light one, where that would make all of them bold.
+pub(super) fn smoothing(background: Color32) -> FontColorTransferFunction {
+    let [r, g, b, _] = background.to_array().map(f32::from);
+    if 0.299 * r + 0.587 * g + 0.114 * b > 127.5 {
+        FontColorTransferFunction::LIGHT_MODE_DEFAULT
+    } else {
+        FontColorTransferFunction::DARK_MODE_DEFAULT
+    }
+}
+
 /// Returns COLOR as egui's, an index as THEME's palette has it.
 fn rgb(color: rsedit_core::Color, theme: &Theme) -> Color32 {
     let (r, g, b) = theme.rgb(color);
@@ -96,13 +128,13 @@ pub(super) fn colors(style: Style, default: Style, theme: &Theme) -> (Color32, C
     (foreground, background)
 }
 
-/// Draws TEXT at AT in STYLE; bold is the text drawn twice, a little apart.
-/// Blinking text is drawn steady.
+/// Draws TEXT at AT in STYLE, bold in the font's own bold, or drawn twice, a
+/// little apart, when it has none. Blinking text is drawn steady.
 pub(super) fn label(
     painter: &egui::Painter,
     at: Pos2,
     text: &str,
-    font: &FontId,
+    font: &TextFont,
     style: Style,
     default: Style,
     theme: &Theme,
@@ -123,24 +155,28 @@ pub(super) fn label(
         ));
     }
     painter.galley(at, galley.clone(), color);
-    if style.bold {
-        painter.galley(at + Vec2::new(0.35, 0.), galley, color);
+    if style.bold && font.face(true, style.italic).embolden {
+        // Whole pixels: egui rounds to one, and less would be no step at all.
+        let pixels = painter.pixels_per_point();
+        let apart = (font.size() * pixels / 24.).round().max(1.) / pixels;
+        painter.galley(at + Vec2::new(apart, 0.), galley, color);
     }
 }
 
-/// Returns how text in STYLE is laid out: its colour, italic, struck
-/// through. The underline is [`underline`]'s.
+/// Returns how text in STYLE is laid out: its face, its colour, slanted when
+/// FONT has no italic, struck through. The underline is [`underline`]'s.
 pub(super) fn text_format(
-    font: &FontId,
+    font: &TextFont,
     style: Style,
     default: Style,
     theme: &Theme,
 ) -> egui::TextFormat {
     let (color, _) = colors(style, default, theme);
+    let face = font.face(style.bold, style.italic);
     egui::TextFormat {
-        font_id: font.clone(),
+        font_id: face.id,
         color,
-        italics: style.italic,
+        italics: face.slant,
         strikethrough: if style.strike {
             Stroke::new(1_f32, color)
         } else {
@@ -196,7 +232,7 @@ pub(super) fn row(
     width: usize,
     text: &str,
     styles: &[Style],
-    font: &FontId,
+    font: &TextFont,
     default: Style,
     theme: &Theme,
 ) {
@@ -253,7 +289,7 @@ pub(super) fn paint_view(
     grid: Grid,
     view: &RenderableWindowView,
     frame: &FrameSnapshot,
-    font: &FontId,
+    font: &TextFont,
     block: bool,
     preedit: &str,
 ) -> Option<Rect> {
@@ -298,7 +334,7 @@ pub(super) fn paint_view(
     let text_font = if view.scale == 1. {
         font.clone()
     } else {
-        FontId::new(font.size * view.scale, font.family.clone())
+        font.scaled(view.scale)
     };
     let text_area = grid
         .rect(rect.x, rect.y, rect.width, rect.height)

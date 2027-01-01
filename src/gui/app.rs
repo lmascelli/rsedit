@@ -4,12 +4,13 @@
 //!
 //! Design: `doc/architettura-editor.typ, <gui>`.
 use super::Core;
-use super::fonts::{fallback_fonts, find, font_definitions};
-use super::keys::{character, character_shortcut, mods, special_key};
+use super::fonts::{MainFont, TextFont, fallback_fonts, find, font_definitions};
+use super::keys::{character, character_shortcut, is_modifier, mods, special_key};
 use super::menus::{PopupMenu, beside_in_bar, entries};
-use super::paint::{Grid, colors, paint_view, row};
+use super::paint::{Grid, cell_size, colors, from_a_pixel, paint_view, row, smoothing};
 use super::tabs::show_tab_bar;
-use eframe::egui::{self, FontData, FontId, Rect, Stroke, Vec2};
+use eframe::egui::containers::menu::menu_style;
+use eframe::egui::{self, FontData, Rect, Stroke, Vec2};
 use rsedit_core::{
     Backend, Capabilities, Face, FrameSnapshot, FrontEnd, MAX_FONT_SIZE, MIN_FONT_SIZE, Menu,
     MenuItem, MenuItemId, MenuKind, MenuRequest, MouseButton, MouseKind, TabBar, Theme, WindowFont,
@@ -136,8 +137,7 @@ pub(super) fn set_up_context(ctx: &egui::Context) {
 impl<K: Backend> EditorApp<K> {
     /// Returns the application for CORE, its window dark and drawn with FONT
     /// when one is given, or with the font `gui-font-family` names, then with
-    /// FALLBACK_FONTS_GIVEN and the system's fonts for CJK and symbols where
-    /// it has no glyph.
+    /// FALLBACK_FONTS_GIVEN where it has no glyph.
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         core: K,
@@ -153,7 +153,7 @@ impl<K: Backend> EditorApp<K> {
         let font_given = main.is_some();
         let fallbacks = fallback_fonts(&fallback_fonts_given)?;
         cc.egui_ctx
-            .set_fonts(font_definitions(main.map(FontData::from_owned), &fallbacks));
+            .set_fonts(font_definitions(main.map(MainFont::from_file), &fallbacks));
         let mut app = Self {
             core,
             font_size: WindowFont::default().size,
@@ -313,6 +313,13 @@ impl<K: Backend> EditorApp<K> {
         let mut rects = Vec::with_capacity(self.bar_labels.len());
         let mut popups = Vec::with_capacity(self.bar_labels.len());
         let mut step = None;
+        // With a menu open, the one whose label the pointer comes to takes its
+        // place. egui's own do so wherever the pointer already is, and bring
+        // back the one the arrows leave. Where the pointer comes from:
+        let from = self
+            .bar_menu
+            .as_ref()
+            .and_then(|_| ui.input(|i| Some(i.pointer.hover_pos()? - i.pointer.delta())));
         let core = &self.core;
         let cache = &mut self.bar_menu;
         let labels = &self.bar_labels;
@@ -324,7 +331,15 @@ impl<K: Backend> EditorApp<K> {
                         popups.push(None);
                         continue;
                     }
-                    let response = ui.menu_button(label.as_str(), |ui| {
+                    let response = ui.button(label.as_str());
+                    let mut popup = egui::Popup::menu(&response).style(menu_style);
+                    if response.hovered()
+                        && !response.clicked()
+                        && from.is_some_and(|from| !response.rect.contains(from))
+                    {
+                        popup = popup.open_memory(Some(egui::SetOpenCommand::Bool(true)));
+                    }
+                    popup.show(|ui| {
                         any_open = true;
                         let bar = cache.get_or_insert_with(|| core.menu_bar());
                         let moved = match bar.items.get(index) {
@@ -342,8 +357,8 @@ impl<K: Backend> EditorApp<K> {
                             step = Some((index, moved));
                         }
                     });
-                    rects.push(response.response.rect);
-                    popups.push(Some(egui::Popup::default_response_id(&response.response)));
+                    rects.push(response.rect);
+                    popups.push(Some(egui::Popup::default_response_id(&response)));
                 }
                 if let Some((open, moved)) = step {
                     // egui keeps one popup open: opening this one closes the other.
@@ -429,6 +444,9 @@ impl<K: Backend> EditorApp<K> {
                 continue;
             }
             match event {
+                // A modifier pressed by itself, which every event after it
+                // tells of: no key of the editor's.
+                egui::Event::Key { key, .. } if is_modifier(*key) => (),
                 egui::Event::Key {
                     key,
                     pressed: true,
@@ -524,7 +542,9 @@ impl<K: Backend> EditorApp<K> {
                     }
                     self.clipboard_v_seen = false;
                 }
-                egui::Event::Ime(egui::ImeEvent::Preedit(text)) => self.preedit.clone_from(text),
+                egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => {
+                    self.preedit.clone_from(text);
+                }
                 egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
                     self.preedit.clear();
                     let state = self.core.vim_state();
@@ -534,7 +554,6 @@ impl<K: Backend> EditorApp<K> {
                         self.core.handle_paste(text.clone());
                     }
                 }
-                egui::Event::Ime(egui::ImeEvent::Disabled) => self.preedit.clear(),
                 egui::Event::PointerButton {
                     pos,
                     button: egui::PointerButton::Primary,
@@ -594,6 +613,7 @@ impl<K: Backend> EditorApp<K> {
                     unit,
                     delta,
                     modifiers,
+                    ..
                 } if pointer.is_some_and(|pos| area.contains(pos)) => {
                     let lines = match unit {
                         egui::MouseWheelUnit::Point => delta.y / grid.cell.y,
@@ -634,31 +654,60 @@ impl<K: Backend> EditorApp<K> {
         }
         let files = ctx.input(|i| i.raw.dropped_files.clone());
         for file in files {
-            if let Some(path) = file.path {
-                if let Err(error) = self.core.open(&path) {
-                    self.core.set_echo_message(&error);
-                }
+            if let Err(error) = self.core.open(file.path()) {
+                self.core.set_echo_message(&error);
             }
+        }
+    }
+
+    /// Does with the window of CTX what SNAPSHOT asks once: its size, and what
+    /// goes to the clipboard.
+    fn carry_out(&self, ctx: &egui::Context, snapshot: &FrameSnapshot) {
+        if let Some(text) = &snapshot.clipboard {
+            ctx.copy_text(text.clone());
+        }
+        WindowFront { ctx: ctx.clone() }.carry_out(snapshot);
+    }
+
+    /// Asks CTX for an update when the editor says that one is due after
+    /// SNAPSHOT -- a message expiring, colour arriving, a drag past a window's
+    /// edge -- and for none otherwise: a key, the mouse or a job's change
+    /// wakes the window on its own.
+    fn ask_for_the_next(&self, ctx: &egui::Context, snapshot: &FrameSnapshot) {
+        if let Some(wake) = [
+            self.core.next_redraw_in(snapshot),
+            self.core.drag_scroll_in(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        {
+            ctx.request_repaint_after(wake);
         }
     }
 }
 
 impl<K: Backend> eframe::App for EditorApp<K> {
-    /// Reads the events, once per frame, draws the menu bar and the frame the
-    /// editor composes, and asks for the next update when the editor says.
-    /// Closing the window asks the editor to quit, as `C-x C-c` does, or
-    /// leaves a session.
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let frame_number = ctx.cumulative_frame_nr();
-        let accept_input = self.last_input_frame != Some(frame_number);
-        if accept_input
-            && ctx.input(|i| i.viewport().close_requested())
+    /// Hands the editor what became of the window, and the time that passed,
+    /// once per frame, before the frame is drawn. Closing the window asks the
+    /// editor to quit, as `C-x C-c` does, or leaves a session.
+    ///
+    /// For a window that is minimized or covered this is all egui calls, with
+    /// the events of the last frame drawn, those since kept for the next: what
+    /// the editor asks of the window is done here then, and the next update
+    /// asked for, as its jobs, timers and sessions wait for no window.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let unseen = ctx.input(|i| i.viewport().visible()) == Some(false);
+        if !unseen && self.last_input_frame == Some(ctx.cumulative_frame_nr()) {
+            return;
+        }
+        if ctx.input(|i| i.viewport().close_requested())
             && self.core.is_running()
             && !self.core.close()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
-        if accept_input {
+        if !unseen {
             // End the idle interval before ticking if there is input to dispatch.
             if ctx.input(|i| !i.events.is_empty() || !i.raw.dropped_files.is_empty()) {
                 self.core.note_input_activity();
@@ -677,11 +726,25 @@ impl<K: Backend> eframe::App for EditorApp<K> {
             for focused in focus {
                 self.core.focus_changed(focused);
             }
-            self.core.tick();
         }
-        self.follow_font(ctx);
+        self.core.tick();
         if !self.core.is_running() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if unseen {
+            let snapshot = self.core.snapshot(self.size.0, self.size.1);
+            self.carry_out(ctx, &snapshot);
+            self.ask_for_the_next(ctx, &snapshot);
+        }
+    }
+
+    /// Reads the events, once per frame, draws the menu bar and the frame the
+    /// editor composes, and asks for the next update when the editor says.
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
+        let frame_number = ctx.cumulative_frame_nr();
+        let accept_input = self.last_input_frame != Some(frame_number);
+        self.follow_font(ctx);
+        if !self.core.is_running() {
             return;
         }
         let mut chosen = None;
@@ -690,7 +753,7 @@ impl<K: Backend> eframe::App for EditorApp<K> {
             self.bar_menu = None;
         } else {
             let mut zoom = 0.;
-            egui::TopBottomPanel::top("menu-bar").show(ctx, |ui| {
+            egui::Panel::top("menu-bar").show(ui, |ui| {
                 let enabled = !self.core.prompt_open() && !self.pending;
                 (chosen, zoom) = self.menu_bar(ui, enabled);
             });
@@ -701,11 +764,11 @@ impl<K: Backend> eframe::App for EditorApp<K> {
         // Under the menu bar, as the last frame told it.
         let mut tab_asked = None;
         if let Some((bar, theme)) = &self.tab_bar {
-            (tab_asked, _) = show_tab_bar(ctx, bar, theme, &mut self.tab_wheel);
+            (tab_asked, _) = show_tab_bar(ui, bar, theme, &mut self.tab_wheel);
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 let area = ui.available_rect_before_wrap();
                 let (_, response) =
                     ui.allocate_exact_size(area.size(), egui::Sense::click_and_drag());
@@ -714,14 +777,14 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                 if self.popup.is_none() && self.bar_menu.is_none() {
                     response.request_focus();
                 }
-                let font = FontId::monospace(self.font_size);
-                let cell = ctx.fonts_mut(|fonts| {
-                    Vec2::new(
-                        fonts.glyph_width(&font, 'M').ceil().max(1.),
-                        fonts.row_height(&font).ceil() + self.font.line_spacing.round(),
-                    )
+                let font = TextFont::of(ctx, self.font_size);
+                let (width, height) = ctx.fonts_mut(|fonts| {
+                    let face = font.regular();
+                    (fonts.glyph_width(&face, 'M'), fonts.row_height(&face))
                 });
-                let grid = Grid::new(area, cell);
+                let pixels = ctx.pixels_per_point();
+                let cell = cell_size(width, height, self.font.line_spacing, pixels);
+                let grid = Grid::new(from_a_pixel(area, pixels), cell);
                 if self.size != (grid.columns, grid.rows) {
                     self.size = (grid.columns, grid.rows);
                     self.core.resize(grid.columns, grid.rows);
@@ -741,10 +804,7 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                     self.last_input_frame = Some(frame_number);
                 }
                 let snapshot = self.core.snapshot(grid.columns, grid.rows);
-                if let Some(text) = &snapshot.clipboard {
-                    ctx.copy_text(text.clone());
-                }
-                WindowFront { ctx: ctx.clone() }.carry_out(&snapshot);
+                self.carry_out(ctx, &snapshot);
                 // The bars' panels were shown before the frame was taken: a
                 // bar that changed is shown at the next update, which comes
                 // now.
@@ -760,6 +820,15 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                 let default = snapshot.theme.style(Face::DEFAULT);
                 let theme = &snapshot.theme;
                 let (_, background) = colors(default, default, theme);
+                let smooth = smoothing(background);
+                let now = ctx.global_style().visuals.text_options;
+                if now.color_transfer_function != smooth {
+                    // egui draws its letters anew at its next pass.
+                    ctx.all_styles_mut(|style| {
+                        style.visuals.text_options.color_transfer_function = smooth;
+                    });
+                    ctx.request_repaint();
+                }
                 let painter = ui.painter().with_clip_rect(area);
                 painter.rect_filled(area, 0., background);
                 for separator in &snapshot.separators {
@@ -784,8 +853,10 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                     {
                         ctx.output_mut(|output| {
                             output.ime = Some(egui::output::IMEOutput {
+                                purpose: egui::IMEPurpose::Normal,
                                 rect: area,
                                 cursor_rect: caret,
+                                should_interrupt_composition: false,
                             })
                         });
                     }
@@ -819,20 +890,7 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                         theme,
                     );
                 }
-                // An update when the editor says one is due -- a message
-                // expiring, colour arriving, a drag past a window's edge --
-                // and none otherwise: a key, the mouse or a job's change
-                // wakes the window on its own.
-                if let Some(wake) = [
-                    self.core.next_redraw_in(&snapshot),
-                    self.core.drag_scroll_in(),
-                ]
-                .into_iter()
-                .flatten()
-                .min()
-                {
-                    ctx.request_repaint_after(wake);
-                }
+                self.ask_for_the_next(ctx, &snapshot);
             });
         self.show_popup(ctx);
     }

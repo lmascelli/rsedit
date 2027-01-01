@@ -31,9 +31,15 @@ THE FONT
     (font-family-list) returns the names of the families there are, and
     (font-family-list t) those of the monospaced ones, whose characters are
     all as wide. Take one of these: the window is a grid of cells, and a
-    font of another kind leaves gaps between its letters. Fonts of glyphs in
-    colour are not drawn. In a terminal, and in a session, it returns nil:
-    the editor has no window there, or the window is of another program.
+    font of another kind leaves gaps between its letters. In a terminal, and
+    in a session, it returns nil: the editor has no window there, or the
+    window is of another program.
+
+    Bold and italic text is drawn in the bold and the italic the family has
+    among the fonts installed. Where it has none, as the font the editor
+    brings with it, bold is the letter drawn twice, a pixel apart, and
+    italic the letter slanted. The bold of a variable font, which is one
+    file for every weight, is not found.
 
     The option --font of the command line, the file of a font, comes before
     `gui-font-family'. A character the font has no glyph for is looked for
