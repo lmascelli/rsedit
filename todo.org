@@ -7,7 +7,39 @@
 * Fixes todo
 - [ ] incorporare in rsedit gui un font di riserva per i simboli mancanti.
       consigliato Noto Sans Symbols 2 in formato TTF.
-- [X] eval expression and eval region
+- [ ] è possibile aprire l'autocompletamento più volte con C-M-i e causa
+      l'apertura di più finestre una sotto l'altra
+- [ ] imenu deve fornire una visuale laterale in stile ilist o tagbar di vim
+- [ ] l'editor deve provvedere i keymap sufficienti per editare almeno il
+      file di configurazione con i nuovi keymap anche senza default-keymaps caricato.
+      ragioniamo su quali sono i keymap universali che difficilmente un utente vuole
+      cambiare.
+- [ ] inserento una riga sopra una riga già formattata con C-o la riga dov'era il cursore
+      perde la formattazione corretta. esempio in zig
 
+    const result = reread(&p) catch |err| found: {
+        if (err != error.Syntax) return err;
+        const line, const column = place(p.text, p.problem.at);
+        break :found try std.fmt.allocPrint(
+            p.arena,
+        <cursore qui>);
+    };
+
+    premendo C-o diventa
+
+    const result = reread(&p) catch |err| found: {
+        if (err != error.Syntax) return err;
+        const line, const column = place(p.text, p.problem.at);
+        break :found try std.fmt.allocPrint(
+            p.arena,
+        <cursore qui>
+);
+    };
+- [ ] la vim mode deve potersi integrare con gli altri plugin se caricati. ad esemio
+      deve potersi muovere in dired con j, k e fornire un tasto leader. Inoltre valutare
+      se per prestazioni può beneficiare di definizioni delle funzioni come kernels.
+      Ragioniamo se è necessario un meccanismo di base dell'editor per effettuare le modifiche
+      sui keymaps generati in base a quali plugins sono caricati. Naturalmente non vale per
+      ogni plugin ma solo per quelli builtin di cui vim ha conoscenza.
 --------------------------------------------------
 * Macro todo

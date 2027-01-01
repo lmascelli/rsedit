@@ -1928,6 +1928,78 @@ mod tests {
         press(ctx, env, KeyCode::Char(key));
     }
 
+    /// C-M-i as common-keymaps.lisp binds it, pressed.
+    fn press_complete(ctx: &Ctx, env: &Arc<Env<Ctx>>) {
+        run(r#"(define-key nil "C-M-i" 'completion-at-point)"#, env, ctx);
+        ctx.handle_key_event(
+            KeyEvent {
+                code: KeyCode::Char('i'),
+                modifiers: KeyModifiers {
+                    ctrl: true,
+                    alt: true,
+                    ..Default::default()
+                },
+            },
+            env,
+        );
+    }
+
+    /// C-M-i with the strip open asks again, in the one strip: no second
+    /// window under the first, and closing it leaves none behind.
+    #[test]
+    fn completing_again_with_the_strip_open_leaves_one_strip() {
+        let (ctx, env) = completing_in_buffer("ab");
+        for _ in 0..3 {
+            press_complete(&ctx, &env);
+            assert_eq!(windows(&ctx), 2, "one strip");
+            assert_eq!(strip_state(&env, &ctx), "open");
+        }
+
+        press(&ctx, &env, KeyCode::Char('e'));
+        press_complete(&ctx, &env);
+        assert_eq!(scratch(&ctx), "abce", "one candidate left, put in");
+        assert_eq!(windows(&ctx), 1, "with no strip left for it");
+
+        let (ctx, env) = completing_in_buffer("ab");
+        press_complete(&ctx, &env);
+        press_complete(&ctx, &env);
+        press(&ctx, &env, KeyCode::Enter);
+        assert_eq!(scratch(&ctx), "abcd");
+        assert_eq!(windows(&ctx), 1);
+    }
+
+    /// C-M-i where nothing matches what has been typed ends the completion
+    /// the strip was showing, which could no longer be chosen from.
+    #[test]
+    fn completing_again_with_nothing_matching_closes_the_strip() {
+        let (ctx, env) = completing_in_buffer("ab");
+        press_complete(&ctx, &env);
+        press(&ctx, &env, KeyCode::Char('q'));
+        assert_eq!(strip_state(&env, &ctx), "open", "No matches");
+
+        press_complete(&ctx, &env);
+
+        assert_eq!(strip_state(&env, &ctx), "closed");
+        assert_eq!(windows(&ctx), 1);
+    }
+
+    /// C-M-i with the focus in the strip does not complete the strip's own
+    /// text: it is put away, and the focus goes back to the word.
+    #[test]
+    fn completing_inside_the_strip_opens_no_strip_for_it() {
+        let (ctx, env) = completing_in_buffer("ab");
+        let window = ctx.get_focused_window_id();
+        press_complete(&ctx, &env);
+        focus_strip(&ctx, &env);
+
+        press_complete(&ctx, &env);
+
+        assert_eq!(windows(&ctx), 1);
+        assert_eq!(strip_state(&env, &ctx), "closed");
+        assert_eq!(ctx.get_focused_window_id(), window);
+        assert_eq!(scratch(&ctx), "ab");
+    }
+
     /// Undo has a repeat key, whose map would take the place of the strip's:
     /// the strip stays up with C-n and Return still its own.
     #[test]

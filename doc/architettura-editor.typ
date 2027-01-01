@@ -15274,6 +15274,13 @@ i candidati nel prompt.
   risposta.
 + *Si chiude prima della risposta.* Chi la riceve può aprire un'altra striscia;
   ogni uscita chiude finestra, stato e keymap insieme.
++ *Una striscia sola.* `C-M-i` passa attraverso la keymap della striscia e
+  chiede di nuovo: `completion--present` chiude quella aperta prima di mostrarne
+  un'altra, la cui finestra resterebbe sotto. Se la nuova richiesta non trova
+  nulla da mostrare, `*completion-at-point-region*` è nil, una scelta non
+  andrebbe da nessuna parte, e `completion--refresh` la chiude. Nella striscia
+  stessa non c'è nulla da completare: `completion-mode` non ha fonti, nemmeno
+  quelle globali.
 
 === `conflicts` <mod-conflicts>
 

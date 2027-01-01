@@ -9,6 +9,10 @@
 
 (make-mode 'completion-mode)
 
+;; The strip's own text is nothing to complete: without the global sources,
+;; C-M-i with the focus in it would offer the words of the candidates.
+(set-completion-functions 'completion-mode nil :global nil)
+
 (defconst completion-buffer-name "*Completions*"
   "The buffer the strip shows.")
 
@@ -381,6 +385,9 @@ description after it."
 (defun completion--present (items on-choose)
   "Show ITEMS in the strip, and call ON-CHOOSE with the one chosen, if any.
 What `*completion-read-function*' names."
+  ;; A new completion takes the place of the one on show, as with C-M-i typed
+  ;; twice: a second strip would leave the first one's window behind.
+  (if *completion--window* (completion--close))
   (cond
    ((null items) (message "No completions"))
    ;; One candidate is not a choice: taken, without a strip.
@@ -476,6 +483,10 @@ the focus or point has left what it completes. On `post-command-hook'."
       (cond
        ;; A window closed, the strip's own by C-x 0 among them.
        ((not (= (count-windows) *completion--window-count*))
+        (completion--close))
+       ;; A later completion that found nothing to show, or put in the only
+       ;; candidate: a choice here would go nowhere.
+       ((and *completion--anchor* (null *completion-at-point-region*))
         (completion--close))
        ;; The focus in the strip, moving the selection: nothing was typed.
        ((equal (current-buffer) completion-buffer-name) (completion--keys-on))

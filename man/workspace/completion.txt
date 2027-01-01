@@ -63,6 +63,10 @@ THE STRIP
     taking effect only there and in the strip. M-p and M-n still
     walk the prompt's history while the strip is up.
 
+    There is one strip at a time. C-M-i with it open asks again for what
+    is now typed, and the new candidates take the place of the old; when
+    there are none, or only one, which is put in, the strip goes.
+
     The echo area shows the selection and total, as [2/15], and a short
     description when available. M-x shows the keys of a command, those a
     menu shows, and the first line of its documentation. A buffer shows its
