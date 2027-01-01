@@ -667,7 +667,13 @@ mod tests {
                 &ctx,
             );
             settle(&env, &ctx);
-            assert_eq!(run("outputs", &env, &ctx), strings(&["none"]));
+            // Nothing of this editor's: when the tests run in a shell of
+            // another rsedit, what that one has told them is there.
+            let told = std::env::var(crate::host::remote::askpass::ASKPASS)
+                .ok()
+                .filter(|told| !told.is_empty())
+                .unwrap_or_else(|| "none".to_string());
+            assert_eq!(run("outputs", &env, &ctx), strings(&[&told]));
         }
 
         #[test]

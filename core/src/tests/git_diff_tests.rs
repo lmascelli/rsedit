@@ -4,7 +4,7 @@
 //! Design: `doc/architettura-editor.typ, <mod-git-diff>`.
 #[cfg(test)]
 mod tests {
-    use crate::tests::git_support::{Editor, Repository};
+    use crate::tests::git_support::{Editor, PATIENCE, Repository};
     use risp::LispExp;
 
     /// An editor that shows the status of REPOSITORY, with the module and the
@@ -896,7 +896,7 @@ mod tests {
         let editor = on(&repository);
         editor.start("(git-diff-unstaged)");
         let mut most = 0;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + PATIENCE;
         while !there(&editor, &repository.buffer("git-diff"))
             && std::time::Instant::now() < deadline
         {

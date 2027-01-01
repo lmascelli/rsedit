@@ -668,15 +668,15 @@ mod tests {
     #[test]
     fn a_conflict_settled_badly_is_put_back() {
         let repository = merging("conflict-again");
+        // What git itself writes: the names the merge gave the two sides since
+        // git 2.98, and `ours` and `theirs` before.
+        repository.git(&["checkout", "-q", "--merge", "--", "a"]);
         let marked = repository.read("a");
+        assert!(marked.starts_with("<<<<<<< "), "{marked}");
         repository.write("a", "neither\n");
         let editor = Editor::on(&repository);
         editor.go("both modified");
         editor.press("k b");
-        // What git calls the two then.
-        let marked = marked
-            .replace(" HEAD", " ours")
-            .replace(" other", " theirs");
         assert_eq!(repository.read("a"), marked);
         assert_eq!(repository.status()[0], "UU a");
     }

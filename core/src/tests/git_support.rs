@@ -22,6 +22,11 @@ use std::time::{Duration, Instant};
 
 pub(crate) type Ctx = EditorState<GapBuffer>;
 
+/// How long a test waits before it says that git did not answer. Only one
+/// that fails waits so long: on a busy machine the slowest take many times
+/// what they take alone.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
+
 /// A repository in a directory of one test's own, removed when it ends.
 pub(crate) struct Repository(PathBuf);
 
@@ -41,6 +46,7 @@ impl Repository {
              [core]\n\tautocrlf = false\n\thooksPath = /dev/null\n\texcludesFile = /dev/null\n\
              [commit]\n\tgpgSign = false\n[tag]\n\tgpgSign = false\n\
              [status]\n\tshowUntrackedFiles = normal\n\trenames = true\n\
+             [merge]\n\tconflictStyle = merge\n\
              [protocol \"file\"]\n\tallow = always\n",
         );
         repository.commit("First", files);
@@ -230,9 +236,7 @@ impl Editor {
             |_| {},
         )
         .expect("a connection");
-        connection
-            .ready(Duration::from_secs(60))
-            .expect("a hello from the agent");
+        connection.ready(PATIENCE).expect("a hello from the agent");
         let connection = Arc::new(connection);
         self.ctx.connected("/ssh:dev:", connection.clone());
         Far(connection)
@@ -292,7 +296,7 @@ impl Editor {
 
     /// Waits until git has answered, and what it said is shown.
     pub(crate) fn settle(&self) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + PATIENCE;
         loop {
             let busy = self.ctx.tick(&self.env);
             if !busy && self.ctx.file_io_idle() && self.idle() {
