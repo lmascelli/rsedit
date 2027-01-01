@@ -376,7 +376,6 @@ fn app() -> EditorApp<Local<'static, GapBuffer>> {
         dragging: false,
         wheel: 0.,
         pending: false,
-        clipboard_v_seen: false,
         last_input_frame: None,
         bar_labels: Vec::new(),
         bar_menu: None,
@@ -390,6 +389,17 @@ fn app() -> EditorApp<Local<'static, GapBuffer>> {
 }
 
 /// Passes EVENTS, with MODIFIERS held, to the window as one frame of egui.
+/// KEY pressed with MODIFIERS held, as egui tells of it.
+fn press(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
 fn input(
     app: &mut EditorApp<Local<'static, GapBuffer>>,
     mut events: Vec<egui::Event>,
@@ -506,20 +516,19 @@ fn a_text_key_event_is_not_inserted_twice() {
 
 #[test]
 #[cfg(not(target_os = "macos"))]
-fn intercepted_ctrl_x_still_opens_a_file_prompt_and_preserves_its_first_letter() {
+fn ctrl_x_opens_a_file_prompt_and_preserves_its_first_letter() {
     let mut app = app();
     let control = egui::Modifiers {
         ctrl: true,
         command: true,
         ..Default::default()
     };
-    // C-x C-f and then f, in one frame, as egui-winit sends them: Ctrl-X as
-    // a Cut, and every press as a Key, with a Text after it only when Ctrl is
-    // not held.
+    // C-x C-f and then f, in one frame, as egui-winit sends them: every press
+    // as a Key, with a Text after it only when Ctrl is not held.
     input(
         &mut app,
         vec![
-            egui::Event::Cut,
+            press(egui::Key::X, control),
             egui::Event::Key {
                 key: egui::Key::F,
                 physical_key: None,
@@ -550,7 +559,7 @@ fn intercepted_ctrl_x_still_opens_a_file_prompt_and_preserves_its_first_letter()
 }
 
 #[test]
-fn intercepted_ctrl_v_selects_a_vim_block_instead_of_inserting_clipboard_text() {
+fn ctrl_v_selects_a_vim_block_instead_of_pasting() {
     let mut app = app();
     app.core
         .value("global-vim-mode", vec![ELispExp::t()])
@@ -562,16 +571,76 @@ fn intercepted_ctrl_v_selects_a_vim_block_instead_of_inserting_clipboard_text() 
         command: true,
         ..Default::default()
     };
-    input(
-        &mut app,
-        vec![egui::Event::Paste("clipboard".into())],
-        control,
-    );
+    input(&mut app, vec![press(egui::Key::V, control)], control);
     assert_eq!(app.core.vim_state(), "visual-block");
     assert_eq!(
         app.core.value("buffer-string", vec![]).unwrap(),
         ELispExp::string("abc".into())
     );
+}
+
+/// The clipboard's keys copy, cut, and ask egui for the text to paste, which
+/// comes as an event; the same letters without Shift, or with Alt, do not.
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn ctrl_shift_c_x_and_v_copy_cut_and_paste() {
+    use egui::{Key, Modifiers};
+    let held = |shift, alt| Modifiers {
+        ctrl: true,
+        command: true,
+        shift,
+        alt,
+        ..Default::default()
+    };
+    // What KEY asks of the window, with the region around "one".
+    let asked = |app: &mut EditorApp<Local<'static, GapBuffer>>, key, modifiers| {
+        // A command of another kind, so that two kills are not one.
+        app.core.command("beginning-of-buffer");
+        expression(&app.core, "(set-mark 3)");
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 640.));
+        let grid = Grid::new(area, Vec2::new(8., 20.));
+        let ctx = egui::Context::default();
+        let _ = pass(&ctx, egui::RawInput::default(), |_| {});
+        let given = egui::RawInput {
+            events: vec![press(key, modifiers)],
+            screen_rect: Some(area),
+            ..Default::default()
+        };
+        let output = pass(&ctx, given, |ctx| app.input(ctx, area, grid));
+        let commands = output.viewport_output.into_values();
+        commands
+            .flat_map(|viewport| viewport.commands)
+            .collect::<Vec<_>>()
+    };
+    let text =
+        |app: &EditorApp<Local<'static, GapBuffer>>| match expression(&app.core, "(buffer-string)")
+        {
+            ELispExp::String(text) => text.to_string(),
+            other => panic!("{other:?}"),
+        };
+    let paste = egui::ViewportCommand::RequestPaste;
+    let nothing: Vec<egui::ViewportCommand> = Vec::new();
+    let mut app = app();
+    expression(&app.core, "(setq clipboard-sync t)");
+    app.core.text("one two");
+
+    assert_eq!(asked(&mut app, Key::C, held(true, false)), nothing);
+    assert_eq!(frame(&app.core).clipboard.as_deref(), Some("one"));
+    assert_eq!(text(&app), "one two");
+    assert_eq!(asked(&mut app, Key::X, held(true, false)), nothing);
+    assert_eq!(frame(&app.core).clipboard.as_deref(), Some("one"));
+    assert_eq!(text(&app), " two");
+
+    for (shift, alt) in [(false, false), (false, true), (true, true)] {
+        assert_eq!(asked(&mut app, Key::V, held(shift, alt)), nothing);
+    }
+    assert_eq!(asked(&mut app, Key::V, held(true, false)), [paste]);
+    assert_eq!(text(&app), " two");
+    expression(&app.core, "(goto-char 0)");
+    // Whatever is held by the time it comes.
+    let pasted = || vec![egui::Event::Paste("three".into())];
+    input(&mut app, pasted(), held(false, false));
+    assert_eq!(text(&app), "three two");
 }
 
 #[test]
@@ -1253,10 +1322,10 @@ fn ctrl_and_plus_scale_the_buffer_and_do_not_zoom_the_window() {
         command: true,
         ..Default::default()
     };
-    // C-x C-+ in one frame, as egui-winit sends it: Ctrl-X as a Cut.
+    // C-x C-+ in one frame, as egui-winit sends it.
     let events = vec![
         egui::Event::ModifiersChanged(control),
-        egui::Event::Cut,
+        press(egui::Key::X, control),
         egui::Event::Key {
             key: egui::Key::Plus,
             physical_key: None,

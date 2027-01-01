@@ -5,7 +5,9 @@
 //! Design: `doc/architettura-editor.typ, <gui>`.
 use super::Core;
 use super::fonts::{MainFont, TextFont, fallback_fonts, find, font_definitions};
-use super::keys::{character, character_shortcut, is_modifier, mods, special_key};
+use super::keys::{
+    ClipboardKey, character, character_shortcut, clipboard_key, is_modifier, mods, special_key,
+};
 use super::menus::{PopupMenu, beside_in_bar, entries};
 use super::paint::{Grid, cell_size, colors, from_a_pixel, paint_view, row, smoothing};
 use super::tabs::show_tab_bar;
@@ -94,9 +96,6 @@ pub(super) struct EditorApp<K: Backend> {
     /// Whether the editor is part-way through a key sequence, which disables
     /// the menu bar.
     pub(super) pending: bool,
-    /// Whether this press of Ctrl-V arrived as a paste: if not, the release
-    /// stands for it.
-    pub(super) clipboard_v_seen: bool,
     /// The frame whose input was read, so that an update is not read twice.
     pub(super) last_input_frame: Option<u64>,
     /// The labels of the menu bar, as the last frame named them, a separator
@@ -166,7 +165,6 @@ impl<K: Backend> EditorApp<K> {
             dragging: false,
             wheel: 0.,
             pending: false,
-            clipboard_v_seen: false,
             last_input_frame: None,
             bar_labels: Vec::new(),
             bar_menu: None,
@@ -386,23 +384,14 @@ impl<K: Backend> EditorApp<K> {
         (chosen, zoom)
     }
 
-    /// Hands the editor this update's events from CTX: keys and text, the
-    /// clipboard keys egui takes for itself, the input method, the mouse in
-    /// AREA, laid out as GRID, and the files dropped on the window.
+    /// Hands the editor this update's events from CTX: keys and text, what
+    /// is pasted, the input method, the mouse in AREA, laid out as GRID, and the
+    /// files dropped on the window.
     pub(super) fn input(&mut self, ctx: &egui::Context, area: Rect, grid: Grid) {
         let (events, modifiers, pointer) =
             ctx.input(|i| (i.events.clone(), i.modifiers, i.pointer.hover_pos()));
         let mut suppress_text: Option<char> = None;
         let mut text_modifiers = modifiers;
-        let mut clipboard_keys = Vec::new();
-        for event in &events {
-            match event {
-                egui::Event::Copy => clipboard_keys.push(egui::Key::C),
-                egui::Event::Cut => clipboard_keys.push(egui::Key::X),
-                egui::Event::Paste(_) => clipboard_keys.push(egui::Key::V),
-                _ => (),
-            }
-        }
         for (at, event) in events.iter().enumerate() {
             if !self.core.is_running() {
                 break;
@@ -436,8 +425,6 @@ impl<K: Backend> EditorApp<K> {
                     egui::Event::Key { .. }
                         | egui::Event::Text(_)
                         | egui::Event::Paste(_)
-                        | egui::Event::Copy
-                        | egui::Event::Cut
                         | egui::Event::PointerButton { .. }
                 )
             {
@@ -455,10 +442,16 @@ impl<K: Backend> EditorApp<K> {
                 } => {
                     suppress_text = None;
                     text_modifiers = *modifiers;
-                    if clipboard_keys.contains(key) && modifiers.command {
-                        continue;
-                    }
-                    if modifiers.mac_cmd {
+                    if let Some(request) = clipboard_key(*key, *modifiers) {
+                        match request {
+                            ClipboardKey::Copy => self.core.command("kill-ring-save"),
+                            ClipboardKey::Cut => self.core.command("kill-region"),
+                            // The text comes with the next update.
+                            ClipboardKey::Paste => {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                            }
+                        }
+                    } else if modifiers.mac_cmd {
                         match key {
                             egui::Key::O => self.core.command("find-file"),
                             egui::Key::S if modifiers.shift => self.core.command("write-file"),
@@ -500,48 +493,7 @@ impl<K: Backend> EditorApp<K> {
                     }
                     text_modifiers = modifiers;
                 }
-                egui::Event::Copy | egui::Event::Cut => {
-                    if cfg!(target_os = "macos") || modifiers.mac_cmd || modifiers.shift {
-                        self.core.command(if matches!(event, egui::Event::Copy) {
-                            "kill-ring-save"
-                        } else {
-                            "kill-region"
-                        });
-                    } else {
-                        // egui takes Ctrl-C and Ctrl-X: they are the editor's
-                        // C-c and C-x again.
-                        self.core.control(if matches!(event, egui::Event::Copy) {
-                            'c'
-                        } else {
-                            'x'
-                        });
-                    }
-                }
-                egui::Event::Paste(text) => {
-                    self.clipboard_v_seen = true;
-                    if modifiers.ctrl && !modifiers.mac_cmd && !modifiers.shift {
-                        self.core.control('v');
-                    } else {
-                        self.core.handle_paste(text.clone());
-                    }
-                }
-                egui::Event::Key {
-                    key: egui::Key::V,
-                    pressed: false,
-                    modifiers,
-                    ..
-                } => {
-                    // With the clipboard empty or out of reach, egui-winit
-                    // sends no press: the release stands for C-v.
-                    if !self.clipboard_v_seen
-                        && modifiers.ctrl
-                        && !modifiers.mac_cmd
-                        && !modifiers.shift
-                    {
-                        self.core.control('v');
-                    }
-                    self.clipboard_v_seen = false;
-                }
+                egui::Event::Paste(text) => self.core.handle_paste(text.clone()),
                 egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => {
                     self.preedit.clone_from(text);
                 }
@@ -641,7 +593,6 @@ impl<K: Backend> EditorApp<K> {
                 }
                 egui::Event::WindowFocused(false) => {
                     self.preedit.clear();
-                    self.clipboard_v_seen = false;
                     if self.dragging {
                         self.dragging = false;
                         self.core.handle_mouse_event(

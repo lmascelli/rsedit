@@ -106,6 +106,37 @@ pub(super) fn character(key: egui::Key) -> Option<char> {
     }
 }
 
+/// What a key does with the system's clipboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClipboardKey {
+    Copy,
+    Cut,
+    Paste,
+}
+
+/// Returns what KEY with MODIFIERS does with the clipboard: C, X and V with
+/// Cmd, or with Ctrl and Shift outside macOS, the keys some keyboards have for
+/// it, and on Windows the older ones. `None` for every other, Ctrl-C, Ctrl-X
+/// and Ctrl-V among them, which are the editor's.
+pub(super) fn clipboard_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<ClipboardKey> {
+    use egui::Key;
+    let ctrl_shift = !cfg!(target_os = "macos") && modifiers.ctrl && modifiers.shift;
+    let letters = (modifiers.mac_cmd || ctrl_shift) && !modifiers.alt;
+    let windows = cfg!(windows) && !modifiers.alt;
+    match key {
+        Key::Copy => Some(ClipboardKey::Copy),
+        Key::Cut => Some(ClipboardKey::Cut),
+        Key::Paste => Some(ClipboardKey::Paste),
+        Key::C if letters => Some(ClipboardKey::Copy),
+        Key::X if letters => Some(ClipboardKey::Cut),
+        Key::V if letters => Some(ClipboardKey::Paste),
+        Key::Insert if windows && modifiers.ctrl => Some(ClipboardKey::Copy),
+        Key::Delete if windows && modifiers.shift => Some(ClipboardKey::Cut),
+        Key::Insert if windows && modifiers.shift => Some(ClipboardKey::Paste),
+        _ => None,
+    }
+}
+
 /// Returns whether KEY is a modifier or a lock, which egui tells of as of any
 /// other key.
 pub(super) fn is_modifier(key: egui::Key) -> bool {

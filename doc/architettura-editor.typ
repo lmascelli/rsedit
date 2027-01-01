@@ -9202,10 +9202,17 @@ l'ordine rispetto a tasti e clic (protocollo 12).
   dei comandi è `M-x` con i suoi hook, il suo undo e la sua macro.
 + *Ctrl-V resta dell'editor.* È la pagina in giù di Emacs e il blocco visivo
   di vim: incollare con Ctrl-V li toglierebbe a tutti e due. Incolla
-  Ctrl+Shift+V su Linux e Windows, e Cmd+V su macOS. Con gli appunti vuoti
-  egui-winit non manda la pressione di Ctrl-V, e allora il rilascio vale `C-v`.
-  egui-winit manda un evento di tasto per ogni pressione, e il testo solo
-  quando Ctrl non è premuto: lo stesso tasto non si scrive due volte.
+  Ctrl+Shift+V su Linux e Windows, e Cmd+V su macOS. egui
+  prenderebbe per sé Ctrl-C, Ctrl-X e Ctrl-V: `clipboard_shortcuts`, in
+  `gui_main`, glielo toglie, e arrivano come ogni altro tasto. Quali copiano e
+  incollano lo dice `clipboard_key`, in `src/gui/keys.rs`; il testo da incollare
+  si chiede a egui (`RequestPaste`) e arriva con l'aggiornamento dopo, così gli
+  appunti si leggono solo per incollare.
++ *Gli appunti di sistema sono un'opzione di `eframe`.* Senza `clipboard` in
+  `Cargo.toml` tutto compila, ma egui copia in appunti suoi che nessun altro
+  programma vede, e non lo dice.
++ *Un tasto non si scrive due volte.* egui-winit manda un evento di
+  tasto per ogni pressione, e il testo solo quando Ctrl non è premuto.
 + *La griglia di celle.* La finestra disegna come un terminale, un carattere per
   cella: la fotografia è fatta di righe e colonne, e il mouse e le
   evidenziazioni parlano in colonne. Dove la TUI ridisegna sopra, la finestra

@@ -28,17 +28,6 @@ trait Core: Backend {
         self.handle_key_event(KeyEvent { code, modifiers });
     }
 
-    /// Presses Ctrl and C.
-    fn control(&self, c: char) {
-        self.key(
-            KeyCode::Char(c),
-            KeyModifiers {
-                ctrl: true,
-                ..Default::default()
-            },
-        );
-    }
-
     /// Types TEXT, a key for each character, through the keymaps, so that
     /// Vim, macros and the modes see it; control characters but Return and
     /// Tab are dropped.
@@ -94,6 +83,8 @@ pub fn gui_main<K: Backend>(
         multisampling: 0,
         depth_buffer: 0,
         stencil_buffer: 0,
+        // Ctrl-C, Ctrl-X and Ctrl-V are keys of the editor.
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     eframe::run_native(
