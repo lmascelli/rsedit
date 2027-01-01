@@ -35,13 +35,15 @@ DESCRIPTION
 
 OPENING AND JOINING
     C-o is Emacs' open-line: what follows point moves to a new line, and
-    point stays where it was, ready to type. M-x open-line-above and M-x
-    open-line-below open a blank line above or below this one instead,
-    and indent it as Tab would. C-x C-o leaves one blank line in a run of
-    them, deletes a blank line on its own, and on a line with text deletes
-    the blank lines after it. M-^ leaves one space at the join, or none
-    after an opening bracket or before a closing one. M-x duplicate-line
-    puts a copy of the line below it.
+    point stays where it was, ready to type. Before the first character of
+    an indented line, unlike in Emacs, the line that moves down keeps its
+    indentation. M-x open-line-above and M-x open-line-below open a blank
+    line above or below this one instead, and indent it as Tab would.
+    C-x C-o leaves one blank line in a run of them, deletes a blank line on
+    its own, and on a line with text deletes the blank lines after it. M-^
+    leaves one space at the join, or none after an opening bracket or
+    before a closing one. M-x duplicate-line puts a copy of the line below
+    it.
 
 MOVING LINES
     M-<up> and M-<down> carry the line point is on past the line above or

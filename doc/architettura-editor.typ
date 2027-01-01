@@ -9411,7 +9411,10 @@ dice nella sua docstring dove lascia il punto. I verbi delle maiuscole, con una
 regione, lavorano sulla regione e lasciano il punto dov'è; senza, lavorano
 sulla parola dopo il punto e lo lasciano dopo di essa. `join-line` chiede alla
 tabella sintattica se un carattere apre o chiude, per non mettere uno spazio
-dopo un'apertura o prima di una chiusura.
+dopo un'apertura o prima di una chiusura. `open-line`, con il punto
+nell'indentazione, scrive dopo l'a capo gli stessi spazi che gli stanno
+davanti: il testo che scende resta alla sua colonna, mentre in Emacs la perde.
+Non chiede la regola del modo, perché quel testo era già al suo posto.
 
 Quasi tutti passano da `replace_span`, che sostituisce un tratto e mette il
 punto dove il verbo vuole. `delete-trailing-whitespace` no: `delete_trailing`

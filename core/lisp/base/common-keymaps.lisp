@@ -140,8 +140,9 @@ C-j a newline, as in Emacs."
 (define-key 'isearch-mode "C-q" 'quoted-insert)
 (define-key 'read-passwd-mode "C-q" 'ignore)
 
-;; As in Emacs: the line splits at point, and point stays. `open-line-above'
-;; and `open-line-below' are there by name: the `lines' manual page.
+;; The line splits at point, and point stays; unlike in Emacs, text moved
+;; down from its indentation keeps it. `open-line-above' and
+;; `open-line-below' are there by name: the `lines' manual page.
 (define-key nil "C-o" 'open-line)
 
 ;; Undo and redo: the `editing' manual page. C-z and C-M-z arrive from a

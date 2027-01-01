@@ -335,6 +335,36 @@ mod tests {
         assert_eq!(point(&ctx), 3);
     }
 
+    /// The text below the line opened keeps its column, whatever its mode:
+    /// it was where it should be before C-o.
+    #[test]
+    fn open_line_in_the_indentation_keeps_that_of_the_text() {
+        for (before, count, after) in [
+            ("    p.arena,\n|);\n};", 1, "    p.arena,\n|\n);\n};"),
+            (
+                "    p.arena,\n    |);\n};",
+                1,
+                "    p.arena,\n    |\n    );\n};",
+            ),
+            ("    |one", 2, "    |\n\n    one"),
+            // Halfway, and with tabs.
+            ("  |  one", 1, "  |\n    one"),
+            ("\t|\tone", 1, "\t|\n\t\tone"),
+            // At the start of the line, after its text, and on a blank one,
+            // there is no indentation to give.
+            ("|    one", 1, "|\n    one"),
+            ("    one|two", 1, "    one|\ntwo"),
+            ("    |\none", 1, "    |\n\none"),
+        ] {
+            let (ctx, env) = editor(&before.replace('|', ""));
+            let at_point = before.find('|').expect("point");
+            at(&ctx, at_point);
+            run(&format!("(open-line {count})"), &env, &ctx);
+            assert_eq!(text(&ctx), after.replace('|', ""), "{before:?}");
+            assert_eq!(point(&ctx), at_point, "{before:?}");
+        }
+    }
+
     #[test]
     fn open_line_with_no_count_left_does_nothing() {
         let (ctx, env) = editor("one");

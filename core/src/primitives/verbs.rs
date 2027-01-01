@@ -466,7 +466,8 @@ primitive!(duplicate_line, _args, _env, ctx, {
 
 pub const OPEN_LINE_DOC: &str = "(open-line &optional N): Insert N newlines after point, 1 by \
          default, and leave point where it is, before them: what followed point moves down, and \
-         the line can be typed on.";
+         the line can be typed on. With point in the indentation, the text moved down keeps \
+         its own.";
 
 primitive!(open_line, args, _env, ctx, {
     // Bounded as a width is: a string of newlines is built whole first.
@@ -476,7 +477,19 @@ primitive!(open_line, args, _env, ctx, {
     }
     let changed = ctx.with_current_buffer_mut(|buf| {
         let point = buf.text.cursor_pos_1d();
-        let done = insert_text(buf, point, &"\n".repeat(count));
+        let (start, end) = line_bounds(&buf.text, buf.text.cursor_pos().0);
+        // With nothing but blanks before point and text after, the text goes
+        // down at the column it had: as many blanks go before it as it leaves
+        // behind, the same ones, tabs included.
+        let before = buf.text.slice(start, point);
+        let blank = |text: &str| text.chars().all(char::is_whitespace);
+        let indentation = if blank(&before) && !blank(&buf.text.slice(point, end)) {
+            before
+        } else {
+            String::new()
+        };
+        let opened = "\n".repeat(count) + &indentation;
+        let done = insert_text(buf, point, &opened);
         goto_offset(&mut buf.text, point);
         done
     });
