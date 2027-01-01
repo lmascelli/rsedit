@@ -388,7 +388,7 @@ the file is shown first, and then the signs in its margin."
     :init (add-hook nil "find-file-hook" 'project--announce))
   (use-package findings)
   (use-package code-inspection
-    :bind ("M-g i" . imenu)
+    :bind (("M-g i" . imenu) ("M-g I" . imenu-list))
     :commands (which-function-mode eldoc-mode eldoc-doc-buffer)
     :autoload which-function)
   (use-package lsp

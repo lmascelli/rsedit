@@ -143,6 +143,11 @@
                     (code-inspection--store
                      key (or (code-inspection--symbols result (get server 'unit) (nth 6 key) nil)
                              (code-inspection--local))))))))
+      ;; The list can have the focus while the answer arrives. It need
+      ;; not take the callback away from a prompt or from Eldoc.
+      (when (and (tab-get 'imenu-list--window)
+                 (eq key (car (buffer-get 'code-inspection--cache buffer))))
+        (imenu-list--received buffer))
       (when (and callback (equal buffer (current-buffer)))
         (funcall callback entries key)))))
 
@@ -199,20 +204,215 @@ receives entries and a key, immediately or when the shared request finishes."
             (lambda (input) (fuzzy-filter input labels))
             :key 'imenu :category 'definition :require-match t)))))
 
-(defcommand imenu () nil
-  "Choose a definition in this buffer and jump to its name."
-  (code-inspection--index 'code-inspection--choose)
+(defcommand imenu (&optional sidebar) ("P")
+  "Choose a definition in this buffer and jump to its name.
+With a prefix argument SIDEBAR, toggle `imenu-list' instead."
+  (if sidebar (imenu-list) (code-inspection--index 'code-inspection--choose))
   nil)
 
-(defun which-function ()
-  "Return the innermost definition enclosing point, or nil."
+(defun code-inspection--enclosing (entries)
+  "Return the innermost of ENTRIES enclosing point, or nil."
   (let ((best nil) (at (point)))
-    (dolist (item (code-inspection--index))
+    (dolist (item entries)
       (when (and (<= (nth 3 item) at) (< at (nth 4 item))
                  (or (not best) (< (- (nth 4 item) (nth 3 item))
                                    (- (nth 4 best) (nth 3 best)))))
         (setq best item)))
-    (nth 1 best)))
+    best))
+
+(defun which-function ()
+  "Return the innermost definition enclosing point, or nil."
+  (nth 1 (code-inspection--enclosing (code-inspection--index))))
+
+;; The list of definitions beside the source.
+
+(defvar imenu-list-width 32
+  "Width in columns of a newly opened Imenu list.")
+
+(make-mode 'imenu-list-mode)
+(put 'imenu-list-mode 'fold-method 'indentation)
+(add-syntax-rule 'imenu-list-mode "^# .*" 'keyword)
+(add-syntax-rule 'imenu-list-mode "  [0-9]+$" 'comment)
+(tab-set-transient 'imenu-list--window t)
+
+(defun imenu-list--name (&optional tab)
+  "Name the list of TAB, the selected one by default."
+  (let ((id (or tab (selected-tab))))
+    (if (= id 0) "*Imenu*" (format "*Imenu<%d>*" id))))
+
+(defun imenu-list--tab-closing ()
+  "Release the list and its index when its tab goes away."
+  (let ((name (imenu-list--name closing-tab)))
+    (when (eq (major-mode name) 'imenu-list-mode) (close-buffer name))))
+
+(defun imenu-list--window ()
+  "Return the window still showing this tab's list, if any."
+  (let ((side (tab-get 'imenu-list--window)))
+    (when (and side (equal (window-buffer side) (imenu-list--name))
+               (eq (major-mode (window-buffer side)) 'imenu-list-mode))
+      side)))
+
+(defun imenu-list--before (a b)
+  "Order definitions A and B by position, enclosing definitions first."
+  (if (= (nth 3 a) (nth 3 b)) (> (nth 4 a) (nth 4 b)) (< (nth 3 a) (nth 3 b))))
+
+(defun imenu-list--contains (outer inner)
+  "Whether INNER is strictly inside OUTER in source order."
+  (and (< (nth 3 inner) (nth 4 outer))
+       (<= (nth 4 inner) (nth 4 outer))
+       (or (< (nth 3 outer) (nth 3 inner)) (< (nth 4 inner) (nth 4 outer)))))
+
+(defun imenu-list--text (rows waiting)
+  "Format ROWS in their source buffer. With WAITING the server has yet to reply."
+  (let ((parents nil) (lines nil))
+    (dolist (item rows)
+      (while (and parents (not (imenu-list--contains (car parents) item)))
+        (setq parents (cdr parents)))
+      ;; Keep a group or a flat symbol's container when it has no row.
+      (let ((label (nth 1 item)))
+        (when (and parents (equal label (concat (nth 1 (car parents)) " / " (car item))))
+          (setq label (car item)))
+        (setq lines (cons (format "%s%s  %d" (make-string (* 2 (length parents)) " ")
+                                  label (line-number-at-pos (nth 2 item) t))
+                          lines)))
+      (setq parents (cons item parents)))
+    ;; Even a name with a newline occupies exactly one row.
+    (string-join
+     (mapcar (lambda (line) (replace-regexp-in-string "[\r\n\t]" " " line))
+             (cons (concat "# " (current-buffer))
+                   (cond (lines (reverse lines)) (waiting '("Finding definitions..."))
+                         (t '("No definitions")))))
+     "\n")))
+
+(defun imenu-list--draw (text rows cache source)
+  "Replace the list with TEXT and remember the ROWS of CACHE from SOURCE."
+  (set-buffer-read-only nil)
+  (unwind-protect
+      (progn
+        (remove-folds 'folding)
+        (clear-buffer)
+        (insert text)
+        (set-buffer-modified-p nil)
+        (buffer-put 'imenu-list--source source)
+        (buffer-put 'imenu-list--cache cache)
+        (buffer-put 'imenu-list--rows rows))
+    (set-buffer-read-only t)))
+
+(defun imenu-list--update (side)
+  "Show this window's index in SIDE. Only move the highlight on a change of scope."
+  (let* ((source (current-buffer)) (window (selected-window)) (list-name (window-buffer side))
+         (entries (code-inspection--index))
+         (cached (buffer-get 'code-inspection--cache))
+         (cache (and (equal (car cached) (code-inspection--key)) cached))
+         (redraw (or (not (eq cache (buffer-get 'imenu-list--cache list-name)))
+                     (not (equal source (buffer-get 'imenu-list--source list-name)))))
+         (old (buffer-get 'imenu-list--here list-name))
+         (here (if (and (not redraw) (equal (point) (buffer-get 'imenu-list--point list-name)))
+                   old (code-inspection--enclosing entries))))
+    (buffer-put 'imenu-list--origin window list-name)
+    (buffer-put 'imenu-list--point (point) list-name)
+    (when (or redraw (not (eq here old)))
+      (let* ((rows (if redraw (sort entries 'imenu-list--before)
+                       (buffer-get 'imenu-list--rows list-name)))
+             (text (and redraw (imenu-list--text rows (not cache))))
+             (row (and here (seq-position rows here))))
+        ;; Only the selected window records where it left point.
+        (select-window side)
+        (unwind-protect
+            (progn
+              (when redraw (imenu-list--draw text rows cache source))
+              (remove-overlays 'imenu-list)
+              (buffer-put 'imenu-list--here here)
+              (when (or redraw row)
+                (goto-char (line-column-to-position (+ 2 (or row 0)) 0))
+                (when row
+                  (mapc 'open-fold (folds-at (point)))
+                  (make-overlay (point) (line-end-position) 'region 1 'imenu-list :extend t))
+                (recenter 0.5)))
+          (select-window window))))))
+
+(defun imenu-list--source-p ()
+  "Whether the selected window shows a buffer to follow."
+  (and (buffer-role-derived-p (buffer-role) 'editing)
+       (equal (current-buffer) (window-buffer))
+       (member (selected-window) (window-list))))
+
+(defcommand imenu-list-refresh () nil
+  "Refresh the list from its source window, leaving the focus in the list."
+  (let ((side (imenu-list--window)) (origin (buffer-get 'imenu-list--origin)))
+    (when (equal side (selected-window))
+      (unwind-protect
+          (if (and origin (select-window origin) (imenu-list--source-p))
+              (imenu-list--update side)
+              (message "Source window closed"))
+        (select-window side)))))
+
+(defun imenu-list--received (buffer)
+  "Update a visible list waiting for BUFFER, without moving to another source."
+  (let ((side (imenu-list--window)))
+    (when (and side (equal buffer (buffer-get 'imenu-list--source (window-buffer side))))
+      (cond ((equal side (selected-window)) (imenu-list-refresh))
+            ((and (equal (current-buffer) buffer) (imenu-list--source-p))
+             (imenu-list--update side))))))
+
+(defun imenu-list--selected (selected previous)
+  "Catch up when switching to the list from PREVIOUS before the idle timer runs."
+  (when (and (equal selected (imenu-list--window)) previous
+             (window-buffer previous)
+             (buffer-role-derived-p (buffer-role (window-buffer previous)) 'editing))
+    (buffer-put 'imenu-list--origin previous)
+    (imenu-list-refresh)))
+
+(defcommand imenu-list-visit () nil
+  "Go to the definition on this line in its source window, keeping the list open."
+  (let* ((side (selected-window)) (origin (buffer-get 'imenu-list--origin))
+         (source (buffer-get 'imenu-list--source)) (cache (buffer-get 'imenu-list--cache))
+         (line (line-number-at-point))
+         (item (and (> line 1) (nth (- line 2) (buffer-get 'imenu-list--rows)))))
+    (cond ((not item) (message "No definition on this line"))
+          ((not (and origin (select-window origin))) (message "Source window closed"))
+          ((and (equal source (current-buffer)) (eq cache (buffer-get 'code-inspection--cache))
+                (equal (car cache) (code-inspection--key)))
+           (goto-char (nth 2 item))
+           (imenu-list--update side))
+          (t (select-window side) (imenu-list-refresh)
+             (message "Definitions changed. Choose again.")))))
+
+(defcommand imenu-list () nil
+  "Toggle this tab's list of definitions to the right of the source window.
+Return visits a name, Tab folds a subtree, g refreshes and q closes the list."
+  (let ((side (imenu-list--window)) (name (imenu-list--name)) (from (selected-window)))
+    (cond
+     (side
+      (tab-put 'imenu-list--window nil)
+      (let ((origin (buffer-get 'imenu-list--origin name)))
+        (when (and (equal side from) origin) (select-window origin)))
+      (if (> (count-windows) 1) (delete-window side) (quit-window)))
+     ((not (imenu-list--source-p)) (message "Select a source window first"))
+     ((and (get-buffer name) (not (eq (major-mode name) 'imenu-list-mode)))
+      (message "Buffer %s is already in use" name))
+     (t
+      (buffer-create name :mode 'imenu-list-mode :role 'view)
+      (let ((width (max 1 (min imenu-list-width (floor (/ frame-width 2))))))
+        (when (split-window-right (- 0 width))
+          (other-window 1)
+          (switch-to-buffer name)
+          (setq side (selected-window))
+          (tab-put 'imenu-list--window side)
+          (select-window from)
+          (imenu-list--update side)
+          (select-window side)))))))
+
+(define-key 'imenu-list-mode "<ret>" 'imenu-list-visit)
+(put 'imenu-list-mode 'double-click-command 'imenu-list-visit)
+(define-key 'imenu-list-mode "n" 'next-line)
+(define-key 'imenu-list-mode "j" 'next-line)
+(define-key 'imenu-list-mode "p" 'previous-line)
+(define-key 'imenu-list-mode "k" 'previous-line)
+(define-key 'imenu-list-mode "g" 'imenu-list-refresh)
+(define-key 'imenu-list-mode "q" 'imenu-list)
+(with-eval-after-load 'folding
+  (define-key 'imenu-list-mode "<tab>" 'fold-toggle))
 
 (define-minor-mode which-function-mode nil
   "Show the definition at each window's point in the mode line of this buffer.")
@@ -326,7 +526,11 @@ receives entries and a key, immediately or when the shared request finishes."
 (defun code-inspection--idle ()
   "Refresh the selected source buffer after a pause."
   (setq code-inspection--scheduled nil)
-  (when (minor-mode-p 'which-function-mode) (code-inspection--index))
+  (let ((side (imenu-list--window)))
+    (cond ((and side (imenu-list--source-p)) (imenu-list--update side))
+          ((and (equal side (selected-window)) (buffer-get 'imenu-list--origin))
+           (imenu-list-refresh))
+          ((minor-mode-p 'which-function-mode) (code-inspection--index))))
   (when (and (minor-mode-p 'eldoc-mode) (not (current-message)))
     (code-inspection--documentation nil)))
 
@@ -335,6 +539,25 @@ receives entries and a key, immediately or when the shared request finishes."
   (unless code-inspection--scheduled
     (run-with-idle-timer eldoc-idle-delay nil 'code-inspection--idle)
     (setq code-inspection--scheduled t)))
+
+(defun imenu-list--schedule ()
+  "Follow edits and movement only while the list is visible."
+  (when (and (tab-get 'imenu-list--window) (not (eq (major-mode) 'imenu-list-mode)))
+    (code-inspection--schedule)))
+
+(defun imenu-list--windows-changed (&rest ignored)
+  "Find the list again after a layout change, including one made by Winner."
+  (let* ((name (imenu-list--name))
+         (side (and (eq (major-mode name) 'imenu-list-mode)
+                    (seq-find (lambda (id) (equal (window-buffer id) name)) (window-list)))))
+    (tab-put 'imenu-list--window side)
+    (when side
+      (unless (member (buffer-get 'imenu-list--origin name) (window-list))
+        (let ((source (buffer-get 'imenu-list--source name)))
+          (buffer-put 'imenu-list--origin
+                      (seq-find (lambda (id) (equal (window-buffer id) source)) (window-list))
+                      name)))
+      (code-inspection--schedule))))
 
 (defun code-inspection--reset ()
   "Discard context owned by the previous major mode."
@@ -348,5 +571,12 @@ receives entries and a key, immediately or when the shared request finishes."
 (add-hook 'which-function-mode "after-revert-hook" 'code-inspection--index)
 (add-hook 'which-function-mode "post-command-hook" 'code-inspection--schedule)
 (add-hook 'eldoc-mode "post-command-hook" 'code-inspection--schedule)
+(add-hook nil "post-command-hook" 'imenu-list--schedule)
+(add-hook nil "window-configuration-change-hook" 'imenu-list--windows-changed)
+(add-hook nil "window-buffer-change-functions" 'imenu-list--windows-changed)
+(add-hook nil "window-selection-change-functions" 'imenu-list--selected)
+(add-hook nil "after-select-tab-hook" 'imenu-list--windows-changed)
+(add-hook nil "before-close-tab-hook" 'imenu-list--tab-closing)
+(add-hook nil "after-revert-hook" 'imenu-list--schedule)
 (add-hook nil "after-change-major-mode-hook" 'code-inspection--reset)
 (provide 'code-inspection)

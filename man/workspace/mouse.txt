@@ -72,7 +72,7 @@ THE DOUBLE CLICK IN A LIST
     buffer whose mode names a command for the second, that command runs
     instead of selecting the word. The lists the editor comes with name the
     command Return runs in them: occur and grep, the compilation buffer,
-    dired, the buffer list, the findings, the themes, the locations a
+    dired, the buffer list, Imenu, the findings, the themes, the locations a
     language server found, and help, where it follows the name under the
     pointer.
 

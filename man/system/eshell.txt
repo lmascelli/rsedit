@@ -33,6 +33,7 @@ SYNOPSIS
     eshell-history-duplicates
     eshell-history-ignore
     eshell-history-save
+    eshell-askpass
     eshell-watch-for-password-prompt
     eshell-password-prompt-regexp
     eshell-completers
@@ -334,6 +335,8 @@ PASSWORDS
     and in the minibuffer, as you type:
 
         [sudo] password for leo: ******
+
+    To enable this behaviour set the `eshell-askpass' variable to t.
 
     What you type goes to the program, followed by a newline, and the
     output goes on from a line of its own, as at a terminal. It is

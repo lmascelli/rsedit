@@ -277,3 +277,147 @@ fn a_flat_symbol_in_a_different_file_is_never_a_local_target() {
     );
     assert!(eval(r#"(equal (minibuffer-candidates) '("Type / inside"))"#).is_truthy());
 }
+
+#[test]
+fn imenu_list_folds_nested_rows_and_visits_the_right_duplicate() {
+    let (ctx, env) = editor();
+    let eval = |s| run(s, &env, &ctx);
+    let press = |keys| {
+        for key in crate::input::parse_key_sequence(keys).unwrap() {
+            ctx.handle_key_event(key, &env);
+        }
+    };
+    eval(
+        r#"(set-major-mode 'python-mode)
+           (insert "class Demo:\n    def run(self):\n        pass\ndef run(): pass\n")
+           (goto-char 0) (setq origin (selected-window) imenu-list-width 28)
+           (imenu t)"#,
+    );
+    assert!(!ctx.minibuffer_is_open());
+    assert!(eval("(and (buffer-read-only-p) (not (buffer-modified-p)))").is_truthy());
+    assert_eq!(
+        eval("(buffer-string)"),
+        LispExp::string("# *scratch*\nDemo  1\n  run  2\nrun  4".into())
+    );
+    for width in [120, 88] {
+        let frame = ctx.snapshot(&env, width, 24);
+        assert_eq!(frame.views.len(), 2);
+        assert_eq!(frame.views[1].rect.width, 28);
+    }
+    press("<tab> j");
+    assert!(
+        eval("(= (line-number-at-point) 4)").is_truthy(),
+        "{}",
+        ctx.get_echo_message()
+    );
+    press("k <tab> n <ret>");
+    assert!(
+        eval("(and (equal (selected-window) origin) (= (point) 20) (= (count-windows) 2))")
+            .is_truthy()
+    );
+    press("C-x o j <ret>");
+    assert!(eval("(and (= (line-number-at-point) 4) (= (current-column) 4))").is_truthy());
+    press("C-x o q");
+    assert!(eval("(and (equal (selected-window) origin) (= (count-windows) 1))").is_truthy());
+}
+
+#[test]
+fn imenu_list_follows_the_selected_source_and_never_uses_stale_positions() {
+    let (ctx, env) = editor();
+    let eval = |s| run(s, &env, &ctx);
+    eval(
+        r#"(set-major-mode 'risp-mode)
+           (insert "(defun one () 1)\n(defun two () 2)")
+           (goto-char 0) (imenu-list)
+           (setq side (selected-window) stamp (buffer-modified-tick))
+           (other-window) (goto-char 26) (code-inspection--idle)
+           (select-window side)"#,
+    );
+    assert!(
+        eval(
+            r#"(and (= stamp (buffer-modified-tick)) (equal (current-line) "two  2")
+                          (overlays-at (point)))"#
+        )
+        .is_truthy()
+    );
+    eval(
+        r#"(with-current-buffer "*scratch*" (lambda () (goto-char 0) (insert "\n")))
+           (imenu-list-visit)"#,
+    );
+    assert!(ctx.get_echo_message().contains("changed"));
+    assert!(
+        eval(r#"(and (equal side (selected-window)) (string-match-p "two  3" (buffer-string)))"#)
+            .is_truthy()
+    );
+    eval(
+        r#"(other-window) (buffer-create "elsewhere") (switch-to-buffer "elsewhere")
+            (code-inspection--idle) (select-window side)"#,
+    );
+    assert_eq!(
+        eval("(buffer-string)"),
+        LispExp::string("# elsewhere\nNo definitions".into())
+    );
+    eval(
+        r#"(other-window) (set-major-mode 'rust-mode) (insert "fn hello() {}")
+            (code-inspection--idle) (select-window side) (imenu-list-visit)"#,
+    );
+    assert!(eval(r#"(and (equal (current-buffer) "elsewhere") (= (point) 3))"#).is_truthy());
+    eval("(imenu-list)");
+    assert!(eval("(= (count-windows) 1)").is_truthy());
+}
+
+#[test]
+fn imenu_list_handles_late_symbols_in_the_list_and_after_closing_it() {
+    let (ctx, env) = editor();
+    let eval = |s| run(s, &env, &ctx);
+    eval(r#"(insert "😀ABC defghij") (goto-char 8)"#);
+    server(&env, &ctx);
+    eval("(which-function-mode 1) (imenu-list)");
+    assert!(eval(r#"(string-match-p "Finding definitions" (buffer-string))"#).is_truthy());
+    eval(
+        r#"(respond 1 (vector
+             (make-map "name" "Outer" "range" (test-range 0 13) "kind" 5
+               "children" (vector (make-map "name" "In\nner" "kind" 6
+                 "range" (test-range 5 12) "selectionRange" (test-range 6 8))))))"#,
+    );
+    assert_eq!(
+        eval("(current-line)"),
+        LispExp::string("  In ner  1".into())
+    );
+    assert!(eval(r#"(= (get "test-lsp" 'last-id) 1)"#).is_truthy());
+    eval("(imenu-list-visit)");
+    assert!(eval("(= (point) 5)").is_truthy());
+    eval(
+        r#"(insert "x") (code-inspection--idle) (imenu-list)
+            (respond 2 (vector (make-map "name" "Late" "range" (test-range 0 12))))"#,
+    );
+    assert!(
+        eval(r#"(and (= (count-windows) 1) (equal (current-buffer) "*scratch*"))"#).is_truthy()
+    );
+}
+
+#[test]
+fn imenu_list_keeps_each_tabs_window_and_returns_to_the_right_view() {
+    let (ctx, env) = editor();
+    let eval = |s| run(s, &env, &ctx);
+    eval(
+        r#"(set-major-mode 'python-mode)
+           (insert "def first(): pass\ndef second(): pass") (goto-char 0)
+           (split-window-below) (other-window)
+           (setq from (selected-window))
+           (imenu-list) (setq first-list (current-buffer))
+           (goto-line 3) (imenu-list-visit)"#,
+    );
+    assert!(eval("(and (equal from (selected-window)) (= (line-number-at-point) 2))").is_truthy());
+    eval(
+        r#"(tab-new "another") (buffer-create "demo") (switch-to-buffer "demo")
+           (set-major-mode 'rust-mode) (insert "fn here() {}")
+           (imenu-list) (setq second-list (current-buffer))"#,
+    );
+    assert!(eval("(not (equal first-list second-list))").is_truthy());
+    assert_eq!(eval("(current-line)"), LispExp::string("here  1".into()));
+    eval("(tab-close) (imenu-list)");
+    assert!(eval("(get-buffer second-list)").is_nil());
+    assert!(eval("(and (= (count-windows) 2) (equal (selected-window) from))").is_truthy());
+    assert!(eval("(other-window) (= (point) 0)").is_truthy());
+}

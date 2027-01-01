@@ -3141,8 +3141,19 @@ CODE
 
     On the `code-inspection' page:
 
-        (imenu)                                                          M-g i
+        (imenu &optional SIDEBAR)                                        M-g i
             Choose a definition in this buffer and jump to its name.
+        (imenu-list)                                                     M-g I
+            Toggle this tab's list of definitions to the right of the source
+            window.
+        (imenu-list-visit)                                                 M-x
+            Go to the definition on this line in its source window, keeping
+            the list open.
+        (imenu-list-refresh)                                               M-x
+            Refresh the list from its source window, leaving the focus in the
+            list.
+        imenu-list-width
+            Width in columns of a newly opened Imenu list.
         (which-function)
             Return the innermost definition enclosing point, or nil.
         (which-function-mode &optional ARG)                                M-x

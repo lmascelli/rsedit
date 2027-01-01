@@ -447,6 +447,9 @@ on yes, and answers nil."
 
 (add-hook 'eshell-mode "close-buffer-query-functions" 'eshell--close-query)
 
+(defvar eshell-askpass t
+  "Enable native askpass support for Eshell subprocesses.")
+
 (defun eshell--launch (shell profile directory)
   "Start SHELL, as PROFILE says, in the current buffer and in DIRECTORY, or
 the buffer's own: the handle, or nil."
@@ -468,6 +471,7 @@ the buffer's own: the handle, or nil."
                                (plist-get profile :args)
                                'eshell--receive 'chunks
                                :errors 'merged
+                               :askpass eshell-askpass
                                :environment
                                (append (plist-get profile :environment)
                                        (if eshell-colors

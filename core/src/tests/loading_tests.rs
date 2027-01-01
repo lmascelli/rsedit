@@ -1135,6 +1135,42 @@ mod tests {
     }
 
     #[test]
+    fn imenu_list_loads_on_its_own_key_and_tracks_edits_without_eldoc() {
+        let (ctx, env) = default_init_editor();
+        let eval = |s| run(s, &env, &ctx);
+        let press = |keys| {
+            for key in crate::input::parse_key_sequence(keys).unwrap() {
+                ctx.handle_key_event(key, &env);
+                ctx.next_redraw_in(&env, &ctx.snapshot(&env, 80, 24));
+                ctx.tick(&env);
+            }
+        };
+        eval(DEFAULT_INIT_LISP);
+        eval(
+            r#"(set-major-mode 'python-mode)
+                (insert "def go(x): pass") (goto-char 0) (setq eldoc-idle-delay 0)"#,
+        );
+        assert!(eval("(featurep 'code-inspection)").is_nil());
+        press("M-g I");
+        assert_eq!(text(&eval("(current-line)")), "go  1");
+        press("<ret> x");
+        assert_eq!(text(&eval("(current-buffer)")), "*scratch*");
+        assert_eq!(
+            text(&eval(
+                r#"(with-current-buffer "*Imenu*" (lambda () (current-line)))"#
+            )),
+            "xgo  1"
+        );
+        press("M-g I");
+        assert!(eval("(= (count-windows) 1)").is_truthy());
+        press("C-u M-g i");
+        assert!(eval("(eq (major-mode) 'imenu-list-mode)").is_truthy());
+        press("q M-g i");
+        assert!(ctx.minibuffer_is_open(), "{}", ctx.get_echo_message());
+        assert!(eval(r#"(equal (minibuffer-candidates) '("xgo"))"#).is_truthy());
+    }
+
+    #[test]
     fn the_default_init_binds_tab_keys_and_loads_tabs_on_demand() {
         let (ctx, env) = default_init_editor();
         run(DEFAULT_INIT_LISP, &env, &ctx);

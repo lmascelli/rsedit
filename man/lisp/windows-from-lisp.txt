@@ -30,10 +30,11 @@ DESCRIPTION
     not there until the tab is selected again.
 
     The commands of the `windows' page are functions too: `other-window',
-    `delete-window' with an id, and the splits with a size, which is what
-    the window being split *keeps*: (split-window-right 40) leaves this
-    window 40 columns wide, and the new one takes the rest, however the
-    terminal is resized.
+    `delete-window' with an id, and the splits with a size. A positive
+    size fixes the width or height of the original window and a negative
+    one that of the new window. With (split-window-right 40) the left
+    window keeps 40 columns when the frame is resized. With
+    (split-window-right -40) the right one keeps them.
 
 THE WINDOWS OF A TAB
     `window-list' gives the ids of the tiled windows of the tab, in the
@@ -162,9 +163,9 @@ THE FRAME
     calls it.
 
 EXAMPLES
-    Split off a window of about 30 columns on the right, and go to it:
+    Split off a window of 30 columns on the right, and go to it:
 
-        (progn (split-window-right (- frame-width 30)) (other-window 1))
+        (progn (split-window-right -30) (other-window 1))
 
     Every buffer the windows of this tab show, or have shown:
 

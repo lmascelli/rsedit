@@ -10552,9 +10552,9 @@ chiuso vengono saltate. Le pile restano in memoria.
 `display-buffer-at-bottom` per una striscia in fondo alla cornice), sposta il
 focus (`other-window`, `select-window`), scorre la vista (`scroll-up-command`,
 `scroll-down-command`, `recenter`) e apre e chiude le flottanti
-(`make-floating-window`, `close-floating-window`). Con una misura, una
-divisione fissa le righe o le colonne della finestra divisa (`FirstFixed`), e
-la nuova prende il resto. `close-floating-window` chiude sempre la flottante
+(`make-floating-window`, `close-floating-window`). Una misura positiva fissa
+le righe o le colonne della finestra divisa (`FirstFixed`), una negativa
+quelle della nuova (`SecondFixed`). `close-floating-window` chiude sempre la flottante
 più recente, e senza flottanti non fa nulla. `Windows::set_focused` rifiuta
 una finestra che non c'è, che può essere quella da cui una flottante è stata
 aperta e che è stata chiusa nel frattempo; se non c'è più nemmeno quella che
@@ -15027,6 +15027,12 @@ minori si attivano per buffer, anche separatamente.
   l’etichetta qualificata, la posizione del nome, i limiti della definizione
   e la descrizione. `imenu` usa il nome per il salto e distingue gli omonimi.
   Le finestre usano i limiti della definizione per il campo `%C`.
++ *Lista laterale.* `imenu-list` apre a destra una finestra di larghezza
+  fissa. Ogni tab ha la propria lista. Le voci in ordine di posizione
+  conservano il riferimento all’indice del sorgente. Il rientro segue gli
+  intervalli annidati e permette di ripiegare i sottoalberi con `fold-toggle`.
+  Alla pausa il timer aggiorna la lista e segna la definizione che il punto
+  occupa. Prima del salto si verificano finestra, buffer, indice e chiave.
 + *Simboli del documento.* Il modulo usa la coda delle richieste di `lsp`
   e le sue conversioni di posizione. Una richiesta in corso serve anche a
   chi interroga l’indice in seguito. I figli di `DocumentSymbol` conservano

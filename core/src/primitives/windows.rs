@@ -52,9 +52,8 @@ fn count(args: &[ELispExp<impl BufferTrait>]) -> isize {
 /// Returns the division a split gets, given an optional size argument.
 ///
 /// With no size the two halves share the space evenly, as with `C-x 2` and
-/// `C-x 3`. With one, *this* window -- the one being split -- keeps exactly
-/// that many rows or columns and the new one takes the rest, which is what
-/// Emacs' `split-window-right SIZE` means too.
+/// `C-x 3`. A positive size fixes the original window and a negative one
+/// fixes the new window, as in Emacs' `split-window-right SIZE`.
 fn split_division<B: BufferTrait>(
     size: Option<&ELispExp<B>>,
 ) -> Result<Division, EvalError<EditorState<B>>> {
@@ -62,8 +61,9 @@ fn split_division<B: BufferTrait>(
         None => Ok(Division::Ratio(0.5)),
         Some(exp) if exp.is_nil() => Ok(Division::Ratio(0.5)),
         Some(ELispExp::Number(n)) if *n >= 0.0 => Ok(Division::FirstFixed(*n as usize)),
+        Some(ELispExp::Number(n)) if *n < 0.0 => Ok(Division::SecondFixed((-*n).max(1.0) as usize)),
         Some(other) => Err(EvalError::WrongArgumentType {
-            expected: "a non-negative Number".into(),
+            expected: "Number".into(),
             got: other.clone(),
         }),
     }
@@ -71,7 +71,7 @@ fn split_division<B: BufferTrait>(
 
 pub const SPLIT_WINDOW_BELOW_DOC: &str = "(split-window-below &optional ROWS): Split the focused \
          window in two, one above the other, the new one showing the same buffer; the focus \
-         stays. With ROWS, this window keeps that many rows and the new one takes the rest.";
+         stays. Positive ROWS fixes this window's height, negative ROWS the new one's.";
 
 primitive!(split_window_below, args, env, ctx, {
     changed(ctx, &env, || {
@@ -87,7 +87,7 @@ primitive!(split_window_below, args, env, ctx, {
 
 pub const SPLIT_WINDOW_RIGHT_DOC: &str = "(split-window-right &optional COLUMNS): Split the \
          focused window in two, side by side, the new one showing the same buffer; the focus \
-         stays. With COLUMNS, this window keeps that many columns and the new one takes the rest.\n\n\
+         stays. Positive COLUMNS fixes this window's width, negative COLUMNS the new one's.\n\n\
          Example:\n\
          (split-window-right 40)";
 

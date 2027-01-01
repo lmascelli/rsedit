@@ -2,7 +2,11 @@ NAME
     code-inspection - find definitions and read documentation at point
 
 SYNOPSIS
-    (imenu)
+    (imenu &optional SIDEBAR)
+    (imenu-list)
+    (imenu-list-visit)
+    (imenu-list-refresh)
+    imenu-list-width
     (which-function)
     (which-function-mode &optional ARG)
     (eldoc-mode &optional ARG)
@@ -26,6 +30,25 @@ DESCRIPTION
     declarations on one line. The buffer's syntax and blocks give them
     their extent. The index is shared and renewed after edits, narrowing
     or a change of mode or provider.
+
+SIDE LIST
+    M-g I (capital I) opens a read-only list to the right of the source
+    window. M-g I again closes it. C-u M-g i does the same when M-g i
+    runs imenu. From Lisp, use (imenu-list) or (imenu t).
+
+    The list shows definitions in file order with their line numbers.
+    Nested definitions are indented. Use n and p, or j and k, to move
+    down and up. Tab folds or unfolds a block. Press Return or double
+    click a row to visit the name in the source window and leave the
+    list open. Use C-x o to go back to it and q in the list to close it.
+
+    Each tab has its own list. After a pause it follows the source
+    window you are editing and highlights the innermost definition at
+    point. Press g in the list to update it immediately. If the source
+    changed before you pressed Return, choose again in the updated list.
+
+    Set imenu-list-width before opening the list to change its width.
+    It starts at 32 columns or half the frame, whichever is smaller.
 
 CURRENT DEFINITION
     M-x which-function-mode shows the innermost definition enclosing each
@@ -70,9 +93,9 @@ EXAMPLES
         M-g i parse <tab> <ret>
         C-x r j h
 
-    See all there is in the file, in the order it is written:
+    Keep the definitions beside the file and visit the next one:
 
-        M-g i <tab>
+        M-g I n <ret>
 
     Say in which function the cursor is, and what the name under it is, in
     every Python file:
@@ -86,6 +109,17 @@ EXAMPLES
 
 KEYS
     M-g i                   imenu
+    M-g I                   imenu-list
+
+KEYS IN IMENU LIST MODE
+    n                       next-line
+    j                       next-line
+    p                       previous-line
+    k                       previous-line
+    <tab>                   fold-toggle
+    <ret>                   imenu-list-visit
+    g                       imenu-list-refresh
+    q                       imenu-list
 
 SEE ALSO
     lsp, completion, folding, regexps, configuration, writing-modes
