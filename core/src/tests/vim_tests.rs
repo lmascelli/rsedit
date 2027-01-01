@@ -1789,4 +1789,185 @@ mod tests {
         ctx.handle_key_event(KeyEvent::new(KeyCode::Enter), &env);
         assert_eq!(prompt(&ctx), format!("e {}mod.rs", sandbox.inside()));
     }
+
+    #[test]
+    fn leader_is_local_and_nested_maps_follow_it() {
+        let (ctx, env) = editor("abc");
+        run(
+            include_str!("../../lisp/features/which-key.lisp"),
+            &env,
+            &ctx,
+        );
+        run(
+            r#"(make-keymap 'files)
+               (define-prefix 'vim-leader-map "f" 'files)
+               (define-map-key 'files "s" '(setq saved t))
+               (setq saved nil)
+               (vim-set-leader "<space>")"#,
+            &env,
+            &ctx,
+        );
+        assert!(
+            run(
+                r#"(string-match-p "files" (which-key-hint "<space>" 80 6))"#,
+                &env,
+                &ctx
+            )
+            .is_truthy()
+        );
+        keys(&ctx, &env, " fs");
+        assert!(run("saved", &env, &ctx).is_truthy());
+        run(r#"(setq saved nil) (vim-set-leader ",")"#, &env, &ctx);
+        keys(&ctx, &env, " ");
+        assert_eq!(point(&ctx), 1);
+        keys(&ctx, &env, ",fs");
+        assert!(run("saved", &env, &ctx).is_truthy());
+        run(
+            r#"(setq vim-leader-key "<f8>") (vim-mode-refresh)"#,
+            &env,
+            &ctx,
+        );
+        assert!(run(r#"(prefix-keymaps ",")"#, &env, &ctx).is_nil());
+        assert_eq!(
+            run(r#"(car (prefix-keymaps "<f8>"))"#, &env, &ctx),
+            LispExp::symbol("vim-leader-map".into())
+        );
+        keys(&ctx, &env, "i,fs");
+        assert_eq!(text(&ctx), "a,fsbc");
+        assert!(run("(keymap-prefixes 'files)", &env, &ctx).is_nil());
+        esc(&ctx, &env);
+        run("(vim-mode-disable)", &env, &ctx);
+        assert!(run(r#"(keys-with-prefix "<f8>")"#, &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn a_printable_leader_is_still_a_literal_argument_and_a_motion() {
+        let (ctx, env) = editor("a b c");
+        run(
+            r#"(vim-set-leader "<space>") (define-map-key 'vim-leader-map "s" 'save-buffer)"#,
+            &env,
+            &ctx,
+        );
+        keys(&ctx, &env, "f ");
+        assert_eq!(point(&ctx), 1);
+        keys(&ctx, &env, "d ");
+        assert_eq!(text(&ctx), "ab c");
+        assert_eq!(
+            run("(buffer-get 'local-keymap)", &env, &ctx),
+            LispExp::symbol("vim-normal-map".into())
+        );
+    }
+
+    #[test]
+    fn vim_announces_its_own_prefixes_without_consuming_the_next_key() {
+        let (ctx, env) = editor("one two");
+        run(
+            include_str!("../../lisp/features/which-key.lisp"),
+            &env,
+            &ctx,
+        );
+        run("(which-key-mode 1) (setq prefix-hint-delay 0)", &env, &ctx);
+        let hint = || {
+            ctx.tick(&env);
+            ctx.snapshot(&env, 80, 24).echo_area.join("\n")
+        };
+        keys(&ctx, &env, "g");
+        assert!(hint().contains("first line"), "{}", hint());
+        esc(&ctx, &env);
+        assert!(!hint().contains("first line"));
+        ctrl(&ctx, &env, 'w');
+        assert!(hint().contains("split-window"), "{}", hint());
+        esc(&ctx, &env);
+        keys(&ctx, &env, "d");
+        assert!(hint().contains("whole line"), "{}", hint());
+        keys(&ctx, &env, "i");
+        assert!(hint().contains("parentheses"), "{}", hint());
+        keys(&ctx, &env, "w");
+        assert_eq!(text(&ctx), " two");
+        assert!(!hint().contains("parentheses"));
+    }
+
+    #[test]
+    fn global_vim_uses_only_loaded_builtin_views_and_restores_their_keys() {
+        let (ctx, env) = editor("abc");
+        run(
+            r#"(global-vim-mode t)
+               (make-mode 'unknown-mode)
+               (buffer-create "listing" :mode 'unknown-mode :role 'view)
+               (buffer-create "other")
+               "#,
+            &env,
+            &ctx,
+        );
+        run(
+            include_str!("../../lisp/features/buffer-list.lisp"),
+            &env,
+            &ctx,
+        );
+        run("(buffer-list) (goto-char 0)", &env, &ctx);
+        assert!(run(r#"(buffer-get 'vim-state "listing")"#, &env, &ctx).is_nil());
+        assert_eq!(
+            run("(buffer-get 'local-keymap)", &env, &ctx),
+            LispExp::symbol("vim-buffer-list-map".into())
+        );
+        let before = text(&ctx);
+        keys(&ctx, &env, "j");
+        assert!(point(&ctx) > 0);
+        keys(&ctx, &env, "k");
+        assert_eq!(point(&ctx), 0);
+        assert_eq!(text(&ctx), before);
+        assert_eq!(
+            run(r#"(car (nth 1 (key-binding "/ n")))"#, &env, &ctx),
+            LispExp::symbol("buffer-list-filter-by-name".into())
+        );
+        run("(vim-mode-disable)", &env, &ctx);
+        assert_eq!(
+            run(r#"(car (nth 1 (key-binding "k")))"#, &env, &ctx),
+            LispExp::symbol("buffer-list-flag-kill".into())
+        );
+        run(
+            include_str!("../../lisp/features/dired-details.lisp"),
+            &env,
+            &ctx,
+        );
+        run(include_str!("../../lisp/features/dired.lisp"), &env, &ctx);
+        run(r#"(setq dired-show-icons nil) (dired ".")"#, &env, &ctx);
+        crate::tests::file_io_tests::settle(&ctx, &env);
+        run("(goto-char 0)", &env, &ctx);
+        assert_eq!(
+            run("(buffer-get 'local-keymap)", &env, &ctx),
+            LispExp::symbol("vim-list-map".into())
+        );
+        keys(&ctx, &env, "j");
+        assert!(point(&ctx) > 0);
+        keys(&ctx, &env, "k");
+        assert_eq!(point(&ctx), 0);
+        assert_eq!(
+            run(r#"(car (nth 1 (key-binding "<ret>")))"#, &env, &ctx),
+            LispExp::symbol("dired-find-file".into())
+        );
+        run(
+            "(setq vim-mode-excluded-modes '(dired-mode)) (vim-mode-refresh)",
+            &env,
+            &ctx,
+        );
+        assert!(run("(vim--state)", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn counted_find_crosses_chunks_in_both_directions_in_characters() {
+        let (ctx, env) = editor(&format!("aé{}é{}é\né", "x".repeat(512), "β".repeat(520)));
+        run("(setq kernel-compilation 'jit)", &env, &ctx);
+        keys(&ctx, &env, "3fé");
+        assert_eq!(point(&ctx), 1035);
+        keys(&ctx, &env, "2Fé");
+        assert_eq!(point(&ctx), 1);
+        keys(&ctx, &env, "3fé");
+        assert_eq!(point(&ctx), 1);
+        #[cfg(feature = "native-kernels")]
+        assert_eq!(
+            run("(car (kernel-status 'vim--find-in))", &env, &ctx),
+            LispExp::symbol("compiled".into())
+        );
+    }
 }

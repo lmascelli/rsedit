@@ -874,6 +874,46 @@ mod tests {
     }
 
     #[test]
+    fn mode_prefixes_follow_nested_edits_only_while_active() {
+        let (ctx, env) = editor_with("");
+        eval_str(
+            r#"(make-mode 'reader)
+               (make-keymap 'tools)
+               (make-keymap 'files)
+               (define-mode-prefix 'reader "x" 'tools)
+               (define-prefix 'tools "f" 'files)
+               (define-map-key 'files "s" '(insert "A"))
+               (set-local-keymap 'reader)"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        let type_keys = |keys: &str| {
+            for c in keys.chars() {
+                press(&ctx, &env, KeyCode::Char(c), plain());
+            }
+        };
+        type_keys("xfs");
+        assert_eq!(text_of(&ctx), "A");
+        eval_str(
+            r#"(remap-prefix 'tools "f" "b")
+               (define-map-key 'files "s" '(insert "B"))"#,
+            &env,
+            &ctx,
+        )
+        .unwrap();
+        assert!(eval_str(r#"(define-mode-prefix 'reader "x" 'missing)"#, &env, &ctx).is_err());
+        type_keys("xbs");
+        assert_eq!(text_of(&ctx), "AB");
+        eval_str(r#"(define-mode-prefix 'reader "x" nil)"#, &env, &ctx).unwrap();
+        assert!(
+            eval_str(r#"(keys-with-prefix "x")"#, &env, &ctx)
+                .unwrap()
+                .is_nil()
+        );
+    }
+
+    #[test]
     fn declaring_a_named_keymap_again_preserves_bindings() {
         let (ctx, env) = editor_with("");
 
@@ -1097,6 +1137,9 @@ mod tests {
             r#"(make-keymap "")"#,
             r#"(define-prefix nil "C-c" 'missing-map)"#,
             r#"(define-prefix nil "C-" 'command-map)"#,
+            r#"(define-mode-prefix 'missing "x" 'command-map)"#,
+            r#"(set-prefix-hint "g" '(("x y" . "invalid")))"#,
+            r#"(set-prefix-hint "g" 'invalid)"#,
             r#"(define-map-key 'missing-map "a" 'forward-char)"#,
             r#"(define-map-key 'command-map "C-" 'forward-char)"#,
             r#"(define-map-key 'command-map "a" 'forward-char 'missing-mode)"#,

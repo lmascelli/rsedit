@@ -4,6 +4,8 @@ NAME
 SYNOPSIS
     (which-key-mode &optional ARG)
     (which-key-hint KEYS COLUMNS ROWS)
+    (set-prefix-hint KEYS ENTRIES)
+    (prefix-hint-entries KEYS)
     which-key-max-description-length
     prefix-hint-function
     prefix-hint-delay
@@ -19,11 +21,12 @@ DESCRIPTION
         <space> → rectangle-mark-mode    C-s → save-buffer
         … and 10 more: C-x C-h lists them all
 
-    +prefix marks a key that is itself a prefix: type it, and the list
-    follows at once with the keys after it. Type the key you were looking
-    for and the command runs and the list goes, as it does with C-g or a
-    key that leads nowhere. The windows give the echo area the rows it
-    takes, and have them back when it goes.
+    A plus sign marks a further prefix. A named map shows its name,
+    as in +spyglass-map. An unnamed prefix shows +prefix. Type the
+    key and the list follows at once with the keys after it. Type the
+    key you were looking for and the command runs and the list goes,
+    as it does with C-g or a key that leads nowhere. The windows give
+    the echo area the rows it takes, and have them back when it goes.
 
     It is on when the editor starts. Typed without stopping, a sequence
     never shows the list: it only comes when you wait.
@@ -52,6 +55,21 @@ YOUR OWN LIST
     after another wait. `which-key-mode' puts `which-key-hint' there, and
     takes it away when turned off; a function of your own it leaves where
     it is.
+
+MODULES THAT READ THEIR OWN KEYS
+    A command that remembers a prefix and reads the next key itself can
+    announce the choices. For example, after g it can call
+
+        (set-prefix-hint "g" '(("g" . "first line") ("t" . "next tab")))
+
+    The same delay and hint function apply. A custom hint function can
+    ask (prefix-hint-entries keys) for these pairs. For an ordinary
+    prefix that returns nil and (keys-with-prefix keys) gives its bindings.
+
+    The next key clears the announcement and runs as usual. The module
+    can extend the prefix by announcing the longer sequence, or cancel
+    the hint itself with (set-prefix-hint "g" nil). A hint supplies no
+    bindings of its own.
 
 EXAMPLES
     Look for a command you half remember: press the prefix it is behind, wait

@@ -7,6 +7,8 @@ SYNOPSIS
     (vim-mode-disable)
     (vim-mode-auto)
     (vim-mode-refresh)
+    (vim-set-leader KEY)
+    vim-leader-key
     (global-vim-mode &optional ENABLED)
     (vim-normal-state)
     (vim-default-buffer-p)
@@ -90,16 +92,12 @@ TURNING IT ON BY ITSELF
         global-vim-mode is on, or its major mode is in vim-mode-modes
         its major mode is not in vim-mode-excluded-modes
         vim-mode-predicate is nil, or answers non-nil in the buffer
-        its role is editing, or derives from it (see
-        `writing-minor-modes')
+        it is an editing buffer or a recognized built-in view
         it is not named *Minibuffer*
 
-    vim-mode-excluded-modes starts with the editor's listings and buffers
-    of its own: dired, help, the manual, the lists of buffers and themes, a
-    backtrace, the output of a command or a build, a list of matches, a
-    prompt and the completion strip. vim-mode-predicate starts as
-    vim-default-buffer-p, which accepts a buffer visiting a file, *scratch*,
-    and any buffer whose name does not begin with a *.
+    vim-mode-excluded-modes starts with minibuffer-mode and completion-mode.
+    The default predicate accepts files, *scratch*, ordinary named editing
+    buffers and the built-in views below.
 
     The lists and the predicate narrow what the role allows, and never
     widen it. By hand vim goes where the buffer's role admits vim-mode, as
@@ -123,6 +121,41 @@ TURNING IT ON BY ITSELF
     vim-mode-enable or vim-mode-disable stays so whatever the rules say,
     until vim-mode-auto gives it back to them. Applying the rules leaves an
     Insert or Visual session, and a command half typed, as they were.
+
+BUILT-IN VIEWS
+    In a listing Vim supplies j and k for the next and previous item.
+    Return, q, filters, marks and the other keys still belong to the view.
+    In the buffer list J jumps to a buffer and d flags it for killing.
+    In Git status K discards a change. In a diff view C-k kills the hunk.
+    Turning Vim off restores the original keys.
+
+    Vim recognizes Dired, Wdired previews, lists of buffers, bookmarks,
+    remote connections, themes, definitions and findings, Occur, help,
+    manuals, backtraces, shell and compilation output, terminal copies,
+    Eldoc and LSP documents, the LSP log, Git status, history and output,
+    diffs, directory comparisons, the Spyglass dashboard and results.
+    Each requires its own module to be loaded. Other views keep their
+    keys under global-vim-mode.
+
+LEADER AND HINTS
+    The leader is backslash by default. It starts a sequence in Normal
+    and Visual state once vim-leader-map has bindings. For example,
+    in init.lisp, use Space as leader and Space f s to save a file.
+
+        (require 'vim)
+        (vim-set-leader "<space>")
+        (make-keymap 'files)
+        (define-prefix 'vim-leader-map "f" 'files)
+        (define-map-key 'files "s" 'save-buffer)
+
+    Change the leader with (vim-set-leader ",") or detach the map with
+    (vim-set-leader nil). Choose a key free of explicit bindings.
+    After setting vim-leader-key directly, call (vim-mode-refresh).
+    Insert and Replace still type the character.
+
+    Pause after the leader to see +files in which-key. Vim also announces
+    its own choices after g, z, Z, C-w, operators and text object prefixes.
+    The delay and the function that shows them are on the `which-key' page.
 
 MOVING IN NORMAL STATE
     h j k l             Left, down, up, right; the arrow keys too.

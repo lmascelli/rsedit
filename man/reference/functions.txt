@@ -1252,6 +1252,10 @@ EDITING
             Apply the automatic rules again to every buffer, after
             `global-vim-mode', `vim-mode-modes', `vim-mode-excluded-modes' or
             `vim-mode-predicate' has changed.
+        (vim-set-leader KEY)
+            Put vim-leader-map under KEY in Normal and Visual state.
+        vim-leader-key
+            Prefix for vim-leader-map.
         (global-vim-mode &optional ENABLED)                                M-x
             Turn Vim on in every buffer that suits it, those there are and
             those to come, or off when it is on.
@@ -1259,7 +1263,8 @@ EDITING
             Go back to Normal state: leave Insert, Replace or Visual state, or
             cancel a command half typed.
         (vim-default-buffer-p)
-            Non-nil when the current buffer suits automatic Vim.
+            Accept files, *scratch*, named editing buffers and known built-in
+            views.
         (vim-define-ex NAME SHORTEST RUN &optional ARGUMENT)
             Make NAME an Ex command, as `vim-ex-commands' describes.
         (vim-complete-file ARGUMENT &optional DIRECTORIES)
@@ -1289,8 +1294,7 @@ EDITING
             The major modes Vim turns itself on in, whatever `global-vim-mode'
             says: a list of symbols.
         vim-mode-excluded-modes
-            The major modes Vim never turns itself on in: a list of symbols,
-            at first the editor's listings and buffers of its own.
+            Major modes excluded from automatic Vim, even in a known view.
         vim-mode-predicate
             The function, of no arguments, that says whether the current
             buffer suits automatic Vim, or nil for every buffer.
@@ -3707,6 +3711,8 @@ CUSTOMIZING
             Declare a named keymap and return NAME.
         (define-prefix PARENT KEY MAP)
             Make KEY lead to the named keymap MAP.
+        (define-mode-prefix MODE KEY MAP)
+            Attach the named keymap MAP only in MODE.
         (remap-prefix PARENT OLD-KEY NEW-KEY)
             Move the named keymap reached through OLD-KEY to NEW-KEY in
             PARENT.
@@ -3779,6 +3785,11 @@ CUSTOMIZING
         (which-key-hint KEYS COLUMNS ROWS)
             Return what KEYS, a key sequence typed part-way, goes on with,
             laid out in COLUMNS columns and ROWS rows at most.
+        (set-prefix-hint KEYS ENTRIES)
+            Announce a prefix read by a module.
+        (prefix-hint-entries KEYS)
+            Return the next keys announced by set-prefix-hint as (KEY .
+            DESCRIPTION) pairs, or nil for an ordinary prefix.
         which-key-max-description-length
             How many columns the name of a command takes at most in the list;
             a longer one is cut, and ends in an ellipsis.

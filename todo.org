@@ -1,7 +1,7 @@
 #+author: Leonardo Mascelli
 #+title: rsedit
 
-- [ ] modifica il core della libreria in modo che plugin che dichiarano
+- [X] modifica il core della libreria in modo che plugin che dichiarano
       dei prefissi possano mostrare i suggerimenti dei successivi
       keymap attraverso funzioni di hint come which-key. Poi
       modificando solo vim.lisp la vim mode deve potersi integrare con

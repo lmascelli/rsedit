@@ -29,7 +29,7 @@ name at the head of a form, lambda for a function with no name."
 (defun which-key--entries (keys)
   "The keys that can follow KEYS, each once and in the order of
 `keys-with-prefix', as (KEY . WHAT): the command KEY runs, or +prefix when
-more keys follow it."
+more keys follow it and no map names them."
   (let ((depth (length (split-string keys " ")))
         (seen nil)
         (entries nil))
@@ -40,7 +40,10 @@ more keys follow it."
           (setq seen (cons next seen))
           (setq entries
                 (cons (cons next (if (> (length parts) (+ depth 1))
-                                     "+prefix"
+                                     (let ((maps (prefix-keymaps (concat keys " " next))))
+                                       (if maps
+                                           (concat "+" (string-join (mapcar 'symbol-name maps) "/"))
+                                           "+prefix"))
                                      (which-key--name (nth 1 binding))))
                       entries)))))
     (reverse entries)))
@@ -62,7 +65,7 @@ longer."
 (defun which-key--more (keys left)
   "The last row of a list that LEFT of the keys after KEYS did not fit in."
   (let ((help (split-string (if (boundp 'help-key) help-key "C-h") " ")))
-    (if (functionp 'describe-prefix-keys)
+    (if (and (functionp 'describe-prefix-keys) (not (prefix-hint-entries keys)))
         ;; The last key of the help key: what the editor reads after a prefix.
         (format "… and %s more: %s %s lists them all" left keys
                 (car (last help)))
@@ -128,13 +131,14 @@ side in WIDTH columns of the screen; the first one always."
 (defun which-key-hint (keys columns rows)
   "Return what KEYS, a key sequence typed part-way, goes on with, laid out in
 COLUMNS columns and ROWS rows at most: each key that can come next and the
-command it runs, or +prefix when more keys follow it; nil when nothing does. A
-list too long for ROWS ends with how many keys were left out. What
+command it runs, +MAP for a named prefix or +prefix for an unnamed one.
+Return nil when nothing follows. A list too long for ROWS ends with how
+many keys were left out. What
 `which-key-mode' puts in `prefix-hint-function'.
 
 Example:
   (which-key-hint \"C-x r\" 80 6)"
-  (let ((entries (which-key--entries keys)))
+  (let ((entries (or (prefix-hint-entries keys) (which-key--entries keys))))
     (if (null entries)
         nil
         ;; As few rows as the columns side by side fit in; past ROWS, the

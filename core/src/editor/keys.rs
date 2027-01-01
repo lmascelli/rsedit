@@ -37,6 +37,14 @@ const DESCRIBE_PREFIX: &str = "describe-prefix-keys";
 pub(super) struct PendingKeys {
     keys: Vec<KeyEvent>,
     hint: PrefixHint,
+    // A module may read a prefix as several commands. Its keys describe
+    // the hint only: never prepend them to input or record them twice.
+    plugin: Option<PluginHint>,
+}
+
+struct PluginHint {
+    keys: Vec<KeyEvent>,
+    entries: Vec<(String, String)>,
 }
 
 /// Where the hint of the sequence pending stands.
@@ -72,9 +80,14 @@ impl PendingKeys {
         &self.keys
     }
 
+    fn hint_keys(&self) -> &[KeyEvent] {
+        self.plugin.as_ref().map_or(&self.keys, |hint| &hint.keys)
+    }
+
     /// Adds EVENT to the sequence. A hint about the shorter sequence no longer
     /// holds, and one on screen is followed at once.
     fn push(&mut self, event: KeyEvent, now: Instant) {
+        self.plugin = None;
         self.keys.push(event);
         self.hint = match &self.hint {
             PrefixHint::Answered(text) if !text.is_empty() => PrefixHint::Following,
@@ -84,6 +97,7 @@ impl PendingKeys {
 
     /// Ends the sequence, and its hint with it.
     fn clear(&mut self) {
+        self.plugin = None;
         self.keys.clear();
         self.hint = PrefixHint::Inactive;
     }
@@ -154,7 +168,7 @@ impl<B: BufferTrait> EditorState<B> {
     ///
     /// The buffer is read, and let go, before the modes are taken: buffers
     /// come before modes.
-    fn keymap_modes(&self) -> Vec<String> {
+    pub(crate) fn keymap_modes(&self) -> Vec<String> {
         self.with_current_buffer(keymaps_of)
     }
 
@@ -285,6 +299,37 @@ impl<B: BufferTrait> EditorState<B> {
         self.clear_prefix_argument();
     }
 
+    /// Schedule a hint without changing what the next keystroke runs.
+    pub(crate) fn set_plugin_hint(&self, keys: Vec<KeyEvent>, entries: Vec<(String, String)>) {
+        let now = self.work.now();
+        let mut pending = self
+            .pending_keys
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !pending.keys.is_empty() {
+            return;
+        }
+        if entries.is_empty() {
+            pending.clear();
+        } else {
+            pending.plugin = Some(PluginHint { keys, entries });
+            pending.hint = PrefixHint::Unasked(now);
+        }
+    }
+
+    pub(crate) fn plugin_hint_entries(&self, keys: &[KeyEvent]) -> Vec<(String, String)> {
+        let pending = self
+            .pending_keys
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pending
+            .plugin
+            .as_ref()
+            .filter(|hint| hint.keys == keys)
+            .map(|hint| hint.entries.clone())
+            .unwrap_or_default()
+    }
+
     /// Returns how long until the sequence typed part-way is to be asked about,
     /// or `None` when nothing is to be: no sequence, no
     /// `prefix-hint-function`, or an answer for this sequence already.
@@ -329,7 +374,7 @@ impl<B: BufferTrait> EditorState<B> {
             if pending.hint.due_in(now, delay) != Some(Duration::ZERO) {
                 return false;
             }
-            pending.keys().to_vec()
+            pending.hint_keys().to_vec()
         };
         let arguments = [
             ELispExp::string(describe_keys(&keys)),
@@ -357,7 +402,7 @@ impl<B: BufferTrait> EditorState<B> {
         // An answer is about the keys it was asked with: kept only while they
         // are still the ones pending. A failure is kept as nothing to show, so
         // that it is not asked again until the sequence changes.
-        if pending.keys() != keys.as_slice() {
+        if pending.hint_keys() != keys.as_slice() {
             return false;
         }
         pending.hint = PrefixHint::Answered(text);
@@ -373,7 +418,7 @@ impl<B: BufferTrait> EditorState<B> {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match &pending.hint {
-            PrefixHint::Answered(text) if !pending.keys().is_empty() => text.clone(),
+            PrefixHint::Answered(text) if !pending.hint_keys().is_empty() => text.clone(),
             _ => String::new(),
         }
     }
@@ -392,8 +437,8 @@ impl<B: BufferTrait> EditorState<B> {
             .pending_keys
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !pending.keys().is_empty() {
-            parts.push(describe_keys(pending.keys()));
+        if !pending.hint_keys().is_empty() {
+            parts.push(describe_keys(pending.hint_keys()));
         }
         if parts.is_empty() {
             return String::new();
@@ -629,7 +674,36 @@ impl<B: BufferTrait> EditorState<B> {
                 cache.purge(std::time::Instant::now());
             }
         });
-        self.dispatch_key_event(event, env);
+        // A plugin prefix lives for one key. When the plugin extends it,
+        // follow an already visible hint without another delay.
+        let (in_sequence, previous) = {
+            let mut pending = self
+                .pending_keys
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let previous = pending.plugin.take().and_then(|hint| {
+                let shown = matches!(&pending.hint, PrefixHint::Answered(text) if !text.is_empty());
+                pending.clear();
+                shown.then_some(hint.keys)
+            });
+            (!pending.keys.is_empty(), previous)
+        };
+        self.dispatch_key_event(event, in_sequence, env);
+        if let Some(keys) = previous {
+            let mut pending = self
+                .pending_keys
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if pending
+                .plugin
+                .as_ref()
+                .is_some_and(|hint| hint.keys.starts_with(&keys))
+            {
+                pending.hint = PrefixHint::Following;
+                drop(pending);
+                self.ask_prefix_hint(env);
+            }
+        }
         // After the key, whatever it did, and outside its resolution: a
         // question it took down may leave a session behind.
         self.end_replace_left_behind();
@@ -657,7 +731,12 @@ impl<B: BufferTrait> EditorState<B> {
     }
 
     /// Handles EVENT for [`Self::handle_key_event`]: everything a key does.
-    fn dispatch_key_event(&self, event: KeyEvent, env: &Arc<Env<EditorState<B>>>) {
+    fn dispatch_key_event(
+        &self,
+        event: KeyEvent,
+        in_sequence: bool,
+        env: &Arc<Env<EditorState<B>>>,
+    ) {
         // Something is waiting to be told the next sequence instead of having
         // it run. See `capture_key_sequence`.
         if let Some(watcher) = env.get_variable(KEY_CAPTURE_FUNCTION)
@@ -677,12 +756,6 @@ impl<B: BufferTrait> EditorState<B> {
         // a key the reader takes -- C-u, M-3, M-- -- is not a command, and
         // reaches no keymap, but a C-u after C-c is the second key of C-c C-u,
         // as in Emacs.
-        let in_sequence = !self
-            .pending_keys
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .keys()
-            .is_empty();
         if !in_sequence
             && !(Commands::<B>::is_prefix_argument_key(&event)
                 && (self.transient_key_claims(&event) || self.local_key_claims(&event)))

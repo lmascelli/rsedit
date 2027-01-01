@@ -351,4 +351,51 @@ mod tests {
         assert!(shown.contains("a → lambda"), "{shown}");
         assert!(shown.contains("b → +prefix"), "{shown}");
     }
+
+    #[test]
+    fn named_prefixes_show_the_map_at_the_next_step_even_after_remapping() {
+        let (ctx, env) = editor();
+        load(&ctx, &env);
+        run(
+            r#"(make-keymap 'tools) (make-keymap 'files)
+               (define-prefix nil "C-c t" 'tools)
+               (define-prefix 'tools "f" 'files)
+               (define-map-key 'files "o" 'find-file)
+               (remap-prefix 'tools "f" "s")"#,
+            &env,
+            &ctx,
+        );
+        let hint = text(r#"(which-key-hint "C-c" 100 6)"#, &env, &ctx);
+        assert!(hint.contains("t → +tools"), "{hint}");
+        assert!(hint.contains("w → +prefix"), "{hint}");
+        assert_eq!(
+            text(r#"(which-key-hint "C-c t" 80 6)"#, &env, &ctx),
+            "s → +files"
+        );
+    }
+
+    #[test]
+    fn module_hints_follow_the_delay_and_leave_dispatch_alone() {
+        let (ctx, env) = editor();
+        run(
+            r#"(define-key nil "a" '(set-prefix-hint "a" '(("b" . "more"))))
+               (define-key nil "b" '(set-prefix-hint "a b" '(("q" . quit))))
+               (define-key nil "q" '(setq ran t))"#,
+            &env,
+            &ctx,
+        );
+        press('a', false, &ctx, &env);
+        assert_eq!(wait(&ctx, &env), Some(Duration::from_secs(1)));
+        assert_eq!(echo_area(&ctx, &env), "hint for a");
+        press('b', false, &ctx, &env);
+        assert_eq!(echo_area(&ctx, &env), "hint for a b");
+        assert_eq!(
+            text(r#"(cdar (prefix-hint-entries "a b"))"#, &env, &ctx),
+            "quit"
+        );
+        press('q', false, &ctx, &env);
+        assert!(run("ran", &env, &ctx).is_truthy());
+        assert!(run(r#"(prefix-hint-entries "a b")"#, &env, &ctx).is_nil());
+        assert!(!echo_area(&ctx, &env).contains("hint for"));
+    }
 }

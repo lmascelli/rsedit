@@ -7,7 +7,7 @@ use crate::{
     ELispExp,
     buffer::BufferTrait,
     input::{KeyEvent, Keymap},
-    keymap::ModeKeymapExtensions,
+    keymap::{CompiledKeymap, KeymapDefinition, ModeKeymapExtensions},
 };
 use std::collections::HashMap;
 
@@ -27,6 +27,9 @@ pub struct MajorMode<B: BufferTrait> {
     pub name: String,
     /// The mode's bindings, consulted before the global ones.
     pub keymaps: Keymap<B>,
+    /// Named prefixes rooted in this mode alone, and their current expansion.
+    pub(crate) prefixes: KeymapDefinition<B>,
+    pub(crate) expanded_prefixes: Option<CompiledKeymap<B>>,
     /// Commands contributed by this mode to named keymaps.
     pub(crate) keymap_extensions: ModeKeymapExtensions<B>,
     /// Executable bindings obtained by expanding this mode's
@@ -57,6 +60,8 @@ impl<B: BufferTrait> MajorMode<B> {
         Self {
             name: name.to_string(),
             keymaps: Keymap::new(),
+            prefixes: KeymapDefinition::new(),
+            expanded_prefixes: None,
             keymap_extensions: ModeKeymapExtensions::default(),
             expanded_extensions: Keymap::new(),
             grammar: Grammar::default(),
@@ -75,7 +80,12 @@ impl<B: BufferTrait> MajorMode<B> {
 
     /// Whether any binding of this mode continues beyond KEYS.
     pub fn is_key_prefix(&self, keys: &[KeyEvent]) -> bool {
-        self.keymaps.is_prefix(keys) || self.expanded_extensions.is_prefix(keys)
+        self.keymaps.is_prefix(keys)
+            || self.expanded_extensions.is_prefix(keys)
+            || self
+                .expanded_prefixes
+                .as_ref()
+                .is_some_and(|map| map.keymap.is_prefix(keys))
     }
 
     /// Resolve a key sequence within this mode.
@@ -89,6 +99,14 @@ impl<B: BufferTrait> MajorMode<B> {
         }
 
         if let Some(command) = self.expanded_extensions.get(keys) {
+            return Some(command.clone());
+        }
+
+        if let Some(command) = self
+            .expanded_prefixes
+            .as_ref()
+            .and_then(|map| map.keymap.get(keys))
+        {
             return Some(command.clone());
         }
 

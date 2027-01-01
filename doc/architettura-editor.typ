@@ -1808,7 +1808,10 @@ ancora prevalere. La mappa transitoria conserva la precedenza e la propria
 regola per i tasti sconosciuti.
 
 *Configurazione e aiuto.* `keymap-prefixes` e `prefix-keymaps` interrogano
-i percorsi configurati. `keys-with-prefix`, `where-is` e `keymap-bindings`
+i percorsi globali e quelli dei modi attivi. Con `define-mode-prefix` la
+radice è in un modo. Il compilatore espande la stessa mappa nominata e
+conserva i percorsi nel modo. Una modifica alle mappe condivise ricompila
+anche queste radici prima di pubblicare i risultati. `keys-with-prefix`, `where-is` e `keymap-bindings`
 usano i legami del buffer. La distinzione conta per le mappe vuote e per i
 modi che nascondono un comando. Per verificare la raggiungibilità di una
 sequenza si devono anche provare i tasti uno alla volta. Un comando esatto
@@ -16873,7 +16876,13 @@ mette in `prefix-hint-function` o la toglie.
 + *Le risposte vengono da `keys-with-prefix`.* La stessa primitiva di
   `C-x C-h`: l'elenco e la pagina di `*Help*` dicono le stesse cose nello
   stesso ordine. Ogni tasto dopo il prefisso compare una volta, con il comando
-  o `+prefix` quando altri tasti lo seguono.
+  o, per un altro prefisso, con il nome che `prefix-keymaps` dà alla
+  sequenza completa preceduto da `+`. Un prefisso anonimo mostra `+prefix`.
++ *Sequenze lette da un modulo.* `set-prefix-hint` registra in `PendingKeys`
+  i tasti e le coppie tasto-descrizione di `prefix-hint-entries`. Usano
+  la stessa scadenza e la stessa funzione. Il risolutore e le macro
+  continuano a ricevere ciascun tasto una volta sola. Il prossimo tasto
+  consuma il suggerimento e il modulo può annunciare la continuazione.
 + *Ogni colonna è larga quanto il suo contenuto.* Il modulo cerca il numero di
   righe più piccolo con cui le colonne, riempite una alla volta, stanno una
   accanto all'altra. Una larghezza sola per tutte, quella del tasto e del nome
@@ -18370,7 +18379,9 @@ dal `minor-mode-hook` del modo (`vim--toggled`): chiunque accenda il modo --- il
 comando, `minor-mode-on`, una regola di `minor-mode-enable`, le regole di Vim
 --- è lo hook a mettere lo stato Normal (`vim--setup`) o a toglierlo
 (`vim--teardown`), e uno stato che c'è già resta. In Normal ogni tasto
-stampabile è legato a `(vim--key TASTO)`, così nessun tasto scrive testo:
+stampabile libero passa a `vim--key` tramite `<char>`. Durante un comando
+`vim-continuation-map` permette di leggere anche il leader come argomento.
+Nessuno di questi tasti inserisce testo da solo.
 `vim--dispatch` interpreta il conteggio, l'operatore, il registro e il tasto
 in attesa, che stanno in proprietà del buffer. Un movimento restituisce
 `(POSIZIONE INCLUSIVA PER-RIGHE)`, e un operatore lo applica come intervallo; un
@@ -18421,18 +18432,27 @@ cursore a blocco.
   `C-x C-w`.
 + *Condiviso e per buffer.* Registri, ricerche, `.` e macro sono dell'editor
   intero, come in Vim; lo stato modale è di ogni buffer.
-+ *Quando accendersi.* `global-vim-mode`, `vim-mode-modes`, i modi esclusi ---
-  le liste e i buffer dell'editor --- e `vim-mode-predicate` decidono; una
++ *Quando accendersi.* `global-vim-mode`, `vim-mode-modes`, i modi esclusi
+  e `vim-mode-predicate` decidono. Una
   scelta fatta a mano in un buffer resta finché `vim-mode-auto` non la rende.
   Le regole si riapplicano quando cambia il modo maggiore o il file visitato.
   `global-vim-mode` non è di `define-globalized-minor-mode`: spento, lascia
   acceso ciò che si è acceso a mano e i modi di `vim-mode-modes`.
-+ *Il ruolo come ambito.* L'accensione automatica vale solo dove il ruolo è
-  `editing` o ne deriva; a mano vale dove `MinorPolicies` ammette `vim-mode`.
++ *Il ruolo come ambito.* L'accensione automatica vale per `editing`, i suoi
+  derivati e le viste elencate in `vim--views` di cui è caricato il modulo.
+  Nelle viste una mappa locale con pochi legami lascia i comandi al modo
+  maggiore. A mano vale dove `MinorPolicies` ammette `vim-mode`.
   Il modulo dà un permesso in `view`, e quindi in `document-view`; `prompt` e
   `completion`, e i loro derivati, non hanno regole e restano chiusi. Il
   controllo è quello di ogni modo minore, in `minor_mode_on`: il comando dice
   perché, e `set-minor-mode-policy` lo cambia.
++ *Prefissi.* `vim-set-leader` collega `vim-leader-map` a `vim-normal-map`.
+  Per le sequenze che legge da sé, Vim passa a `set-prefix-hint` le scelte
+  dello stato corrente, comprese quelle degli oggetti dopo un operatore.
++ *Ricerca sulla riga.* Il kernel `vim--find-in` cerca il carattere in blocchi
+  di al massimo 512 caratteri. Restituisce la posizione o, cambiato di
+  segno, il conteggio ancora da cercare. Le operazioni sul buffer e la
+  gestione dei comandi restano in Lisp.
 + *I comandi `:` passano dall'editor.* `:w` e `:q` sono `save-buffer` e
   `quit`, con le loro domande.
 + *Una tabella, non un `cond`.* `vim-ex-commands` tiene ogni comando come

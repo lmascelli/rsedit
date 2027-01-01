@@ -5,6 +5,7 @@ SYNOPSIS
     (define-key MODE KEY COMMAND)
     (make-keymap NAME)
     (define-prefix PARENT KEY MAP)
+    (define-mode-prefix MODE KEY MAP)
     (remap-prefix PARENT OLD-KEY NEW-KEY)
     (define-map-key MAP KEY COMMAND &optional MODE)
     (set-local-keymap MODE)
@@ -162,6 +163,20 @@ NAMED KEYMAPS
 
     Both <f8> w f and <f9> w f now move forward one word. A cycle in
     the references is an error. Declare each map before referring to it.
+
+    To give the map a path only in a particular mode, use
+
+        (define-mode-prefix 'rust-mode "<f7>" 'tools-map)
+
+    This also works for a local keymap or a minor mode. Its paths appear
+    in keymap-prefixes and prefix-keymaps while the mode is active. The
+    map follows edits to its commands and nested prefixes. Direct bindings
+    in the mode take priority. To detach this path, use
+
+        (define-mode-prefix 'rust-mode "<f7>" nil)
+
+    A module that reads its own next key can announce the choices with
+    set-prefix-hint. See `which-key'.
 
 MOVING A PREFIX
     Move just the first of those two ways into tools-map with

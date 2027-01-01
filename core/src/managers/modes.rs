@@ -350,7 +350,12 @@ impl<B: BufferTrait> Modes<B> {
         check(&compiled)?;
 
         let mut pending = Vec::new();
+        let mut prefixes = Vec::new();
         for mode in self.registry.values_mut() {
+            if mode.expanded_prefixes.is_some() {
+                let expanded = registry.compile_full(&mode.prefixes)?;
+                prefixes.push((&mut mode.expanded_prefixes, expanded));
+            }
             let extensions = &mode.keymap_extensions;
             if extensions.paths_changed(&self.keymap_paths, &compiled.paths) {
                 let expanded = extensions.compile(&compiled.paths)?;
@@ -360,6 +365,9 @@ impl<B: BufferTrait> Modes<B> {
         // Every compilation succeeded: nothing below can fail.
         for (destination, expanded) in pending {
             *destination = expanded;
+        }
+        for (destination, expanded) in prefixes {
+            *destination = Some(expanded);
         }
         self.global_definition = definition;
         self.keymap_registry = registry;
@@ -516,6 +524,43 @@ impl<B: BufferTrait> Modes<B> {
                 registry.compile_named(name)?;
             }
             Ok(())
+        })
+    }
+
+    /// Attach a named map to one mode. Keep the definition so edits to
+    /// descendant maps (including remaps) also reach this path.
+    pub fn define_mode_prefix(
+        &mut self,
+        mode: &str,
+        keys: Vec<KeyEvent>,
+        target: Option<&str>,
+    ) -> Result<bool, KeymapCompileError> {
+        let Some(mode) = self.registry.get_mut(mode) else {
+            return Ok(false);
+        };
+        let mut root = mode.prefixes.clone();
+        if let Some(name) = target {
+            root.bind_prefix(keys, name.to_owned());
+        } else {
+            root.remove(&keys);
+        }
+        mode.expanded_prefixes = if root.len() == 0 {
+            None
+        } else {
+            Some(self.keymap_registry.compile_full(&root)?)
+        };
+        mode.prefixes = root;
+        Ok(true)
+    }
+
+    /// Paths contributed by the active modes in addition to the global ones.
+    pub fn mode_paths<'a>(&'a self, modes: &'a [String]) -> impl Iterator<Item = &'a KeymapPaths> {
+        modes.iter().filter_map(|name| {
+            self.registry
+                .get(name)?
+                .expanded_prefixes
+                .as_ref()
+                .map(|map| &map.paths)
         })
     }
 
@@ -795,7 +840,14 @@ impl<B: BufferTrait> Modes<B> {
                 continue;
             };
             let source = self.source_of(name, index, modes);
-            for (keys, target) in mode.expanded_extensions.iter().chain(mode.keymaps.iter()) {
+            let prefixes = mode
+                .expanded_prefixes
+                .iter()
+                .flat_map(|map| map.keymap.iter());
+            for (keys, target) in prefixes
+                .chain(mode.expanded_extensions.iter())
+                .chain(mode.keymaps.iter())
+            {
                 found.insert(keys.clone(), Binding::new(keys, target.clone(), source));
             }
         }

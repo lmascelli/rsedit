@@ -178,6 +178,25 @@ primitive!(define_prefix, args, _env, ctx, {
     Ok(ELispExp::t())
 });
 
+pub const DEFINE_MODE_PREFIX_DOC: &str = "(define-mode-prefix MODE KEY MAP): Attach the named \
+     keymap MAP only in MODE. A nil MAP detaches it. Direct mode bindings still win. Return t.";
+
+primitive!(define_mode_prefix, args, _env, ctx, {
+    exact_arity(args, 3)?;
+    let mode = args::name(args.first())?;
+    let keys = keymap_sequence(args.get(1))?;
+    let target = optional_keymap_name(&args[2])?;
+    if !ctx
+        .modes_mut(|modes| modes.define_mode_prefix(&mode, keys, target.as_deref()))
+        .map_err(|error| keymap_error("define-mode-prefix", error))?
+    {
+        return Err(EvalError::RuntimeMessage(format!(
+            "define-mode-prefix: no mode named {mode}"
+        )));
+    }
+    Ok(ELispExp::t())
+});
+
 pub const REMAP_PREFIX_DOC: &str = "(remap-prefix PARENT OLD-KEY NEW-KEY): Move the named \
      keymap reached through OLD-KEY to NEW-KEY in PARENT. PARENT is a named keymap, or nil for \
      the global map. Commands and mode extensions follow the prefix. Other prefixes leading to \
@@ -232,6 +251,57 @@ primitive!(define_map_key, args, env, ctx, {
         )));
     }
     Ok(ELispExp::t())
+});
+
+pub const SET_PREFIX_HINT_DOC: &str = "(set-prefix-hint KEYS ENTRIES): Announce a prefix read by \
+     a module. ENTRIES lists (KEY . DESCRIPTION) pairs for the next key, or nil to clear the hint. \
+     The next key still runs normally. The hint uses prefix-hint-function and prefix-hint-delay.";
+
+primitive!(set_prefix_hint, args, _env, ctx, {
+    exact_arity(args, 2)?;
+    let keys = keymap_sequence(args.first())?;
+    let mut entries = Vec::new();
+    let (pairs, tail) = args[1].split_list();
+    if !tail.is_nil() {
+        return Err(EvalError::WrongArgumentType {
+            expected: "List of (KEY . DESCRIPTION) pairs".into(),
+            got: args[1].clone(),
+        });
+    }
+    for pair in pairs {
+        let ELispExp::Cons(cell) = pair else {
+            return Err(EvalError::WrongArgumentType {
+                expected: "(KEY . DESCRIPTION) pair".into(),
+                got: pair,
+            });
+        };
+        let next = keymap_sequence(Some(&cell.car))?;
+        if next.len() != 1 {
+            return Err(EvalError::RuntimeMessage(
+                "set-prefix-hint: expected one next key".into(),
+            ));
+        }
+        entries.push((
+            crate::input::describe_keys(&next),
+            args::name(Some(&cell.cdr))?,
+        ));
+    }
+    ctx.set_plugin_hint(keys, entries);
+    Ok(ELispExp::t())
+});
+
+pub const PREFIX_HINT_ENTRIES_DOC: &str = "(prefix-hint-entries KEYS): Return the next keys \
+     announced by set-prefix-hint as (KEY . DESCRIPTION) pairs, or nil for an ordinary prefix.";
+
+primitive!(prefix_hint_entries, args, _env, ctx, {
+    exact_arity(args, 1)?;
+    let keys = keymap_sequence(args.first())?;
+    Ok(ELispExp::proper_list(
+        ctx.plugin_hint_entries(&keys)
+            .into_iter()
+            .map(|(key, name)| ELispExp::cons(ELispExp::string(key), ELispExp::string(name)))
+            .collect(),
+    ))
 });
 
 pub const SET_LOCAL_KEYMAP_DOC: &str = "(set-local-keymap MODE): Give the current buffer the \
@@ -415,9 +485,20 @@ primitive!(repeat, _args, env, ctx, {
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
     into.function("define-key", define_key, DEFINE_KEY_DOC);
     into.function("make-keymap", make_keymap, MAKE_KEYMAP_DOC);
+    into.function(
+        "define-mode-prefix",
+        define_mode_prefix,
+        DEFINE_MODE_PREFIX_DOC,
+    );
     into.function("define-prefix", define_prefix, DEFINE_PREFIX_DOC);
     into.function("remap-prefix", remap_prefix, REMAP_PREFIX_DOC);
     into.function("define-map-key", define_map_key, DEFINE_MAP_KEY_DOC);
+    into.function("set-prefix-hint", set_prefix_hint, SET_PREFIX_HINT_DOC);
+    into.function(
+        "prefix-hint-entries",
+        prefix_hint_entries,
+        PREFIX_HINT_ENTRIES_DOC,
+    );
     into.function("set-local-keymap", set_local_keymap, SET_LOCAL_KEYMAP_DOC);
     // A keymap that is a question. Not commands: `M-x set-transient-keymap`
     // would put the editor into a state whose way out is in an argument the

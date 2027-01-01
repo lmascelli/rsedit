@@ -44,14 +44,50 @@ the same name sets it, and applies it.")
   "The major modes Vim turns itself on in, whatever `global-vim-mode' says: a
 list of symbols. Run `vim-mode-refresh' after changing it.")
 (defvar vim-mode-excluded-modes
-  '(minibuffer-mode completion-mode dired-mode help-mode manpage-mode
-    backtrace-mode buffer-list-mode theme-list-mode shell-output-mode occur-mode compilation-mode)
-  "The major modes Vim never turns itself on in: a list of symbols, at first
-the editor's listings and buffers of its own. M-x vim-mode still turns it on
-there.")
+  '(minibuffer-mode completion-mode)
+  "Major modes excluded from automatic Vim, even in a known view.")
 (defvar vim-mode-predicate 'vim-default-buffer-p
   "The function, of no arguments, that says whether the current buffer suits
 automatic Vim, or nil for every buffer. At first `vim-default-buffer-p'.")
+
+(defvar vim-leader-key "\\"
+  "Prefix for vim-leader-map. Use vim-set-leader to change it after loading Vim.")
+
+;; Only views we know. Look up the feature when entering the buffer so the
+;; order of loading does not matter and Vim never loads a listing itself.
+(defconst vim--views
+  '((dired-mode dired vim-list-map)
+    (buffer-list-mode buffer-list vim-buffer-list-map)
+    (bookmark-list-mode registers vim-list-map)
+    (remote-list-mode remote vim-list-map)
+    (imenu-list-mode code-inspection vim-list-map)
+    (occur-mode occur vim-list-map)
+    (help-mode help vim-list-map)
+    (manpage-mode manpage vim-list-map)
+    (backtrace-mode debug vim-list-map)
+    (shell-output-mode shell vim-list-map)
+    (term-copy-mode term vim-list-map)
+    (wdired-preview-mode wdired vim-list-map)
+    (eldoc-documentation-mode code-inspection vim-list-map)
+    (lsp-documentation-mode lsp vim-list-map)
+    (lsp--log-mode lsp vim-list-map)
+    (git-output-mode git vim-list-map)
+    (diff-directories-mode diff vim-list-map)
+    (git-status-mode git vim-git-map)
+    (git-log-mode git-log vim-log-map)
+    (spyglass-results-mode spyglass-core vim-results-map)
+    (diff-view-mode diff vim-diff-map)
+    (theme-list-mode theme vim-theme-map)
+    (findings-list-mode findings vim-findings-map)
+    (compilation-mode compile vim-compilation-map)
+    (spyglass-dashboard-mode spyglass-dashboard vim-dashboard-map))
+  "Built-in views as (MAJOR-MODE FEATURE LOCAL-MAP).")
+
+(defun vim--view-map ()
+  "The navigation map of this built-in view, when its module is loaded."
+  (when (buffer-role-derived-p (buffer-role) 'view)
+    (let ((view (assoc (major-mode) vim--views)))
+      (when (and view (featurep (cadr view))) (nth 2 view)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Reading the text
@@ -121,7 +157,11 @@ rest of a command."
 (defun vim--state-keymap (state)
   "The keymap of Vim state STATE: Insert's, Replace's, or Normal's, which the
 Visual states share."
-  (cond ((eq state 'insert) 'vim-insert-map) ((eq state 'replace) 'vim-replace-map) (t 'vim-normal-map)))
+  (cond ((eq state 'insert) 'vim-insert-map)
+        ((eq state 'replace) 'vim-replace-map)
+        ((or (buffer-get 'vim-pending) (buffer-get 'vim-operator)) 'vim-continuation-map)
+        ((eq state 'normal) (or (vim--view-map) 'vim-normal-map))
+        (t 'vim-normal-map)))
 (defun vim--set-state (state)
   "Put this buffer in Vim state STATE, with its keymap, its way of pairing
 brackets and its name on the status line."
@@ -154,7 +194,7 @@ Example:
   ;; On already: the keymap back, if a mode replaced it.
   (when (minor-mode-p 'vim-mode) (vim--setup)))
 ;; The rules of the roles: see the `writing-minor-modes' page, BUFFER ROLES.
-;; A view has Vim by hand, a text to read with it; a prompt and a list of
+;; A view admits Vim, automatically in known modules. A prompt and a list of
 ;; candidates, whose keys answer a question, have no rule and so never.
 (minor-mode--distributed-policy 'vim-mode 'allow 'view)
 
@@ -165,18 +205,23 @@ state, and put its keymap back if a mode replaced it."
       (let ((map (vim--state-keymap (vim--state))))
         ;; A major-mode hook may have installed a new underlying local map.
         (when (not (eq (buffer-get 'local-keymap) map))
-          (buffer-put 'vim-saved-keymap (buffer-get 'local-keymap))
+          (unless (vim--own-map-p (buffer-get 'local-keymap))
+            (buffer-put 'vim-saved-keymap (buffer-get 'local-keymap)))
           (set-local-keymap map)))
       (progn
         (buffer-put 'vim-saved-keymap (buffer-get 'local-keymap))
         (buffer-put 'vim-saved-mode-line-state (buffer-get 'mode-line-state))
         (vim--reset) (deactivate-mark) (vim--set-state 'normal) (vim--clamp))))
+(defun vim--own-map-p (map)
+  "Whether MAP is one of Vim's local maps."
+  (or (member map '(vim-normal-map vim-continuation-map vim-insert-map vim-replace-map))
+      (member map (mapcar (lambda (entry) (nth 2 entry)) vim--views))))
 (defun vim--teardown ()
   "Take Vim's keys away from this buffer, giving back the keymap and the
 status line it had; an Insert session ends as Escape ends it."
   (when (vim--state)
     (when (member (vim--state) '(insert replace)) (vim--finish-insert))
-    (when (member (buffer-get 'local-keymap) '(vim-normal-map vim-insert-map vim-replace-map))
+    (when (vim--own-map-p (buffer-get 'local-keymap))
       (set-local-keymap (buffer-get 'vim-saved-keymap)))
     (buffer-put 'mode-line-state (buffer-get 'vim-saved-mode-line-state))
     (dolist (key '(vim-state vim-anchor vim-insert-watching vim-insert-action vim-insert-start
@@ -206,24 +251,21 @@ Insert session or a command half typed."
   "Turn Vim off in this buffer, and give it back the keymap it had before."
   (vim-mode 0))
 (defun vim-default-buffer-p ()
-  "Non-nil when the current buffer suits automatic Vim: it visits a file, is
-*scratch*, or has a name that does not start with a *, as the editor's own
-buffers do. The first value of `vim-mode-predicate'."
-  (or (buffer-file-name) (string= (current-buffer) "*scratch*")
-      (not (string-prefix-p "*" (current-buffer)))))
+  "Accept files, *scratch*, named editing buffers and known built-in views.
+The first value of `vim-mode-predicate'."
+  (or (vim--view-map) (buffer-file-name) (string= (current-buffer) "*scratch*")
+      (and (not (assoc (major-mode) vim--views))
+           (not (string-prefix-p "*" (current-buffer))))))
 (defun vim--apply-policy ()
   "Turn Vim on or off in this buffer as the automatic rules say, unless it
-was turned on or off by hand. The rules reach only a buffer whose role is
-editing or derives from it, but for one whose major mode asked for
-`vim-mode' as the buffer got it."
+was turned on or off by hand. Automatic Vim reaches editing buffers and
+known built-in views, subject to the user's filters and role policies."
   (let ((preference (buffer-get 'vim-mode-override)))
     (cond ((eq preference 'enabled) (vim--enable))
           ((eq preference 'disabled) (vim--disable))
           ;; As `minor-mode-enable' would have it, while the mode lasts.
           ((equal (buffer-get 'vim-mode-asked) (major-mode)) (vim--enable))
-          ;; Automatically only where something is edited; the user's
-          ;; lists and predicate narrow that further.
-          ((and (buffer-role-derived-p (buffer-role) 'editing)
+          ((and (or (buffer-role-derived-p (buffer-role) 'editing) (vim--view-map))
                 ;; A prompt made before roles, as an editing buffer.
                 (not (string= (current-buffer) "*Minibuffer*"))
                 (or global-vim-mode (member (major-mode) vim-mode-modes))
@@ -246,6 +288,7 @@ keeps the mode, unless the buffer was turned off by hand."
   "Apply the automatic rules again to every buffer, after `global-vim-mode',
 `vim-mode-modes', `vim-mode-excluded-modes' or `vim-mode-predicate' has
 changed. A buffer turned on or off by hand stays so."
+  (vim-set-leader vim-leader-key)
   (dolist (name (all-buffer-names))
     (when (major-mode name)
       (with-current-buffer name (lambda () (vim--apply-policy))))))
@@ -281,7 +324,8 @@ a command half typed."
 (defun vim--digit (key)
   "Add the digit KEY to the count being typed."
   (buffer-put 'vim-count (+ (* (or (buffer-get 'vim-count) 0) 10) (string-to-number key)))
-  (set-echo-message (number-to-string (buffer-get 'vim-count))))
+  (set-echo-message (number-to-string (buffer-get 'vim-count)))
+  (when (buffer-get 'vim-operator) (vim--hint-operator (buffer-get 'vim-operator))))
 (defun vim--remember (action)
   "Remember ACTION as the edit . repeats, unless . is repeating one."
   (when (not vim--replaying) (setq vim-last-change (list action nil))))
@@ -320,18 +364,39 @@ a command half typed."
       (while (and (< (+ at 1) (point-max)) (= (vim--class (+ at 1) big) class))
         (setq at (+ at 1)))))
   (min at (max 0 (- (point-max) 1))))
+(defkernel vim--find-in ((text string) (needle number) (step number) (count number)) number
+  "Index of the COUNTth NEEDLE in TEXT along STEP, or minus the count left."
+  (let* ((chars (string-to-vector text))
+         (size (length chars))
+         (i (if (> step 0) 0 (- size 1))))
+    (while (and (> count 0) (>= i 0) (< i size))
+      (when (= (aref chars i) needle) (setq count (- count 1)))
+      (setq i (+ i step)))
+    (if (= count 0) (- i step) (- 0 count))))
+
 (defun vim--find (key c count)
   "The motion of f, F, t or T, KEY, to the COUNTth C on this line, or nil."
-  (let ((at (point)) (step (if (member key '("f" "t")) 1 -1))
-        (start (vim--bol (point))) (end (vim--eol (point))) (found t))
-    (dotimes (i count)
-      (setq at (+ at step))
-      (while (and (>= at start) (< at end) (not (string= (vim--char at) c)))
-        (setq at (+ at step)))
-      (when (or (< at start) (>= at end)) (setq found nil)))
-    (when found
-      (when (member key '("t" "T")) (setq at (- at step)))
-      (list at t nil))))
+  (when (string= c "<space>") (setq c " "))
+  (when (= (length c) 1)
+    ;; Bound the copying even for a nearby match on a very long line.
+    (let* ((forward (member key '("f" "t"))) (step (if forward 1 -1))
+           (lo (if forward (+ (point) 1) (vim--bol (point))))
+           (hi (if forward (vim--eol (point)) (point)))
+           ;; Start small for a nearby match, especially in the interpreter.
+           (span 16)
+           (at (when (and (= count 1) (< lo hi) (string= (vim--char (+ (point) step)) c))
+                 (+ (point) step)))
+           (needle (unless at (aref (string-to-vector c) 0))))
+      (while (and (< lo hi) (not at))
+        (let* ((start (if forward lo (max lo (- hi span))))
+               (end (if forward (min hi (+ lo span)) hi))
+               (hit (vim--find-in (buffer-substring start end) needle step count)))
+          (if (>= hit 0) (setq at (+ start hit))
+              (setq count (- 0 hit) span 512)
+              (if forward (setq lo end) (setq hi start)))))
+      (when at
+        (when (member key '("t" "T")) (setq at (- at step)))
+        (list at t nil)))))
 (defun vim--match-pair ()
   "The motion of %, to the bracket matching the first one from point on its
 line, or nil."
@@ -737,6 +802,7 @@ operator's own key again means whole lines."
             (vim--reset)))
       (progn (buffer-put 'vim-operator key)
              (buffer-put 'vim-op-count (vim--number)) (buffer-put 'vim-count nil)
+             (vim--hint-operator key)
              (set-echo-message key))))
 
 (defun vim--block-spans ()
@@ -1400,6 +1466,55 @@ says; :tabnext with a number goes to the tab of that number, as in Vim."
 ;; Keys
 ;; ---------------------------------------------------------------------------
 
+(defconst vim--prefix-hints
+  '(("g" ("g" . "first line") ("e" . "previous word end")
+         ("t" . "next tab") ("T" . "previous tab") ("v" . "reselect")
+         ("u" . "lower case") ("U" . "upper case") ("~" . "swap case"))
+    ("z" ("a" . fold-toggle) ("c" . fold-close) ("o" . fold-open)
+         ("M" . fold-all) ("R" . unfold-all) ("z" . recenter))
+    ("Z" ("Z" . "save and quit") ("Q" . quit-without-saving))
+    ("C-w" ("s" . split-window-below) ("v" . split-window-right)
+           ("w" . other-window) ("o" . delete-other-windows) ("c" . delete-window)
+           ("h" . other-window) ("j" . other-window) ("k" . other-window) ("l" . other-window)
+           ("C-s" . split-window-below) ("C-v" . split-window-right) ("C-w" . other-window)))
+  "Continuations for commands whose second key Vim reads itself.")
+
+(defconst vim--object-hints
+  '(("w" . "word") ("W" . "WORD") ("p" . "paragraph")
+    ("(" . "parentheses") (")" . "parentheses") ("b" . "parentheses")
+    ("[" . "brackets") ("]" . "brackets") ("{" . "braces") ("}" . "braces") ("B" . "braces")
+    ("<" . "angles") (">" . "angles") ("\"" . "double quotes") ("'" . "quotes") ("`" . "backticks"))
+  "Text objects after i or a.")
+
+(defun vim--operator-keys (operator)
+  "The key sequence of OPERATOR, spelled as for define-key."
+  (if (= (length operator) 2) (concat "g " (substring operator 1)) operator))
+
+(defun vim--hint-operator (operator)
+  "Announce the motions after OPERATOR, including its whole-line form."
+  (set-local-keymap 'vim-continuation-map)
+  (set-prefix-hint (vim--operator-keys operator)
+    (cons (cons (substring operator (- (length operator) 1)) "whole line")
+          '(("w" . "word") ("b" . "back word") ("e" . "word end")
+            ("i" . "+inner") ("a" . "+around") ("g" . "+go")
+            ("$" . "line end") ("0" . "line start") ("^" . "first nonblank")
+            ("j" . "down") ("k" . "up") ("h" . "left") ("l" . "right")
+            ("G" . "last line") ("%" . "matching bracket")
+            ("W" . "WORD") ("B" . "back WORD") ("E" . "WORD end")
+            ("f" . "find") ("F" . "find backward") ("t" . "till") ("T" . "till backward")
+            ("{" . "previous paragraph") ("}" . "next paragraph")))))
+
+(defun vim--wait-for (key)
+  "Read one more key. A literal argument (as in f or r) has no list."
+  (buffer-put 'vim-pending key)
+  (set-local-keymap 'vim-continuation-map)
+  (let ((operator (buffer-get 'vim-operator))
+        (entries (if (member key '("i" "a")) vim--object-hints
+                     (cdr (assoc key vim--prefix-hints)))))
+    (when entries
+      (set-prefix-hint (if operator (concat (vim--operator-keys operator) " " key) key)
+                       entries))))
+
 (defun vim--pending-key (pending key)
   "Finish with KEY the command PENDING, which waits for one more key."
   (buffer-put 'vim-pending nil)
@@ -1478,6 +1593,11 @@ says; :tabnext with a number goes to the tab of that number, as in Vim."
 (defun vim--key (key)
   "Run the Normal or Visual state key KEY, reporting an error in the echo
 area."
+  ;; A leader can itself be the character sought by f or a motion
+  ;; after an operator. Restore the ordinary map before a command can
+  ;; switch buffers, enter Insert or start another prefix.
+  (when (eq (buffer-get 'local-keymap) 'vim-continuation-map)
+    (set-local-keymap 'vim-normal-map))
   (condition-case error
       (vim--dispatch key)
     (error (vim--reset) (message "Vim: %s" error))))
@@ -1491,9 +1611,9 @@ area."
     ((buffer-get 'vim-pending) (vim--pending-key (buffer-get 'vim-pending) key))
     ((and (string-match-p "^[0-9]$" key) (or (not (string= key "0")) (buffer-get 'vim-count))) (vim--digit key))
     ((and (or (buffer-get 'vim-operator) (vim--visual-p)) (member key '("i" "a")))
-     (buffer-put 'vim-pending key))
+     (vim--wait-for key))
     ((member key '("g" "z" "Z" "f" "F" "t" "T" "m" "'" "`" "\"" "@" "r" "C-w"))
-     (buffer-put 'vim-pending key))
+     (vim--wait-for key))
     ((member key '("/" "?")) (vim--search-prompt key))
     ((buffer-get 'vim-operator)
      (vim--operator-motion key (* (vim--number) (or (buffer-get 'vim-op-count) 1))))
@@ -1539,7 +1659,7 @@ area."
           ((member key '("*" "#")) (vim--search-word key count) (vim--clamp) (vim--reset))
           ((string= key ":") (vim--ex) (vim--reset))
           ((string= key "q")
-           (if vim-recording-register (vim--macro-stop) (buffer-put 'vim-pending "q")))
+           (if vim-recording-register (vim--macro-stop) (vim--wait-for "q")))
           ((member key '("C-d" "C-u" "C-f" "C-b"))
            (next-line (* count (if (member key '("C-u" "C-b")) -1 1)
                          (if (member key '("C-f" "C-b")) (max 1 (- frame-height 2))
@@ -1679,31 +1799,70 @@ names."
 ;; ---------------------------------------------------------------------------
 
 (make-mode 'vim-normal-map)
+(make-mode 'vim-continuation-map)
+(define-key 'vim-continuation-map "<char>" 'vim--key)
 (make-mode 'vim-insert-map)
 (make-mode 'vim-replace-map)
 (define-key 'vim-normal-map "<char>" 'vim--key)
 (define-key 'vim-insert-map "<char>" 'self-insert)
 (define-key 'vim-replace-map "<char>" 'vim--replace-key)
-;; Every printable ASCII key, so that no key types text in Normal state.
+;; The Normal character handler leaves printable prefixes free. Replace
+;; takes every printable key literally.
 (let ((keys " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"))
   (dotimes (i (length keys))
     (let* ((key (substring keys i (+ i 1))) (spelling (if (string= key " ") "<space>" key)))
-      (define-key 'vim-replace-map spelling (list 'vim--replace-key key))
-      (define-key 'vim-normal-map spelling (list 'vim--key key)))))
+      (define-key 'vim-replace-map spelling (list 'vim--replace-key key)))))
 (dolist (key '("<esc>" "<ret>" "<backspace>" "<left>" "<right>" "<up>" "<down>"
                "C-[" "C-g" "C-c" "C-r" "C-v" "C-w" "C-d" "C-u" "C-f" "C-b" "C-e" "C-y"))
-  (define-key 'vim-normal-map key (list 'vim--key key)))
+  (define-key 'vim-normal-map key (list 'vim--key key))
+  (define-key 'vim-continuation-map key (list 'vim--key key)))
 (dolist (key '("<esc>" "C-[" "C-c" "<backspace>" "C-h" "<ret>" "<left>" "<right>" "<up>" "<down>"))
   (define-key 'vim-replace-map key (list 'vim--replace-key key)))
 ;; Vim's other key for C-v; the global C-q would type text in Normal state.
 (define-key 'vim-normal-map "C-q" '(vim--key "C-v"))
+(define-key 'vim-continuation-map "C-q" '(vim--key "C-v"))
 ;; The keys made for moving and deleting, as the Vim keys that do the same.
 (dolist (pair '(("<home>" "0") ("<end>" "$") ("<delete>" "x") ("<prior>" "C-b") ("<next>" "C-f")))
-  (define-key 'vim-normal-map (car pair) (list 'vim--key (cadr pair))))
+  (define-key 'vim-normal-map (car pair) (list 'vim--key (cadr pair)))
+  (define-key 'vim-continuation-map (car pair) (list 'vim--key (cadr pair))))
 (dolist (key '("<esc>" "C-[" "C-c")) (define-key 'vim-insert-map key 'vim-normal-state))
 (define-key 'vim-insert-map "C-w" 'backward-kill-word)
 (define-key 'vim-insert-map "C-h" 'delete-backward-char)
 (define-key 'vim-insert-map "C-u" '(delete-region (vim--bol (point)) (point)))
+(make-keymap 'vim-leader-map)
+(defvar vim--installed-leader nil
+  "The path to detach when vim-leader-key changes.")
+(defun vim-set-leader (key)
+  "Put vim-leader-map under KEY in Normal and Visual state. nil detaches it.
+Use define-map-key to add commands, and define-prefix for submaps."
+  (unless (equal key vim--installed-leader)
+    (when key (define-mode-prefix 'vim-normal-map key 'vim-leader-map))
+    (when vim--installed-leader (define-mode-prefix 'vim-normal-map vim--installed-leader nil))
+    (setq vim--installed-leader key))
+  (setq vim-leader-key key))
+(vim-set-leader vim-leader-key)
+
+;; A sparse map lets the major mode keep Return, q, its prefixes and all
+;; its other actions. The forms delay looking up optional commands.
+(dolist (row '((vim-list-map next-line previous-line)
+               (vim-buffer-list-map next-line previous-line)
+               (vim-git-map git-next git-previous)
+               (vim-log-map git-next git-previous)
+               (vim-results-map spyglass-next spyglass-previous)
+               (vim-diff-map diff-hunk-next diff-hunk-prev)
+               (vim-theme-map (progn (next-line) (theme-list-preview))
+                              (progn (previous-line) (theme-list-preview)))
+               (vim-findings-map findings-list-next findings-list-previous)
+               (vim-compilation-map compilation-next compilation-previous)
+               (vim-dashboard-map spyglass-dashboard-next spyglass-dashboard-previous)))
+  (let ((map (car row)) (down (nth 1 row)) (up (nth 2 row)))
+    (make-mode map)
+    (define-key map "j" (if (symbolp down) (list down) down))
+    (define-key map "k" (if (symbolp up) (list up) up))))
+(define-key 'vim-buffer-list-map "J" '(buffer-list-jump))
+(define-key 'vim-git-map "K" '(git-discard))
+(define-key 'vim-diff-map "C-k" '(diff-hunk-kill))
+
 ;; Vim's own, which run only in the buffers where it is on.
 (add-hook 'vim-mode "minor-mode-hook" 'vim--toggled)
 (add-hook 'vim-mode "pre-command-hook" 'vim--pre-command)

@@ -111,10 +111,12 @@ pub const KEYMAP_PREFIXES_DOC: &str = "(keymap-prefixes NAME): Return the config
 primitive!(keymap_prefixes, args, _env, ctx, {
     exact_arity(args, 1)?;
     let name = args::name(args.first())?;
+    let active = ctx.keymap_modes();
     let mut prefixes: Vec<String> = ctx.modes(|modes| {
         modes
             .keymap_paths(&name)
             .iter()
+            .chain(modes.mode_paths(&active).flat_map(|paths| paths.get(&name)))
             .map(|keys| describe_keys(keys))
             .collect()
     });
@@ -134,7 +136,18 @@ pub const PREFIX_KEYMAPS_DOC: &str = "(prefix-keymaps KEYS): Return the named ke
 primitive!(prefix_keymaps, args, _env, ctx, {
     exact_arity(args, 1)?;
     let keys = super::keymaps::keymap_sequence(args.first())?;
-    let names = ctx.modes(|modes| modes.keymaps_for_prefix(&keys));
+    let active = ctx.keymap_modes();
+    let mut names = ctx.modes(|modes| {
+        let mut names = modes.keymaps_for_prefix(&keys);
+        names.extend(
+            modes
+                .mode_paths(&active)
+                .flat_map(|paths| paths.names_for(&keys)),
+        );
+        names
+    });
+    names.sort();
+    names.dedup();
     Ok(ELispExp::proper_list(
         names.into_iter().map(ELispExp::symbol).collect(),
     ))
