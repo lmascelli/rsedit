@@ -18,6 +18,9 @@ SYNOPSIS
     (window-configuration-ready-p)
 
     (make-floating-window BUFFER-NAME X Y WIDTH HEIGHT ... &key :role ...)
+    (window-rect &optional WINDOW)
+    (move-floating-window WINDOW X Y)
+    (resize-floating-window WINDOW WIDTH HEIGHT)
     (close-floating-window)
     (display-buffer-at-bottom BUFFER HEIGHT)
     (display-buffer-in-strip BUFFER HEIGHT)
@@ -102,6 +105,17 @@ FLOATING WINDOWS
     for, editing unless it is given, as for `buffer-create'. :border nil
     draws neither the border nor the title, for a module that draws a
     frame of its own: the window is then exactly the cells it asked for.
+    With :movable t the left button can drag the title row or, without
+    a border, the + at the upper right. The default is nil.
+
+    (window-rect) returns (X Y WIDTH HEIGHT) for the focused window.
+    Give it a tiled or floating window id to inspect another window.
+    Coordinates start at zero and count frame cells at every zoom.
+    The border is outside the rectangle. A missing window or one never
+    drawn gives nil. Move and resize return t for a float, even a fixed
+    one, and nil otherwise. The top stays in the window area and up to
+    four columns must remain visible.
+
     Floating windows stack, and close in the reverse order they opened. C-x o
     reaches them too, after the tiled ones; `count-windows' counts only
     the tiled ones. In the GUI, a buffer's text scale (see text-scale)

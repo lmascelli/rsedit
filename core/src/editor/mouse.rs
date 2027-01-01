@@ -235,7 +235,7 @@ impl<B: BufferTrait> EditorState<B> {
                 }));
                 (now != last).then(|| mouse_form("mouse-resize", &[(now - last) as f64]))
             }
-            None => None,
+            Some(MouseDrag::Anchor { .. }) | None => None,
         };
         let Some(form) = form else {
             return false;
@@ -292,6 +292,65 @@ impl<B: BufferTrait> EditorState<B> {
         }
     }
 
+    /// The front end has identified a handle. Only the editor moves its window.
+    pub fn anchor_drag(&self, event: crate::ui::AnchorDrag, env: &Arc<Env<EditorState<B>>>) -> bool {
+        use crate::ui::AnchorPhase::*;
+        let crate::ui::AnchorDrag { window, phase, column, row } = event;
+        let finished = phase == Start && self.finish_tracking(env);
+        self.windows_mut(|w| w.mouse_position = Some((column, row)));
+        let rect = self.windows(|w| w.floating().iter()
+            .find(|f| f.window.id == window && f.movable).map(|f| f.drawn_rect()));
+        if !mouse_mode(env) || self.modes(|m| m.dialog().is_some()) || rect.is_none() {
+            if matches!(self.mouse_drag(), Some(MouseDrag::Anchor { .. })) {
+                self.take_mouse_drag();
+            }
+            return false;
+        }
+        let rect = rect.unwrap();
+        self.note_input_activity();
+        if phase == Start {
+            self.set_mouse_drag(Some(MouseDrag::Anchor {
+                window, dx: column.saturating_sub(rect.x), dy: row.saturating_sub(rect.y),
+            }));
+            return finished;
+        }
+        let Some(MouseDrag::Anchor { window: id, dx, dy }) = self.mouse_drag() else {
+            return false;
+        };
+        if id != window { return false; }
+        if phase == End {
+            self.take_mouse_drag();
+            return false;
+        }
+        self.run_command_form(mouse_form("move-floating-window", &[
+            id.0 as f64, column.saturating_sub(dx) as f64, row.saturating_sub(dy) as f64,
+        ]), env);
+        true
+    }
+
+    pub(super) fn finish_tracking(&self, env: &Arc<Env<EditorState<B>>>) -> bool {
+        let at = self.windows(|w| w.mouse_position);
+        at.is_some_and(|at| self.track(at, true, true, env))
+    }
+
+    fn track(&self, at: (isize, isize), done: bool, changed: bool,
+        env: &Arc<Env<EditorState<B>>>) -> bool
+    {
+        if !done && !changed { return false; }
+        let Some(function) = self.modes_mut(|m| m.mouse_tracker.take()) else {
+            return false;
+        };
+        let args = [
+            ELispExp::number(at.0 as f64), ELispExp::number(at.1 as f64), ELispExp::boolean(done),
+        ];
+        match call_callable(&function, &args, env.clone(), self) {
+            Err(why) => self.log_diagnostic(&format!("mouse-track: {why:?}")),
+            Ok(_) if !done => self.modes_mut(|m| m.mouse_tracker = Some(function)),
+            Ok(_) => (),
+        }
+        true
+    }
+
     /// Acts on a mouse event from the host, and returns whether it did
     /// anything: a terminal reporting the mouse sends motion by the dozen a
     /// second, and the host redraws only for an event that changed something.
@@ -302,12 +361,27 @@ impl<B: BufferTrait> EditorState<B> {
     /// for it first, and what follows is for what they do not bind.
     pub fn handle_mouse_event(&self, event: MouseEvent, env: &Arc<Env<EditorState<B>>>) -> bool {
         self.note_input_activity();
+        let at = (event.column as isize, event.row as isize);
+        let finished = matches!(event.kind, MouseKind::Down(_)) && self.finish_tracking(env);
+        let changed = self.windows_mut(|w| w.mouse_position.replace(at) != Some(at));
+        if matches!(event.kind, MouseKind::Up(MouseButton::Left)) && self.finish_tracking(env) {
+            return true;
+        }
         // Asked here and not only where the terminal turns the mouse on, so
         // that the setting means the same to every host: a GUI that always
         // delivers the mouse obeys it too.
         if !mouse_mode(env) {
             return false;
         }
+        if event.kind == MouseKind::Drag(MouseButton::Left)
+            && self.track(at, false, changed, env)
+        {
+            return true;
+        }
+        self.dispatch_mouse(event, env) || finished
+    }
+
+    fn dispatch_mouse(&self, event: MouseEvent, env: &Arc<Env<EditorState<B>>>) -> bool {
         let (x, y) = (event.column as isize, event.row as isize);
 
         // A drag is answered before what is under the pointer is asked: a drag
@@ -335,11 +409,14 @@ impl<B: BufferTrait> EditorState<B> {
         let double = event.kind == MouseKind::Down(MouseButton::Left)
             && matches!(hit, Hit::Text { .. })
             && self.register_click(x, y) == ClickCount::Double;
-        if let Hit::Text {
-            window,
-            line,
-            column,
-        } = hit
+        let place = match &hit {
+            Hit::Text { window, line, column } => Some((*window, *line, *column)),
+            Hit::Floating { window } if matches!(event.kind, MouseKind::Down(_)) =>
+                self.windows(|w| w.position_in(*window, x, y))
+                    .map(|(line, column)| (*window, line, column)),
+            _ => None,
+        };
+        if let Some((window, line, column)) = place
             && let Some(mut code) = MouseKey::of(event.kind)
         {
             if double {

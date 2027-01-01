@@ -57,6 +57,63 @@ mod tests {
         let _ = ctx.snapshot(env, W, H);
     }
 
+    #[test]
+    fn floating_anchor_keeps_focus_and_stops_at_the_frame() {
+        use crate::{AnchorDrag, AnchorPhase::*};
+        let (ctx, env) = editor(20);
+        run(r#"(make-floating-window "fixed" 5 4 12 3)"#, &env, &ctx);
+        assert!(ctx.snapshot(&env, W, H).views.last().unwrap().anchor.is_none());
+        run(r#"(setq panel (make-floating-window "panel" 8 6 12 3 :movable t))"#, &env, &ctx);
+        let window = ctx.snapshot(&env, W, H).views.last().unwrap().anchor.unwrap();
+        assert!(matches!(ctx.hit_test(7, 5), Some(Hit::Floating { window: id }) if id == window));
+        ctx.set_focused_window_id(crate::WindowId(0));
+        let drag = |phase, column, row| ctx.anchor_drag(AnchorDrag { window, phase, column, row }, &env);
+        assert!(!drag(Move, 0, 0));
+        drag(Start, 10, 5);
+        assert!(drag(Move, -80, -40));
+        compose(&ctx, &env);
+        assert_eq!(run("(window-rect panel)", &env, &ctx), run("'(-8 1 12 3)", &env, &ctx));
+        drag(Move, 14, 7);
+        compose(&ctx, &env);
+        assert_eq!(run("(window-rect panel)", &env, &ctx), run("'(12 8 12 3)", &env, &ctx));
+        assert_eq!(ctx.get_focused_window_id(), crate::WindowId(0));
+        drag(End, 14, 7);
+        assert!(!drag(Move, 2, 2));
+        drag(Start, 14, 7);
+        run("(close-floating-window)", &env, &ctx);
+        assert!(!drag(Move, 5, 5));
+        assert!(run("(window-rect panel)", &env, &ctx).is_nil());
+    }
+
+    #[test]
+    fn a_dialog_prevents_an_anchor_drag() {
+        let (ctx, env) = editor(20);
+        run(r#"(make-floating-window "panel" 8 6 12 3 :movable t)"#, &env, &ctx);
+        let window = ctx.snapshot(&env, W, H).views.last().unwrap().anchor.unwrap();
+        run(r#"(y-or-n "Well?" (lambda () t) (lambda () nil))"#, &env, &ctx);
+        ctx.anchor_drag(crate::AnchorDrag {
+            window, phase: crate::AnchorPhase::Start, column: 8, row: 5,
+        }, &env);
+        assert!(ctx.mouse_drag().is_none());
+    }
+
+    #[test]
+    fn floating_geometry_round_trips_at_each_zoom() {
+        let (ctx, env) = editor(20);
+        ctx.set_capabilities(crate::Capabilities::default().with_scaled_text(true));
+        run(r#"(make-floating-window "panel" 14 8 17 5 :border nil)"#, &env, &ctx);
+        assert!(run("(window-rect)", &env, &ctx).is_nil());
+        for scale in [0, 2, -2] {
+            run(&format!("(set-buffer-text-scale {scale})"), &env, &ctx);
+            compose(&ctx, &env);
+            let before = run("(setq r (window-rect))", &env, &ctx);
+            run("(move-floating-window (selected-window) (nth 0 r) (nth 1 r))", &env, &ctx);
+            run("(resize-floating-window (selected-window) (nth 2 r) (nth 3 r))", &env, &ctx);
+            compose(&ctx, &env);
+            assert_eq!(run("(window-rect)", &env, &ctx), before);
+        }
+    }
+
     fn click(ctx: &Ctx, env: &Arc<Env<Ctx>>, column: u16, row: u16) {
         ctx.handle_mouse_event(
             MouseEvent {
@@ -474,6 +531,73 @@ mod tests {
     // ----------------------------------------------------------------
     // Dragging out a selection
     // ----------------------------------------------------------------
+
+    #[test]
+    fn mouse_tracking_replaces_selection_and_finishes_once() {
+        let (ctx, env) = editor(20);
+        assert!(run("(mouse-position)", &env, &ctx).is_nil());
+        assert!(eval_str("(mouse-track 'ignore)", &env, &ctx).is_err());
+        run(r#"(setq calls nil)
+               (define-key nil "C-<mouse-1>"
+                 (lambda ()
+                   (mouse-track (lambda (x y done)
+                     (setq calls (cons (list x y done) calls))))))"#, &env, &ctx);
+        let start = || press(&ctx, &env, "C-", MouseKind::Down(MouseButton::Left), (1, 2));
+        start();
+        assert_eq!(run("(mouse-position)", &env, &ctx), run("'(1 2)", &env, &ctx));
+        drag(&ctx, &env, 3, 4);
+        drag(&ctx, &env, 3, 4);
+        release(&ctx, &env, 3, 4);
+        assert_eq!(run("calls", &env, &ctx), run("'((3 4 t) (3 4 nil))", &env, &ctx));
+        assert!(ctx.mouse_drag().is_none());
+        start();
+        keys("C-g", &ctx, &env);
+        assert_eq!(run("(car calls)", &env, &ctx), run("'(1 2 t)", &env, &ctx));
+        start();
+        click(&ctx, &env, 4, 5);
+        assert_eq!(run("(length calls)", &env, &ctx), LispExp::number(4.));
+    }
+
+    #[test]
+    fn only_a_left_button_can_begin_tracking() {
+        let (ctx, env) = editor(20);
+        run(r#"(define-key nil "<mouse-3>" (lambda ()
+                 (mouse-track (lambda (x y done) (setq wrong t)))))"#, &env, &ctx);
+        press(&ctx, &env, "", MouseKind::Down(MouseButton::Right), (1, 1));
+        assert!(ctx.modes(|m| m.mouse_tracker.is_none()));
+    }
+
+    #[test]
+    fn a_tracking_error_ends_the_callback() {
+        let (ctx, env) = editor(20);
+        run(r#"(setq calls 0)
+               (define-key nil "<mouse-1>" (lambda ()
+                 (mouse-track (lambda (x y done)
+                   (setq calls (1+ calls)) (error "bad drag")))))"#, &env, &ctx);
+        click(&ctx, &env, 1, 1);
+        drag(&ctx, &env, 2, 1);
+        drag(&ctx, &env, 3, 1);
+        release(&ctx, &env, 4, 1);
+        assert_eq!(run("calls", &env, &ctx), LispExp::number(1.));
+    }
+
+    #[test]
+    fn only_a_mode_binding_receives_a_click_inside_a_float() {
+        let (ctx, env) = editor(20);
+        run(r#"(setq found nil)
+               (make-mode 'panel-mode)
+               (setq panel (make-floating-window "panel" 3 2 20 5 :mode 'panel-mode))
+               (insert "first\nsecond")
+               (define-key nil "<mouse-1>" (lambda () (setq found 'global)))
+               (defun panel-click (w l c) (setq found (list w l c)))
+               (register-command 'panel-click '("e"))
+               (define-key 'panel-mode "C-<mouse-1>" 'panel-click)"#, &env, &ctx);
+        compose(&ctx, &env);
+        click(&ctx, &env, 5, 3);
+        assert!(run("found", &env, &ctx).is_nil());
+        press(&ctx, &env, "C-", MouseKind::Down(MouseButton::Left), (5, 3));
+        assert_eq!(run("found", &env, &ctx), run("(list panel 1 2)", &env, &ctx));
+    }
 
     fn drag(ctx: &Ctx, env: &Arc<Env<Ctx>>, column: u16, row: u16) {
         ctx.handle_mouse_event(

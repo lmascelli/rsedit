@@ -359,6 +359,7 @@ fn app() -> EditorApp<Local<'static, GapBuffer>> {
         fallbacks: Vec::new(),
         size: (100, 32),
         preedit: String::new(),
+        anchors: Default::default(),
         dragging: false,
         wheel: 0.,
         pending: false,
@@ -1596,4 +1597,24 @@ fn gui_draws_symbols_with_no_font_of_the_system() {
     };
     let without = context(egui::FontDefinitions::default());
     assert_eq!(cell(&ctx), cell(&without));
+}
+
+#[test]
+fn floating_anchor_keeps_the_mouse_above_the_grid() {
+    let mut app = app();
+    expression(&app.core, r#"(progn (setq mouse-mode t)
+        (make-floating-window "panel" 4 5 10 3 :movable t))"#);
+    app.anchors.update(&frame(&app.core).views);
+    let at = |x: f32, y: f32| Pos2::new(8. * x + 4., 20. * y + 10.);
+    let button = |pressed, pos| egui::Event::PointerButton {
+        pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+    };
+    input(&mut app, vec![
+        button(true, at(7., 4.)),
+        egui::Event::PointerMoved(at(12., -2.)),
+        button(false, at(12., -2.)),
+        egui::Event::PointerMoved(at(1., 1.)),
+    ], egui::Modifiers::NONE);
+    let rect = frame(&app.core).views.last().unwrap().rect;
+    assert_eq!((rect.x, rect.y), (9, 1));
 }

@@ -262,6 +262,8 @@ impl<B: BufferTrait> EditorState<B> {
                     width,
                     height,
                 },
+                movable: false,
+                placement: None,
                 has_border: border,
                 title,
                 previous_focused_window_id,

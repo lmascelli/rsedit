@@ -6984,6 +6984,10 @@ Gli altri strumenti:
 
 == Finestre <finestre>
 
+Il bordo occupa una cella fuori dal contenuto. Anche questa cornice
+appartiene alla flottante in `hit_test`, nell'ordine inverso del disegno.
+`window-rect` legge il rettangolo del contenuto dell'ultimo frame.
+
 Le finestre affiancate formano un albero (`LayoutNode`): una foglia è una
 `Window` (id, nome del buffer, scorrimento orizzontale e verticale, punto
 proprio quando non ha il focus, larghezza del margine), un nodo interno è una
@@ -7362,6 +7366,9 @@ decide quando aprire il file. `resolve-file-views` aggiorna le viste
 rimaste in attesa, comprese quelle nelle schede nascoste.
 
 === La barra <barra-tab>
+
+Una presa già avvenuta su una flottante ha precedenza sulla barra.
+Le coordinate della riga sopra il frame diventano negative.
 
 La barra delle tab è dei front-end, come la barra dei menu (@menu): il nucleo
 dice quali tab ci sono e che cosa dice ognuna, e ogni front-end la mette dove
@@ -8492,6 +8499,10 @@ una famiglia.
 
 == Il front-end e le sue capacità <front-end>
 
+Per una flottante aperta con `:movable t`, `RenderableWindowView.anchor`
+porta l'id. In `src/anchor.rs` i due front-end usano la stessa geometria per
+il segno e la presa. Vale la prima superficie incontrata dall'alto.
+
 `Backend` è ciò che un front-end chiede all'editor (@remoto-schermo);
 `FrontEnd` è ciò che l'editor deve sapere del front-end e ciò che può
 chiedergli, e le chiamate che avviano l'editor su di lui. I due trait stanno
@@ -8609,6 +8620,11 @@ visto da fuori del nucleo, `client_tests` in una sessione e i test della
 finestra per il comando che va a egui.
 
 == La scala del testo <zoom>
+
+Una posizione o misura esplicita conserva in `placement` il rettangolo
+in celle del frame e la scala di quel momento. Al prossimo disegno
+`float_rect` usa il rapporto fra le scale. Ripassare le misure disegnate
+lascia intatto il centro anche quando la divisione arrotonderebbe.
 
 Come in Emacs con `C-x C-+`, il testo di un buffer si può disegnare più
 grande o più piccolo di quello del frame, in ogni finestra che lo mostra. La
@@ -8732,6 +8748,20 @@ cella della sua misura e che Ctrl con + non ne cambia la misura, e quelli
 del server che la scala segue i client attaccati.
 
 == Il mouse <mouse>
+
+Il pulsante sinistro sulla riga del titolo o sulla maniglia di una
+flottante senza bordo apre una presa. `Backend::anchor_drag` riceve
+`Start`, `Move` ed `End` con coordinate assolute. Il nucleo conserva la
+distanza dall'angolo e chiama `move-floating-window` senza cambiare focus.
+Una domanda impedisce la presa. Il cambio di tab e la chiusura la annullano.
+
+Il comando di un clic sinistro può prendere il posto della selezione
+con `mouse-track`. `Windows` ricorda la cella per `mouse-position`.
+`Modes` custodisce la funzione Lisp, estratta prima della chiamata per
+non tenere il lock. Il rilascio, un altro clic o C-g la chiamano una volta
+con `t`. Un errore viene registrato e interrompe la presa. Nel testo delle
+flottanti valgono solo le associazioni dei modi del buffer. La posizione
+di `e` usa le righe composte, anche con testo in scala.
 
 Con `mouse-mode` attivo la TUI chiede al terminale di riportare il mouse.
 Mentre una domanda ha i suoi pulsanti sullo schermo il mouse è suo
@@ -8936,6 +8966,11 @@ egui, come dice @gui.
   menu: la barra perderebbe e ritroverebbe i menu del buffer a ogni `M-x`.
 
 == Le decisioni <decisioni-frame>
+
+Il front-end decide dove si prende una finestra perché ne disegna il
+bordo. Il nucleo decide dove può andare. Le coordinate assolute evitano
+lo scarto al ritorno da un limite. Sul filo `Input::Anchor` conserva
+l'ordine rispetto a tasti e clic (protocollo 12).
 
 + *Una fotografia sola, presa tutta insieme.* I lavori, i thread dei comandi
   di shell e quelli di `spawn` cambiano lo stato mentre il front-end disegna:
@@ -18695,6 +18730,11 @@ cargo test -p rsedit_core --lib
 ```
 
 == Un nuovo front-end
+
+Per le viste con `anchor` scegli una zona visibile, contrassegnala e
+verifica le coperture prima della presa. Con il mouse attivo invia
+`AnchorDrag` anche fuori dal frame fino al rilascio, prima di consultare
+le barre. Sottrai le barre senza troncare le coordinate negative.
 
 Un front-end deve: dichiarare con `set_capabilities` ciò che sa disegnare,
 prima della prima fotografia (@capacita); tradurre gli eventi nei tipi di

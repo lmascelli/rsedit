@@ -176,6 +176,7 @@ mod tests {
         let (old, _state, _env) = editor_snapshot();
         let mut new = old.clone();
         let view = &mut new.views[0];
+        view.anchor = Some(crate::WindowId(23));
         view.cursor_shape = Some(CursorShape::Bar);
         let underlines = [
             UnderlineStyle::Single,
@@ -327,6 +328,11 @@ mod tests {
     #[test]
     fn every_input_comes_back_as_it_went() {
         let mut inputs = Vec::new();
+        for phase in [crate::AnchorPhase::Start, crate::AnchorPhase::Move, crate::AnchorPhase::End] {
+            inputs.push(Input::Anchor(crate::AnchorDrag {
+                phase, window: crate::WindowId(8), column: -40, row: 25,
+            }));
+        }
         let codes = [
             KeyCode::None,
             KeyCode::Char('a'),

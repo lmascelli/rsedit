@@ -229,10 +229,38 @@ primitive!(mouse_resize, args, env, ctx, {
     })
 });
 
+primitive!(mouse_position, args, _env, ctx, {
+    if !args.is_empty() {
+        return Err(EvalError::WrongNumberOfArguments { expected: 0, got: args.len() });
+    }
+    Ok(match ctx.windows(|w| w.mouse_position) {
+        Some((x, y)) => ELispExp::proper_list(vec![
+            ELispExp::number(x as f64), ELispExp::number(y as f64),
+        ]),
+        None => ELispExp::nil(),
+    })
+});
+
+primitive!(mouse_track, args, _env, ctx, {
+    if args.len() != 1 {
+        return Err(EvalError::WrongNumberOfArguments { expected: 1, got: args.len() });
+    }
+    if !ctx.windows(|w| w.left_command && w.click().is_some()) {
+        return Err(EvalError::RuntimeMessage("mouse-track needs a left click".into()));
+    }
+    ctx.windows_mut(|w| w.set_drag(None));
+    ctx.modes_mut(|m| m.mouse_tracker = Some(args[0].clone()));
+    Ok(ELispExp::boolean(true))
+});
+
 /// Registers the primitives of the mouse: clicks, drags and the wheel.
 ///
 /// Called by [`super::install_primitives`].
 pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
+    into.function("mouse-position", mouse_position,
+        "(mouse-position): Return the last mouse cell (X Y) in the frame, or nil before the first event.");
+    into.function("mouse-track", mouse_track,
+        "(mouse-track FUNCTION): From a left click command, call FUNCTION with X Y DONE on motion and release. DONE is t on release or cancellation.");
     // Commands, as keys are: each click is one undo step and runs the
     // `post-command-hook'.
     into.command(

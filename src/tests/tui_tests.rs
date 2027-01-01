@@ -1849,6 +1849,7 @@ fn frame_with_gutter(mode_line: Option<&str>) -> String {
     };
     let snapshot = FrameSnapshot {
         views: vec![rsedit_core::RenderableWindowView {
+            anchor: None,
             rect: Rect {
                 x: 4,
                 y: 0,
@@ -2159,4 +2160,23 @@ fn a_screen_of_another_size_is_drawn_whole() {
         placements(&again).iter().any(|&(_, y)| y == ROWS - 1),
         "down to its last row: {again:?}"
     );
+}
+
+#[test]
+fn floating_handle_is_drawn_where_it_takes_the_mouse() {
+    use rsedit_core::{AnchorPhase::*, WindowId};
+    let (state, env) = editor();
+    let mut frame = state.snapshot(&env, 80, 24);
+    frame.views.push(rsedit_core::RenderableWindowView {
+        rect: Rect { x: 2, y: 3, width: 10, height: 2 },
+        anchor: Some(WindowId(9)), ..Default::default()
+    });
+    let mut out = Vec::new();
+    render_to(&mut out, &frame, TrueColor).unwrap();
+    assert!(String::from_utf8(out).unwrap().contains("\x1b[4;12H+"));
+    let mut anchors = crate::anchor::Anchors::default();
+    anchors.update(&frame.views);
+    assert!(anchors.event(Start, 11, 3, true).is_some());
+    assert_eq!(anchors.event(Move, 2, -1, false).unwrap().window, WindowId(9));
+    assert!(anchors.event(End, 2, -2, false).is_some());
 }

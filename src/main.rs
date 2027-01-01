@@ -5,6 +5,7 @@
 //! runs to one.
 //!
 //! Design: `doc/architettura-editor.typ, <ciclo-vita>`.
+mod anchor;
 mod client;
 mod gui;
 #[cfg(unix)]

@@ -159,6 +159,7 @@ impl DialogLayout {
                 .map(|button| (button.cell + 2, button.row)),
             lines: self.lines.clone(),
             highlights,
+            anchor: None,
             has_border: true,
             ..Default::default()
         }

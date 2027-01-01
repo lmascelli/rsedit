@@ -280,6 +280,7 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
     // next frame is drawn whole.
     let mut on_screen: Option<Screen> = None;
     let (cols, rows) = terminal::size()?;
+    let mut anchors = crate::anchor::Anchors::default();
     let mut frame = editor.snapshot(cols as usize, rows.saturating_sub(top) as usize);
 
     while editor.is_running() {
@@ -434,6 +435,34 @@ pub fn tui_main(editor: &impl Backend) -> Result<(), Box<dyn std::error::Error>>
 
             Event::Mouse(mouse_event) => {
                 let (x, y) = (mouse_event.column as usize, mouse_event.row as usize);
+                use rsedit_core::AnchorPhase::*;
+                let phase = match mouse_event.kind {
+                    CrossMouseKind::Down(CrossMouseButton::Left) => Some(Start),
+                    CrossMouseKind::Drag(CrossMouseButton::Left) => Some(Move),
+                    CrossMouseKind::Up(CrossMouseButton::Left) => Some(End),
+                    _ => None,
+                };
+                if phase == Some(Start) {
+                    anchors.update(&frame.views);
+                }
+                if let Some(event) = phase.and_then(|phase| anchors.event(
+                    phase, x as isize, y as isize - top as isize,
+                    menus.is_none() && mouse_event.row >= top && editor.mouse_mode(),
+                )) {
+                    dirty |= editor.anchor_drag(event);
+                    forced |= dirty;
+                    continue;
+                }
+                // A text press may have installed a Lisp tracker. Its release
+                // must reach the editor even over a bar.
+                if menus.is_none() && mouse_event.row < top && matches!(phase, Some(Move | End)) {
+                    let mut moved = mouse_event;
+                    moved.row = 0;
+                    if let Some(event) = translate_mouse(moved) {
+                        dirty |= editor.handle_mouse_event(event);
+                    }
+                    continue;
+                }
                 if let Some(open) = menus.as_mut() {
                     // The menus have the mouse while they are open: a press
                     // chooses or closes, a move selects what it is over.

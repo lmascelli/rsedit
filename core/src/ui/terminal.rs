@@ -144,6 +144,7 @@ pub(crate) fn terminal_view<B: BufferTrait>(
         mode_line,
         mode_line_spans,
         highlights,
+        anchor: None,
         has_border: false,
         gutter: Vec::new(),
         gutter_width: 0,

@@ -45,6 +45,7 @@ pub trait Backend {
     fn focus_changed(&self, focused: bool);
     /// Returns whether a frame is owed now for EVENT.
     fn handle_mouse_event(&self, event: MouseEvent) -> bool;
+    fn anchor_drag(&self, event: crate::ui::AnchorDrag) -> bool;
     /// Returns the menu bar, resolved now.
     fn menu_bar(&self) -> Menu;
     fn run_menu_item(&self, id: MenuItemId);
@@ -170,6 +171,10 @@ impl<B: BufferTrait> Backend for Local<'_, B> {
 
     fn focus_changed(&self, focused: bool) {
         self.state.focus_changed(focused, &self.env);
+    }
+
+    fn anchor_drag(&self, event: crate::ui::AnchorDrag) -> bool {
+        self.state.anchor_drag(event, &self.env)
     }
 
     fn handle_mouse_event(&self, event: MouseEvent) -> bool {

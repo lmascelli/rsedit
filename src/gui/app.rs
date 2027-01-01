@@ -86,6 +86,7 @@ pub(super) struct EditorApp<K: Backend> {
     /// committed.
     pub(super) preedit: String,
     /// Whether the left button went down in the editor and is still down.
+    pub(super) anchors: crate::anchor::Anchors,
     pub(super) dragging: bool,
     /// The wheel's motion, in lines, not yet turned into a scroll.
     pub(super) wheel: f32,
@@ -161,6 +162,7 @@ impl<K: Backend> EditorApp<K> {
             fallbacks,
             size: (0, 0),
             preedit: String::new(),
+            anchors: Default::default(),
             dragging: false,
             wheel: 0.,
             pending: false,
@@ -257,6 +259,7 @@ impl<K: Backend> EditorApp<K> {
     /// Takes from SNAPSHOT, a frame of GRID in AREA, what it says of the
     /// menus: the labels of the bar, and a menu to open.
     pub(super) fn take_menus(&mut self, snapshot: &FrameSnapshot, grid: Grid, area: Rect) {
+        self.anchors.update(&snapshot.views);
         self.bar_labels.clone_from(&snapshot.menu_bar);
         if let Some(request) = snapshot.menu.clone() {
             let cursor = snapshot.focused_view().and_then(|view| {
@@ -388,6 +391,26 @@ impl<K: Backend> EditorApp<K> {
         for (at, event) in events.iter().enumerate() {
             if !self.core.is_running() {
                 break;
+            }
+            use rsedit_core::AnchorPhase::*;
+            let motion = match event {
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. } =>
+                    Some((if *pressed { Start } else { End }, *pos)),
+                egui::Event::PointerMoved(pos) => Some((Move, *pos)),
+                egui::Event::WindowFocused(false) => Some((End, area.min)),
+                _ => None,
+            };
+            if let Some((phase, pos)) = motion {
+                let offset = (pos - grid.origin) / grid.cell;
+                let available = phase == Start && area.contains(pos)
+                    && self.popup.is_none() && self.bar_menu.is_none() && self.core.mouse_mode();
+                if let Some(drag) = self.anchors.event(phase, offset.x.floor() as isize,
+                    offset.y.floor() as isize, available)
+                {
+                    self.dragging = false;
+                    self.core.anchor_drag(drag);
+                    continue;
+                }
             }
             // An open menu has the keyboard and the buttons: egui closes it on
             // Escape or a click elsewhere, and neither reaches the buffer
@@ -765,6 +788,10 @@ impl<K: Backend> eframe::App for EditorApp<K> {
                                 cursor_rect: caret,
                             })
                         });
+                    }
+                    if let Some((x, y)) = crate::anchor::Surface::new(view).mark() {
+                        painter.rect_filled(grid.rect(x, y, 1, 1), 0., background);
+                        super::paint::label(&painter, grid.at(x, y), "+", &font, default, default, theme);
                     }
                 }
                 // The echo area's rows, as the editor cut them, at the bottom;

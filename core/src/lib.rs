@@ -202,10 +202,10 @@ pub use crate::{
     },
     shipped_data::restore_data,
     ui::{
-        Capabilities, Color, CursorShape, Face, FontFamily, FrameSnapshot, GutterCell, Highlight,
+        AnchorDrag, AnchorPhase, Capabilities, Color, CursorShape, Face, FontFamily, FrameSnapshot, GutterCell, Highlight,
         MAX_FONT_SIZE, MENU_SEPARATOR, MIN_FONT_SIZE, Menu, MenuItem, MenuItemId, MenuKind,
         MenuRequest, ModeLineSpan, NAMED_COLORS, Rect, RenderableWindowView, Separator, Style,
-        TabBar, TabBarAction, TabBarFaces, TabId, TabLabel, Theme, UnderlineStyle, WindowFont,
+        TabBar, TabBarAction, TabBarFaces, TabId, TabLabel, WindowId, Theme, UnderlineStyle, WindowFont,
         XTERM_COLORS, is_menu_separator, provide_fonts, width,
     },
     wire::{

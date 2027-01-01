@@ -71,7 +71,7 @@ pub use window_font::{
 };
 pub(crate) use windows::split_rects;
 pub use windows::{
-    Division, FloatingWindow, Focus, LayoutNode, Orientation, Prompt, Rect, Side, SplitPath,
+    AnchorDrag, AnchorPhase, Division, FloatingWindow, Focus, LayoutNode, Orientation, Prompt, Rect, Side, SplitPath,
     ScrollGroup, Window, WindowId, WindowRows,
 };
 // For the tests, which check the layout against it.

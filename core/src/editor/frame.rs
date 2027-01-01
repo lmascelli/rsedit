@@ -335,12 +335,22 @@ impl<B: BufferTrait> EditorState<B> {
                     // the tiled windows' rectangle, and composed on a grid of
                     // its own cells, cut where the frame cut it.
                     let scale = window_scale(&float.window, buffers, settings);
-                    let rect = float_rect(float.rect, scale, tiled, float.has_border);
-                    let grid = Rect {
-                        width: scaled_cells(rect.width, scale).min(float.rect.width),
-                        height: scaled_cells(rect.height, scale).min(float.rect.height),
+                    let (asked, base) = float.placement.unwrap_or((float.rect, 1.0));
+                    let rect = float_rect(asked, scale / base, tiled, float.has_border);
+                    let rect = if float.placement.is_some() {
+                        float.constrain(rect, tiled)
+                    } else {
+                        rect
+                    };
+                    let mut grid = Rect {
+                        width: scaled_cells(rect.width, scale),
+                        height: scaled_cells(rect.height, scale),
                         ..rect
                     };
+                    if float.placement.is_none() {
+                        grid.width = grid.width.min(float.rect.width);
+                        grid.height = grid.height.min(float.rect.height);
+                    }
                     // Where the mouse finds it, until the next frame.
                     float.window.rect = rect;
                     float.window.scale = scale;
@@ -349,6 +359,18 @@ impl<B: BufferTrait> EditorState<B> {
                     // a tiled window's are, since a prompt can carry virtual
                     // text as a file can.
                     let layout = compose_layout(&float.window, &grid, buffers, &tabs);
+                    float.window.text_height = grid.height;
+                    float.window.text_frame_rows = rect.height;
+                    if let Some(buf) = buffers.handle(&float.window.buffer_name) {
+                        let buf = buf.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        float.window.rows = Some(crate::ui::WindowRows {
+                            row: float.window.top().row,
+                            layout: layout.clone(),
+                            width: grid.width,
+                            tab_width: tabs.of(&buf.current_mode),
+                            version: buf.version,
+                        });
+                    }
                     let scroll_x = if layout.is_wrapped() {
                         0
                     } else {
@@ -399,6 +421,7 @@ impl<B: BufferTrait> EditorState<B> {
                         // line would say it again.
                         mode_line: None,
                         mode_line_spans: Vec::new(),
+                        anchor: float.movable.then_some(float.window.id),
                         has_border: float.has_border,
                         // No gutter on a float: a prompt or a strip of choices
                         // is a few rows read and dismissed, whose numbers say

@@ -386,6 +386,10 @@ pub(crate) fn draw_frame<W: Write>(
         // `Print`.
         draw_highlights(out, view, &frame.theme, &base, depth, clip)?;
 
+        if let Some((x, y)) = crate::anchor::Surface::new(view).mark() {
+            draw_clipped_row(out, x, y, "+", clip)?;
+        }
+
         // The status line, on the row below the rectangle.
         if let Some(mode_line) = &view.mode_line {
             let face = if view.is_focused {

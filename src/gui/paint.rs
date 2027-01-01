@@ -98,7 +98,7 @@ pub(super) fn colors(style: Style, default: Style, theme: &Theme) -> (Color32, C
 
 /// Draws TEXT at AT in STYLE; bold is the text drawn twice, a little apart.
 /// Blinking text is drawn steady.
-fn label(
+pub(super) fn label(
     painter: &egui::Painter,
     at: Pos2,
     text: &str,

@@ -67,6 +67,7 @@ pub enum Hit {
 /// decides what the events after it mean, wherever the pointer has gone since.
 #[derive(Clone, Debug)]
 pub enum MouseDrag {
+    Anchor { window: WindowId, dx: isize, dy: isize },
     /// Extending a selection inside one window. `at` is where the pointer
     /// was last seen, in frame cells: a pointer held still outside the window
     /// sends no events, and the drag keeps scrolling from there.
@@ -241,6 +242,8 @@ pub struct Windows {
     last_click: Option<(Instant, isize, isize)>,
     /// Where the pointer is, while a command a key of the mouse runs begins.
     click: Option<Click>,
+    pub(crate) mouse_position: Option<(isize, isize)>,
+    pub(crate) left_command: bool,
 }
 
 impl Default for Windows {
@@ -255,6 +258,8 @@ impl Default for Windows {
             drag: None,
             last_click: None,
             click: None,
+            mouse_position: None,
+            left_command: false,
         }
     }
 }
@@ -749,7 +754,7 @@ impl Windows {
             .floating
             .iter()
             .rev()
-            .find(|float| float.drawn_rect().contains(x, y))
+            .find(|float| float.covers(x, y))
         {
             return Some(Hit::Floating {
                 window: float.window.id,
@@ -778,7 +783,10 @@ impl Windows {
     /// shows: this answers a drag, and a drag past an edge selects to the
     /// edge. Scrolling after the pointer is [`Windows::drag_scroll_step`]'s.
     pub fn position_in(&self, window: WindowId, x: isize, y: isize) -> Option<(usize, usize)> {
-        let win = self.root.window(window)?;
+        let win = self.root.window(window).or_else(|| {
+            self.floating.iter().find(|f| f.window.id == window && f.drawn_rect().contains(x, y))
+                .map(|f| &f.window)
+        })?;
         Some(text_position(win, text_row(win, y), text_column(win, x)))
     }
 

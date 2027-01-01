@@ -146,6 +146,8 @@ pub struct Modes<B: BufferTrait> {
     /// A keymap consulted before every other, for as long as it is
     /// installed: see [`TransientKeymap`].
     transient: Option<TransientKeymap<B>>,
+    /// Taken out before invoking Lisp so a callback never runs under the lock.
+    pub(crate) mouse_tracker: Option<ELispExp<B>>,
     /// Where the last frame drew the buttons of the transient keymap, for the
     /// mouse to find: `None` until a frame has, so that no click presses a
     /// button nobody has seen.
@@ -185,6 +187,7 @@ impl<B: BufferTrait> Modes<B> {
             completion_priorities: Vec::new(),
             auto_modes: Vec::new(),
             transient: None,
+            mouse_tracker: None,
             dialog_drawn: None,
             repeat_keys: HashMap::new(),
             global_hooks: HashMap::new(),

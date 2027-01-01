@@ -2,6 +2,8 @@ NAME
     mouse - clicking, dragging and the wheel
 
 SYNOPSIS
+    (mouse-position)
+    (mouse-track FUNCTION)
     (mouse-mode-toggle)
     (mouse-set-point WINDOW LINE COLUMN)
     (mouse-select-word WINDOW LINE COLUMN)
@@ -129,16 +131,39 @@ THE WHEEL IN A MODE OF YOUR OWN
     up. Neither the focus nor the current buffer changes. The modes are
     asked in the order they are for the double click.
 
+MOVING A FLOATING WINDOW
+    With :movable t, drag the top border, including the title, with the
+    left button. Without a border, drag the + at the upper right. Keep
+    dragging across the bars and release anywhere. Focus stays put.
+
+TRACKING A DRAG
+    (mouse-position) returns (X Y) in frame cells, starting at zero, or
+    nil before the first event. A command bound to a left click, with or
+    without modifiers, can call (mouse-track FUNCTION) instead of selecting
+    text. FUNCTION receives X, Y and nil on each change of cell and X, Y
+    and t on release. C-g or another press ends the drag at its last cell.
+    An error ends tracking and goes to the log.
+
 LIMITS
-    A click in a floating window does nothing, but on a button of a
-    question, nor does the wheel over one whose mode has no
-    `wheel-command'; nor does the middle button off the tab bar where it is
-    not bound, nor a click past the tab bar's labels. Only the text of a
-    window asks the keymaps: a border, a status line, a floating window and
-    the bars do not. A drag and the release of a button have no name to
-    bind.
+    In the text of a floating window only bindings of the buffer's modes
+    apply. Its border shields the window behind it. The wheel still uses
+    the mode's wheel-command. A question takes clicks on its buttons.
+    Bars and borders have no text keymap. Motion and release have no key
+    names. Calling mouse-track outside a left click command is an error.
 
 EXAMPLES
+    Resize a floating panel from a Ctrl-click in its buffer:
+
+        (defcommand my-panel-resize (window line column) ("e")
+          "Resize the panel with the mouse."
+          (let ((rect (window-rect window)))
+            (mouse-track
+              (lambda (x y done)
+                (resize-floating-window window
+                  (max 10 (- x (nth 0 rect)))
+                  (max 3 (- y (nth 1 rect))))))))
+        (define-key 'my-panel-mode "C-<mouse-1>" 'my-panel-resize)
+
     Leave the mouse to the terminal, from the start:
 
         (setq mouse-mode nil)

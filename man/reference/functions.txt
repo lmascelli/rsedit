@@ -2199,6 +2199,12 @@ WORKSPACE
 
     On the `mouse' page:
 
+        (mouse-position)
+            Return the last mouse cell (X Y) in the frame, or nil before the
+            first event.
+        (mouse-track FUNCTION)
+            From a left click command, call FUNCTION with X Y DONE on motion
+            and release.
         (mouse-mode-toggle)                                                M-x
             Turn `mouse-mode' on or off, say which, and return t when it is
             now on.
@@ -4361,6 +4367,13 @@ LISP
             default, open it in a bordered window floating at column X and row
             Y, WIDTH by HEIGHT, with TITLE on its border, give it the focus,
             and return its id.
+        (window-rect &optional WINDOW)
+            Return (X Y WIDTH HEIGHT) in frame cells, excluding the border, or
+            nil until drawn.
+        (move-floating-window WINDOW X Y)
+            Move the content to frame cell X Y.
+        (resize-floating-window WINDOW WIDTH HEIGHT)
+            Set the size in frame cells.
         (close-floating-window)
             Close the newest floating window and give the focus back to the
             window that had it before; do nothing when there is none.

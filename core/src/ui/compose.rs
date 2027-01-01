@@ -129,6 +129,7 @@ pub struct SpotMarks {
 /// [`Self::text_size`] fit in the rectangle.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderableWindowView {
+    pub anchor: Option<crate::ui::WindowId>,
     /// Where the text goes, in the frame's cells: the status line, the
     /// border and the gutter are drawn around it.
     pub rect: Rect,
@@ -178,6 +179,7 @@ impl Default for RenderableWindowView {
             mode_line: None,
             mode_line_spans: Vec::new(),
             highlights: Vec::new(),
+            anchor: None,
             has_border: false,
             gutter: Vec::new(),
             gutter_width: 0,
@@ -636,6 +638,7 @@ impl TextWindow<'_> {
             highlights,
             mode_line,
             mode_line_spans,
+            anchor: None,
             has_border: false,
             gutter: gutter_cells,
             gutter_width: gutter_frame_width,

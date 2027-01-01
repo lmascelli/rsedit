@@ -242,6 +242,7 @@ fn read_view(r: &mut Reader) -> Result<RenderableWindowView, WireError> {
 fn write_view_head(w: &mut Writer, view: &RenderableWindowView) {
     // Every field named, as in `write_head`.
     let RenderableWindowView {
+        anchor,
         rect,
         buffer_name,
         title,
@@ -257,6 +258,7 @@ fn write_view_head(w: &mut Writer, view: &RenderableWindowView) {
         gutter_width,
         scale,
     } = view;
+    write_option(w, anchor.as_ref(), |w, id| { w.count(id.0); });
     write_rect(w, rect);
     w.text(buffer_name);
     write_option(w, title.as_ref(), |w, title| {
@@ -284,6 +286,7 @@ fn write_view_head(w: &mut Writer, view: &RenderableWindowView) {
 
 fn read_view_head(r: &mut Reader) -> Result<RenderableWindowView, WireError> {
     let mut view = RenderableWindowView {
+        anchor: read_option(r, |r| Ok(crate::ui::WindowId(read_size(r)?)))?,
         rect: read_rect(r)?,
         buffer_name: r.text()?,
         title: read_option(r, Reader::text)?,

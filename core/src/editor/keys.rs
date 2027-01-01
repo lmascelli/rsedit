@@ -619,6 +619,9 @@ impl<B: BufferTrait> EditorState<B> {
     /// used up, even when it runs nothing.
     pub fn handle_key_event(&self, event: KeyEvent, env: &Arc<Env<EditorState<B>>>) {
         self.note_input_activity();
+        if event.modifiers.ctrl && event.code == KeyCode::Char('g') {
+            self.finish_tracking(env);
+        }
         // A password that has expired is overwritten at the next key, rather
         // than kept until the cache is next looked at.
         self.passwords_mut(|cache| {
@@ -810,6 +813,21 @@ impl<B: BufferTrait> EditorState<B> {
             modifiers: key.modifiers,
         };
         let again = (key.code == KeyCode::Mouse(MouseKey::Double)).then_some(single);
+        if self.windows(|w| w.floating().iter().any(|f| f.window.id.0 == click.window)) {
+            use crate::managers::BindingSource;
+            let modes: Vec<_> = names.iter().map(String::as_str).collect();
+            for candidate in std::iter::once(key.clone()).chain(again) {
+                let mut keys = pending.clone();
+                keys.push(candidate.clone());
+                if let Some(binding) = self.modes(|m| m.binding_below_transient(&modes, &keys))
+                    && matches!(binding.source, BindingSource::Mode | BindingSource::Minor)
+                {
+                    if !pending.is_empty() { self.abandon_pending_input(); }
+                    return Some(MouseBinding::Run(binding.target, candidate));
+                }
+            }
+            return None;
+        }
         let bound = std::iter::once(key.clone()).chain(again).find(|key| {
             let mut keys = pending.clone();
             keys.push(key.clone());
@@ -883,9 +901,11 @@ impl<B: BufferTrait> EditorState<B> {
             self.run_command_form(mouse_form("mouse-set-point", &click.values()), env);
             self.set_prefix_argument(argument);
         }
+        self.windows_mut(|w| w.left_command = button == Some(MouseButton::Left));
         self.set_click(Some(click));
         self.run_binding(ast, key, env);
         self.set_click(None);
+        self.windows_mut(|w| w.left_command = false);
         self.end_replace_left_behind();
     }
 

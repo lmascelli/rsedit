@@ -370,6 +370,9 @@ impl Listening {
                     state.handle_paste(text, &env);
                     dirty = true;
                 }
+                FromClient::Input(Input::Anchor(event)) => {
+                    dirty |= state.anchor_drag(event, &env);
+                }
                 FromClient::Input(Input::Mouse(event)) => {
                     // A snapshot only for a mouse event the editor acted on.
                     if state.handle_mouse_event(event, &env) {

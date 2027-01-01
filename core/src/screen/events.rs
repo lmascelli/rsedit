@@ -13,6 +13,7 @@ pub enum Input {
     /// Text pasted at once, which no key binding sees.
     Paste(String),
     Mouse(MouseEvent),
+    Anchor(crate::ui::AnchorDrag),
     /// The front end's size, in cells.
     Resize { width: usize, height: usize },
     /// The front end has gained the focus of the screen, or lost it.
@@ -29,6 +30,10 @@ impl Input {
             }
             Input::Paste(text) => {
                 w.u8(1).text(text);
+            }
+            Input::Anchor(event) => {
+                w.u8(5).count(event.window.0).u8(event.phase as u8)
+                    .i32(event.column as i32).i32(event.row as i32);
             }
             Input::Mouse(mouse) => {
                 w.u8(2);
@@ -62,6 +67,17 @@ impl Input {
                 width: r.u32()? as usize,
                 height: r.u32()? as usize,
             },
+            5 => Input::Anchor(crate::ui::AnchorDrag {
+                window: crate::ui::WindowId(r.u32()? as usize),
+                phase: match r.u8()? {
+                    0 => crate::ui::AnchorPhase::Start,
+                    1 => crate::ui::AnchorPhase::Move,
+                    2 => crate::ui::AnchorPhase::End,
+                    _ => return Err(WireError::Invalid("unknown anchor phase")),
+                },
+                column: r.i32()? as isize,
+                row: r.i32()? as isize,
+            }),
             4 => Input::Focus(r.u8()? != 0),
             _ => return Err(WireError::Invalid("an input of no known kind")),
         })

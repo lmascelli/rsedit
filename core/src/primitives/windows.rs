@@ -599,12 +599,12 @@ primitive!(select_window, args, _env, ctx, {
 });
 
 pub const MAKE_FLOATING_WINDOW_DOC: &str = "(make-floating-window BUFFER-NAME X Y WIDTH HEIGHT \
-         &optional TITLE MODE &key :title :mode :role :border): Make a buffer called BUFFER-NAME \
+         &optional TITLE MODE &key :title :mode :role :border :movable): Make a buffer called BUFFER-NAME \
          in MODE, fundamental-mode by default, open it in a bordered window floating at column X \
          and row Y, WIDTH by HEIGHT, with TITLE on its border, give it the focus, and return its \
          id. TITLE and MODE go either in their place or after their keyword, not both. :role is \
          what the buffer is for, editing by default, as for `buffer-create'; a role no buffer \
-         has is an error, and opens nothing. :border nil draws no border and no title. Where \
+         has is an error, and opens nothing. :border nil draws no border and no title. :movable t enables mouse dragging. Where \
          the front end draws scaled text, a text scale on the buffer draws the window larger or \
          smaller about its middle, within the frame, holding WIDTH by HEIGHT of its own cells.\n\n\
          Example:\n\
@@ -612,7 +612,7 @@ pub const MAKE_FLOATING_WINDOW_DOC: &str = "(make-floating-window BUFFER-NAME X 
          (make-floating-window \"*peek*\" 2 1 40 6 :title \"Peek\" :role 'view)";
 
 /// The keywords `make-floating-window` takes.
-const MAKE_FLOATING_WINDOW_KEYWORDS: &[&str] = &[":title", ":mode", ":role", ":border"];
+const MAKE_FLOATING_WINDOW_KEYWORDS: &[&str] = &[":title", ":mode", ":role", ":border", ":movable"];
 
 primitive!(make_floating_window, args, env, ctx, {
     const NAME: &str = "make-floating-window";
@@ -672,9 +672,82 @@ primitive!(make_floating_window, args, env, ctx, {
         &env,
     );
 
+    if keywords.get(":movable").is_some_and(|v| !v.is_nil()) {
+        ctx.windows_mut(|w| {
+            if let Some(float) = w.floating_mut().iter_mut().find(|f| f.window.id == id) {
+                float.movable = true;
+            }
+        });
+    }
     // The id, which is true as well: nothing in this Lisp is false
     // but nil, so `(if (make-floating-window ...) ...)` works too.
     Ok(id.into())
+});
+
+primitive!(window_rect, args, _env, ctx, {
+    if args.len() > 1 {
+        return Err(EvalError::WrongNumberOfArguments { expected: 1, got: args.len() });
+    }
+    let id = window_arg(args, 0)?.unwrap_or_else(|| ctx.get_focused_window_id());
+    let rect = ctx.windows(|w| w.root().window(id)
+        .or_else(|| w.floating().iter().find(|f| f.window.id == id).map(|f| &f.window))
+        .map(|win| win.rect));
+    Ok(match rect {
+        Some(r) if r.width > 0 && r.height > 0 => ELispExp::proper_list(
+            [r.x as f64, r.y as f64, r.width as f64, r.height as f64]
+                .into_iter().map(ELispExp::Number).collect()),
+        _ => ELispExp::nil(),
+    })
+});
+
+fn place_float<B: BufferTrait>(
+    args: &[ELispExp<B>], ctx: &EditorState<B>, resize: bool,
+) -> Result<ELispExp<B>, EvalError<EditorState<B>>> {
+    if args.len() != 3 {
+        return Err(EvalError::WrongNumberOfArguments { expected: 3, got: args.len() });
+    }
+    let Some(id) = window_arg(args, 0)? else { return Ok(ELispExp::nil()) };
+    let number = |v: &ELispExp<B>| match v {
+        ELispExp::Number(n) if n.is_finite() => Ok(*n as isize),
+        _ => Err(EvalError::WrongArgumentType { expected: "Number".into(), got: v.clone() }),
+    };
+    let (a, b) = (number(&args[1])?, number(&args[2])?);
+    Ok(ELispExp::boolean(ctx.windows_mut(|w| {
+        let bounds = w.bounds();
+        let Some(f) = w.floating_mut().iter_mut().find(|f| f.window.id == id) else {
+            return false;
+        };
+        let scale = f.window.scale;
+        let mut r = f.placement.filter(|(_, s)| *s == scale)
+            .map_or_else(|| f.drawn_rect(), |(r, _)| r);
+        let before = r;
+        if resize {
+            r.width = a.max(1) as usize;
+            r.height = b.max(1) as usize;
+        } else {
+            r.x = a;
+            r.y = b;
+        }
+        if r != before {
+            if bounds.width > 0 && bounds.height > 0 {
+                if resize {
+                    r.width = r.width.min(bounds.width);
+                    r.height = r.height.min(bounds.height);
+                }
+                r = f.constrain(r, bounds);
+            }
+            f.placement = Some((r, scale));
+        }
+        true
+    })))
+}
+
+primitive!(move_floating_window, args, _env, ctx, {
+    place_float(args, ctx, false)
+});
+
+primitive!(resize_floating_window, args, _env, ctx, {
+    place_float(args, ctx, true)
 });
 
 pub const CLOSE_FLOATING_WINDOW_DOC: &str = "(close-floating-window): Close the newest floating \
@@ -687,6 +760,9 @@ primitive!(close_floating_window, _args, _env, ctx, {
     let closed = ctx.windows_mut(|windows| {
         let edited = windows.edited();
         let float = windows.floating_mut().pop()?;
+        if matches!(windows.drag(), Some(crate::managers::MouseDrag::Anchor { window, .. }) if window == float.window.id) {
+            windows.take_drag();
+        }
         Some((edited, float.previous_focused_window_id))
     });
     // With none open, nothing happens: there is no focus to give back.
@@ -791,6 +867,12 @@ pub(super) fn install<B: BufferTrait>(into: &Registry<B>) {
         window_scroll_group,
         WINDOW_SCROLL_GROUP_DOC,
     );
+    into.function("window-rect", window_rect,
+        "(window-rect &optional WINDOW): Return (X Y WIDTH HEIGHT) in frame cells, excluding the border, or nil until drawn. WINDOW defaults to the focused window.");
+    into.function("move-floating-window", move_floating_window,
+        "(move-floating-window WINDOW X Y): Move the content to frame cell X Y. Return t for a float, nil otherwise.");
+    into.function("resize-floating-window", resize_floating_window,
+        "(resize-floating-window WINDOW WIDTH HEIGHT): Set the size in frame cells. Return t for a float, nil otherwise.");
     into.function(
         "make-floating-window",
         make_floating_window,

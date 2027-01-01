@@ -68,6 +68,17 @@ impl Rect {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnchorPhase { Start, Move, End }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnchorDrag {
+    pub window: WindowId,
+    pub phase: AnchorPhase,
+    pub column: isize,
+    pub row: isize,
+}
+
 /// A window's identity, apart from the numbers of lines and columns it sits
 /// beside.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -366,6 +377,9 @@ pub struct FloatingWindow {
     /// its buffer's cells as it shows, which a text scale on that buffer draws
     /// larger or smaller about the middle of this ([`Self::drawn_rect`]).
     pub rect: Rect,
+    pub movable: bool,
+    /// Explicit placement in frame cells and the zoom at which it was set.
+    pub placement: Option<(Rect, f32)>,
     pub has_border: bool,
     /// What its border is labelled with, the prompt for the minibuffer.
     pub title: Option<String>,
@@ -375,6 +389,29 @@ pub struct FloatingWindow {
 }
 
 impl FloatingWindow {
+    pub fn constrain(&self, mut rect: Rect, bounds: Rect) -> Rect {
+        let margin = isize::from(self.has_border);
+        let visible = rect.width.min(4).min(bounds.width) as isize;
+        let left = bounds.x + visible - rect.width as isize;
+        // A borderless handle is a single cell at the far right.
+        let right = bounds.x + bounds.width as isize - if self.movable && !self.has_border {
+            rect.width as isize
+        } else {
+            visible
+        };
+        rect.x = rect.x.clamp(left, right.max(left));
+        let top = bounds.y + margin;
+        rect.y = rect.y.clamp(top, top + bounds.height.saturating_sub(1) as isize);
+        rect
+    }
+
+    pub fn covers(&self, x: isize, y: isize) -> bool {
+        let r = self.drawn_rect();
+        let m = isize::from(self.has_border);
+        x >= r.x - m && x < r.x + r.width as isize + m
+            && y >= r.y - m && y < r.y + r.height as isize + m
+    }
+
     /// Returns where it is on the screen: where the last frame drew it, which
     /// its buffer's text scale may have made larger or smaller than
     /// [`Self::rect`], or that until a frame has drawn it.

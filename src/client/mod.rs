@@ -576,6 +576,11 @@ impl Backend for Remote {
     }
 
     /// Never a frame now: the snapshot that the event makes comes on its own.
+    fn anchor_drag(&self, event: rsedit_core::AnchorDrag) -> bool {
+        self.input(Input::Anchor(event));
+        false
+    }
+
     fn handle_mouse_event(&self, event: MouseEvent) -> bool {
         self.input(Input::Mouse(event));
         false
