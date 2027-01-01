@@ -196,8 +196,31 @@ GOING TO A DEFINITION
     not believed: ask again.
 
 OTHER LANGUAGE SERVER COMMANDS
-    The LSP menu and M-x offer more commands. Each checks what the
-    server of the current document advertised at initialization.
+    The other commands are on C-c l and one more key, in the LSP menu and
+    on M-x. Each checks what the server of the current document
+    advertised at initialization.
+
+        C-c l h         the documentation of the symbol at point (hover)
+        C-c l s         the signature of the call point is in
+        C-c l r         rename the symbol
+        C-c l d         go to its declaration
+        C-c l t         go to the definition of its type
+        C-c l i         go to its implementation
+        C-c l <         who calls it (incoming calls)
+        C-c l >         what it calls (outgoing calls)
+        C-c l o         the symbols of the file, its outline
+        C-c l w         search the symbols of the workspace
+        C-c l m         mark where the symbol is in the file
+        C-c l n         show the inlay hints
+        C-c l c         colour the text as the server understands it
+        C-c l k         clear the marks, the hints and the colours
+        C-c l p         ask for the findings again
+        C-c l R         restart the server
+        C-c l Q         shut the server down
+
+    C-c l C-h lists them, and so does a pause after C-c l (see which-key).
+    A command you have bound to C-c l alone runs before any of them can be
+    typed: move it to another key.
 
     lsp-find-declaration, lsp-find-type-definition and
     lsp-find-implementation navigate like M-. and share its history.
@@ -380,7 +403,7 @@ EXAMPLES
     Give a function another name wherever it is used, with the cursor on it,
     then save all the files that changed, from the list of buffers:
 
-        M-x lsp-rename <ret> surface <ret>
+        C-c l r surface <ret>
         C-x C-b  / i  * u  S
 
     rust-analyzer in every Rust file:
@@ -438,6 +461,10 @@ EXAMPLES
 
         (define-key 'lsp-mode "C-c r" 'lsp-find-references)
 
+    The documentation on a key alone, where lsp-mode is on:
+
+        (define-key 'lsp-mode "<f2>" 'lsp-hover)
+
     The code actions on M-RET as well, where lsp-mode is on:
 
         (define-key 'lsp-mode "M-<ret>" 'lsp-code-action)
@@ -454,6 +481,23 @@ KEYS IN LSP MODE
     C-M-i                   lsp-complete
     M-tab                   lsp-complete
     C-c f                   lsp-format-buffer
+    C-c l h                 lsp-hover
+    C-c l s                 lsp-signature-help
+    C-c l r                 lsp-rename
+    C-c l d                 lsp-find-declaration
+    C-c l t                 lsp-find-type-definition
+    C-c l i                 lsp-find-implementation
+    C-c l <                 lsp-incoming-calls
+    C-c l >                 lsp-outgoing-calls
+    C-c l o                 lsp-document-symbols
+    C-c l w                 lsp-workspace-symbols
+    C-c l m                 lsp-highlight-symbol
+    C-c l n                 lsp-inlay-hints
+    C-c l c                 lsp-semantic-tokens
+    C-c l k                 lsp-clear-decorations
+    C-c l p                 lsp-pull-diagnostics
+    C-c l R                 lsp-restart
+    C-c l Q                 lsp-shutdown
 
 SEE ALSO
     searching, findings, completion, folding, project, processes, remote,

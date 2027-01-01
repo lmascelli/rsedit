@@ -17173,6 +17173,11 @@ che va.
 + *Una risposta vuota prende la prima.* Le azioni arrivano con la preferita
   in testa; `C-c a` e `<ret>` la prendono senza scriverne il titolo, come
   `M-.` va a una definizione sola.
++ *Un prefisso per gli altri comandi.* `M-.`, `M-?`, `C-c a` e `C-c f` sono
+  ciò che si fa di continuo; il resto sta dopo `C-c l`, una lettera ciascuno.
+  Un modo minore viene prima della keymap globale: ogni `C-c` e lettera in più
+  sarebbe tolta a chi l'ha legata per sé. Senza tasto resta
+  `lsp-format-region`, che `C-c f` chiama da sé con una regione.
 + *`lsp-mode` dice perché si spegne.* In un buffer senza file, o in un modo
   senza voce, il modo si spegne da sé dal suo `minor-mode-hook`; il messaggio
   del comando, che arriva dopo, coprirebbe il motivo, che il corpo del comando

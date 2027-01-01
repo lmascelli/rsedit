@@ -2242,6 +2242,26 @@ changes made as one undo."
 (define-key 'lsp-mode "C-M-i" 'lsp-complete)
 (define-key 'lsp-mode "M-tab" 'lsp-complete)
 (define-key 'lsp-mode "C-c f" 'lsp-format-buffer)
+;; The others, after one prefix: a key of this mode hides the same one of the
+;; global map, and the letters after C-c are what people bind for themselves.
+(dolist (binding '(("h" lsp-hover)
+                   ("s" lsp-signature-help)
+                   ("r" lsp-rename)
+                   ("d" lsp-find-declaration)
+                   ("t" lsp-find-type-definition)
+                   ("i" lsp-find-implementation)
+                   ("<" lsp-incoming-calls)
+                   (">" lsp-outgoing-calls)
+                   ("o" lsp-document-symbols)
+                   ("w" lsp-workspace-symbols)
+                   ("m" lsp-highlight-symbol)
+                   ("n" lsp-inlay-hints)
+                   ("c" lsp-semantic-tokens)
+                   ("k" lsp-clear-decorations)
+                   ("p" lsp-pull-diagnostics)
+                   ("R" lsp-restart)
+                   ("Q" lsp-shutdown)))
+  (define-key 'lsp-mode (concat "C-c l " (car binding)) (nth 1 binding)))
 
 ;; What a right click offers where a server is attached: the `menus' page.
 (context-menu-add 'lsp-mode "Find Definition" 'lsp-find-definition)

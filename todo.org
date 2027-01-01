@@ -1,33 +1,11 @@
 #+author: Leonardo Mascelli
 #+title: rsedit
 
-- [ ] incorporare in rsedit gui un font di riserva per i simboli mancanti.
-      consigliato Noto Sans Symbols 2 in formato TTF.
 - [ ] imenu deve fornire una visuale laterale in stile ilist o tagbar di vim
-- [ ] inserento una riga sopra una riga già formattata con C-o la riga dov'era il cursore
-      perde la formattazione corretta. esempio in zig
-
-    const result = reread(&p) catch |err| found: {
-        if (err != error.Syntax) return err;
-        const line, const column = place(p.text, p.problem.at);
-        break :found try std.fmt.allocPrint(
-            p.arena,
-        <cursore qui>);
-    };
-
-    premendo C-o diventa
-
-    const result = reread(&p) catch |err| found: {
-        if (err != error.Syntax) return err;
-        const line, const column = place(p.text, p.problem.at);
-        break :found try std.fmt.allocPrint(
-            p.arena,
-        <cursore qui>
-);
-    };
 - [ ] la vim mode deve potersi integrare con gli altri plugin se caricati. ad esemio
       deve potersi muovere in dired con j, k e fornire un tasto leader. Inoltre valutare
       se per prestazioni può beneficiare di definizioni delle funzioni come kernels.
       Ragioniamo se è necessario un meccanismo di base dell'editor per effettuare le modifiche
       sui keymaps generati in base a quali plugins sono caricati. Naturalmente non vale per
       ogni plugin ma solo per quelli builtin di cui vim ha conoscenza.
+- [ ] gestione di tasti mouse più modificatori

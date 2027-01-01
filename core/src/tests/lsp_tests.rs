@@ -16,7 +16,7 @@
 mod tests {
     use crate::buffer::gap_buffer::GapBuffer;
     use crate::editor::{EditorState, create_global_env};
-    use crate::input::{KeyCode, KeyEvent};
+    use crate::input::{KeyCode, KeyEvent, parse_key_sequence};
     use risp::{Env, LispExp, Parser, eval};
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -1307,6 +1307,37 @@ BEGIN {
         run("(other-window) (delete-other-windows) (quit-window)", &env, &ctx);
         assert_eq!(ctx.window_count(), 1);
         assert!(run(r#"(equal (current-buffer) "*lsp documentation*")"#, &env, &ctx).is_nil());
+    }
+
+    /// Every command has a key where lsp-mode is on, and C-c l h, pressed,
+    /// shows the documentation.
+    #[test]
+    fn every_command_has_a_key_and_the_prefix_reaches_them() {
+        let sandbox = Sandbox::new("keys");
+        let file = sandbox.file("a.fake", "abc\nsecond\n");
+        let (ctx, env) = editor(&sandbox, "utf-32");
+        open(&file, &env, &ctx);
+        ready(&sandbox, &env, &ctx);
+        let without = run(
+            r#"(seq-filter (lambda (name) (and (string-prefix-p "lsp-" name)
+                                               (null (where-is (intern name)))))
+                           (all-commands))"#,
+            &env,
+            &ctx,
+        );
+        // C-c f formats the region when there is one.
+        assert_eq!(
+            without,
+            run(r#"(list "lsp-format-region" "lsp-mode")"#, &env, &ctx)
+        );
+        for key in parse_key_sequence("C-c l h").expect("keys") {
+            ctx.handle_key_event(key, &env);
+        }
+        tick_until(
+            r#"(member "*lsp documentation*" (all-buffer-names))"#,
+            &env,
+            &ctx,
+        );
     }
 
     #[test]
