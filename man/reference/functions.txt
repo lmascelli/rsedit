@@ -3388,6 +3388,8 @@ SYSTEM
             `eshell'.
         eshell-history-save
             Non-nil to keep the history of `eshell' from one run to the next.
+        eshell-askpass
+            Enable native askpass support for Eshell subprocesses.
         eshell-watch-for-password-prompt
             Non-nil to ask for a password in the minibuffer, without showing
             it, when a program in the shell ends its output with a line that
