@@ -54,6 +54,11 @@ const SYSTEM_FONTS: &[&[&str]] = &[
 #[cfg(not(any(unix, windows)))]
 const SYSTEM_FONTS: &[&[&str]] = &[];
 
+/// Noto Sans Symbols 2, in the executable: the check marks, control pictures,
+/// arrows and shapes that neither the fonts above nor egui's own may have,
+/// whatever the system has installed. Its licence is beside it.
+static SYMBOLS: &[u8] = include_bytes!("../../fonts/NotoSansSymbols2-Regular.ttf");
+
 /// Returns the fallback fonts, in their order: FILES, as `--fallback-font`
 /// gave them, then of each kind of SYSTEM the first file EXISTS finds.
 pub(super) fn fallback_paths(
@@ -88,8 +93,9 @@ pub(super) fn fallback_fonts(files: &[PathBuf]) -> std::io::Result<Vec<Arc<FontD
 
 /// Returns egui's fonts with MAIN first among the monospace ones, when there
 /// is one, and FALLBACKS after it, or after egui's first, in their order and
-/// before egui's others; FALLBACKS also last among the proportional ones, for
-/// the menus.
+/// before egui's others; FALLBACKS also after the proportional ones, for the
+/// menus. SYMBOLS is last in both, so that it draws only what no other font
+/// has.
 pub(super) fn font_definitions(
     main: Option<FontData>,
     fallbacks: &[Arc<FontData>],
@@ -113,6 +119,12 @@ pub(super) fn font_definitions(
         .entry(FontFamily::Proportional)
         .or_default()
         .extend(names);
+    fonts
+        .font_data
+        .insert("symbols".into(), FontData::from_static(SYMBOLS).into());
+    for family in fonts.families.values_mut() {
+        family.push("symbols".into());
+    }
     fonts
 }
 

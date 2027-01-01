@@ -1556,14 +1556,44 @@ fn gui_fallback_fonts_follow_the_main_one_in_their_order_then_the_systems() {
         "fallback-1".into(),
     ];
     wanted.extend(egui_own.iter().cloned());
+    wanted.push("symbols".into());
     assert_eq!(fonts.families[&egui::FontFamily::Monospace], wanted);
     assert!(
         fonts.families[&egui::FontFamily::Proportional]
-            .ends_with(&["fallback-0".to_string(), "fallback-1".to_string()])
+            .ends_with(&["fallback-0", "fallback-1", "symbols"].map(String::from))
     );
 
     let fonts = font_definitions(None, &[font(1).into()]);
     let mut wanted = vec![egui_own[0].clone(), "fallback-0".into()];
     wanted.extend(egui_own[1..].iter().cloned());
+    wanted.push("symbols".into());
     assert_eq!(fonts.families[&egui::FontFamily::Monospace], wanted);
+}
+
+/// With no font of the system, the text and the menus have a glyph for the
+/// symbols the editor itself writes, a mark beside what is on and control
+/// characters among them, and the cells are as large as without.
+#[test]
+fn gui_draws_symbols_with_no_font_of_the_system() {
+    let context = |fonts| {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        ctx
+    };
+    let ctx = context(font_definitions(None, &[]));
+    for font in [FontId::monospace(16.), FontId::proportional(16.)] {
+        for symbol in "✓␉␍␛␡☷⮐🗹".chars() {
+            assert!(
+                ctx.fonts_mut(|fonts| fonts.has_glyph(&font, symbol)),
+                "{symbol} in {font:?}"
+            );
+        }
+    }
+    let cell = |ctx: &egui::Context| {
+        let font = FontId::monospace(16.);
+        ctx.fonts_mut(|fonts| (fonts.glyph_width(&font, 'M'), fonts.row_height(&font)))
+    };
+    let without = context(egui::FontDefinitions::default());
+    assert_eq!(cell(&ctx), cell(&without));
 }

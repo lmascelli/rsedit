@@ -2,3 +2,4 @@
 # into the executable as they are checked out, and some hold shell scripts.
 * text=auto eol=lf
 *.pdf binary
+*.ttf binary

@@ -8441,10 +8441,19 @@ trattini. Il lampeggio si disegna fermo (@term-schermo). Un glifo che il font
 non ha si cerca nei font di riserva, in quest'ordine (`fallback_paths`,
 `font_definitions`, in `src/gui/fonts.rs`): i file di `--fallback-font`, nell'ordine dato; per ogni
 genere di `SYSTEM_FONTS` --- CJK, poi simboli --- il primo dei file noti su
-Linux, macOS e Windows che c'è; poi gli altri font di egui. Solo font di
+Linux, macOS e Windows che c'è; poi gli altri font di egui; per ultimo
+`SYMBOLS`, Noto Sans Symbols 2, che sta nell'eseguibile. Solo font di
 glifi monocromatici: egui non disegna quelli a colori, come le emoji. Un file
 di `--fallback-font` che non si legge è un errore, come quello di `--font`;
 uno del sistema è un font in meno.
+
++ *Un font di simboli nell'eseguibile, e per ultimo.* L'editor scrive segni
+  che i font di egui non hanno, come il `✓` dei menu e i caratteri di controllo
+  (`␛`), e senza un font del sistema si vedevano come riquadri. Ultimo, disegna
+  solo ciò che manca a tutti gli altri, e nulla di ciò che si vedeva cambia.
+  Costo: 1,2 MB nell'eseguibile. Il file, intero e con la sua licenza (SIL OFL
+  1.1), è in `fonts/`. Restano fuori le icone dei Nerd Font, in un'area privata
+  di Unicode, e il CJK, che vuole decine di MB: per loro c'è `--fallback-font`.
 
 === Il font della finestra <gui-font>
 

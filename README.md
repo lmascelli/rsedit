@@ -159,6 +159,7 @@ agent/         rsedit-agent, which the editor runs on another machine
 scripts/       building the agents the executable carries
 man/           the manual pages, a directory for each category
 themes/        the colour themes
+fonts/         the font of symbols the window falls back on
 doc/           the documents for developers
 ```
 
@@ -173,4 +174,6 @@ one home, and the tests check the copies against it.
 
 ## License
 
-MIT; see [LICENSE](LICENSE).
+MIT; see [LICENSE](LICENSE). The font in `fonts/`, Noto Sans Symbols 2, which
+the executable carries, is under the SIL Open Font License 1.1; see
+[its licence](fonts/NotoSansSymbols2-OFL.txt).

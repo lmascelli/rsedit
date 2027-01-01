@@ -151,8 +151,9 @@ IN A WINDOW
     fonts: first the files --fallback-font names, which may be given more
     than once, in the order given; then the fonts for CJK and for symbols
     that Linux, macOS and Windows are known to have, where they are; then
-    the built-in ones. Only fonts of glyphs in one colour are drawn, so no
-    emoji in colour:
+    the built-in ones, the last of them Noto Sans Symbols 2, so that check
+    marks, arrows and shapes are drawn on any system. Only fonts of glyphs
+    in one colour are drawn, so no emoji in colour:
 
         rsedit --gui --font Iosevka.ttf --fallback-font NotoSansCJK.ttc
 

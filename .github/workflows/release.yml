@@ -236,8 +236,10 @@ jobs:
           bundle.mkdir(parents=True)
           shutil.copy2(build / executable, bundle / executable)
 
-          for document in ["LICENSE", "README.md"]:
-              shutil.copy2(document, bundle / document)
+          # La licenza del font che sta nell'eseguibile va distribuita con lui.
+          documents = ["LICENSE", "README.md", "fonts/NotoSansSymbols2-OFL.txt"]
+          for document in documents:
+              shutil.copy2(document, bundle / Path(document).name)
 
           def check_data(program):
               # I moduli, i temi e le pagine stanno nell'eseguibile:
@@ -372,7 +374,7 @@ jobs:
               shutil.unpack_archive(str(archive), temporary)
               extracted = Path(temporary) / name
               found = sorted(path.name for path in extracted.iterdir())
-              if found != sorted([executable, "LICENSE", "README.md"]):
+              if found != sorted([executable, *(Path(document).name for document in documents)]):
                   raise RuntimeError("Archivio non previsto: " + str(found))
               check_data(extracted / executable)
               check_agents(extracted / executable)
