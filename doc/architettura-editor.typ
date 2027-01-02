@@ -18371,21 +18371,25 @@ L'editing modale di Vim, in un modulo. `vim-mode` è un modo minore
 (@modi-minori), senza etichetta: `M-x vim-mode` lo accende in un buffer,
 `global-vim-mode` in ogni buffer adatto.
 
-Uno stato --- Normal, Insert, Replace, Visual --- è una keymap locale
-(`vim-normal-map`, `vim-insert-map`, `vim-replace-map`), consultata prima delle
-keymap dei modi minori e di quella del modo; la keymap locale che il buffer
-aveva si salva e si rende quando Vim si spegne. Accensione e spegnimento passano
-dal `minor-mode-hook` del modo (`vim--toggled`): chiunque accenda il modo --- il
-comando, `minor-mode-on`, una regola di `minor-mode-enable`, le regole di Vim
---- è lo hook a mettere lo stato Normal (`vim--setup`) o a toglierlo
-(`vim--teardown`), e uno stato che c'è già resta. In Normal ogni tasto
-stampabile libero passa a `vim--key` tramite `<char>`. Durante un comando
-`vim-continuation-map` permette di leggere anche il leader come argomento.
-Nessuno di questi tasti inserisce testo da solo.
-`vim--dispatch` interpreta il conteggio, l'operatore, il registro e il tasto
-in attesa, che stanno in proprietà del buffer. Un movimento restituisce
-`(POSIZIONE INCLUSIVA PER-RIGHE)`, e un operatore lo applica come intervallo; un
-registro tiene la forma del testo: caratteri, righe o blocco.
+Lo stato di Vim sceglie la mappa locale con `vim--state-keymap`.
+`vim-normal-map` e `vim-visual-map` hanno in comune i movimenti e gran parte
+dei comandi. In Visual, `i` e `a` introducono oggetti di testo e `o` scambia
+gli estremi. In `vim-insert-map` la regola `<char>` chiama `self-insert`,
+in `vim-replace-map` chiama `vim--replace-key`. In Normal e Visual la
+stessa regola annulla il comando incompleto per i caratteri senza legame.
+Il `minor-mode-hook` di `vim-mode` esegue `vim--toggled`, che installa la
+mappa con `vim--setup` e all'uscita restituisce con `vim--teardown` quella
+che il buffer aveva prima.
+
+La macro `vim--command` definisce funzioni senza argomenti e raccoglie la
+gestione degli errori e il salvataggio della selezione. La mappa associa
+`j` a `vim-down`. Il movimento calcola la terna
+`(POSIZIONE INCLUSIVA PER-RIGHE)`. Dopo `d` la mappa diventa
+`vim-operator-map` e la stessa funzione fornisce l'intervallo all'operatore.
+I due conteggi si moltiplicano. Il registro, i conteggi e l'operatore sono
+proprietà del buffer. Per un argomento letterale come il carattere di `f`
+o `r`, `vim-literal-map` esclude il leader. La mappa precedente si
+ripristina prima che il comando possa cambiare buffer.
 
 Una sessione di Insert fa guardare alle porte le proprie modifiche
 (`track-changes-begin` all'ingresso, `track-changes-end` all'uscita, @due-porte):
@@ -18446,9 +18450,17 @@ cursore a blocco.
   `completion`, e i loro derivati, non hanno regole e restano chiusi. Il
   controllo è quello di ogni modo minore, in `minor_mode_on`: il comando dice
   perché, e `set-minor-mode-policy` lo cambia.
-+ *Prefissi.* `vim-set-leader` collega `vim-leader-map` a `vim-normal-map`.
-  Per le sequenze che legge da sé, Vim passa a `set-prefix-hint` le scelte
-  dello stato corrente, comprese quelle degli oggetti dopo un operatore.
++ *Prefissi.* `define-mode-prefix` collega le mappe di `g`, `z`, `Z`,
+  `C-w` e del leader agli stati Normal e Visual. Dopo un operatore
+  `vim-operator-g-map` ammette i movimenti di `g`. Le mappe per gli oggetti
+  di testo sono comuni a Visual e agli operatori. Il nucleo legge direttamente
+  le sequenze del leader e di `Z`. Dopo `g`, `z`, `C-w` e nei prefissi di un
+  operatore, `vim--prefix` ricava le scelte da `keys-with-prefix`, le annuncia
+  con `set-prefix-hint` e installa `vim-prefix-map`. Al tasto successivo
+  `vim--read-prefix` ripristina la mappa di partenza e cerca la sequenza
+  completa con `key-binding`. Un errore dopo `3g` o `di` annulla il conteggio
+  o l'operatore. Il comando locale su `C-w` prevale su `kill-region` e un
+  tasto sconosciuto dopo `z` ricentra la riga.
 + *Ricerca sulla riga.* Il kernel `vim--find-in` cerca il carattere in blocchi
   di al massimo 512 caratteri. Restituisce la posizione o, cambiato di
   segno, il conteggio ancora da cercare. Le operazioni sul buffer e la
@@ -18459,8 +18471,9 @@ cursore a blocco.
   `:h` cerca prima la pagina, poi il nome nel SYNOPSIS con `manpage-home`
   e infine la guida della funzione o della variabile. `K` usa `lsp-hover`
   se `lsp-mode` è attivo nel buffer, altrimenti consulta il manuale.
-  In stato Normal la stessa tabella dei comandi LSP alimenta i suggerimenti
-  di `g` e la scelta del comando per `gd`, `gD` e `gr`.
+  Il modo minore interno `vim--lsp-keys` aggiunge `gd`, `gD` e `gr` al
+  solo buffer in stato Normal con LSP attivo. I suggerimenti seguono i
+  legami effettivi.
 + *Una tabella, non un `cond`.* `vim-ex-commands` tiene ogni comando come
   `(NOME PIÙ-CORTO ESEGUI ARGOMENTO)`: eseguire una riga e completarla
   cercano il nome nella stessa lista, così un comando non si può eseguire

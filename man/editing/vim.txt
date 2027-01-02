@@ -153,13 +153,16 @@ LEADER AND HINTS
         (define-map-key 'files "s" 'save-buffer)
 
     Change the leader with (vim-set-leader ",") or detach the map with
-    (vim-set-leader nil). Choose a key free of explicit bindings.
+    (vim-set-leader nil). Vim restores its usual motion when you move
+    the leader off Space or comma. Choose a key free of your own bindings.
     After setting vim-leader-key directly, call (vim-mode-refresh).
-    Insert and Replace still type the character.
+    Insert and Replace still type the character. A search like f followed
+    by Space still finds a space even when Space is the leader.
 
-    Pause after the leader to see +files in which-key. Vim also announces
-    its own choices after g, z, Z, C-w, operators and text object prefixes.
-    The delay and the function that shows them are on the `which-key' page.
+    Pause after the leader to see +files in which-key. After g, the
+    suggestions follow the bindings of vim-g-map, including commands
+    you add. The delay and the display function are on the `which-key'
+    page.
 
 MOVING IN NORMAL STATE
     h j k l             Left, down, up, right; the arrow keys too.
@@ -442,12 +445,51 @@ WHAT VIM REMEMBERS
         vim-last-macro-register  the register @@ plays
 
 KEYMAPS
-    Normal and Visual state use the keymap of vim-normal-map, Insert state
-    that of vim-insert-map and Replace state that of vim-replace-map, each
-    put on the buffer as its local keymap. A key bound there with
-    define-key replaces what vim does with it:
+    Vim installs a local map in each buffer. Use C-h k followed by
+    a key to see the function it runs. The maps used in editing buffers
+    are as follows.
 
+        vim-normal-map      Normal commands and motions
+        vim-visual-map      character, line and block selections
+        vim-insert-map      self-insert for unbound characters
+        vim-replace-map     overwrite characters
+        vim-operator-map    motions after an operator such as d
+        vim-literal-map     one argument, as after f or r
+        vim-prefix-map      the next key of a prefix read by Vim
+
+    For instance, j runs vim-down. In Normal state 3j moves down three
+    lines. After d the same motion supplies the range to delete. Bind a
+    key separately in each state where you want it to work.
+
+        (require 'vim)
         (define-key 'vim-normal-map "Q" 'vim-mode-disable)
+        (define-key 'vim-visual-map "Q" 'vim-normal-state)
+
+    Use define-map-key to extend a named prefix and define-prefix for
+    a submap. These maps are attached only in the relevant Vim states.
+
+        g       vim-g-map             motions, tabs, case and selection
+        z       vim-z-map             folds and recentering
+        Z       vim-Z-map             quitting
+        C-w     vim-window-map        windows
+        i, a    vim-inner-map, vim-around-map   text objects
+        g       vim-operator-g-map    motions after an operator
+
+    For example, give g j and g k the same motions as j and k. The
+    definitions apply in Normal and Visual state. The separate map after
+    an operator keeps a new g command out of a deletion or change.
+
+        (define-map-key 'vim-g-map "j" 'vim-down)
+        (define-map-key 'vim-g-map "k" 'vim-up)
+        (define-map-key 'vim-operator-g-map "j" 'vim-down)
+
+    To inspect the current buffer, try (key-binding "j"),
+    (prefix-keymaps "g") and (keys-with-prefix "g"). For g, z, C-w
+    and prefixes within an operator, Vim reads the next key and looks
+    up the complete sequence in the named map. This lets a miss after
+    3g or di cancel the count or operator. It also keeps C-w from
+    killing the region and gives z its default action. To see the
+    bindings under g, type g C-h.
 
     In Normal state a printable key that does nothing is swallowed, not
     typed. A key that no map of vim binds does what it does without vim, so
