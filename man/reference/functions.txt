@@ -1323,6 +1323,240 @@ EDITING
             The register q is recording keys into, or nil.
         vim-last-macro-register
             The register the last @ played, which @@ plays again.
+        (vim-left)
+            Move left within the line.
+        (vim-right)
+            Move right within the line.
+        (vim-down)
+            Move down, keeping the desired column.
+        (vim-up)
+            Move up, keeping the desired column.
+        (vim-next-line)
+            Move to the next line's first nonblank.
+        (vim-previous-line)
+            Move to the preceding line's first nonblank.
+        (vim-forward-word)
+            Move to the next word.
+        (vim-backward-word)
+            Move to the preceding word.
+        (vim-word-end)
+            Move to the end of a word.
+        (vim-forward-WORD)
+            Move to the next whitespace-delimited word.
+        (vim-backward-WORD)
+            Move to the preceding whitespace-delimited word.
+        (vim-WORD-end)
+            Move to the end of a whitespace-delimited word.
+        (vim-first-line)
+            Go to the first line or the line given by the count.
+        (vim-previous-word-end)
+            Go to the previous word end.
+        (vim-last-line)
+            Go to the last line or the line given by the count.
+        (vim-first-nonblank)
+            Go to the first nonblank of this line.
+        (vim-line-end)
+            Go to the end of this line.
+        (vim-column)
+            Go to the column given by the count.
+        (vim-match-pair)
+            Go to the matching bracket.
+        (vim-forward-paragraph)
+            Move forward by paragraphs.
+        (vim-backward-paragraph)
+            Move backward by paragraphs.
+        (vim-repeat-find)
+            Repeat the last character search.
+        (vim-reverse-find)
+            Repeat the last character search backwards.
+        (vim-next-match)
+            Repeat the last search.
+        (vim-previous-match)
+            Repeat the last search backwards.
+        (vim-search-word)
+            Search forward for the word at point.
+        (vim-search-word-backward)
+            Search backward for the word at point.
+        (vim-zero)
+            Go to the beginning of the line or extend a count.
+        (vim-search-forward)
+            Ask for a forward search pattern.
+        (vim-search-backward)
+            Ask for a backward search pattern.
+        (vim-delete-operator)
+            Delete a selection or wait for a motion.
+        (vim-change-operator)
+            Change a selection or wait for a motion.
+        (vim-yank-operator)
+            Yank a selection or wait for a motion.
+        (vim-indent-operator)
+            Indent a selection or wait for a motion.
+        (vim-shift-left)
+            Shift a selection or motion left.
+        (vim-shift-right)
+            Shift a selection or motion right.
+        (vim-lowercase)
+            Lowercase a selection or motion.
+        (vim-uppercase)
+            Uppercase a selection or motion.
+        (vim-swap-case-operator)
+            Swap case over a selection or motion.
+        (vim-find-char)
+            Find the next occurrence of a character.
+        (vim-find-char-backward)
+            Find a character backwards.
+        (vim-till-char)
+            Stop before the next occurrence of a character.
+        (vim-till-char-backward)
+            Search backwards stopping short of a character.
+        (vim-set-mark)
+            Set a named mark.
+        (vim-goto-mark)
+            Jump to a mark.
+        (vim-goto-mark-line)
+            Jump to the line of a mark.
+        (vim-select-register)
+            Choose a register for the following command.
+        (vim-replace-char)
+            Replace characters with the next character.
+        (vim-play-macro)
+            Play the macro in a register.
+        (vim-record-macro)
+            Start or stop recording a macro.
+        (vim-visual)
+            Toggle character selection.
+        (vim-visual-line)
+            Toggle line selection.
+        (vim-visual-block)
+            Toggle block selection.
+        (vim-swap-ends)
+            Exchange the ends of the selection.
+        (vim-insert)
+            Insert before point.
+        (vim-append)
+            Insert after point.
+        (vim-insert-first)
+            Insert at the first nonblank.
+        (vim-append-end)
+            Append at line end.
+        (vim-open-below)
+            Open a line below.
+        (vim-open-above)
+            Open a line above.
+        (vim-replace)
+            Enter Replace state.
+        (vim-delete-char)
+            Delete characters.
+        (vim-delete-backward)
+            Delete preceding characters.
+        (vim-delete-to-end)
+            Delete through line end.
+        (vim-change-to-end)
+            Change through line end.
+        (vim-substitute-char)
+            Change characters.
+        (vim-change-line)
+            Change lines.
+        (vim-yank-line)
+            Yank lines.
+        (vim-paste-after)
+            Put the register after point.
+        (vim-paste-before)
+            Put the register before point.
+        (vim-undo)
+            Undo changes.
+        (vim-redo)
+            Redo changes.
+        (vim-repeat)
+            Repeat the last edit.
+        (vim-join)
+            Join lines.
+        (vim-swap-case)
+            Swap the case of characters or the selection.
+        (vim-ex)
+            Enter an Ex command.
+        (vim-documentation)
+            Look up documentation at point.
+        (vim-page-up)
+            Page up.
+        (vim-page-down)
+            Page down.
+        (vim-half-page-up)
+            Move up half a page.
+        (vim-half-page-down)
+            Move down half a page.
+        (vim-scroll-up)
+            Scroll up by lines.
+        (vim-scroll-down)
+            Scroll down by lines.
+        (vim-next-tab)
+            Go to the next tab or the numbered one.
+        (vim-previous-tab)
+            Go back by as many tabs as the count.
+        (vim-reselect)
+            Restore the last Visual selection.
+        (vim-save-and-quit)
+            Save before quitting.
+        (vim-quit-without-saving)
+            Quit without saving.
+        (vim-recenter)
+            Center the current line.
+        (vim-go-prefix)
+            Read a g command, cancelling any count on a miss.
+        (vim-window-prefix)
+            Read a window command.
+        (vim-fold-prefix)
+            Read a fold or recenter command.
+        (vim-fold-toggle)
+            Toggle the fold at point.
+        (vim-fold-close)
+            Close the fold at point.
+        (vim-fold-open)
+            Open the fold at point.
+        (vim-fold-all)
+            Close all folds.
+        (vim-unfold-all)
+            Open all folds.
+        (vim-inner-word)
+            Select inside a word.
+        (vim-around-word)
+            Select around a word.
+        (vim-inner-WORD)
+            Select inside a WORD.
+        (vim-around-WORD)
+            Select around a WORD.
+        (vim-inner-paragraph)
+            Select inside a paragraph.
+        (vim-around-paragraph)
+            Select around a paragraph.
+        (vim-inner-parentheses)
+            Select inside parentheses.
+        (vim-around-parentheses)
+            Select around parentheses.
+        (vim-inner-brackets)
+            Select inside brackets.
+        (vim-around-brackets)
+            Select around brackets.
+        (vim-inner-braces)
+            Select inside braces.
+        (vim-around-braces)
+            Select around braces.
+        (vim-inner-angles)
+            Select inside angle brackets.
+        (vim-around-angles)
+            Select around angle brackets.
+        (vim-inner-quotes)
+            Select inside double quotes.
+        (vim-around-quotes)
+            Select around double quotes.
+        (vim-inner-apostrophes)
+            Select inside single quotes.
+        (vim-around-apostrophes)
+            Select around single quotes.
+        (vim-inner-backticks)
+            Select inside backticks.
+        (vim-around-backticks)
+            Select around backticks.
 
 WORKSPACE
     On the `files' page:
