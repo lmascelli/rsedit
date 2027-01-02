@@ -123,11 +123,15 @@ TURNING IT ON BY ITSELF
     Insert or Visual session, and a command half typed, as they were.
 
 BUILT-IN VIEWS
-    In a listing Vim supplies j and k for the next and previous item.
-    Return, q, filters, marks and the other keys still belong to the view.
+    In every built-in view Vim recognizes, : opens the Ex prompt and K
+    looks up documentation, just as in an editing buffer. Use j and k
+    for the next and previous item. Return, q, filters and marks still
+    belong to the view. In Help, Return follows the link at point.
+
     In the buffer list J jumps to a buffer and d flags it for killing.
-    In Git status K discards a change. In a diff view C-k kills the hunk.
-    Turning Vim off restores the original keys.
+    In Git status C-k discards a change. In a diff view C-k kills the
+    hunk and M-K kills the file's diff. Turning Vim off restores the
+    original keys.
 
     Vim recognizes Dired, Wdired previews, lists of buffers, bookmarks,
     remote connections, themes, definitions and findings, Occur, help,
@@ -300,10 +304,15 @@ EX COMMANDS
     :wq, :x, ZZ         Save, then quit if the save went through.
     :q!, ZQ             Quit without saving.
     :e, :e PATH         Open a file, asked for or given.
+    :E, :Explore DIR    Open Dired in the buffer's working directory
+                        or in DIR.
     :find NAME          Open the file under the project's root, or the
                         working directory, that NAME matches best by any
                         part of its path.
-    :b, :b NAME         Switch to a buffer, asked for or given.
+    :ls, :buffers, :files
+                        Open the buffer list for this tab.
+    :bn, :bp            Run next-buffer or previous-buffer in this window.
+    :b, :b NAME         Ask for a buffer as C-x b does, or switch to NAME.
     :bd, :bd NAME       Kill a buffer, asked for or given.
     :split, :vsplit     Split the window, below or right; with a PATH,
                         open it in the new window.
@@ -329,8 +338,13 @@ EX COMMANDS
     :set wrapscan       Searches go round the end.
     :set nowrapscan     Searches stop at the end.
     :noh                Deactivate the mark.
+    :undo, :redo        Undo or redo a change.
     :help, :h           This page.
-    :h PAGE             The manual page PAGE.
+    :h NAME             Open the rsedit or plugin page NAME, or the page
+                        that lists NAME in its SYNOPSIS. For example,
+                        :h vim-mode opens this page. For a known function
+                        or variable without a page, show its help.
+    :Man, :Man NAME     Ask for a system manual page or show NAME.
 
     A name can be shortened, as in Vim, down to as many letters as tell it
     from the others: :e for :edit, :vs for :vsplit, :clo for :close, :fin
@@ -360,18 +374,18 @@ COMPLETING AN EX COMMAND
     Tab at : completes the name of a command while it is being typed, and
     after it what its argument can be: the files of the directory typed at
     :e, :w, :split and :vsplit, as C-x C-f offers them, the directories at
-    :cd and :lcd, the buffers at :b and :bd, the manual pages at :h, the
-    settings at :set, and at :find every file under where it looks, by any
-    part of its path. Only the part being completed is replaced: the strip
-    shows main.rs, not :e src/main.rs, and what is before it stays as
-    typed. With the completion module the strip shows the candidates and
-    narrows as you type, and without it each Tab puts in the next one; the
-    `completion' page has the keys.
+    :cd, :lcd and :E, the buffers at :b and :bd, the editor and plugin
+    manual pages at :h, the settings at :set, and at :find every file
+    under where it looks, by any part of its path. Only the part being
+    completed is replaced. For :e src/main.rs the strip shows main.rs
+    and keeps the directory as typed. With the completion module the
+    strip shows the candidates and narrows as you type. Without it each
+    Tab puts in the next one. The `completion' page has the keys.
 
     :find looks under the root of the buffer's project when the project
     module finds one, and leaves out what C-x p f leaves out when dired is
-    loaded; :h completes when the manpage module is. Names are read in the
-    directory of the buffer : was typed in.
+    loaded. Completing :h loads the manual reader on first use. Names
+    are read in the directory of the buffer : was typed in.
 
 EX COMMANDS OF YOUR OWN
     `vim-ex-commands' is the table : reads, (NAME SHORTEST RUN ARGUMENT)
@@ -397,7 +411,16 @@ WINDOWS AND THE REST
                         as the `folding' page says.
     zM, zR              Fold every block; open every fold.
     z KEY               Recenter, for any other KEY.
-    K                   The manual page named by the word at point.
+    K                   With lsp-mode on, ask for documentation at point
+                        with lsp-hover. Otherwise look up the word in
+                        the editor and plugin manuals, then the system
+                        manual, as on the `getting-help' page.
+    gd, gD, gr          In Normal state with lsp-mode on, go to the
+                        definition, go to the declaration or list the
+                        references. These keys appear among the g hints.
+
+    In Insert and Replace state : and K type their characters. Press
+    Escape first to use them as commands.
 
 SETTINGS
         vim-shift-width          the columns > and < shift by: 4

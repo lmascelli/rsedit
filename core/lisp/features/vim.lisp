@@ -8,9 +8,8 @@
 (require 'debug)
 (require 'indent)
 (require 'display-line-numbers)
-;; Not `manpage': :help and K use it when it is loaded. Nor `project' and
-;; `dired': :find looks under a project's root, and leaves out what they do,
-;; when they are.
+;; Load optional commands on demand. The g keys and K consult LSP only
+;; where it is active. :find uses project and Dired settings when present.
 
 (defvar vim-shift-width 4 "How many columns > and < shift a line by.")
 (defvar vim-search-wrap t
@@ -1259,7 +1258,9 @@ complete with."
 (defun vim-complete-help (argument)
   "The manual pages ARGUMENT matches, best first, when the manpage module is
 loaded: what :help completes with."
-  (if (functionp 'manpage-candidates) (manpage-candidates argument) nil))
+  (require 'manpage)
+  (cond ((functionp 'manpage--rsedit-candidates) (manpage--rsedit-candidates argument))
+        ((functionp 'manpage-candidates) (manpage-candidates argument))))
 
 (defun vim-complete-find (argument)
   "The files :find can open whose path ARGUMENT matches by any part of it,
@@ -1298,9 +1299,24 @@ changes nothing."
   "Open the file ARGUMENT, or ask for one when it is empty: :e."
   (if (string-empty-p argument) (call-interactively 'find-file) (find-file-async argument)))
 
+(defun vim--call (feature command &rest args)
+  "Call COMMAND with ARGS, loading its optional FEATURE on first use."
+  (unless (functionp command) (require feature))
+  (if (functionp command)
+      (apply command args)
+      (set-echo-message (format "%s is unavailable (module %s)" command feature))))
+
+(defun vim--ex-explore (argument bang)
+  "Open Dired in ARGUMENT or the current buffer's directory."
+  (vim--call 'dired 'dired (if (string-empty-p argument) (working-directory) argument)))
+
+(defun vim--ex-ls (argument bang)
+  "Show the editor's list of buffers for this tab."
+  (vim--call 'buffer-list 'buffer-list))
+
 (defun vim--ex-buffer (argument bang)
   "Go to the buffer ARGUMENT names, or ask for one when it is empty: :b."
-  (cond ((string-empty-p argument) (call-interactively 'switch-to-buffer))
+  (cond ((string-empty-p argument) (vim--call 'buffer-list 'switch-to-buffer-prompt))
         ((null (switch-to-buffer argument))
          (set-echo-message (concat "No such buffer: " argument)))))
 
@@ -1314,11 +1330,32 @@ it is not empty."
   (funcall split)
   (unless (string-empty-p argument) (find-file-async argument)))
 
+(defun vim--manual-page (name)
+  "Resolve NAME as a page first, then as a name in a page's SYNOPSIS."
+  (cond ((and (functionp 'manpage--rsedit-index)
+              (assoc name (manpage--rsedit-index))) name)
+        ((functionp 'manpage-home) (manpage-home name))))
+
 (defun vim--ex-help (argument bang)
-  "Show the manual page ARGUMENT, or the vim page when it is empty: :h."
-  (if (functionp 'manpage)
-      (manpage (if (string-empty-p argument) "vim" argument))
-      (set-echo-message "No manual reader: the manpage module is not loaded")))
+  "Show the editor's page for ARGUMENT, or the Vim page with no argument."
+  (require 'manpage)
+  (let* ((name (if (string-empty-p argument) "vim" argument))
+         (page (vim--manual-page name)))
+    (cond (page (manpage-rsedit page))
+          ((functionp (intern name)) (vim--call 'help 'help-function name))
+          ((boundp (intern name)) (vim--call 'help 'help-variable name))
+          ((functionp 'manpage-rsedit) (manpage-rsedit name))
+          ((functionp 'manpage) (manpage name))
+          (t (set-echo-message "No manual reader: the manpage module is not loaded")))))
+
+(defun vim--documentation ()
+  "Ask the active language server, or look up the symbol at point."
+  (if (and (memq 'lsp-mode (minor-modes)) (functionp 'lsp-hover))
+      (lsp-hover)
+      (let* ((bounds (bounds-of-thing-at-point 'symbol))
+             (page (and bounds (require 'manpage)
+                        (vim--manual-page (buffer-substring (car bounds) (cadr bounds))))))
+        (if page (manpage-rsedit page) (vim--call 'manpage 'manpage-at-point)))))
 
 (defun vim--ex-find-root ()
   "The directory :find looks under: the root of the buffer's project, when
@@ -1404,7 +1441,13 @@ with no arguments, and Tab after :set completes over the names.")
 (vim-define-ex "quit" 1 'vim--ex-quit)
 (vim-define-ex "xit" 1 (lambda (argument bang) (vim--save-and-quit)))
 (vim-define-ex "edit" 1 'vim--ex-edit 'vim-complete-file)
+(vim-define-ex "Explore" 1 'vim--ex-explore 'vim-complete-directory)
 (vim-define-ex "buffer" 1 'vim--ex-buffer 'vim-complete-buffer)
+(vim-define-ex "ls" 2 'vim--ex-ls)
+(vim-define-ex "buffers" 7 'vim--ex-ls)
+(vim-define-ex "files" 5 'vim--ex-ls)
+(vim-define-ex "bnext" 2 (lambda (argument bang) (vim--call 'buffer-list 'next-buffer)))
+(vim-define-ex "bprevious" 2 (lambda (argument bang) (vim--call 'buffer-list 'previous-buffer)))
 (vim-define-ex "bdelete" 2 'vim--ex-bdelete 'vim-complete-buffer)
 (vim-define-ex "split" 2 (lambda (argument bang) (vim--ex-split 'split-window-below argument))
                'vim-complete-file)
@@ -1414,6 +1457,12 @@ with no arguments, and Tab after :set completes over the names.")
 (vim-define-ex "close" 3 (lambda (argument bang) (delete-window)))
 (vim-define-ex "find" 3 'vim--ex-find 'vim-complete-find)
 (vim-define-ex "help" 1 'vim--ex-help 'vim-complete-help)
+(vim-define-ex "Man" 3 (lambda (argument bang)
+                         (if (string-empty-p argument)
+                             (vim--call 'manpage 'manpage-system-prompt)
+                             (vim--call 'manpage 'manpage-system argument))) t)
+(vim-define-ex "undo" 1 (lambda (argument bang) (undo)))
+(vim-define-ex "redo" 3 (lambda (argument bang) (redo)))
 (vim-define-ex "set" 2 'vim--ex-set 'vim-complete-setting)
 (vim-define-ex "nohlsearch" 3 (lambda (argument bang) (deactivate-mark)))
 (vim-define-ex "cd" 2 'vim--ex-cd 'vim-complete-directory)
@@ -1466,6 +1515,17 @@ says; :tabnext with a number goes to the tab of that number, as in Vim."
 ;; Keys
 ;; ---------------------------------------------------------------------------
 
+(defconst vim--lsp-bindings
+  '(("d" . lsp-find-definition) ("D" . lsp-find-declaration)
+    ("r" . lsp-find-references))
+  "Additional g commands in buffers with an active language server.")
+
+(defun vim--lsp-keys ()
+  "The LSP commands available after g in Normal state."
+  (when (and (eq (vim--state) 'normal) (not (buffer-get 'vim-operator))
+             (memq 'lsp-mode (minor-modes)))
+    (seq-filter (lambda (entry) (functionp (cdr entry))) vim--lsp-bindings)))
+
 (defconst vim--prefix-hints
   '(("g" ("g" . "first line") ("e" . "previous word end")
          ("t" . "next tab") ("T" . "previous tab") ("v" . "reselect")
@@ -1511,6 +1571,7 @@ says; :tabnext with a number goes to the tab of that number, as in Vim."
   (let ((operator (buffer-get 'vim-operator))
         (entries (if (member key '("i" "a")) vim--object-hints
                      (cdr (assoc key vim--prefix-hints)))))
+    (when (string= key "g") (setq entries (append entries (vim--lsp-keys))))
     (when entries
       (set-prefix-hint (if operator (concat (vim--operator-keys operator) " " key) key)
                        entries))))
@@ -1571,7 +1632,10 @@ says; :tabnext with a number goes to the tab of that number, as in Vim."
           (let ((selection (buffer-get 'vim-last-visual)))
             (when selection (buffer-put 'vim-anchor (car selection)) (goto-char (nth 1 selection))
                   (vim--set-state (nth 2 selection)) (vim--show-visual))))
-         (t (vim--reset))))
+         (t
+          (let ((command (cdr (assoc key (vim--lsp-keys)))))
+            (vim--reset)
+            (when command (funcall command))))))
       ;; The folds' keys, from the `folding' module; any other z recenters.
       ((string= pending "z")
        (let ((fold (cdr (assoc key '(("a" . fold-toggle) ("c" . fold-close) ("o" . fold-open)
@@ -1657,7 +1721,7 @@ area."
            (vim--search-next (* vim-search-direction (if (string= key "n") 1 -1)) count)
            (vim--clamp) (vim--reset))
           ((member key '("*" "#")) (vim--search-word key count) (vim--clamp) (vim--reset))
-          ((string= key ":") (vim--ex) (vim--reset))
+          ((string= key ":") (vim--reset) (vim--ex))
           ((string= key "q")
            (if vim-recording-register (vim--macro-stop) (vim--wait-for "q")))
           ((member key '("C-d" "C-u" "C-f" "C-b"))
@@ -1667,7 +1731,7 @@ area."
            (vim--clamp) (vim--reset))
           ((string= key "C-e") (scroll-up-command count) (vim--reset))
           ((string= key "C-y") (scroll-down-command count) (vim--reset))
-          ((string= key "K") (when (functionp 'manpage-at-point) (manpage-at-point)) (vim--reset))
+          ((string= key "K") (vim--reset) (vim--documentation))
           (t (setq motion (vim--motion key count))
              (when motion (goto-char (car motion)) (vim--clamp) (vim--show-visual))
              (vim--reset)))))))
@@ -1857,10 +1921,12 @@ Use define-map-key to add commands, and define-prefix for submaps."
                (vim-dashboard-map spyglass-dashboard-next spyglass-dashboard-previous)))
   (let ((map (car row)) (down (nth 1 row)) (up (nth 2 row)))
     (make-mode map)
+    (define-key map ":" '(vim--key ":"))
+    (define-key map "K" '(vim--key "K"))
     (define-key map "j" (if (symbolp down) (list down) down))
     (define-key map "k" (if (symbolp up) (list up) up))))
 (define-key 'vim-buffer-list-map "J" '(buffer-list-jump))
-(define-key 'vim-git-map "K" '(git-discard))
+(define-key 'vim-git-map "C-k" '(git-discard))
 (define-key 'vim-diff-map "C-k" '(diff-hunk-kill))
 
 ;; Vim's own, which run only in the buffers where it is on.

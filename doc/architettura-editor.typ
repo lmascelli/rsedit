@@ -14614,10 +14614,10 @@ self.known.retain(|feature| {        // dopo un require fallito
 ```
 ]
 
-Le dipendenze di un modulo sono ciò che usa, al caricamento o dopo. Tre sono
-deboli e non si chiedono: `help` usa `manpage` se c'è, `manpage` usa
-`help-key` se c'è, `vim` usa `manpage` per `:help` e `K`. Ognuno lo controlla
-con `functionp` o `boundp`, e i due moduli si caricano in qualunque ordine.
+Le dipendenze di un modulo sono ciò che usa, al caricamento o dopo.
+`help` usa `manpage` se c'è e `manpage` usa `help-key` se c'è. I controlli
+con `functionp` e `boundp` consentono di caricare i due moduli in qualunque
+ordine. Vim può richiedere il lettore del manuale al primo uso.
 
 == Dove si cerca <percorsi-moduli>
 
@@ -18453,8 +18453,14 @@ cursore a blocco.
   di al massimo 512 caratteri. Restituisce la posizione o, cambiato di
   segno, il conteggio ancora da cercare. Le operazioni sul buffer e la
   gestione dei comandi restano in Lisp.
-+ *I comandi `:` passano dall'editor.* `:w` e `:q` sono `save-buffer` e
-  `quit`, con le loro domande.
++ *I comandi `:` passano dall'editor.* Anche nelle viste riconosciute,
+  `:` apre lo stesso prompt. `:w` e `:q` usano `save-buffer-async` e
+  `quit-async`, `:ls` chiama `buffer-list` e `:E` chiama `dired`.
+  `:h` cerca prima la pagina, poi il nome nel SYNOPSIS con `manpage-home`
+  e infine la guida della funzione o della variabile. `K` usa `lsp-hover`
+  se `lsp-mode` è attivo nel buffer, altrimenti consulta il manuale.
+  In stato Normal la stessa tabella dei comandi LSP alimenta i suggerimenti
+  di `g` e la scelta del comando per `gd`, `gD` e `gr`.
 + *Una tabella, non un `cond`.* `vim-ex-commands` tiene ogni comando come
   `(NOME PIÙ-CORTO ESEGUI ARGOMENTO)`: eseguire una riga e completarla
   cercano il nome nella stessa lista, così un comando non si può eseguire
@@ -18471,9 +18477,8 @@ cursore a blocco.
   stessa forma, relativa all'argomento, e un comando dell'utente li riusa. I
   file vengono da `file-name-completions`, la regola di `C-x C-f`; `:find`
   da `file-index`, come `C-x p f`.
-+ *Moduli chiesti solo se ci sono.* `:h` usa `manpage`, `:find` la radice di
-  `project` e le esclusioni di `dired`, quando sono caricati: Vim non li
-  chiede con `require`, e senza di loro `:find` cerca sotto la directory di
++ *La ricerca di file.* `:find` usa la radice di `project` e le esclusioni
+  di `dired` quando sono caricati. Altrimenti cerca sotto la directory di
   lavoro, senza `.git` e ciò che dice `.gitignore`. I nomi si leggono nel
   buffer da cui si è scritto `:` (`vim--origin-call`), non in quello del
   prompt.
