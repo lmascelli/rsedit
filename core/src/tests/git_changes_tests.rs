@@ -16,6 +16,9 @@ mod tests {
     fn editor() -> Editor {
         let editor = Editor::new();
         editor.load(&["compare", "git-diff", "git-changes"]);
+        // Keep signs synchronous even if the test thread is descheduled.
+        // a_long_file_waits_for_a_pause overrides this to exercise the timer.
+        editor.run("(setq compare--slow 3600)");
         editor.run(
             r#"(dolist (binding '(("n" . git-changes-next) ("p" . git-changes-previous)
                                   ("h" . git-changes-show) ("k" . git-changes-revert)
