@@ -2,6 +2,8 @@
 ;;;
 ;;; The minor mode `vim-mode' gives a buffer Vim's keys, and global-vim-mode
 ;;; gives them to every buffer that suits. User manual: the `vim' page.
+;;; (use-package vim :demand t) loads the mode and its hooks.
+;;; Add :config (global-vim-mode t) to enable it in all suitable buffers.
 ;;; Design: `doc/architettura-editor.typ, <mod-vim>`.
 
 (require 'commands)
@@ -296,8 +298,13 @@ keeps the mode, unless the buffer was turned off by hand."
 `vim-mode-modes', `vim-mode-excluded-modes' or `vim-mode-predicate' has
 changed. A buffer turned on or off by hand stays so."
   (vim-set-leader vim-leader-key)
+  (vim--refresh-buffers nil))
+(defun vim--refresh-buffers (loading)
+  "Apply Vim's policy to existing buffers. During LOADING, leave a mode
+whose activation triggered the autoload to its own minor-mode hook."
   (dolist (name (all-buffer-names))
-    (when (major-mode name)
+    (when (and (major-mode name)
+               (not (and loading (minor-mode-p 'vim-mode name))))
       (with-current-buffer name (lambda () (vim--apply-policy))))))
 (defcommand vim-mode-auto () nil
   "Give this buffer back to the automatic rules, after `vim-mode',
@@ -2151,7 +2158,6 @@ Use define-map-key to add commands, and define-prefix for submaps."
           (when (assoc old bindings) (define-key map old (cadr (assoc old bindings)))))))
     (setq vim--installed-leader key))
   (setq vim-leader-key key))
-(vim-set-leader vim-leader-key)
 
 ;; A sparse map lets the major mode keep Return, q, its prefixes and all
 ;; its other actions. The forms delay looking up optional commands.
@@ -2176,6 +2182,7 @@ Use define-map-key to add commands, and define-prefix for submaps."
 (define-key 'vim-git-map "C-k" '(git-discard))
 (define-key 'vim-diff-map "C-k" '(diff-hunk-kill))
 
+(vim-set-leader vim-leader-key)
 ;; Vim's own, which run only in the buffers where it is on.
 (add-hook 'vim-mode "minor-mode-hook" 'vim--toggled)
 (add-hook 'vim-mode "pre-command-hook" 'vim--pre-command)
@@ -2183,5 +2190,9 @@ Use define-map-key to add commands, and define-prefix for submaps."
 ;; Every buffer's, for the automatic rules.
 (add-hook nil "after-change-major-mode-hook" 'vim--after-major-mode)
 (add-hook nil "after-set-visited-file-name-hook" 'vim--apply-policy)
+;; A use-package :init form can set these before the maps and hooks exist.
+;; Loading Vim alone leaves every buffer's keys as they were.
+(when (or global-vim-mode vim-mode-modes)
+  (vim--refresh-buffers t))
 (log "End of vim.lisp")
 (provide 'vim)
