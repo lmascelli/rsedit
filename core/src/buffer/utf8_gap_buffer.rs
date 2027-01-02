@@ -1,7 +1,5 @@
 //! [`Utf8GapBuffer`]: the text as UTF-8 bytes with a gap at the cursor, an
 //! index of its newlines, and marks that turn characters into bytes.
-//!
-//! Design: `doc/architettura-editor.typ, <gap-buffer-utf8>`.
 use crate::buffer::gap_buffer::Utf8Copy;
 use crate::buffer::{BufferTrait, Haystack, Utf8Text};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -158,9 +156,7 @@ struct Mark {
     bytes: usize,
 }
 
-/// A text kept as UTF-8 with a gap at the cursor, as [`GapBuffer`] keeps its
-/// characters: a character costs its bytes, one for most source code, rather
-/// than four.
+/// A text kept as UTF-8 with a gap at the cursor.
 ///
 /// Positions still count characters, so a position becomes a byte through
 /// marks, put down at most 256 characters apart: the byte is the nearest
